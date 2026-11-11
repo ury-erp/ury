@@ -765,10 +765,19 @@ def get_custom_fields():
 				"allow_on_submit": 1,
 			},
 			{
+				"fieldname": "custom_ury_stock_offset",
+				"fieldtype": "Long Text",
+				"label": "Usable Stock at Creation",
+				"description": "JSON: usable prepared stock per item and warehouse measured when this plan was created and subtracted from demand before Minimum Production Qty rounding. Frozen so later steps use the same quantities.",
+				"insert_after": "custom_ury_snapshot_hash",
+				"read_only": 1,
+				"allow_on_submit": 1,
+			},
+			{
 				"fieldname": "custom_ury_result_section",
 				"fieldtype": "Section Break",
 				"label": "Prepare Result",
-				"insert_after": "custom_ury_snapshot_hash",
+				"insert_after": "custom_ury_stock_offset",
 			},
 			{
 				"fieldname": "custom_ury_production_result",

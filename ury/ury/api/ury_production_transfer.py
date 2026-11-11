@@ -111,6 +111,8 @@ native mapper, and it is what keeps Material Request progress
 
 import frappe
 
+from ury.ury.api.ury_production_stock_offset import frozen_offsets
+
 from ury.ury.api.ury_batch_calc import round_up_to_multiple
 from frappe import _
 from frappe.utils import flt, nowdate
@@ -252,7 +254,10 @@ def _compile_department_bucket(sales_plan_doc, department, production_plan=None)
 		)
 	branch = sales_plan_doc.get("branch")
 	company = sales_plan_doc.get("company")
-	departments, blockers = compile_production_targets(snapshot, branch, company)
+	departments, blockers = compile_production_targets(
+		snapshot, branch, company,
+		stock_offsets=frozen_offsets(sales_plan_doc.name, sales_plan_doc.get("approval_snapshot_hash")),
+	)
 	bucket = departments.get(department) or {
 		"warehouse": None,
 		"targets": [],

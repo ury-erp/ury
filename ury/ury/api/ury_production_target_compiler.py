@@ -260,7 +260,7 @@ SOURCING_EXTERNAL_RECEIPT = "EXTERNAL_RECEIPT"
 _MAX_EXPANSION_ROUNDS = 2000
 
 
-def compile_production_targets(sales_plan_snapshot, branch, company=None):
+def compile_production_targets(sales_plan_snapshot, branch, company=None, stock_offsets=None):
     """Compile ``sales_plan_snapshot`` into per-department production targets.
 
     ``sales_plan_snapshot`` is the frozen snapshot produced by
@@ -273,6 +273,12 @@ def compile_production_targets(sales_plan_snapshot, branch, company=None):
     snapshot's own ``branch`` field, so a caller can never accidentally
     compile targets against the wrong branch's configurations.
 
+    ``stock_offsets`` maps ``(item_code, warehouse)`` to usable prepared stock
+    frozen when the Production Plan was created (see
+    ``ury_production_stock_offset``). It is subtracted from an in-house
+    target's demand before Minimum Production Qty rounding. Omitted, nothing
+    is subtracted.
+
     Returns ``(departments, blockers)`` -- see the module docstring for the
     exact shape of each.
     """
@@ -282,7 +288,7 @@ def compile_production_targets(sales_plan_snapshot, branch, company=None):
     snapshot = _decode_snapshot(sales_plan_snapshot)
     rows = [row for row in (snapshot.get("items") or []) if flt(row.get("qty")) > 0]
 
-    graph = _TargetGraph(branch=branch)
+    graph = _TargetGraph(branch=branch, stock_offsets=stock_offsets)
     blockers = []
 
     for index, row in enumerate(rows):
@@ -488,8 +494,9 @@ class _TargetGraph:
     mutated in place.
     """
 
-    def __init__(self, branch=None):
+    def __init__(self, branch=None, stock_offsets=None):
         self._branch = branch
+        self._stock_offsets = stock_offsets or {}
         self._minimum_cache = {}
         self._targets = {}  # key -> target dict (item_code/department/bom_no/warehouse/... base fields)
         self._incoming = {}  # child_key -> {parent_key: {"qty":..., "parent_item":..., "source_type":...}}
@@ -547,8 +554,9 @@ class _TargetGraph:
         return sum(edge["qty"] for edge in self._incoming.get(key, {}).values())
 
     def required_qty(self, key):
-        """Quantity to produce: aggregated demand rounded up to the item's
-        Minimum Production Qty (track sa-batch-production-release-1).
+        """Quantity to produce: aggregated demand, minus usable prepared stock
+        frozen at Production Plan creation, rounded up to the item's Minimum
+        Production Qty (track sa-batch-production-release-1).
 
         Applies to targets that become Work Orders (in-house, not MTO). Nested
         dependencies are walked from this rounded quantity, so a sub-assembly's
@@ -564,7 +572,9 @@ class _TargetGraph:
             or demand <= 0
         ):
             return demand
-        return round_up_to_multiple(demand, self._minimum_production_qty(target["item_code"]))
+        usable = flt(self._stock_offsets.get((target["item_code"], target["warehouse"])))
+        net = max(0.0, demand - usable)
+        return round_up_to_multiple(net, self._minimum_production_qty(target["item_code"]))
 
     def _minimum_production_qty(self, item_code):
         if item_code not in self._minimum_cache:

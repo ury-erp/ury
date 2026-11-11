@@ -35,6 +35,10 @@ link and creates nothing new for any department the first already covered.
 """
 
 import frappe
+
+from ury.ury.api.ury_production_stock_offset import FIELD as STOCK_OFFSET_FIELD
+from ury.ury.api.ury_production_stock_offset import encode as encode_offsets
+from ury.ury.api.ury_production_stock_offset import frozen_offsets, measure_offsets
 from frappe import _
 from frappe.utils import nowdate
 
@@ -222,9 +226,17 @@ def create_or_get_department_production_plans(sales_plan_doc, submit=False):
 
 	branch = sales_plan_doc.get("branch")
 	company = sales_plan_doc.get("company")
-	departments, blockers = compile_production_targets(snapshot, branch, company)
-
 	snapshot_hash = sales_plan_doc.get("approval_snapshot_hash")
+
+	# Pre-Produced: usable prepared stock is measured now, at Production Plan
+	# creation, subtracted before Minimum Production Qty rounding, and frozen
+	# on each plan so later compiles reuse it (track
+	# sa-batch-production-release-1). Plans already created for this snapshot
+	# keep the quantities they froze.
+	discovered, _discovery_blockers = compile_production_targets(snapshot, branch, company)
+	stock_offsets = measure_offsets(discovered, company)
+	stock_offsets.update(frozen_offsets(sales_plan_doc.name, snapshot_hash))
+	departments, blockers = compile_production_targets(snapshot, branch, company, stock_offsets=stock_offsets)
 	existing_by_department = {row[PP_DEPARTMENT_FIELD]: row for row in get_live_production_plans(sales_plan_doc.name)}
 
 	results = []
@@ -246,6 +258,7 @@ def create_or_get_department_production_plans(sales_plan_doc, submit=False):
 			continue
 
 		plan_dict = _build_department_plan_dict(sales_plan_doc, department, bucket, snapshot_hash)
+		plan_dict[STOCK_OFFSET_FIELD] = encode_offsets(stock_offsets, warehouse=bucket.get("warehouse"))
 		doc = frappe.get_doc(plan_dict)
 		doc.insert()
 		if submit:

@@ -103,6 +103,8 @@ import json
 
 import frappe
 
+from ury.ury.api.ury_production_stock_offset import frozen_offsets
+
 from ury.ury.api.ury_production_alerts import INGREDIENT_SHORTAGE, PRODUCTION_FAILURE
 from frappe import _
 from frappe.utils import cint, get_datetime, now_datetime, time_diff_in_seconds
@@ -289,7 +291,10 @@ def _compile_department_bucket(sales_plan_doc, department, production_plan=None)
 		)
 	branch = sales_plan_doc.get("branch")
 	company = sales_plan_doc.get("company")
-	departments, blockers = compile_production_targets(snapshot, branch, company)
+	departments, blockers = compile_production_targets(
+		snapshot, branch, company,
+		stock_offsets=frozen_offsets(sales_plan_doc.name, sales_plan_doc.get("approval_snapshot_hash")),
+	)
 	bucket = departments.get(department) or {"warehouse": None, "targets": [], "external_receipt_targets": []}
 	if production_plan:
 		bucket = apply_production_plan_quantities(bucket, production_plan)

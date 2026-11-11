@@ -24,6 +24,22 @@ from ury.ury.api.ury_production_plan_material_request import (
 MOD = "ury.ury.api.ury_production_plan_material_request"
 
 
+# Batch-production helpers read Item and Production Plan from the DB, which these
+# tests fake wholesale; covered by test_ury_batch_issue_and_alerts and
+# test_ury_batch_preproduced_stock (track sa-batch-production-release-1).
+_batch_patches = [patch(f"{MOD}.frozen_offsets", return_value={})]
+
+
+def setUpModule():
+	for p in _batch_patches:
+		p.start()
+
+
+def tearDownModule():
+	for p in _batch_patches:
+		p.stop()
+
+
 def _readiness_row(item_code, department, department_shortage, store_shortage,
                     department_warehouse="DEPT-WH", stock_uom="Kg"):
 	return {

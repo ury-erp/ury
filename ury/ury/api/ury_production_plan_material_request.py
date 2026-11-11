@@ -92,6 +92,8 @@ its demand rows; this module never special-cases ``sourcing_mode``.
 """
 
 import frappe
+
+from ury.ury.api.ury_production_stock_offset import frozen_offsets
 from frappe import _
 from frappe.query_builder.functions import Sum
 from frappe.utils import flt, nowdate
@@ -158,7 +160,10 @@ def generate_purchase_material_request_for_sales_plan(sales_plan):
 
 	branch = sales_plan_doc.get("branch")
 	company = sales_plan_doc.get("company")
-	departments, blockers = compile_production_targets(snapshot, branch, company)
+	departments, blockers = compile_production_targets(
+		snapshot, branch, company,
+		stock_offsets=frozen_offsets(sales_plan, sales_plan_doc.get("approval_snapshot_hash")),
+	)
 	blockers = list(blockers)
 
 	plan_by_department = _live_plan_by_department(sales_plan)

@@ -581,6 +581,7 @@ fixtures = [
                     "Production Plan-custom_ury_tab",
                     "Production Plan-custom_ury_snapshot_section",
                     "Production Plan-custom_ury_snapshot_hash",
+                    "Production Plan-custom_ury_stock_offset",
                     "Production Plan-custom_ury_result_section",
                     "Production Plan-custom_ury_production_result",
                     "Production Plan-custom_ury_execution_section",
