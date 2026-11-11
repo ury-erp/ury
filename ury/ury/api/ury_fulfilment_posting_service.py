@@ -265,6 +265,16 @@ def _reservation_rows(order_ref, item_code, branch, company, reservation_line_ke
 			_("No Reserved stock reservation found for order {0}, item {1}").format(order_ref, item_code),
 		)
 	rows = _scope_rows_to_line(rows, reservation_line_key)
+	# Finished goods held for this order (MTO stock taken at order time, or the
+	# order's share of a batch it produced) are consumed by the sale at
+	# closing, never by production. Track sa-batch-production-release-1.
+	production_rows = [row for row in rows if not _is_finished_goods_hold(row)]
+	if rows and not production_rows:
+		raise FulfilmentPostingError(
+			"NO_PRODUCTION_REQUIRED",
+			_("Order {0} item {1} is fully covered by finished stock; nothing to produce").format(order_ref, item_code),
+		)
+	rows = production_rows
 	groups = {row.get("reservation_group") or row.get("name") for row in rows}
 	if len(groups) > 1:
 		raise FulfilmentPostingError(
@@ -272,6 +282,14 @@ def _reservation_rows(order_ref, item_code, branch, company, reservation_line_ke
 			_("KOT item {0} maps to multiple reservation groups; posting is blocked until the line is resolved").format(item_code),
 		)
 	return rows
+
+
+def _is_finished_goods_hold(row):
+	return (
+		_normalise_policy(row.get("policy")) == MADE_TO_ORDER
+		and row.get("component_item")
+		and row.get("component_item") == row.get("top_level_item")
+	)
 
 
 def _reservation_audit_context(row):
@@ -551,6 +569,16 @@ def _freeze_payload(execution_doc, actor):
 
 	fg_item_code = item_code
 	fg_qty = accepted_qty
+	sale_hold_qty = 0.0
+	if policy == MADE_TO_ORDER:
+		from ury.ury.api.ury_reservation_service import _group_frozen_context
+
+		group_context = _group_frozen_context(rows)
+		if group_context.get("mto_production_qty") is not None:
+			# Minimum Production Qty: produce the rounded quantity; this order
+			# keeps only what it still needs after the finished stock it took.
+			fg_qty = flt(group_context["mto_production_qty"]) * line_share
+			sale_hold_qty = max(0.0, accepted_qty - flt(group_context.get("mto_fg_from_stock")) * line_share)
 	if policy == MADE_TO_ORDER and (is_bundle or frappe.db.get_value("Item", item_code, "is_stock_item") == 0):
 		bundle_child, child_mult = _resolve_bundle_mto_child(item_code, execution_doc.branch)
 		if bundle_child:
@@ -600,6 +628,8 @@ def _freeze_payload(execution_doc, actor):
 		"reservation_line_share": line_share,
 		"fg_item_code": fg_item_code,
 		"fg_qty": fg_qty,
+		"mto_sale_hold_qty": sale_hold_qty,
+		"reservation_line_key": reservation_line_key,
 		"fg_warehouse": fg_wh,
 		"components": components,
 		"ready_at": execution_doc.get("ready_at") or now(),
@@ -953,7 +983,21 @@ def create_or_get_posting_intent_for_ready(execution_doc, actor=None):
 		_kind, fg_item, fg_qty, fg_context = aa_plan
 		payload = _freeze_always_available_payload(execution_doc, actor, fg_item, fg_qty, fg_context)
 	else:
-		payload = _freeze_payload(execution_doc, actor)
+		try:
+			payload = _freeze_payload(execution_doc, actor)
+		except FulfilmentPostingError as exc:
+			if exc.reason_code != "NO_PRODUCTION_REQUIRED":
+				raise
+			# Fully served from finished stock: no Manufacture entry; the held
+			# stock is consumed by the sale at closing.
+			return {
+				"name": None,
+				"status": "SKIPPED_NO_PRODUCTION_REQUIRED",
+				"production_policy": MADE_TO_ORDER,
+				"idempotency_key": None,
+				"erpnext_stock_entry": None,
+				"idempotent_replay": False,
+			}
 
 	# sa-architecture-closure: this service must never post stock for an item
 	# native POS Invoice deduction (`update_stock=1`) is also posting for.
@@ -1655,6 +1699,69 @@ def _mark_failed(intent_name, error):
 	return _intent_result(doc.as_dict(), idempotent=False)
 
 
+def _hold_produced_for_order(intent, payload, stock_entry):
+	"""Hold this order's share of the finished goods it just produced.
+
+	With a Minimum Production Qty, production can exceed the order. The order
+	keeps `mto_sale_hold_qty` of the produced batch reserved (a separate group,
+	fulfilled by the sale at closing, released if the order is cancelled); the
+	rest is free finished stock for later orders. Idempotent per intent.
+	"""
+	from ury.ury.api.ury_batch_service import get_produced_batches
+	from ury.ury.api.ury_reservation_service import append_audit
+
+	hold_qty = flt(payload.get("mto_sale_hold_qty"))
+	if hold_qty <= QTY_TOLERANCE:
+		return
+	reason = "MTO sale hold for posting intent {0}".format(intent.name)
+	if frappe.db.exists(RESERVATION_DOCTYPE, {"order_ref": payload["order_ref"], "reason": reason}):
+		return
+	fg_item = payload.get("fg_item_code") or payload.get("item_code")
+	produced = get_produced_batches(stock_entry, fg_item)
+	allocations = []
+	remaining = hold_qty
+	for batch in produced:
+		take = min(flt(batch.qty), remaining)
+		if take > QTY_TOLERANCE:
+			allocations.append((batch.batch_no, take))
+			remaining -= take
+	if not produced:
+		allocations = [(None, hold_qty)]
+	group = frappe.generate_hash(length=10)
+	frozen = {
+		"item_code": payload.get("item_code"),
+		"branch": payload.get("branch"),
+		"company": payload.get("company"),
+		"warehouse": payload.get("fg_warehouse"),
+		"production_policy": MADE_TO_ORDER,
+		"reservation_line_key": payload.get("reservation_line_key"),
+		"reserved_top_level_qty": hold_qty,
+		"mto_fg_hold": True,
+		"sales_plan_commit": {"applied": False, "qty": hold_qty},
+	}
+	for batch_no, qty in allocations:
+		doc = frappe.get_doc(
+			{
+				"doctype": RESERVATION_DOCTYPE,
+				"reservation_group": group,
+				"order_ref": payload["order_ref"],
+				"policy": MADE_TO_ORDER,
+				"status": RESERVED,
+				"reason": reason,
+				"branch": payload.get("branch"),
+				"company": payload.get("company"),
+				"warehouse": payload.get("fg_warehouse"),
+				"top_level_item": payload.get("item_code"),
+				"component_item": fg_item,
+				"batch_no": batch_no,
+				"qty": qty,
+				"actor": frappe.session.user,
+			}
+		)
+		append_audit(doc, frappe.session.user, event="create", frozen_context=dict(frozen, qty=qty, batch_no=batch_no, component_item=fg_item))
+		doc.insert(ignore_permissions=True)
+
+
 def process_posting_intent(intent_name):
 	"""Claim and post one fulfilment intent. Safe to replay."""
 	intent = _claim_intent(intent_name)
@@ -1670,6 +1777,7 @@ def process_posting_intent(intent_name):
 		if not payload.get("synthetic_reservation") and not payload.get("always_available"):
 			# Always Available lines have no reservation group to fulfil.
 			with _service_mutation():
+				_hold_produced_for_order(intent, payload, stock_entry)
 				_fulfil_reservation_once(payload)
 		has_always_available = payload.get("always_available") or any(
 			m.get("always_available") for m in payload.get("manufactures") or []

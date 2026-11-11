@@ -234,6 +234,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from ury.ury.api.ury_batch_calc import round_up_to_multiple
 from ury.ury.api.ury_bom_tree import walk_bom_tree
 from ury.ury.api.ury_production_context import resolve_production_context
 
@@ -281,7 +282,7 @@ def compile_production_targets(sales_plan_snapshot, branch, company=None):
     snapshot = _decode_snapshot(sales_plan_snapshot)
     rows = [row for row in (snapshot.get("items") or []) if flt(row.get("qty")) > 0]
 
-    graph = _TargetGraph()
+    graph = _TargetGraph(branch=branch)
     blockers = []
 
     for index, row in enumerate(rows):
@@ -487,7 +488,9 @@ class _TargetGraph:
     mutated in place.
     """
 
-    def __init__(self):
+    def __init__(self, branch=None):
+        self._branch = branch
+        self._minimum_cache = {}
         self._targets = {}  # key -> target dict (item_code/department/bom_no/warehouse/... base fields)
         self._incoming = {}  # child_key -> {parent_key: {"qty":..., "parent_item":..., "source_type":...}}
         self._outgoing_keys = {}  # parent_key -> set(child_key) this parent currently emits an edge to
@@ -540,8 +543,38 @@ class _TargetGraph:
                 self._dirty.add(child_key)
         self._outgoing_keys[parent_key] = set()
 
-    def required_qty(self, key):
+    def demand_qty(self, key):
         return sum(edge["qty"] for edge in self._incoming.get(key, {}).values())
+
+    def required_qty(self, key):
+        """Quantity to produce: aggregated demand rounded up to the item's
+        Minimum Production Qty (track sa-batch-production-release-1).
+
+        Applies to targets that become Work Orders (in-house, not MTO). Nested
+        dependencies are walked from this rounded quantity, so a sub-assembly's
+        demand follows what its parent will actually produce. MTO targets and
+        external receipts keep the plain demand.
+        """
+        demand = self.demand_qty(key)
+        target = self._targets.get(key)
+        if (
+            not target
+            or target.get("skip_work_order")
+            or target.get("sourcing_mode") != SOURCING_IN_HOUSE
+            or demand <= 0
+        ):
+            return demand
+        return round_up_to_multiple(demand, self._minimum_production_qty(target["item_code"]))
+
+    def _minimum_production_qty(self, item_code):
+        if item_code not in self._minimum_cache:
+            filters = {"item": item_code, "active": 1}
+            if self._branch:
+                filters["branch"] = self._branch
+            self._minimum_cache[item_code] = flt(
+                frappe.db.get_value("URY Item Production Configuration", filters, "minimum_production_qty")
+            )
+        return self._minimum_cache[item_code]
 
     def sources(self, key):
         return [

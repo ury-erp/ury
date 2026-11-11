@@ -1036,11 +1036,20 @@ def create_reservation(
 
 	batch_tracked = {c["component_item"]: is_batch_tracked(c["component_item"]) for c in components_sorted}
 
+	# Made-to-Order with a Minimum Production Qty: finished stock first, then
+	# produce the shortfall rounded up (track sa-batch-production-release-1).
+	# Decided inside the lock below; planned here so the FG Bin row is locked too.
+	mto_minimum = _mto_minimum_production_qty(item_code, qty, policy, branch, company, frozen_context)
+	if mto_minimum:
+		per_unit = {c["component_item"]: flt(c["qty"]) / flt(qty) for c in components_sorted}
+		batch_tracked[item_code] = is_batch_tracked(item_code)
+
 	# Step 1: lock every distinct (component_item, warehouse) Bin row, in a stable sorted
 	# order, before reading/deciding anything (avoids lock-order deadlocks
 	# between two concurrent multi-component reservations).
 	distinct_targets = sorted(
 		{(c["component_item"], c.get("warehouse") or warehouse) for c in components_sorted}
+		| ({(item_code, warehouse)} if mto_minimum else set())
 	)
 	# Inside `reservation_batch` every Bin of the order was locked up front, in
 	# one global order, and one committed-read connection serves all lines.
@@ -1078,7 +1087,29 @@ def create_reservation(
 	# component: each connect is a TCP connect + MySQL auth handshake, and
 	# this loop runs while holding `FOR UPDATE` on every component's Bin row.
 	shortfalls = []
+	mto_plan = None
 	with (nullcontext(batch.conn) if use_batch else committed_read_connection()) as committed_conn:
+		if mto_minimum:
+			mto_plan = _plan_mto_from_stock(
+				item_code, qty, warehouse, company, mto_minimum, batch_tracked[item_code],
+				locked_bins.get((item_code, warehouse)), committed_conn,
+			)
+			components_sorted = [
+				dict(c, qty=per_unit[c["component_item"]] * mto_plan["production_qty"])
+				for c in components_sorted
+				if per_unit[c["component_item"]] * mto_plan["production_qty"] > QTY_TOLERANCE
+			]
+			if mto_plan["fg_from_stock"] > QTY_TOLERANCE:
+				components_sorted.append(
+					{
+						"component_item": item_code,
+						"qty": mto_plan["fg_from_stock"],
+						"warehouse": warehouse,
+						"policy": policy,
+						"mto_fg_hold": True,
+					}
+				)
+			components_sorted.sort(key=lambda c: (c["component_item"], c.get("warehouse") or warehouse))
 		for component in components_sorted:
 			comp_wh = component.get("warehouse") or warehouse
 			locked_bin = locked_bins.get((component["component_item"], comp_wh)) or locked_bins.get(component["component_item"])
@@ -1091,6 +1122,8 @@ def create_reservation(
 				)
 				if component["qty"] - available <= QTY_TOLERANCE:
 					component["batch_allocations"] = allocate_fefo(usable_batches, component["qty"])[0]
+			elif component.get("mto_fg_hold"):
+				available = mto_plan["fg_available"]
 			else:
 				available = get_available_capacity(
 					component["component_item"],
@@ -1223,20 +1256,34 @@ def create_reservation(
 		"plan_item": commit_result.get("name") if commit_result else None,
 	}
 
+	if mto_plan:
+		frozen_context["mto_production_qty"] = mto_plan["production_qty"]
+		frozen_context["mto_fg_from_stock"] = mto_plan["fg_from_stock"]
+		frozen_context["minimum_production_qty"] = mto_minimum
+
 	# Step 3: all components have capacity -- insert every reservation row
 	# inside the same transaction/lock scope, all-or-nothing.
 	reservation_group = frappe.generate_hash(length=10)
+	# MTO finished stock taken for this order is held in its own group until
+	# the sale consumes it at closing: production posting fulfils the
+	# component group at READY and must not release the held finished goods.
+	hold_group = frappe.generate_hash(length=10) if mto_plan and mto_plan["production_qty"] > QTY_TOLERANCE else reservation_group
+	hold_frozen_context = dict(frozen_context)
+	if hold_group != reservation_group:
+		hold_frozen_context["reserved_top_level_qty"] = mto_plan["fg_from_stock"]
+		hold_frozen_context["sales_plan_commit"] = dict(frozen_context["sales_plan_commit"], applied=False)
 	created_names = []
 	for component in components_sorted:
 		comp_wh = component.get("warehouse") or warehouse
 		comp_policy = component.get("policy") or policy
 		# Batch-tracked components get one row per allocated batch; others one row.
 		allocations = component.get("batch_allocations") or [{"batch_no": None, "qty": component["qty"]}]
+		is_hold = bool(component.get("mto_fg_hold"))
 		for allocation in allocations:
 			doc = frappe.get_doc(
 				{
 					"doctype": RESERVATION_DOCTYPE,
-					"reservation_group": reservation_group,
+					"reservation_group": hold_group if is_hold else reservation_group,
 					"order_ref": order_ref,
 					"policy": comp_policy,
 					"status": RESERVED,
@@ -1251,7 +1298,8 @@ def create_reservation(
 					"actor": actor,
 				}
 			)
-			row_frozen_context = dict(frozen_context)
+			row_frozen_context = dict(hold_frozen_context if is_hold else frozen_context)
+			row_frozen_context["mto_fg_hold"] = is_hold
 			row_frozen_context["production_policy"] = comp_policy
 			row_frozen_context["policy"] = comp_policy
 			row_frozen_context["warehouse"] = comp_wh
@@ -1295,7 +1343,63 @@ def create_reservation(
 				)
 			)
 
-	return {"reservation_group": reservation_group, "reservations": created_names}
+	result = {"reservation_group": reservation_group, "reservations": created_names}
+	if mto_plan:
+		result.update(
+			{
+				"hold_group": hold_group,
+				"production_qty": mto_plan["production_qty"],
+				"fg_from_stock": mto_plan["fg_from_stock"],
+			}
+		)
+	return result
+
+
+def _mto_minimum_production_qty(item_code, qty, policy, branch, company, frozen_context):
+	"""Minimum Production Qty when FG-first MTO sizing applies, else 0.
+
+	Only MADE_TO_ORDER stock items with a positive Minimum Production Qty. Items
+	without one produce exactly the order quantity, so no surplus can exist and
+	their behaviour is unchanged.
+	"""
+	if (policy or "").upper() != "MADE_TO_ORDER" or flt(qty) <= 0:
+		return 0
+	if not frappe.db.get_value("Item", item_code, "is_stock_item"):
+		return 0
+	config = (frozen_context or {}).get("production_configuration")
+	if config:
+		minimum = frappe.db.get_value("URY Item Production Configuration", config, "minimum_production_qty")
+	else:
+		minimum = frappe.db.get_value(
+			"URY Item Production Configuration",
+			{"item": item_code, "branch": branch, "active": 1},
+			"minimum_production_qty",
+		)
+	return flt(minimum) if flt(minimum) > 0 else 0
+
+
+def _plan_mto_from_stock(item_code, qty, warehouse, company, minimum, batch_tracked, locked_bin, committed_conn):
+	"""Usable finished stock first, then the shortfall rounded up to `minimum`.
+
+	Runs inside the critical section. Finished stock is ACTUAL stock (never
+	projected: a submitted MTO Work Order adds planned quantity that does not
+	exist yet), unexpired for batch items, minus active reservations.
+	"""
+	from ury.ury.api.ury_batch_calc import production_qty
+
+	if batch_tracked:
+		_usable, available = _batch_capacity(item_code, warehouse, company, committed_conn)
+	else:
+		available = flt((locked_bin or {}).get("actual_qty")) - _active_reservation_qty(
+			item_code, warehouse, company, read_committed=True, committed_conn=committed_conn
+		)
+	available = max(0.0, available)
+	from_stock = min(flt(qty), available)
+	return {
+		"fg_available": available,
+		"fg_from_stock": from_stock,
+		"production_qty": production_qty(qty, from_stock, minimum),
+	}
 
 
 def _resolve_group_rows(reservation_name):

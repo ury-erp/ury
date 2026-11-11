@@ -107,7 +107,7 @@ _CONTEXT_FIELDS = [
 	"name", "item", "branch", "department", "production_unit",
 	"production_policy", "bom", "direct_retail_warehouse",
 	"controlled_by_sales_plan", "allow_over_plan_sale", "availability_mode",
-	"product_bundle", "sourcing_mode", "external_receiving_warehouse",
+	"product_bundle", "sourcing_mode", "external_receiving_warehouse", "minimum_production_qty",
 ]
 
 
