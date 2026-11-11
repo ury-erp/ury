@@ -110,6 +110,8 @@ native mapper, and it is what keeps Material Request progress
 """
 
 import frappe
+
+from ury.ury.api.ury_batch_calc import round_up_to_multiple
 from frappe import _
 from frappe.utils import flt, nowdate
 
@@ -209,6 +211,10 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 	# Same raw material shared by multiple finished goods in this department
 	# must become one Transfer MR row with summed qty (e.g. lemon 0.1 + 0.1 → 0.2).
 	allocations = _consolidate_allocations_by_item_code(allocations)
+	# Store issue multiple (Item.custom_ury_issue_multiple): the request is
+	# rounded up so the store issues whole packs; the excess is carried in the
+	# department and nets off the next request (track sa-batch-production-release-1).
+	allocations = apply_issue_multiples(allocations)
 
 	if not allocations:
 		return {"production_plan": production_plan, "material_request": None, "rows": [], "blockers": blockers}
@@ -287,6 +293,14 @@ def _existing_transfer_qty_by_item(production_plan_names):
 		.groupby(MaterialRequestItem.item_code)
 	).run(as_dict=True)
 	return {row["item_code"]: flt(row["qty"]) for row in rows}
+
+
+def apply_issue_multiples(allocations):
+	"""Round each transfer request up to its Item.custom_ury_issue_multiple (0 = as is)."""
+	for allocation in allocations:
+		multiple = flt(frappe.get_cached_value("Item", allocation["item_code"], "custom_ury_issue_multiple"))
+		allocation["qty"] = round_up_to_multiple(allocation["qty"], multiple)
+	return allocations
 
 
 def _consolidate_allocations_by_item_code(allocations):

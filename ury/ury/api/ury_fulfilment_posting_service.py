@@ -1696,7 +1696,28 @@ def _mark_failed(intent_name, error):
 	doc.leased_until = None
 	with _service_mutation():
 		doc.save(ignore_permissions=False)
+	_notify_posting_failure(doc)
 	return _intent_result(doc.as_dict(), idempotent=False)
+
+
+def _notify_posting_failure(doc):
+	"""Tell the kitchen once: on a configuration problem, or when retries are exhausted."""
+	from ury.ury.api.ury_production_alerts import PRODUCTION_CONFIGURATION_MISSING, PRODUCTION_FAILURE, notify
+
+	if doc.failure_class == "BATCH_CONFIGURATION" and int(doc.attempts or 0) <= 1:
+		notify(
+			PRODUCTION_CONFIGURATION_MISSING,
+			doc.branch,
+			_("Production configuration missing for order {0}").format(doc.order_ref),
+			doc.last_error,
+		)
+	elif not doc.retryable:
+		notify(
+			PRODUCTION_FAILURE,
+			doc.branch,
+			_("Production posting failed for order {0}").format(doc.order_ref),
+			_("Posting intent {0} stopped after {1} attempts: {2}").format(doc.name, doc.attempts, doc.last_error),
+		)
 
 
 def _hold_produced_for_order(intent, payload, stock_entry):

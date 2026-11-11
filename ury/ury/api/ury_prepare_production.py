@@ -102,6 +102,8 @@ from __future__ import annotations
 import json
 
 import frappe
+
+from ury.ury.api.ury_production_alerts import INGREDIENT_SHORTAGE, PRODUCTION_FAILURE
 from frappe import _
 from frappe.utils import cint, get_datetime, now_datetime, time_diff_in_seconds
 from frappe.utils.background_jobs import is_job_enqueued
@@ -410,6 +412,17 @@ def _finish_blocked(production_plan, blockers, stage, attempt=None):
 	)
 	_clear_live_progress(production_plan, attempt if attempt is not None else _db_attempt(production_plan))
 	frappe.db.commit()
+	_notify_plan(
+		INGREDIENT_SHORTAGE,
+		production_plan,
+		_("Production Plan {0} is waiting for materials").format(production_plan),
+		_("Prepare Production for {0} is blocked at {1}: {2}").format(
+			production_plan, stage, "; ".join(
+				str((b.get("message") or b.get("reason_code") or b) if isinstance(b, dict) else b)
+				for b in (blockers or [])[:5]
+			)
+		),
+	)
 
 
 def _finish_completed(production_plan, transfer_result, target_results, attempt=None):
@@ -453,6 +466,20 @@ def _finish_failed(production_plan, exc, attempt=None):
 	)
 	_clear_live_progress(production_plan, attempt if attempt is not None else _db_attempt(production_plan))
 	frappe.db.commit()
+	_notify_plan(
+		PRODUCTION_FAILURE,
+		production_plan,
+		_("Production failed for {0}").format(production_plan),
+		_("Prepare Production for {0} failed: {1}").format(production_plan, exc),
+	)
+
+
+def _notify_plan(alert_type, production_plan, subject, message):
+	from ury.ury.api.ury_production_alerts import notify
+
+	sales_plan = frappe.db.get_value(PRODUCTION_PLAN_DOCTYPE, production_plan, "custom_ury_sales_plan")
+	branch = frappe.db.get_value("URY Sales Plan", sales_plan, "branch") if sales_plan else None
+	notify(alert_type, branch, subject, message)
 
 
 def _db_attempt(production_plan):
