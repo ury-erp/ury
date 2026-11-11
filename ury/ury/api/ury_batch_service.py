@@ -27,10 +27,11 @@ QTY_TOLERANCE = 1e-6
 # derives batch stock: Serial and Batch Entry rows of bundles referenced by
 # non-cancelled Stock Ledger Entries. POS Invoice bundles have no SLE and do not
 # count here (they are stock-neutral until consolidation).
-_BATCH_BALANCE_SQL = """
+_BATCH_LEDGER_SQL = """
 	SELECT
+		sle.name AS sle,
 		sbe.batch_no AS batch_no,
-		SUM(sbe.qty) AS qty,
+		sbe.qty AS qty,
 		batch.expiry_date AS expiry_date,
 		batch.manufacturing_date AS manufacturing_date,
 		batch.creation AS batch_creation
@@ -42,9 +43,9 @@ _BATCH_BALANCE_SQL = """
 	  AND sle.is_cancelled = 0
 	  AND sle.docstatus < 2
 	  AND batch.disabled = 0
-	GROUP BY sbe.batch_no, batch.expiry_date, batch.manufacturing_date, batch.creation
-	HAVING SUM(sbe.qty) > 0
 """
+
+_SLE_EXISTS_SQL = "SELECT name FROM `tabStock Ledger Entry` WHERE name IN %(names)s"
 
 
 def get_item_batch_flags(item_code) -> frappe._dict:
@@ -90,29 +91,55 @@ def is_expired(expiry_date, on_date=None) -> bool:
 	return bool(expiry_date) and getdate(expiry_date) < getdate(on_date or today())
 
 
+def _ledger_rows(item_code, warehouse, conn=None):
+	"""Batch ledger rows for item+warehouse.
+
+	With `conn` (the committed-read connection used inside the reservation
+	critical section), returns rows committed by everyone PLUS this
+	transaction's own uncommitted ledger inserts, reconciled by SLE name exactly
+	like `ury_reservation_service._reconciled_active_rows`: a row visible to
+	this transaction but absent from the committed database is our own
+	uncommitted insert. Without `conn`, the request's own view.
+	"""
+	params = {"item_code": item_code, "warehouse": warehouse}
+	if conn is None:
+		return frappe.db.sql(_BATCH_LEDGER_SQL, params, as_dict=True)
+	committed = conn.sql(_BATCH_LEDGER_SQL, params, as_dict=True)
+	committed_names = {row["sle"] for row in committed}
+	own = frappe.db.sql(_BATCH_LEDGER_SQL, params, as_dict=True)
+	own_only = sorted({row["sle"] for row in own} - committed_names)
+	if own_only:
+		exists = {r["name"] for r in conn.sql(_SLE_EXISTS_SQL, {"names": own_only}, as_dict=True)}
+		committed = committed + [row for row in own if row["sle"] in own_only and row["sle"] not in exists]
+	return committed
+
+
 def get_batch_balances(item_code, warehouse, conn=None, include_expired=False, on_date=None):
 	"""Positive batch balances for item+warehouse, ordered first-expiry-first.
 
-	`conn` lets a caller read on a separate connection (for example the
-	committed-read connection used inside `create_reservation`), so the result
-	reflects the latest committed ledger rather than a stale REPEATABLE READ
+	`conn` lets a caller read on the committed-read connection used inside
+	`create_reservation`, so the result reflects the latest committed ledger
+	(plus this transaction's own writes) rather than a stale REPEATABLE READ
 	snapshot. Batches without an expiry date sort last, oldest first.
 	"""
-	db = conn or frappe.db
-	rows = db.sql(_BATCH_BALANCE_SQL, {"item_code": item_code, "warehouse": warehouse}, as_dict=True)
-	result = []
-	for row in rows:
-		if not include_expired and is_expired(row.get("expiry_date"), on_date):
-			continue
-		result.append(
+	totals = {}
+	for row in _ledger_rows(item_code, warehouse, conn=conn):
+		entry = totals.setdefault(
+			row["batch_no"],
 			frappe._dict(
 				batch_no=row["batch_no"],
-				qty=flt(row["qty"]),
+				qty=0.0,
 				expiry_date=row.get("expiry_date"),
 				manufacturing_date=row.get("manufacturing_date"),
 				batch_creation=row.get("batch_creation"),
-			)
+			),
 		)
+		entry.qty += flt(row["qty"])
+	result = [
+		row
+		for row in totals.values()
+		if row.qty > QTY_TOLERANCE and (include_expired or not is_expired(row.expiry_date, on_date))
+	]
 	return sort_fefo(result)
 
 

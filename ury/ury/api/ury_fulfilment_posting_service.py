@@ -253,6 +253,7 @@ def _reservation_rows(order_ref, item_code, branch, company, reservation_line_ke
 			"warehouse",
 			"top_level_item",
 			"component_item",
+			"batch_no",
 			"qty",
 			"audit_log",
 		],
@@ -314,6 +315,7 @@ def _reservation_snapshot(row, item_code):
 		"top_level_item": context.get("item_code") or item_code,
 		"component_item": component_item,
 		"qty": qty,
+		"batch_no": row.get("batch_no") or context.get("batch_no"),
 		"production_unit": context.get("production_unit"),
 		"department": context.get("department"),
 		"production_configuration": context.get("production_configuration"),
@@ -535,10 +537,13 @@ def _freeze_payload(execution_doc, actor):
 			"item_code": snapshot["component_item"],
 			"qty": flt(snapshot["qty"]) * line_share,
 			"s_warehouse": snapshot["warehouse"],
+			"batch_no": snapshot.get("batch_no"),
 		}
 		for snapshot in active_snapshots
 	]
-	if policy in (PRE_PRODUCED, DIRECT_RETAIL) and len(components) > 1:
+	# A finished-goods reservation is one stock item, possibly split over
+	# several batches (one row per batch), so count distinct items.
+	if policy in (PRE_PRODUCED, DIRECT_RETAIL) and len({c["item_code"] for c in components}) > 1:
 		raise FulfilmentPostingError(
 			"UNEXPECTED_FINISHED_GOODS_RESERVATION",
 			_("{0} fulfilment for KOT item {1} must resolve to one stock row").format(policy, execution_doc.kot_item),
@@ -1167,13 +1172,16 @@ def _stock_entry_items(payload):
 					"the sale deducts it at POS closing. Only BOM components may be consumed here."
 				).format(payload.get("item_code")),
 			)
-		items.append(
-			{
-				"item_code": row["item_code"],
-				"qty": flt(row["qty"]),
-				"s_warehouse": row["s_warehouse"],
-			}
-		)
+		stock_row = {
+			"item_code": row["item_code"],
+			"qty": flt(row["qty"]),
+			"s_warehouse": row["s_warehouse"],
+		}
+		if row.get("batch_no"):
+			# Consume exactly the batch the order reserved. use_serial_batch_fields
+			# makes ERPNext honour the typed batch instead of auto-picking.
+			stock_row.update({"batch_no": row["batch_no"], "use_serial_batch_fields": 1})
+		items.append(stock_row)
 	if payload.get("production_policy") == MADE_TO_ORDER:
 		# The finished good's warehouse is resolved once, at freeze time, from
 		# the order-time production context (`_warehouse_for_context`) and
