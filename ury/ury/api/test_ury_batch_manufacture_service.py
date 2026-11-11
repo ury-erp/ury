@@ -203,6 +203,9 @@ class TestStartBatch(FrappeTestCase):
 	def setUp(self):
 		patch(f"{MODULE}.frappe.get_roles", return_value=["Chef"]).start()
 		patch(f"{MODULE}.frappe.has_permission", return_value=True).start()
+		# Batch config/lookup hit the DB; covered by test_ury_batch_production_paths.
+		patch(f"{MODULE}.validate_batch_config").start()
+		patch(f"{MODULE}.get_produced_batches", return_value=[]).start()
 		self.addCleanup(patch.stopall)
 
 	def test_rejects_zero_or_negative_qty(self):
@@ -332,6 +335,9 @@ class TestReceiveBatch(FrappeTestCase):
 	def setUp(self):
 		patch(f"{MODULE}.frappe.get_roles", return_value=["Chef"]).start()
 		patch(f"{MODULE}.frappe.has_permission", return_value=True).start()
+		# Batch config/lookup hit the DB; covered by test_ury_batch_production_paths.
+		patch(f"{MODULE}.validate_batch_config").start()
+		patch(f"{MODULE}.get_produced_batches", return_value=[]).start()
 		self.addCleanup(patch.stopall)
 
 	def test_rejects_in_house_configuration(self):

@@ -569,6 +569,11 @@ class TestStockEntryType(FrappeTestCase):
 
 
 class TestProcessPostingIntent(FrappeTestCase):
+	def setUp(self):
+		# Batch config lookup hits the DB; covered by test_ury_batch_production_paths.
+		patch(f"{MODULE}._validate_fg_batch_config").start()
+		self.addCleanup(patch.stopall)
+
 	def _intent(self):
 		payload = {
 			"idempotency_key": "KEY-1",

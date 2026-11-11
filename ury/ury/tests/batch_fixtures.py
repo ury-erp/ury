@@ -92,6 +92,74 @@ def manufacture(fg_item, fg_qty, fg_wh, components, src_wh, posting_date=None):
 	return stock_entry("Manufacture", rows, posting_date=posting_date)
 
 
+BRANCH = "URY"
+
+
+def cost_center():
+	return frappe.get_cached_value("Company", company(), "cost_center") or frappe.get_all(
+		"Cost Center", filters={"company": company(), "is_group": 0}, pluck="name", limit=1
+	)[0]
+
+
+def make_department(label, wh):
+	name = f"{PREFIX}-DEPT-{label}"
+	if not frappe.db.exists("URY Production Department", name):
+		frappe.get_doc(
+			{
+				"doctype": "URY Production Department",
+				"department_name": name,
+				"company": company(),
+				"branch": BRANCH,
+				"department_warehouse": wh,
+				"cost_center": cost_center(),
+				"enabled": 1,
+			}
+		).insert(ignore_permissions=True)
+	return name
+
+
+def make_unit(label, department, wh):
+	name = f"{PREFIX}-UNIT-{label}"
+	if not frappe.db.exists("URY Production Unit", name):
+		frappe.get_doc(
+			{
+				"doctype": "URY Production Unit",
+				"production": name,
+				"department": department,
+				"branch": BRANCH,
+				"warehouse": wh,
+				"enabled": 1,
+			}
+		).insert(ignore_permissions=True)
+	return name
+
+
+def make_config(item, policy, bom=None, department=None, unit=None, sourcing_mode="IN_HOUSE", minimum=0, **extra):
+	doc = frappe.get_doc(
+		{
+			"doctype": "URY Item Production Configuration",
+			"item": item,
+			"branch": BRANCH,
+			"department": department,
+			"production_unit": unit,
+			"production_policy": policy,
+			"sourcing_mode": sourcing_mode if policy == "PRE_PRODUCED" else None,
+			"bom": bom,
+			"active": 1,
+			"controlled_by_sales_plan": 0,
+			"availability_mode": "Stock Available",
+			"minimum_production_qty": minimum,
+			**extra,
+		}
+	)
+	doc.insert(ignore_permissions=True)
+	return doc
+
+
+def batches_of(item_code):
+	return frappe.get_all("Batch", filters={"item": item_code}, pluck="name", order_by="creation")
+
+
 def expire_batch(batch_no, days_ago=1):
 	"""Move a batch's expiry into the past (test-only shortcut)."""
 	frappe.db.set_value(

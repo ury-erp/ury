@@ -1445,11 +1445,26 @@ def _submit_bundle_stock_entries(intent, payload):
 			_post_manufacture(frappe.get_doc("Stock Entry", existing.name), always_available, is_new=False)
 			names.append(existing.name)
 			continue
+		_validate_fg_batch_config(manufacture["fg_item_code"])
 		wo_name, wo_bom_no = _work_order_for_child(payload["kot_item"], manufacture["fg_item_code"])
 		doc = _new_manufacture_doc(intent, child_payload, stock_entry_type, wo_name, wo_bom_no)
 		_post_manufacture(doc, always_available, is_new=True)
 		names.append(doc.name)
 	return names[0] if names else None
+
+
+def _validate_fg_batch_config(fg_item):
+	"""A batch-tracked finished good gets its ERPNext Batch at submit; refuse a
+	misconfigured item with a retryable, classified failure (fixing the Item and
+	letting recovery retry is the expected remedy)."""
+	from ury.ury.api.ury_batch_service import validate_batch_config
+
+	try:
+		validate_batch_config(fg_item)
+	except FulfilmentPostingError:
+		raise
+	except frappe.ValidationError as exc:
+		raise FulfilmentPostingError("BATCH_CONFIGURATION", str(exc)) from exc
 
 
 def _submit_stock_entry(intent, payload):
@@ -1476,6 +1491,8 @@ def _submit_stock_entry(intent, payload):
 		)
 	stock_entry_type = ensure_auto_manufacture_entry_type()
 	wo_name, wo_bom_no = _resolve_work_order_for_item(payload)
+	fg_item = payload.get("fg_item_code") or payload.get("item_code")
+	_validate_fg_batch_config(fg_item)
 	doc = _new_manufacture_doc(intent, payload, stock_entry_type, wo_name, wo_bom_no)
 	_post_manufacture(doc, bool(payload.get("always_available")), is_new=True)
 	return doc.name

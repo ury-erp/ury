@@ -73,6 +73,7 @@ from frappe.utils import flt
 
 from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry as _wo_make_stock_entry
 
+from ury.ury.api.ury_batch_service import get_produced_batches, validate_batch_config
 from ury.ury.api.ury_batch_work_order_adapter import _resolve_active_bom
 from ury.ury.api.ury_fulfilment_posting_service import _service_mutation
 
@@ -364,6 +365,9 @@ def start_batch(production_configuration, qty, idempotency_key=None, actor=None)
 	config_row, actor = _load_and_validate_config(production_configuration, IN_HOUSE, actor)
 
 	item_code = config_row["item"]
+	# Batch-tracked items get their ERPNext Batch from the Manufacture entry's
+	# finished row at submit; refuse a configuration that cannot produce one.
+	validate_batch_config(item_code)
 	company = _resolve_company(config_row["branch"])
 	source_warehouse = _resolve_source_warehouse(config_row)
 	target_warehouse = _resolve_target_warehouse(config_row)
@@ -381,6 +385,7 @@ def start_batch(production_configuration, qty, idempotency_key=None, actor=None)
 			"item_code": item_code,
 			"qty": qty,
 			"bom": bom_no,
+			"batches": get_produced_batches(existing, item_code),
 			"source_warehouse": source_warehouse,
 			"target_warehouse": target_warehouse,
 		}
@@ -414,6 +419,7 @@ def start_batch(production_configuration, qty, idempotency_key=None, actor=None)
 		"qty": qty,
 		"bom": bom_no,
 		"work_order": work_order.name,
+		"batches": get_produced_batches(stock_entry, item_code),
 		"source_warehouse": source_warehouse,
 		"target_warehouse": target_warehouse,
 	}
@@ -435,6 +441,7 @@ def receive_batch(production_configuration, qty, idempotency_key=None, actor=Non
 	config_row, actor = _load_and_validate_config(production_configuration, EXTERNAL_RECEIPT, actor)
 
 	item_code = config_row["item"]
+	validate_batch_config(item_code)
 	company = _resolve_company(config_row["branch"])
 	target_warehouse = config_row.get("external_receiving_warehouse")
 	if not target_warehouse:
@@ -466,4 +473,5 @@ def receive_batch(production_configuration, qty, idempotency_key=None, actor=Non
 		"item_code": item_code,
 		"qty": qty,
 		"target_warehouse": target_warehouse,
+		"batches": get_produced_batches(stock_entry, item_code),
 	}

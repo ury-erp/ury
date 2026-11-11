@@ -8,6 +8,8 @@ from frappe import _
 from erpnext.stock.utils import get_incoming_rate
 from datetime import datetime
 
+from ury.ury.api.ury_batch_service import validate_batch_config
+
 
 class BulkProduction(Document):
 	def validate(self):
@@ -40,6 +42,13 @@ class BulkProduction(Document):
 						frappe.bold(item.bom), frappe.bold(item.item_name)
 					)
 				)
+
+			fg_item = frappe.db.get_value("BOM", item.bom, "item") if item.bom else None
+			if fg_item:
+				try:
+					validate_batch_config(fg_item)
+				except frappe.ValidationError as exc:
+					items_with_issues.setdefault(item.idx, []).append(str(exc))
 
 			if item.item_name in seen_items:
 				items_with_issues.setdefault(item.idx, []).append(
@@ -86,7 +95,16 @@ class BulkProduction(Document):
 
 	def save_stockentry(self):
 		try:
+			# A retry after a partial failure must not produce a BOM row twice
+			# (each production also creates a new ERPNext Batch for batch items).
+			already_posted = {
+				row.bom
+				for row in self.production_items
+				if row.stock_entry and frappe.db.get_value("Stock Entry", row.stock_entry, "docstatus") == 1
+			}
 			for bulk_item in self.bulk_production_items:
+				if bulk_item.bom in already_posted:
+					continue
 				stock_entry = self.create_stock_entry(
 					bulk_item.bom, bulk_item.qty, bulk_item.tt_cost
 				)
