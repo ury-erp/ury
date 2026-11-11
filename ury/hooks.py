@@ -381,6 +381,9 @@ scheduler_events = {
 			"ury.ury.printing.print_job_poller.poll_active_print_jobs",
 			"ury.ury.printing.file_store.prune_expired_jobs",
 		],
+		"0 0 * * *":[
+			"ury.ury.api.ury_expiry_wastage.run",
+		],
 		"*/5 * * * *":[
 			"ury.ury.services.food_cost_alerts.notify_high_food_cost"
 		],
@@ -746,6 +749,7 @@ fixtures = [
                     "Item-custom_yield_check_interval_days",
                     "Item-custom_yield_percent",
                     "Item-custom_yield_tracked",
+                    "Item-custom_ury_issue_multiple",
                     "BOM Item-custom_yield_qty",
                     "BOM Item-custom_yield_percent",
                     "Item-disposable_items",
