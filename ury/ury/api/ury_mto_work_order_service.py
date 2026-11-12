@@ -59,6 +59,7 @@ logged via `frappe.log_error` and recorded in the returned summary's
 """
 
 import frappe
+from erpnext.manufacturing.doctype.work_order.work_order import OverProductionError
 from frappe import _
 
 from ury.ury.api.ury_production_context import resolve_production_context
@@ -396,6 +397,23 @@ def _create_work_order(target_item, target_qty, configured_bom, target_wh, compa
         }
     )
 
+    savepoint = "ury_mto_work_order_link"
+    frappe.db.savepoint(savepoint)
+    try:
+        return _insert_and_submit_work_order(wo_doc)
+    except OverProductionError:
+        # The Production Plan row is the day's planned quantity. An
+        # order-triggered Work Order can exceed what is left on that row;
+        # ERPNext then refuses it. The link is for visibility only, so
+        # produce the order without it rather than leaving the order with
+        # no Work Order.
+        frappe.db.rollback(save_point=savepoint)
+        fields = wo_doc.as_dict(no_default_fields=True)
+        fields.update({"doctype": WORK_ORDER_DOCTYPE, "production_plan": None, "production_plan_item": None})
+        return _insert_and_submit_work_order(frappe.get_doc(fields))
+
+
+def _insert_and_submit_work_order(wo_doc):
     wo_doc.flags.from_mto_kot = True
     wo_doc.insert(ignore_permissions=True)
     wo_doc.flags.ignore_permissions = True

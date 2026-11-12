@@ -129,6 +129,49 @@ class TestCreateWorkOrdersForKot(FrappeTestCase):
             "URY KOT Items", "row-1", "custom_ury_work_order", created[0].name
         )
 
+    def test_work_order_larger_than_plan_row_is_created_without_the_plan_link(self):
+        """A Work Order bigger than what is left on the day's Production Plan row
+        (for example rounded up to the Minimum Production Qty) is refused by
+        ERPNext with OverProductionError. The link is visibility only, so the
+        order must still get its Work Order, just unlinked."""
+        from erpnext.manufacturing.doctype.work_order.work_order import OverProductionError
+
+        rows = [_kot_item_row("row-1", "ITEM-MTO", quantity=3)]
+        kot = _make_kot_doc(rows=rows)
+        get_doc_side_effect, created = _new_doc_recorder()
+
+        def _get_doc(doctype_or_dict, name=None):
+            if isinstance(doctype_or_dict, dict):
+                doc = get_doc_side_effect(doctype_or_dict)
+                if doc.get("production_plan"):
+                    doc.submit.side_effect = OverProductionError("exceeds the remaining allowed quantity")
+                return doc
+            return kot
+
+        with patch(f"{MODULE}.frappe.db.exists", return_value=True), patch(
+            f"{MODULE}.frappe.get_doc", side_effect=_get_doc
+        ), patch(f"{MODULE}.frappe.get_meta") as mock_get_meta, patch(
+            f"{MODULE}.resolve_production_context", return_value=_context()
+        ), patch(
+            f"{MODULE}.frappe.db.get_value", return_value="BOM-ITEM-MTO-001"
+        ), patch(f"{MODULE}.frappe.db.set_value"), patch(f"{MODULE}.frappe.db.savepoint"), patch(
+            f"{MODULE}.frappe.db.rollback"
+        ) as mock_rollback, patch(
+            f"{MODULE}._resolve_production_plan_link", return_value=("PP-1", "PPI-1")
+        ):
+            mock_get_meta.return_value.has_field.return_value = True
+            result = create_work_orders_for_kot("KOT-1")
+
+        self.assertEqual(result["errors"], [])
+        self.assertEqual(len(result["created"]), 1)
+        self.assertEqual(len(created), 2)
+        self.assertEqual(created[0]["production_plan"], "PP-1")
+        self.assertIsNone(created[1]["production_plan"])
+        self.assertIsNone(created[1]["production_plan_item"])
+        self.assertEqual(created[1]["qty"], 3)
+        self.assertTrue(created[1].flags.get("from_mto_kot"))
+        mock_rollback.assert_called_once()
+
     def test_work_order_is_linked_to_production_plan_and_flagged_from_mto_kot(self):
         """The order-triggered Work Order must reference the day's Production
         Plan and its item's Production Plan Item row -- even when that row is
