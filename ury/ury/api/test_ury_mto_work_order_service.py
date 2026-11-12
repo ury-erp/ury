@@ -208,7 +208,7 @@ class TestCreateWorkOrdersForKot(FrappeTestCase):
         self.assertEqual(result["errors"], [])
         # The MTO KOT path must ask the resolver to permit flagged rows...
         mock_resolve_link.assert_called_once_with(
-            "ITEM-MTO", "Branch A", "Company A", allow_no_work_order_row=True
+            "ITEM-MTO", "Branch A", "Company A", allow_no_work_order_row=True, qty=2
         )
         # ...must link the Work Order to the plan and its item's row...
         self.assertEqual(created[0]["production_plan"], "PP-1")

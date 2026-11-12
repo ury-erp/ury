@@ -275,3 +275,67 @@ class TestWorkOrderFollowsProductionPlan(MtoCase):
 			finally:
 				for p in patches:
 					p.stop()
+
+
+class TestPlanLinkSkipsFinishedPlans(MtoCase):
+    """A finished or full Production Plan takes no more Work Orders: the order is
+    produced unlinked, with its own Manufacture entry."""
+
+    def plan(self, item, bom, qty, status=None):
+        plan = frappe.get_doc(
+            {"doctype": "Production Plan", "company": fx.company(), "posting_date": frappe.utils.today(),
+             "po_items": [{"item_code": item, "bom_no": bom, "planned_qty": qty, "planned_start_date": frappe.utils.today(),
+                           "warehouse": self.unit_wh, "custom_ury_no_work_order": 1}]}
+        )
+        plan.insert(ignore_permissions=True)
+        plan.submit()
+        if status:
+            frappe.db.set_value("Production Plan", plan.name, "status", status)
+        return plan
+
+    def link(self, item, qty):
+        from ury.ury.api.ury_mto_work_order_service import _resolve_production_plan_link
+
+        return _resolve_production_plan_link(item, fx.BRANCH, fx.company(), allow_no_work_order_row=True, qty=qty)
+
+    def setUp(self):
+        super().setUp()
+        self._item, self._config = self.mto_item("PLANLINK", minimum=4)
+        self._bom = frappe.db.get_value("URY Item Production Configuration", self._config, "bom")
+
+    def test_open_plan_with_room_is_linked(self):
+        plan = self.plan(self._item, self._bom, 10)
+        self.assertEqual(self.link(self._item, 4)[0], plan.name)
+
+    def test_completed_plan_is_not_linked(self):
+        self.plan(self._item, self._bom, 10, status="Completed")
+        self.assertEqual(self.link(self._item, 4), (None, None))
+
+    def test_plan_row_without_room_is_not_linked(self):
+        self.plan(self._item, self._bom, 3)
+        self.assertEqual(self.link(self._item, 4), (None, None))
+        self.assertIsNotNone(self.link(self._item, 3)[0])
+
+    def test_unlinked_work_order_completes_with_its_manufacture_entry(self):
+        self.plan(self._item, self._bom, 3, status="Completed")
+        result = self.order(self._item, self._config, 3, "ZZ-PL-1")
+        qty = result["production_qty"]
+        wo = frappe.get_doc(
+            {"doctype": "Work Order", "production_item": self._item, "bom_no": self._bom, "qty": qty, "company": fx.company(),
+             "fg_warehouse": self.unit_wh, "source_warehouse": self.unit_wh, "skip_transfer": 1, "use_multi_level_bom": 0,
+             "production_plan": self.link(self._item, qty)[0]}
+        )
+        wo.flags.from_mto_kot = True
+        wo.insert(ignore_permissions=True)
+        wo.submit()
+        self.assertIsNone(wo.production_plan)
+        from ury.ury.api.ury_fulfilment_posting_service import _hold_produced_for_order, _submit_stock_entry
+        from unittest.mock import patch
+
+        rows = frappe.get_all("URY Stock Reservation", filters={"reservation_group": result["reservation_group"]}, fields=["component_item", "qty", "batch_no"])
+        payload = {"company": fx.company(), "branch": fx.BRANCH, "production_policy": "MADE_TO_ORDER", "item_code": self._item,
+                   "fg_item_code": self._item, "fg_qty": qty, "accepted_qty": 3, "fg_warehouse": self.unit_wh, "order_ref": "ZZ-PL-1",
+                   "components": [{"item_code": r.component_item, "qty": r.qty, "s_warehouse": self.unit_wh, "batch_no": r.batch_no} for r in rows]}
+        with patch("ury.ury.api.ury_fulfilment_posting_service._resolve_work_order_for_item", return_value=(wo.name, self._bom)):
+            self.assertTrue(_submit_stock_entry(frappe._dict(name="ZZ-INTENT-PL"), payload))
+        self.assertEqual(frappe.db.get_value("Work Order", wo.name, "status"), "Completed")
