@@ -285,6 +285,20 @@ def create_work_orders_for_kot(kot_name):
             else:
                 targets = [(item_code, line_qty, context.get("bom"), context.get("warehouse"))]
 
+            if context.production_policy == MADE_TO_ORDER:
+                # Minimum Production Qty: the Work Order follows the order's
+                # production plan (finished stock first, shortfall rounded up).
+                from ury.ury.api.ury_fulfilment_posting_service import mto_work_order_qty
+
+                planned_qty = mto_work_order_qty(row.name)
+                if planned_qty is not None:
+                    if planned_qty <= 0:
+                        result["skipped"].append(
+                            {"item_code": item_code, "reason": "COVERED_BY_FINISHED_STOCK"}
+                        )
+                        continue
+                    targets = [(item_code, planned_qty, context.get("bom"), context.get("warehouse"))]
+
             created = []
             for target_item, target_qty, configured_bom, target_wh in targets:
                 if is_bundle and _existing_work_order_for(row.name, target_item):

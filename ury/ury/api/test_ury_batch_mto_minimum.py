@@ -158,3 +158,120 @@ class TestPreProducedMinimumRounding(BatchTestCase):
 		mto_key = graph.ensure_target(department=dept, item_code=item, bom_no=bom.name, warehouse="Other WH", sourcing_mode=SOURCING_IN_HOUSE, skip_work_order=True)
 		graph.add_edge(parent_key=("plan_row", "x"), child_key=mto_key, qty=73, parent_item=None, source_type="direct_plan_row")
 		self.assertEqual(graph.required_qty(mto_key), 73)
+
+
+class TestWorkOrderFollowsProductionPlan(MtoCase):
+	"""The Work Order must carry the planned production quantity.
+
+	Regression: with a Minimum Production Qty the Work Order was sized to the
+	order, so (a) a rounded Manufacture entry exceeded it and ERPNext refused
+	the entry, and (b) an order covered by finished stock still got a Work Order
+	that never completed.
+	"""
+
+	def kot_qty(self, order_ref, qty):
+		from unittest.mock import patch
+
+		item_doc = frappe._dict(parent=f"ZZ-KOT-{order_ref}", reservation_line_key=f"{order_ref}-L1")
+		return [
+			patch(
+				"ury.ury.api.ury_fulfilment_posting_service._kot_item_doc",
+				return_value=(item_doc, self._item, qty),
+			),
+			patch("ury.ury.api.ury_fulfilment_posting_service._kot_order_ref", return_value=order_ref),
+		]
+
+	def planned(self, order_ref, qty):
+		from ury.ury.api.ury_fulfilment_posting_service import mto_work_order_qty
+
+		patches = self.kot_qty(order_ref, qty)
+		for p in patches:
+			p.start()
+		try:
+			return mto_work_order_qty("ZZ-KOT-ITEM")
+		finally:
+			for p in patches:
+				p.stop()
+
+	def work_order(self, item, bom, qty):
+		wo = frappe.get_doc(
+			{"doctype": "Work Order", "production_item": item, "bom_no": bom, "qty": qty, "company": fx.company(),
+			 "fg_warehouse": self.unit_wh, "source_warehouse": self.unit_wh, "skip_transfer": 1, "use_multi_level_bom": 0}
+		)
+		wo.flags.from_mto_kot = True
+		wo.insert(ignore_permissions=True)
+		wo.submit()
+		return wo
+
+	def post(self, item, bom, wo, order_ref, result, qty):
+		from unittest.mock import patch
+
+		rows = frappe.get_all("URY Stock Reservation", filters={"reservation_group": result["reservation_group"]}, fields=["component_item", "qty", "batch_no"])
+		payload = {
+			"company": fx.company(), "branch": fx.BRANCH, "production_policy": "MADE_TO_ORDER", "item_code": item,
+			"fg_item_code": item, "fg_qty": result["production_qty"], "accepted_qty": qty, "fg_warehouse": self.unit_wh,
+			"order_ref": order_ref, "components": [{"item_code": r.component_item, "qty": r.qty, "s_warehouse": self.unit_wh, "batch_no": r.batch_no} for r in rows],
+		}
+		with patch("ury.ury.api.ury_fulfilment_posting_service._resolve_work_order_for_item", return_value=(wo.name, bom)):
+			return _submit_stock_entry(frappe._dict(name=f"ZZ-INTENT-{order_ref}"), payload)
+
+	def setUp(self):
+		super().setUp()
+		self._item, self._config = self.mto_item("WOPLAN", minimum=4)
+		self._bom = frappe.db.get_value("URY Item Production Configuration", self._config, "bom")
+
+	def test_work_order_sized_to_order_cannot_take_the_rounded_entry(self):
+		"""The failure being fixed: a WO of 3 refuses a Manufacture entry of 4."""
+		result = self.order(self._item, self._config, 3, "ZZ-WO-1")
+		wo = self.work_order(self._item, self._bom, 3)
+		with self.assertRaises(frappe.ValidationError):
+			self.post(self._item, self._bom, wo, "ZZ-WO-1", result, 3)
+
+	def test_work_order_follows_rounded_production_and_completes(self):
+		result = self.order(self._item, self._config, 3, "ZZ-WO-2")
+		qty = self.planned("ZZ-WO-2", 3)
+		self.assertEqual(qty, 4)
+		wo = self.work_order(self._item, self._bom, qty)
+		se = self.post(self._item, self._bom, wo, "ZZ-WO-2", result, 3)
+		self.assertTrue(se)
+		self.assertEqual(frappe.db.get_value("Work Order", wo.name, ["produced_qty", "status"]), (4, "Completed"))
+
+	def test_no_work_order_when_finished_stock_covers_the_order(self):
+		first = self.order(self._item, self._config, 3, "ZZ-WO-3")
+		wo = self.work_order(self._item, self._bom, self.planned("ZZ-WO-3", 3))
+		self.post(self._item, self._bom, wo, "ZZ-WO-3", first, 3)
+		self.sell(self._item, "ZZ-WO-3")
+		self.order(self._item, self._config, 1, "ZZ-WO-4")  # 1 left from the batch of 4
+		self.assertEqual(self.planned("ZZ-WO-4", 1), 0.0)
+
+	def test_item_without_minimum_keeps_order_quantity(self):
+		item, config = self.mto_item("WONOMIN", minimum=0, batch=False)
+		self._item = item
+		self.order(item, config, 3, "ZZ-WO-5")
+		self.assertIsNone(self.planned("ZZ-WO-5", 3))
+
+	def test_kot_item_gets_its_share_of_a_shared_group(self):
+		self.order(self._item, self._config, 5, "ZZ-WO-6")  # one group: 5 ordered, 8 produced
+		self.assertAlmostEqual(self.planned("ZZ-WO-6", 3), 4.8)
+		self.assertAlmostEqual(self.planned("ZZ-WO-6", 2), 3.2)
+
+	def test_billing_gate_accepts_order_covered_by_finished_stock(self):
+		"""Without this, an order served from finished stock could never be billed."""
+		from unittest.mock import patch
+
+		from ury.ury.api.ury_feature_flags import _covered_by_finished_stock
+
+		first = self.order(self._item, self._config, 3, "ZZ-WO-7")
+		wo = self.work_order(self._item, self._bom, self.planned("ZZ-WO-7", 3))
+		self.post(self._item, self._bom, wo, "ZZ-WO-7", first, 3)
+		self.sell(self._item, "ZZ-WO-7")
+		self.order(self._item, self._config, 1, "ZZ-WO-8")
+		for order_ref, qty, expected in (("ZZ-WO-8", 1, True), ("ZZ-WO-6", 3, False)):
+			patches = self.kot_qty(order_ref, qty)
+			for p in patches:
+				p.start()
+			try:
+				self.assertEqual(_covered_by_finished_stock("ZZ-KOT-ITEM"), expected, order_ref)
+			finally:
+				for p in patches:
+					p.stop()

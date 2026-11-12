@@ -150,20 +150,21 @@ class TestPosBatchAssignment(BatchStockCase):
 
 	def test_cashier_can_submit_pos_invoice_with_batch_item(self):
 		item = fx.make_item("POSSUB", batch=True, expiry=True, shelf_life=5).name
-		pos_wh = frappe.db.get_value("POS Profile", "URY", "warehouse")
+		profile = frappe.db.get_value("POS Profile", {"branch": fx.BRANCH}, "name")
+		pos_wh = frappe.db.get_value("POS Profile", profile, "warehouse")
 		se = fx.manufacture(item, 3, pos_wh, [(self.raw.name, 3)], self.store)
 		batch = svc.get_produced_batches(se.name, item)[0].batch_no
-		cashier = frappe.db.get_value("POS Opening Entry", {"pos_profile": "URY", "status": "Open", "docstatus": 1}, "user")
+		cashier = frappe.db.get_value("POS Opening Entry", {"pos_profile": profile, "status": "Open", "docstatus": 1}, "user")
 		if not cashier:
 			self.skipTest("No open POS Opening Entry for profile URY on this site")
 		customer = frappe.get_doc(
 			{"doctype": "Customer", "customer_name": "ZZ Batch Test Customer", "customer_type": "Individual",
 			 "mobile_no": "9999999999", "mobile_number": "9999999999"}
 		).insert(ignore_permissions=True)
-		mop = frappe.db.get_value("POS Payment Method", {"parent": "URY"}, "mode_of_payment")
+		mop = frappe.db.get_value("POS Payment Method", {"parent": profile}, "mode_of_payment")
 		frappe.set_user(cashier)
 		inv = frappe.get_doc(
-			{"doctype": "POS Invoice", "pos_profile": "URY", "customer": customer.name, "company": fx.company(),
+			{"doctype": "POS Invoice", "pos_profile": profile, "customer": customer.name, "company": fx.company(),
 			 "branch": fx.BRANCH, "is_pos": 1,
 			 "items": [{"item_code": item, "qty": 2, "rate": 10, "warehouse": pos_wh}],
 			 "payments": [{"mode_of_payment": mop, "amount": 20}]}
@@ -184,6 +185,9 @@ class TestConcurrentBatchReservation(unittest.TestCase):
 
 	def setUp(self):
 		frappe.set_user("Administrator")
+		# This test commits, so the Stock Settings flag it needs is restored in tearDown.
+		self._batch_flag = frappe.db.get_single_value("Stock Settings", "enable_serial_and_batch_no_for_item")
+		frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
 		self.store = fx.warehouse("Stores")
 		self.fg_wh = fx.warehouse("ZZ Batch FG")
 		self.raw = fx.make_item("CRAW").name
@@ -209,6 +213,7 @@ class TestConcurrentBatchReservation(unittest.TestCase):
 		frappe.db.delete("Bin", {"item_code": ["in", [self.item, self.raw]]})
 		for item in (self.item, self.raw):
 			frappe.delete_doc("Item", item, force=1, ignore_permissions=True)
+		frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", self._batch_flag or 0)
 		frappe.db.commit()
 
 	def test_only_one_of_two_concurrent_reservations_succeeds(self):

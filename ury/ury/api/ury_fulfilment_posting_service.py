@@ -284,6 +284,48 @@ def _reservation_rows(order_ref, item_code, branch, company, reservation_line_ke
 	return rows
 
 
+def mto_work_order_qty(kot_item_name):
+	"""Quantity the Work Order for a Made-to-Order KOT item must carry.
+
+	With a Minimum Production Qty the order reserves finished stock first and
+	produces only the shortfall, rounded up (`create_reservation`). The Work
+	Order has to follow that plan, otherwise:
+
+	- the order is fully covered by stock but a Work Order is still created and
+	  never completes (no Manufacture entry is posted, correctly), or
+	- the rounded Manufacture quantity exceeds a Work Order sized to the order
+	  and ERPNext refuses the entry as over-production.
+
+	Returns None when the order has no minimum-quantity plan (no reservation, or
+	an item without a minimum): the caller keeps the KOT quantity. Returns 0.0
+	when stock covers the order (no Work Order needed), otherwise this KOT
+	item's share of the production quantity, scaled exactly like the posting
+	(`_freeze_payload`).
+	"""
+	kot_item_doc, item_code, kot_qty = _kot_item_doc(kot_item_name)
+	order_ref = _kot_order_ref(kot_item_doc.parent)
+	rows = frappe.get_all(
+		RESERVATION_DOCTYPE,
+		filters={"order_ref": order_ref, "top_level_item": item_code, "status": RESERVED},
+		fields=["name", "reservation_group", "policy", "component_item", "top_level_item", "qty", "audit_log"],
+		order_by="creation asc",
+	)
+	rows = _scope_rows_to_line(rows, kot_item_doc.get("reservation_line_key"))
+	if not rows:
+		return None
+	from ury.ury.api.ury_reservation_service import _group_frozen_context
+
+	production_rows = [row for row in rows if not _is_finished_goods_hold(row)]
+	context = _group_frozen_context(production_rows or rows)
+	if context.get("mto_production_qty") is None:
+		return None
+	production_qty = flt(context["mto_production_qty"])
+	if production_qty <= QTY_TOLERANCE or not production_rows:
+		return 0.0
+	reserved_qty = group_reserved_top_level_qty(production_rows)
+	return production_qty * (kot_qty / reserved_qty if reserved_qty else 1.0)
+
+
 def _is_finished_goods_hold(row):
 	return (
 		_normalise_policy(row.get("policy")) == MADE_TO_ORDER

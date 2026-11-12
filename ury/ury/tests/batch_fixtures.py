@@ -92,7 +92,15 @@ def manufacture(fg_item, fg_qty, fg_wh, components, src_wh, posting_date=None):
 	return stock_entry("Manufacture", rows, posting_date=posting_date)
 
 
-BRANCH = "URY"
+def _first_branch():
+	try:
+		return frappe.get_all("Branch", pluck="name", order_by="creation", limit=1)[0]
+	except Exception:
+		return "URY"
+
+
+# The site's own branch, so tests run on any site (ury.local now uses "Half and Honey").
+BRANCH = _first_branch()
 
 
 def cost_center():

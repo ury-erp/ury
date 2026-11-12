@@ -79,6 +79,15 @@ def _new_doc_recorder():
 
 
 class TestCreateWorkOrdersForKot(FrappeTestCase):
+    def setUp(self):
+        # The Minimum Production Qty plan lookup reads reservations from the DB;
+        # covered by test_ury_batch_mto_minimum (track sa-batch-production-release-1).
+        patcher = patch(
+            "ury.ury.api.ury_fulfilment_posting_service.mto_work_order_qty", return_value=None
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_made_to_order_item_with_bom_creates_submitted_work_order(self):
         rows = [_kot_item_row("row-1", "ITEM-MTO")]
         kot = _make_kot_doc(rows=rows)

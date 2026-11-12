@@ -11,6 +11,9 @@ class BatchTestCase(unittest.TestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
 		frappe.db.savepoint("batch_test")
+		# ERPNext refuses Has Batch No unless this Stock Settings flag is on; sites differ.
+		# Set inside the test transaction, so it is rolled back with everything else.
+		frappe.db.set_single_value("Stock Settings", "enable_serial_and_batch_no_for_item", 1)
 
 	def tearDown(self):
 		frappe.db.rollback(save_point="batch_test")
