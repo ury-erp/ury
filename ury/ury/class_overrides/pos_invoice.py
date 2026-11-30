@@ -9,6 +9,11 @@ from erpnext.accounts.doctype.pos_invoice.pos_invoice import (
 from frappe import _
 from frappe.utils import flt
 
+from ury.ury.class_overrides.pos_opening_check import (
+	outdated_opening_check_enabled,
+	validate_single_open_opening_entry,
+)
+
 try:
 	from erpnext.accounts.doctype.pos_invoice.pos_invoice import ProductBundleStockValidationError
 except ImportError:
@@ -110,6 +115,13 @@ def set_packed_item_warehouses(doc):
 
 
 class CustomPOSInvoice(POSInvoice):
+	def validate_pos_opening_entry(self):
+		# POS Profile "Validate Outdated POS Opening Entry" off: allow orders on an
+		# opening entry started on an earlier date (e.g. sessions running past midnight).
+		if outdated_opening_check_enabled(self.pos_profile):
+			return super().validate_pos_opening_entry()
+		validate_single_open_opening_entry(self.pos_profile)
+
 	def validate_stock_availablility(self):
 		if self.is_return or frappe.get_cached_doc("Stock Settings").allow_negative_stock:
 			return
