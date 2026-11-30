@@ -81,7 +81,8 @@
     "add_comment": "إضافة تعليق",
     "edit_comment": "تعديل التعليق",
     "pax": "عدد الأشخاص",
-    "insufficient_capacity": "السعة غير كافية لإضافة المزيد من هذا الصنف"
+    "insufficient_capacity": "السعة غير كافية لإضافة المزيد من هذا الصنف",
+    "reprint_kot": "إعادة طباعة أمر المطبخ"
   },
   "order": {
     "select_to_view": "حدد طلبًا لعرض التفاصيل",
@@ -270,7 +271,8 @@
     "order_updated": "تم تحديث الطلب بنجاح",
     "printed": "تمت الطباعة بنجاح",
     "payment_successful": "تمت عملية الدفع بنجاح",
-    "order_moved_to_draft": "تم نقل الطلب إلى المسودات بعد الطباعة."
+    "order_moved_to_draft": "تم نقل الطلب إلى المسودات بعد الطباعة.",
+    "kot_reprinted": "تمت إعادة طباعة أمر المطبخ."
   },
   "orders": {
     "no_orders_found": "لم يتم العثور على طلبات",

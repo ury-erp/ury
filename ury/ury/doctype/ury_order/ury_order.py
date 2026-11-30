@@ -1605,10 +1605,14 @@ def get_table_order_context(table):
             table_doc.branch, table_doc.restaurant_room, frappe.session.user
         )
 
+    # Same rule as reprint_kot(): own order, transfer role, billing role or
+    # Administrator/System Manager. A plain Captain still cannot reprint
+    # another Captain's order.
+    is_super_user = frappe.session.user == "Administrator" or "System Manager" in user_roles
     can_reprint_kot = (
         bool(order)
         and bool(pos_profile.custom_enable_kot_reprint)
-        and (is_mine or has_elevated_access)
+        and (is_mine or has_elevated_access or is_billing_user or is_super_user)
     )
 
     # Gated by can_view (not just the bare DocType-level print permission)
