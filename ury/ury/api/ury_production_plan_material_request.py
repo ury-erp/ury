@@ -39,6 +39,27 @@ Material Request. The sum of every plan's rows for an item is exactly the
 shared Store shortfall -- never each department's full, unshared need --
 which stops two department plans from purchasing the same shortage twice.
 
+## Target warehouse modes (Part B)
+
+``purchase_request_warehouse_mode()`` and ``use_store_stock_before_purchase()``
+(URY Production Settings) select one of three behaviours:
+
+- **Store** (default): the shared Store shortfall
+  (``store_shortage - outstanding``) is split across departments and received
+  into the Store Warehouse. ``mr_items.warehouse`` and the Material Request
+  Item ``warehouse`` are the Store Warehouse. Unchanged from before Part B.
+- **Department, Store first**: the same proportional split of the Store
+  shortfall as Store mode, but received into each department's own warehouse.
+  ``mr_items.warehouse`` and the MR Item ``warehouse`` are the department
+  warehouse.
+- **Department, bypass Store**: Store stock is ignored. Per department plan
+  row, the requirement is ``department_shortage`` minus the outstanding
+  Purchase qty for that same plan and item (``_existing_purchase_qty_by_plan_item``).
+  Received into the department warehouse.
+
+An allocation whose department has no warehouse is dropped with a
+``department_warehouse_missing`` blocker in both Department modes.
+
 ## Native per-row traceability (D8)
 
 Every Purchase MR row sets ``Material Request Item.production_plan`` and
@@ -51,9 +72,9 @@ status for free.
 Appending to ``mr_items`` on an already-submitted Production Plan (D14) uses
 ``doc.flags.ignore_validate_update_after_submit = True`` before ``save()``.
 
-Every ``mr_items`` row carries the **Store** Warehouse in ``warehouse`` (where
-goods are received for a Purchase). The department destination is carried
-through ``production_plan``, never through that field.
+``mr_items.warehouse`` is the Store Warehouse in Store mode and the department
+warehouse in both Department modes (the receive location of the Purchase).
+The Purchase destination is therefore always carried by ``warehouse``.
 
 ## Idempotency (D15)
 
@@ -72,10 +93,16 @@ its demand rows; this module never special-cases ``sourcing_mode``.
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Sum
 from frappe.utils import flt, nowdate
 
 from ury.ury.api.ury_production_readiness import compute_readiness
-from ury.ury.api.ury_production_settings import get_store_warehouse
+from ury.ury.api.ury_production_settings import (
+	PURCHASE_WAREHOUSE_DEPARTMENT,
+	get_store_warehouse,
+	purchase_request_warehouse_mode,
+	use_store_stock_before_purchase,
+)
 from ury.ury.api.ury_production_plan_quantities import apply_production_plan_quantities
 from ury.ury.api.ury_production_target_compiler import compile_production_targets
 from ury.ury.api.ury_sales_plan_production_plan import (
@@ -137,23 +164,42 @@ def generate_purchase_material_request_for_sales_plan(sales_plan):
 	plan_by_department = _live_plan_by_department(sales_plan)
 	departments = _apply_department_plan_quantities(departments, plan_by_department)
 
+	mode = purchase_request_warehouse_mode()
+	department_mode = mode == PURCHASE_WAREHOUSE_DEPARTMENT
+	bypass = department_mode and not use_store_stock_before_purchase()
+
 	store_warehouse = get_store_warehouse(company)
 	readiness = compute_readiness(departments, store_warehouse=store_warehouse)
-	blockers.extend(readiness["blockers"])
+	readiness_blockers = readiness["blockers"]
+	if bypass:
+		# Store is ignored in bypass mode, so a missing Store Warehouse is not a
+		# reason to block Purchase.
+		readiness_blockers = [b for b in readiness_blockers if b["type"] != "store_warehouse_not_configured"]
+	blockers.extend(readiness_blockers)
 
 	department_plan_names = [row["name"] for row in plan_by_department.values()]
-	outstanding_by_item = _existing_purchase_qty_by_item(department_plan_names)
+	if bypass:
+		outstanding_by_plan_item = _existing_purchase_qty_by_plan_item(department_plan_names)
+		candidates = _bypass_allocations(readiness["rows"], plan_by_department, outstanding_by_plan_item)
+	else:
+		outstanding_by_item = _existing_purchase_qty_by_item(department_plan_names)
+		candidates = []
+		for item_code, rows_for_item in _group_rows_by_item(readiness["rows"]).items():
+			outstanding = outstanding_by_item.get(item_code, 0.0)
+			candidates.extend(_allocate_purchase_requirement(rows_for_item, outstanding))
 
 	allocations = []
-	for item_code, rows_for_item in _group_rows_by_item(readiness["rows"]).items():
-		outstanding = outstanding_by_item.get(item_code, 0.0)
-		for allocation in _allocate_purchase_requirement(rows_for_item, outstanding):
-			plan_row = plan_by_department.get(allocation["department"])
-			if not plan_row:
-				blockers.append(_missing_department_plan_blocker(allocation))
-				continue
-			allocation["production_plan"] = plan_row["name"]
-			allocations.append(allocation)
+	for allocation in candidates:
+		plan_row = plan_by_department.get(allocation["department"])
+		if not plan_row:
+			blockers.append(_missing_department_plan_blocker(allocation))
+			continue
+		if department_mode and not allocation["department_warehouse"]:
+			blockers.append(_department_warehouse_missing_blocker(allocation))
+			continue
+		allocation["production_plan"] = plan_row["name"]
+		allocation["warehouse"] = allocation["department_warehouse"] if department_mode else store_warehouse
+		allocations.append(allocation)
 	# Same raw material on one department plan must be one Purchase row
 	# (lemon 0.1 + 0.1 → 0.2).
 	allocations = _consolidate_allocations_by_item_and_plan(allocations)
@@ -161,7 +207,7 @@ def generate_purchase_material_request_for_sales_plan(sales_plan):
 	if not allocations:
 		return {"sales_plan": sales_plan, "material_requests": [], "rows": [], "blockers": blockers}
 
-	if not store_warehouse:
+	if not department_mode and not store_warehouse:
 		blockers.append(
 			{
 				"type": "store_warehouse_not_configured",
@@ -173,13 +219,11 @@ def generate_purchase_material_request_for_sales_plan(sales_plan):
 		)
 		return {"sales_plan": sales_plan, "material_requests": [], "rows": [], "blockers": blockers}
 
-	_append_mr_items_and_assign_names(allocations, store_warehouse)
+	_append_mr_items_and_assign_names(allocations)
 
 	material_requests = []
 	for plan_name, plan_allocations in _group_allocations_by_plan(allocations).items():
-		mr_name = _create_and_submit_purchase_material_request(
-			company=company, store_warehouse=store_warehouse, allocations=plan_allocations
-		)
+		mr_name = _create_and_submit_purchase_material_request(company=company, allocations=plan_allocations)
 		material_requests.append(
 			{
 				"department": plan_allocations[0]["department"],
@@ -278,6 +322,35 @@ def _consolidate_allocations_by_item_and_plan(allocations):
 	return [merged[key] for key in order]
 
 
+def _bypass_allocations(readiness_rows, plan_by_department, outstanding_by_plan_item):
+	"""Department-warehouse bypass mode (Store ignored).
+
+	Per readiness row, the requirement is the department's own shortage minus
+	the outstanding Purchase qty already on that department's Production Plan
+	for that item. ``store_shortage`` is not read. A department without a live
+	plan nets nothing here and is then reported by the caller's plan check.
+	"""
+	allocations = []
+	for row in readiness_rows:
+		if flt(row["department_shortage"]) <= 0:
+			continue
+		plan_row = plan_by_department.get(row["department"]) or {}
+		outstanding = outstanding_by_plan_item.get((plan_row.get("name"), row["item_code"]), 0.0)
+		qty = max(0.0, flt(row["department_shortage"]) - outstanding)
+		if qty <= 0:
+			continue
+		allocations.append(
+			{
+				"item_code": row["item_code"],
+				"department": row["department"],
+				"department_warehouse": row["department_warehouse"],
+				"stock_uom": row["stock_uom"],
+				"qty": qty,
+			}
+		)
+	return allocations
+
+
 def _allocate_purchase_requirement(rows_for_item, outstanding_qty):
 	"""Split one item's not-yet-requested Purchase requirement across the
 	departments that contributed to it.
@@ -333,42 +406,85 @@ def _allocate_purchase_requirement(rows_for_item, outstanding_qty):
 # --- outstanding incoming supply (D15 netting) --------------------------------
 
 
+def _purchase_qty_rows(plan_names, group_by_plan, warehouse=None):
+	"""Summed ``qty`` of submitted Purchase Material Request rows linked (via
+	``production_plan``) to ``plan_names``, grouped by ``item_code`` or by
+	``(production_plan, item_code)``. ``warehouse`` further restricts the rows
+	to one MR Item ``warehouse``. Callers guard empty ``plan_names``.
+	"""
+	MaterialRequest = frappe.qb.DocType(MATERIAL_REQUEST_DOCTYPE)
+	MaterialRequestItem = frappe.qb.DocType("Material Request Item")
+	group_fields = (
+		[MaterialRequestItem.production_plan, MaterialRequestItem.item_code]
+		if group_by_plan
+		else [MaterialRequestItem.item_code]
+	)
+	query = (
+		frappe.qb.from_(MaterialRequestItem)
+		.inner_join(MaterialRequest)
+		.on(
+			(MaterialRequest.name == MaterialRequestItem.parent)
+			& (MaterialRequestItem.parenttype == MATERIAL_REQUEST_DOCTYPE)
+		)
+		.select(*group_fields, Sum(MaterialRequestItem.qty).as_("qty"))
+		.where(MaterialRequestItem.production_plan.isin(plan_names))
+		.where(MaterialRequest.material_request_type == MATERIAL_REQUEST_TYPE_PURCHASE)
+		.where(MaterialRequest.docstatus == 1)
+		.groupby(*group_fields)
+	)
+	if warehouse:
+		query = query.where(MaterialRequestItem.warehouse == warehouse)
+	return query.run(as_dict=True)
+
+
 def _existing_purchase_qty_by_item(department_plan_names):
-	"""Sum of ``qty`` already sitting on non-cancelled Purchase Material
-	Request rows linked (via ``production_plan``) to any of
-	``department_plan_names``, grouped by ``item_code``.
+	"""Sum of ``qty`` already sitting on submitted Purchase Material Request
+	rows linked (via ``production_plan``) to any of ``department_plan_names``,
+	grouped by ``item_code``.
 
 	Restricted to ``material_request_type = 'Purchase'`` -- Transfer MR rows
 	on the same plans must not net off Purchase quantity.
 	"""
 	if not department_plan_names:
 		return {}
+	rows = _purchase_qty_rows(department_plan_names, group_by_plan=False)
+	return {row["item_code"]: flt(row["qty"]) for row in rows}
 
-	rows = frappe.db.sql(
-		"""
-		select mri.item_code as item_code, sum(mri.qty) as qty
-		from `tabMaterial Request Item` mri
-		inner join `tabMaterial Request` mr on mr.name = mri.parent
-		where mri.production_plan in %(plans)s
-		  and mr.material_request_type = %(material_request_type)s
-		  and mr.docstatus = 1
-		group by mri.item_code
-		""",
-		{"plans": tuple(department_plan_names), "material_request_type": MATERIAL_REQUEST_TYPE_PURCHASE},
-		as_dict=True,
-	)
+
+def _existing_purchase_qty_by_plan_item(plan_names):
+	"""Same as ``_existing_purchase_qty_by_item`` but keyed by
+	``(production_plan, item_code)``. Used by bypass mode, which nets each
+	department plan against its own Purchase rows only.
+	"""
+	if not plan_names:
+		return {}
+	rows = _purchase_qty_rows(plan_names, group_by_plan=True)
+	return {(row["production_plan"], row["item_code"]): flt(row["qty"]) for row in rows}
+
+
+def department_purchase_qty_by_item(production_plan, department_warehouse):
+	"""``{item_code: qty}`` of submitted Purchase Material Request rows for
+	``production_plan`` whose MR Item ``warehouse`` is ``department_warehouse``.
+
+	Used by the Transfer MR module in Department modes so that Store only
+	transfers what is not being purchased into the department.
+	"""
+	if not production_plan or not department_warehouse:
+		return {}
+	rows = _purchase_qty_rows([production_plan], group_by_plan=False, warehouse=department_warehouse)
 	return {row["item_code"]: flt(row["qty"]) for row in rows}
 
 
 # --- writes: mr_items + one Purchase MR per plan ------------------------------
 
 
-def _append_mr_items_and_assign_names(allocations, store_warehouse):
+def _append_mr_items_and_assign_names(allocations):
 	"""Append one ``Material Request Plan Item`` row per allocation onto its
 	department Production Plan's ``mr_items``, and write the assigned child
 	row name back onto the allocation as ``material_request_plan_item``.
 
-	``mr_items.warehouse`` is the Store Warehouse (Purchase receive location).
+	``mr_items.warehouse`` is ``allocation["warehouse"]``: the Store Warehouse
+	in Store mode, the department warehouse in Department modes.
 	One save per Production Plan touched.
 	"""
 	for plan_name, plan_allocations in _group_allocations_by_plan(allocations).items():
@@ -378,7 +494,7 @@ def _append_mr_items_and_assign_names(allocations, store_warehouse):
 				"mr_items",
 				{
 					"item_code": allocation["item_code"],
-					"warehouse": store_warehouse,
+					"warehouse": allocation["warehouse"],
 					"material_request_type": MATERIAL_REQUEST_TYPE_PURCHASE,
 					"quantity": allocation["qty"],
 					"uom": allocation["stock_uom"],
@@ -394,14 +510,15 @@ def _append_mr_items_and_assign_names(allocations, store_warehouse):
 			allocation["material_request_plan_item"] = child_row.name
 
 
-def _create_and_submit_purchase_material_request(company, store_warehouse, allocations):
-	"""Create+submit one Purchase MR for a single Production Plan's allocations."""
+def _create_and_submit_purchase_material_request(company, allocations):
+	"""Create+submit one Purchase MR for a single Production Plan's allocations.
+	Each row's ``warehouse`` is ``allocation["warehouse"]``."""
 	items = [
 		{
 			"item_code": allocation["item_code"],
 			"qty": allocation["qty"],
 			"uom": allocation["stock_uom"],
-			"warehouse": store_warehouse,
+			"warehouse": allocation["warehouse"],
 			"schedule_date": nowdate(),
 			"production_plan": allocation["production_plan"],
 			"material_request_plan_item": allocation["material_request_plan_item"],
@@ -435,5 +552,17 @@ def _missing_department_plan_blocker(allocation):
 			"{0} has Purchase requirement for {1} but no live Production Plan for that "
 			"department; create the department Production Plans before Purchase Material "
 			"Requests can be generated."
+		).format(allocation["department"], allocation["item_code"]),
+	}
+
+
+def _department_warehouse_missing_blocker(allocation):
+	return {
+		"type": "department_warehouse_missing",
+		"item_code": allocation["item_code"],
+		"department": allocation["department"],
+		"message": _(
+			"{0} has Purchase requirement for {1} but no Department Warehouse is set for it; "
+			"set the department warehouse before Purchase Material Requests can receive goods there."
 		).format(allocation["department"], allocation["item_code"]),
 	}

@@ -65,3 +65,42 @@ class TestURYProductionSettings(FrappeTestCase):
 
 
 
+
+
+class TestProcurementSettings(FrappeTestCase):
+	FIELDS = ("purchase_request_warehouse", "use_store_stock_before_purchase", "enable_auto_supplier_wise_purchase_order")
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		self._saved = {f: frappe.db.get_single_value(DOCTYPE, f) for f in self.FIELDS}
+
+	def tearDown(self):
+		for field, value in self._saved.items():
+			frappe.db.set_single_value(DOCTYPE, field, value)
+
+	def test_defaults_keep_existing_behaviour(self):
+		from ury.ury.api.ury_production_settings import (
+			auto_supplier_wise_purchase_order_enabled,
+			purchase_request_warehouse_mode,
+			use_store_stock_before_purchase,
+		)
+
+		for field in self.FIELDS:
+			frappe.db.set_single_value(DOCTYPE, field, None)
+		self.assertEqual(purchase_request_warehouse_mode(), "Store")
+		self.assertTrue(use_store_stock_before_purchase())
+		self.assertFalse(auto_supplier_wise_purchase_order_enabled())
+
+	def test_configured_values_are_read_at_runtime(self):
+		from ury.ury.api.ury_production_settings import (
+			auto_supplier_wise_purchase_order_enabled,
+			purchase_request_warehouse_mode,
+			use_store_stock_before_purchase,
+		)
+
+		frappe.db.set_single_value(DOCTYPE, "purchase_request_warehouse", "Department Warehouse")
+		frappe.db.set_single_value(DOCTYPE, "use_store_stock_before_purchase", 0)
+		frappe.db.set_single_value(DOCTYPE, "enable_auto_supplier_wise_purchase_order", 1)
+		self.assertEqual(purchase_request_warehouse_mode(), "Department")
+		self.assertFalse(use_store_stock_before_purchase())
+		self.assertTrue(auto_supplier_wise_purchase_order_enabled())
