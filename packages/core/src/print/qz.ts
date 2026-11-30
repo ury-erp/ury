@@ -32,7 +32,7 @@ export function disconnectQzPrinter(): void {
   if (qz.websocket.isActive()) qz.websocket.disconnect();
 }
 
-export async function printWithQz(host: string, htmlToPrint: string): Promise<void> {
+export async function printWithQz(host: string, htmlToPrint: string, options?: { copies?: number }): Promise<void> {
   const signKey = ensureSignKey();
 
   qz.security.setSignatureAlgorithm('SHA512');
@@ -52,7 +52,8 @@ export async function printWithQz(host: string, htmlToPrint: string): Promise<vo
   const printing = async () => {
     const printer = await qz.printers.getDefault();
     const data = [{ type: 'html', format: 'plain', data: htmlToPrint }];
-    const config = qz.configs.create(printer);
+    const copies = Math.max(1, Math.floor(Number(options?.copies) || 1));
+    const config = qz.configs.create(printer, { copies });
     await qz.print(config, data as any);
   };
 

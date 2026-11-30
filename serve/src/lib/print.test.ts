@@ -17,6 +17,7 @@ vi.mock('./invoice-api', async () => {
     selectNetworkPrinter: vi.fn(async () => 'Success'),
     printPosPage: vi.fn(async () => undefined),
     updatePrintStatus: vi.fn(async () => undefined),
+    getBillPrintCopies: vi.fn(async () => 1),
     assertNetworkPrintSuccess: actual.assertNetworkPrintSuccess,
   }
 })
@@ -24,6 +25,7 @@ vi.mock('./invoice-api', async () => {
 import { printOrder } from './print'
 import {
   assertNetworkPrintSuccess,
+  getBillPrintCopies,
   networkPrint,
   printPosPage,
   updatePrintStatus,
@@ -59,6 +61,24 @@ describe('printOrder transports', () => {
     })
     expect(networkPrint).toHaveBeenCalled()
     expect(updatePrintStatus).not.toHaveBeenCalled()
+  })
+
+  it('QZ path passes bill print copies to printWithQz', async () => {
+    vi.mocked(getBillPrintCopies).mockResolvedValueOnce(3)
+    await printOrder({
+      orderId: 'INV-3',
+      posProfile: { ...baseProfile, print_type: 'qz', qz_host: 'localhost' },
+    })
+    expect(getBillPrintCopies).toHaveBeenCalledWith('INV-3')
+    expect(printWithQz).toHaveBeenCalledWith('localhost', '<html />', { copies: 3 })
+  })
+
+  it('QZ path defaults to one copy when getBillPrintCopies resolves 1', async () => {
+    await printOrder({
+      orderId: 'INV-4',
+      posProfile: { ...baseProfile, print_type: 'qz', qz_host: 'localhost' },
+    })
+    expect(printWithQz).toHaveBeenCalledWith('localhost', '<html />', { copies: 1 })
   })
 
   it('assertNetworkPrintSuccess rejects printer failure strings', () => {

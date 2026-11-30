@@ -738,6 +738,8 @@ fixtures = [
                     "POS Profile-custom_section_break_bmczy",
                     "POS Profile-custom_ury_pos_configurations",
                     "POS Profile-custom_disable_print_status_tracking",
+                    "POS Profile-custom_enable_multiple_prints",
+                    "POS Profile-custom_print_count",
                     "Network Printer Settings-custom_printer_queue_name"
                 },
             ]

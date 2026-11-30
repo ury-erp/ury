@@ -1,6 +1,7 @@
 import { printWithQz } from '@ury/core'
 import {
   assertNetworkPrintSuccess,
+  getBillPrintCopies,
   getInvoicePrintHtml,
   networkPrint,
   printPosPage,
@@ -31,9 +32,12 @@ export async function printOrder({
     if (!format) {
       throw new Error('Print format is not set')
     }
-    const html = await getInvoicePrintHtml(orderId, format as string)
+    const [html, copies] = await Promise.all([
+      getInvoicePrintHtml(orderId, format as string),
+      getBillPrintCopies(orderId),
+    ])
     try {
-      await printWithQz(qz_host, html)
+      await printWithQz(qz_host, html, { copies })
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       if (/sign|init|uninitialized|private key|key/i.test(message)) {
