@@ -613,6 +613,7 @@ fixtures = [
                     "POS Profile-branch",
                     "POS Profile-printer_info",
                     "POS Profile-printer_settings",
+                    "POS Profile-custom_exclude_production_units_from_kot_print",
                     "POS Profile-qz_print",
                     "POS Profile-qz_host",
                     "POS Profile-section_break_tjhrm",
