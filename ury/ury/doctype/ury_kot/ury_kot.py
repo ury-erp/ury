@@ -91,9 +91,27 @@ class URYKOT(Document):
                                 print_kot(printer.printer, printer.custom_kot_print_format)
 
                 else:
-                    if pos_kot_printers:
+                    # Takeaway KOT: skip POS Profile printers for excluded production units
+                    if pos_kot_printers and not self._is_production_unit_excluded_from_pos_kot_print():
                         for printer in pos_kot_printers:
                             print_kot(printer.printer, printer.custom_kot_print_format)
+
+    def _is_production_unit_excluded_from_pos_kot_print(self):
+        """True when this KOT's production unit is listed in the POS Profile's
+        `custom_exclude_production_units_from_kot_print`."""
+        if not self.production or not self.pos_profile:
+            return False
+        return bool(
+            frappe.db.exists(
+                "URY Production Unit Multiselect",
+                {
+                    "parent": self.pos_profile,
+                    "parenttype": "POS Profile",
+                    "parentfield": "custom_exclude_production_units_from_kot_print",
+                    "production_unit": self.production,
+                },
+            )
+        )
 
 
     # Function for displaying KOT-related information in real-time On KDS(Kitchen Display System)
