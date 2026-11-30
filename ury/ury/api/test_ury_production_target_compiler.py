@@ -68,8 +68,10 @@ class _Fixture:
     the duration of `compile(...)`.
     """
 
-    def __init__(self, configs=None, bom_catalog=None, root_items=None, department_warehouses=None):
+    def __init__(self, configs=None, bom_catalog=None, root_items=None, department_warehouses=None, bundles=None):
         self.configs = configs or {}
+        # product_bundle name -> [(child item_code, qty per bundle), ...]
+        self.bundles = bundles or {}
         self.bom_catalog = bom_catalog or {}
         self.root_items = root_items or {}
         self.department_warehouses = department_warehouses or {}
@@ -141,6 +143,11 @@ class _Fixture:
                     {"name": f"CFG-{item}-2", "sourcing_mode": config.get("sourcing_mode", "IN_HOUSE")},
                 ][: limit or 3]
             return [{"name": f"CFG-{item}", "sourcing_mode": config.get("sourcing_mode", "IN_HOUSE")}]
+        if doctype == "Product Bundle Item":
+            return [
+                {"item_code": code, "qty": qty}
+                for code, qty in self.bundles.get((filters or {}).get("parent"), [])
+            ]
         return []
 
     def _fake_get_value(self, doctype, name, fieldname):
@@ -815,3 +822,76 @@ class SnapshotDecodingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _bundle_config(item, product_bundle, branch="Branch A"):
+    config = _config(item, branch=branch, department=None, production_unit=None, production_policy="BUNDLE")
+    config["product_bundle"] = product_bundle
+    return config
+
+
+class BundleRowTests(unittest.TestCase):
+    def _fixture(self, **overrides):
+        configs = {
+            "COMBO": _bundle_config("COMBO", "PB-COMBO"),
+            "FRIES": _config("FRIES", department="Fry Station", bom="BOM-FRIES"),
+            "SODA": _config("SODA", department=None, production_unit=None, production_policy="DIRECT_RETAIL"),
+        }
+        configs.update(overrides.pop("configs", {}))
+        params = {
+            "configs": configs,
+            "bom_catalog": {"BOM-FRIES": [_bom_row("Potato", 0.2)]},
+            "department_warehouses": {"Fry Station": "Fry Station - WH"},
+            "bundles": {"PB-COMBO": [("FRIES", 1), ("SODA", 1)]},
+        }
+        params.update(overrides)
+        return _Fixture(**params)
+
+    def _combo_row(self, qty=10):
+        return _row("COMBO", qty, department=None, production_policy="BUNDLE", bom=None)
+
+    def test_bundle_child_routes_to_its_own_department(self):
+        departments, blockers = self._fixture().compile(_snapshot([self._combo_row(10)]))
+
+        self.assertEqual(blockers, [])
+        self.assertEqual(list(departments), ["Fry Station"])
+        target = departments["Fry Station"]["targets"][0]
+        self.assertEqual(target["item_code"], "FRIES")
+        self.assertEqual(target["required_qty"], 10)
+        self.assertEqual(target["warehouse"], "Fry Station - WH")
+        self.assertNotIn("SODA", _all_item_codes(departments))
+        self.assertNotIn("COMBO", _all_item_codes(departments))
+
+    def test_same_item_direct_and_via_bundle_sums(self):
+        snapshot = _snapshot([
+            self._combo_row(10),
+            _row("FRIES", 5, department="Fry Station", bom="BOM-FRIES"),
+        ])
+
+        departments, blockers = self._fixture().compile(snapshot)
+
+        self.assertEqual(blockers, [])
+        self.assertEqual(departments["Fry Station"]["targets"][0]["required_qty"], 15)
+
+    def test_two_bundles_sharing_a_child_sum(self):
+        fixture = self._fixture(
+            configs={"MEAL": _bundle_config("MEAL", "PB-MEAL")},
+            bundles={"PB-COMBO": [("FRIES", 1)], "PB-MEAL": [("FRIES", 2)]},
+        )
+        snapshot = _snapshot([
+            self._combo_row(10),
+            _row("MEAL", 3, department=None, production_policy="BUNDLE", bom=None),
+        ])
+
+        departments, blockers = fixture.compile(snapshot)
+
+        self.assertEqual(blockers, [])
+        self.assertEqual(departments["Fry Station"]["targets"][0]["required_qty"], 16)
+
+    def test_child_without_configuration_is_a_blocker(self):
+        fixture = self._fixture(bundles={"PB-COMBO": [("MYSTERY", 1), ("FRIES", 1)]})
+
+        departments, blockers = fixture.compile(_snapshot([self._combo_row(2)]))
+
+        self.assertEqual([b["type"] for b in blockers], ["bundle_child_missing_config"])
+        self.assertIn("FRIES", _all_item_codes(departments))
