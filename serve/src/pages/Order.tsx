@@ -68,7 +68,7 @@ export default function OrderPage() {
     capabilities,
     context: captainContext,
   } = useCaptainContext()
-  const canTakeawayBilling = Boolean(capabilities?.canSettlePayment)
+  const canTakeawayOrder = Boolean(capabilities?.canTakeawayOrder)
 
   const {
     context,
@@ -214,8 +214,8 @@ export default function OrderPage() {
 
   const total = activeOrders.reduce((sum, item) => sum + item.price * item.quantity, 0)
   const isInteractionDisabled = isOrderInteractionDisabled() || submitting || needsReconcile
-  const canView = isTakeaway ? canTakeawayBilling : (permissions?.view ?? false)
-  const canModify = isTakeaway ? canTakeawayBilling : (permissions?.modify ?? false)
+  const canView = isTakeaway ? canTakeawayOrder : (permissions?.view ?? false)
+  const canModify = isTakeaway ? canTakeawayOrder : (permissions?.modify ?? false)
   const profileAllowsRemove = Boolean(captainContext?.pos_profile?.remove_items)
   const canReduce = isTakeaway ? profileAllowsRemove : (permissions?.reduce_items ?? false)
   const canRemove = isTakeaway ? profileAllowsRemove : (permissions?.remove_items ?? false)
@@ -286,8 +286,8 @@ export default function OrderPage() {
         showToast.error('Session or POS profile missing.')
         return
       }
-      if (isTakeaway && !canTakeawayBilling) {
-        showToast.error('Takeaway requires billing permission.')
+      if (isTakeaway && !canTakeawayOrder) {
+        showToast.error('Takeaway is not enabled for your role.')
         return
       }
       if (!canModify) {
@@ -569,13 +569,13 @@ export default function OrderPage() {
     )
   }
 
-  if (isTakeaway && !canTakeawayBilling) {
+  if (isTakeaway && !canTakeawayOrder) {
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
         <div className="max-w-sm text-center">
           <p className="mb-2 text-lg font-semibold">Takeaway not permitted</p>
           <p className="text-sm text-gray-600">
-            Takeaway orders require a billing role on this POS profile.
+            Takeaway orders are enabled per role on this POS profile.
           </p>
           <Button onClick={() => navigate('/')} variant="outline" className="mt-4">
             Back

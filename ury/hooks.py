@@ -621,6 +621,7 @@ fixtures = [
                     "POS Profile-column_break_bvzw2",
                     "POS Profile-role_restricted_for_table_order",
                     "POS Profile-role_masked_for_amounts",
+                    "POS Profile-role_allowed_for_serve_takeaway",
                     "POS Profile-view_all_status",
                     "POS Profile-remove_items",
                     "POS Profile-custom_qty_reduction_allowed_order_types",

@@ -427,7 +427,7 @@ export default function TablesPage() {
           </div>
         </div>
 
-        {capabilities?.canSettlePayment && (
+        {capabilities?.canTakeawayOrder && (
           <div className="mt-2">
             <Button
               variant="outline"

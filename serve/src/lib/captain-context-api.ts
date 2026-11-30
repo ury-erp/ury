@@ -16,6 +16,8 @@ export interface CaptainContextPosProfile {
   transfer_role_permissions: boolean;
   role_allowed_for_billing: boolean;
   role_restricted_for_table_order: boolean;
+  /** Billing role OR a role in POS Profile `role_allowed_for_serve_takeaway` (resolved server-side). */
+  serve_takeaway_allowed: boolean;
   remove_items: boolean;
   show_image: boolean;
   custom_enable_kot_reprint: boolean;

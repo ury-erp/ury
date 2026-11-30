@@ -160,7 +160,7 @@ const {
   }
 
   const captainState = {
-    capabilities: { canSettlePayment: true },
+    capabilities: { canSettlePayment: true, canTakeawayOrder: true },
     context: {
       pos_profile: { remove_items: false },
     },

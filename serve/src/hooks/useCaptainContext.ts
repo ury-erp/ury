@@ -6,6 +6,12 @@ import {
   type CaptainContext,
 } from '../lib/captain-context-api';
 
+/** `@ury/core` capabilities plus Serve-only flags resolved from `get_captain_context()`. */
+export type ServeCapabilities = POSCapabilities & {
+  /** May start/take takeaway orders in Serve (billing role or `role_allowed_for_serve_takeaway`). */
+  canTakeawayOrder: boolean;
+};
+
 export interface UseCaptainContextResult {
   /** Raw backend response from `get_captain_context()`, or null while loading/on error. */
   context: CaptainContext | null;
@@ -15,7 +21,7 @@ export interface UseCaptainContextResult {
   rooms: CaptainContext['rooms'];
   /** Shimmed profile passed into `derivePOSCapabilities` — see note below. Not a full POS Profile document. */
   posProfile: PosProfileCombined | null;
-  capabilities: POSCapabilities | null;
+  capabilities: ServeCapabilities | null;
   openingState: CaptainContext['opening_state'];
   isLoading: boolean;
   error: string | null;
@@ -136,8 +142,11 @@ export const useCaptainContext = (): UseCaptainContextResult => {
   const posProfile: PosProfileCombined | null =
     user && context ? buildCapabilityProfileShim(user, context) : null;
 
-  const capabilities: POSCapabilities | null = user
-    ? derivePOSCapabilities(user, posProfile)
+  const capabilities: ServeCapabilities | null = user
+    ? {
+        ...derivePOSCapabilities(user, posProfile),
+        canTakeawayOrder: Boolean(context?.pos_profile?.serve_takeaway_allowed),
+      }
     : null;
 
   return {
