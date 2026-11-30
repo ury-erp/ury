@@ -79,6 +79,8 @@ const emptyPosForm = () => ({
   select_print_heading: '',
   qz_print: false,
   qz_host: '',
+  custom_enable_multiple_prints: false,
+  custom_print_count: 1,
   custom_enable_kot_reprint: false,
   custom_reprint_kot_format: '',
   custom_table_order_printer: '',
@@ -353,6 +355,8 @@ export const PrinterConfigPage: React.FC = () => {
       select_print_heading: doc.select_print_heading || '',
       qz_print: doc.qz_print === 1,
       qz_host: doc.qz_host || '',
+      custom_enable_multiple_prints: doc.custom_enable_multiple_prints === 1,
+      custom_print_count: Math.max(1, Number(doc.custom_print_count) || 1),
       custom_enable_kot_reprint: doc.custom_enable_kot_reprint === 1,
       custom_reprint_kot_format: doc.custom_reprint_kot_format || '',
       custom_table_order_printer: doc.custom_table_order_printer || '',
@@ -490,6 +494,8 @@ export const PrinterConfigPage: React.FC = () => {
                 select_print_heading: posForm.select_print_heading,
                 qz_print: posForm.qz_print ? 1 : 0,
                 qz_host: posForm.qz_host,
+                custom_enable_multiple_prints: posForm.custom_enable_multiple_prints ? 1 : 0,
+                custom_print_count: Math.max(1, Math.floor(Number(posForm.custom_print_count) || 1)),
                 custom_enable_kot_reprint: posForm.custom_enable_kot_reprint ? 1 : 0,
                 custom_reprint_kot_format: posForm.custom_reprint_kot_format,
                 custom_table_order_printer: posForm.custom_table_order_printer,
@@ -854,6 +860,33 @@ export const PrinterConfigPage: React.FC = () => {
                     disabled={!posForm.qz_print}
                   />
                 </div>
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-sm text-foreground">{__('Enable Multiple Invoice Prints')}</p>
+                    <p className="text-xs text-muted-foreground">{__('Print this many copies of each bill on network and QZ printers. Dine In orders always print one copy.')}</p>
+                  </div>
+                  <Switch
+                    id="custom_enable_multiple_prints"
+                    aria-label={__('Enable Multiple Invoice Prints')}
+                    checked={posForm.custom_enable_multiple_prints}
+                    onCheckedChange={(checked) => setPosForm((prev) => ({ ...prev, custom_enable_multiple_prints: checked }))}
+                  />
+                </div>
+                {posForm.custom_enable_multiple_prints && (
+                  <div className="max-w-xs">
+                    <label className="block text-xs font-medium text-muted-foreground mb-1.5">{__('Print Count')}</label>
+                    <Input
+                      id="custom_print_count"
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={posForm.custom_print_count}
+                      onChange={(e) => setPosForm((prev) => ({ ...prev, custom_print_count: Math.max(0, parseInt(e.target.value, 10) || 0) }))}
+                      onBlur={() => setPosForm((prev) => ({ ...prev, custom_print_count: Math.max(1, prev.custom_print_count) }))}
+                    />
+                    <p className="text-xs text-muted-foreground mt-1.5">{__('Dine In orders always print one copy.')}</p>
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <p className="text-sm text-foreground">{__('Enable KOT Reprint')}</p>
