@@ -1717,6 +1717,10 @@ def get_captain_context():
                 user_roles, pos_profile.role_allowed_for_billing
             ),
             "role_restricted_for_table_order": role_restricted_for_table_order,
+            # Serve takeaway: billing roles keep access; the multiselect adds
+            # non-billing roles (e.g. captains) without granting settlement.
+            "serve_takeaway_allowed": _has_role(user_roles, pos_profile.role_allowed_for_billing)
+            or _has_role(user_roles, pos_profile.get("role_allowed_for_serve_takeaway")),
             "remove_items": bool(pos_profile.remove_items),
             "show_image": bool(pos_profile.show_image),
             "custom_enable_kot_reprint": bool(pos_profile.custom_enable_kot_reprint),

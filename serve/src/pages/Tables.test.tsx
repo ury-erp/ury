@@ -115,6 +115,7 @@ type StubOpts = {
   multipleCashier?: boolean
   canAccessOther?: boolean
   canSettlePayment?: boolean
+  canTakeawayOrder?: boolean
   canTransferCaptain?: boolean
   contextError?: string | null
 }
@@ -134,6 +135,7 @@ function stubContext(opts: StubOpts = {}) {
         transfer_role_permissions: false,
         role_allowed_for_billing: false,
         role_restricted_for_table_order: false,
+        serve_takeaway_allowed: false,
         remove_items: false,
         show_image: false,
         custom_enable_kot_reprint: false,
@@ -151,6 +153,7 @@ function stubContext(opts: StubOpts = {}) {
       canTakeTableOrders: true,
       canAccessOtherCaptainsTables: opts.canAccessOther ?? false,
       canSettlePayment: opts.canSettlePayment ?? false,
+      canTakeawayOrder: opts.canTakeawayOrder ?? false,
       canApplyDiscount: false,
       canCancelOrder: false,
       canTransferCaptain: opts.canTransferCaptain ?? false,
@@ -405,16 +408,16 @@ describe('TablesPage room selection + ownership', () => {
     expect(showToastError).toHaveBeenCalled()
   })
 
-  it('shows takeaway only when canSettlePayment is true', async () => {
-    stubContext({ canSettlePayment: true })
+  it('shows takeaway when canTakeawayOrder is true', async () => {
+    stubContext({ canTakeawayOrder: true })
     render(<TablesPage />)
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Takeaway order' })).toBeInTheDocument()
     })
   })
 
-  it('hides takeaway when billing capability is absent', async () => {
-    stubContext({ canSettlePayment: false })
+  it('hides takeaway when takeaway capability is absent, even with billing', async () => {
+    stubContext({ canSettlePayment: true, canTakeawayOrder: false })
     render(<TablesPage />)
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Hall A' })).toBeInTheDocument()
@@ -457,7 +460,7 @@ describe('TablesPage draft confirmation', () => {
     ])
     getActiveTableOrders.mockResolvedValue(new Map())
     getUserFullNames.mockResolvedValue(new Map())
-    stubContext({ canSettlePayment: true })
+    stubContext({ canSettlePayment: true, canTakeawayOrder: true })
   })
 
   it('asks to discard table draft before opening takeaway, then starts clean takeaway', async () => {
