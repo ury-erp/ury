@@ -1106,6 +1106,48 @@ class TestGetTableOrderContext(FrappeTestCase):
         ):
             return get_table_order_context("T1")
 
+    def test_reprint_kot_follows_profile_switch(self):
+        table_doc = self._table_doc()
+        invoice_doc = self._invoice_doc(waiter="captain@example.com")
+
+        enabled = self._run(
+            session_user="captain@example.com",
+            table_doc=table_doc,
+            invoice_doc=invoice_doc,
+            pos_profile=_make_pos_profile(custom_enable_kot_reprint=1),
+            user_roles=["URY Captain"],
+        )
+        self.assertTrue(enabled["permissions"]["reprint_kot"])
+
+        disabled = self._run(
+            session_user="captain@example.com",
+            table_doc=table_doc,
+            invoice_doc=invoice_doc,
+            pos_profile=_make_pos_profile(custom_enable_kot_reprint=0),
+            user_roles=["URY Captain"],
+        )
+        self.assertFalse(disabled["permissions"]["reprint_kot"])
+
+    def test_reprint_kot_allowed_for_billing_user_on_other_captains_order(self):
+        result = self._run(
+            session_user="cashier@example.com",
+            table_doc=self._table_doc(),
+            invoice_doc=self._invoice_doc(waiter="captain_b@example.com"),
+            pos_profile=_make_pos_profile(role_allowed_for_billing=["URY Cashier"], custom_enable_kot_reprint=1),
+            user_roles=["URY Cashier"],
+        )
+        self.assertTrue(result["permissions"]["reprint_kot"])
+
+    def test_reprint_kot_denied_for_other_captains_order_even_when_available(self):
+        result = self._run(
+            session_user="captain_a@example.com",
+            table_doc=self._table_doc(),
+            invoice_doc=self._invoice_doc(waiter="captain_b@example.com"),
+            pos_profile=_make_pos_profile(custom_enable_kot_reprint=1),
+            user_roles=["URY Captain"],
+        )
+        self.assertFalse(result["permissions"]["reprint_kot"])
+
     def test_free_table_no_order(self):
         """A free table has no owner to protect: view/modify default open."""
         table_doc = self._table_doc()
