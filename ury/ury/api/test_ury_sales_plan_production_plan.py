@@ -414,3 +414,46 @@ class TestCreationNetsSubAssemblies(FrappeTestCase):
 
 	def test_fully_covered_sub_assembly_gets_no_row(self):
 		self.assertEqual(self._rows({"BASE": 40.0}), {"BIRYANI": 10.0})
+
+
+class TestGenerateMaterialRequestsOrchestration(FrappeTestCase):
+	"""``_generate_material_requests`` ordering per Purchase Request Warehouse
+	mode, and queuing of the supplier-wise Purchase Order job."""
+
+	SETTINGS = "ury.ury.api.ury_production_settings"
+	PURCHASE = "ury.ury.api.ury_production_plan_material_request.generate_purchase_material_request_for_sales_plan"
+	TRANSFER = "ury.ury.api.ury_production_transfer.generate_transfer_material_request_for_production_plan"
+	ENQUEUE = "ury.ury.api.ury_supplier_purchase_order.enqueue_supplier_purchase_orders"
+	RESULTS = [{"department": "Main Kitchen", "production_plan": "PP-1"}]
+
+	def _run(self, mode, po_enabled):
+		from ury.ury.api.ury_sales_plan_production_plan import _generate_material_requests
+
+		order = []
+		with patch(f"{self.SETTINGS}.purchase_request_warehouse_mode", return_value=mode), patch(
+			f"{self.SETTINGS}.auto_supplier_wise_purchase_order_enabled", return_value=po_enabled
+		), patch(
+			self.PURCHASE,
+			side_effect=lambda sp: order.append("purchase") or {"material_requests": [{"material_request": "MR-P"}]},
+		), patch(
+			self.TRANSFER, side_effect=lambda pp: order.append("transfer") or {"material_request": "MR-T"}
+		), patch(self.ENQUEUE, return_value=True) as enqueue:
+			result = _generate_material_requests("SP-0001", self.RESULTS)
+		return order, result, enqueue
+
+	def test_store_mode_keeps_transfer_then_purchase(self):
+		order, result, enqueue = self._run("Store", po_enabled=False)
+		self.assertEqual(order, ["transfer", "purchase"])
+		self.assertNotIn("purchase_orders_queued", result)
+		enqueue.assert_not_called()
+
+	def test_department_mode_runs_purchase_before_transfer(self):
+		order, result, _ = self._run("Department", po_enabled=False)
+		self.assertEqual(order, ["purchase", "transfer"])
+		self.assertEqual(result["purchases"], [{"material_request": "MR-P"}])
+		self.assertEqual(result["transfers"], [{"department": "Main Kitchen", "material_request": "MR-T"}])
+
+	def test_enabled_setting_queues_supplier_purchase_order_job(self):
+		_, result, enqueue = self._run("Store", po_enabled=True)
+		enqueue.assert_called_once_with("SP-0001")
+		self.assertTrue(result["purchase_orders_queued"])

@@ -305,35 +305,60 @@ def _generate_material_requests(sales_plan, results):
 		generate_transfer_material_request_for_production_plan,
 	)
 
+	from ury.ury.api.ury_production_settings import (
+		PURCHASE_WAREHOUSE_DEPARTMENT,
+		auto_supplier_wise_purchase_order_enabled,
+		purchase_request_warehouse_mode,
+	)
+
 	generated = {"purchases": [], "transfers": [], "errors": []}
 
-	for row in results:
+	def run_transfers():
+		for row in results:
+			try:
+				transfer = generate_transfer_material_request_for_production_plan(row["production_plan"])
+			except Exception as exc:
+				frappe.log_error(
+					title="URY transfer Material Request generation failed",
+					message=frappe.get_traceback(),
+				)
+				generated["errors"].append(
+					{"department": row["department"], "type": "transfer", "message": str(exc)}
+				)
+				continue
+			if transfer.get("material_request"):
+				generated["transfers"].append(
+					{"department": row["department"], "material_request": transfer["material_request"]}
+				)
+
+	def run_purchase():
 		try:
-			transfer = generate_transfer_material_request_for_production_plan(row["production_plan"])
+			purchase = generate_purchase_material_request_for_sales_plan(sales_plan)
 		except Exception as exc:
 			frappe.log_error(
-				title="URY transfer Material Request generation failed",
+				title="URY purchase Material Request generation failed",
 				message=frappe.get_traceback(),
 			)
-			generated["errors"].append(
-				{"department": row["department"], "type": "transfer", "message": str(exc)}
-			)
-			continue
-		if transfer.get("material_request"):
-			generated["transfers"].append(
-				{"department": row["department"], "material_request": transfer["material_request"]}
-			)
+			generated["errors"].append({"type": "purchase", "message": str(exc)})
+		else:
+			generated["purchases"] = list(purchase.get("material_requests") or [])
 
-	try:
-		purchase = generate_purchase_material_request_for_sales_plan(sales_plan)
-	except Exception as exc:
-		frappe.log_error(
-			title="URY purchase Material Request generation failed",
-			message=frappe.get_traceback(),
-		)
-		generated["errors"].append({"type": "purchase", "message": str(exc)})
+	# Department-warehouse purchasing: Transfer nets against the Purchase rows
+	# received straight into the department, so Purchase must run first.
+	if purchase_request_warehouse_mode() == PURCHASE_WAREHOUSE_DEPARTMENT:
+		run_purchase()
+		run_transfers()
 	else:
-		generated["purchases"] = list(purchase.get("material_requests") or [])
+		run_transfers()
+		run_purchase()
+
+	# Supplier-wise draft Purchase Orders run in a background job; the job
+	# rescans every Purchase MR of the Sales Plan, so it is safe to queue on
+	# each call (deduplicated per Sales Plan).
+	if auto_supplier_wise_purchase_order_enabled():
+		from ury.ury.api.ury_supplier_purchase_order import enqueue_supplier_purchase_orders
+
+		generated["purchase_orders_queued"] = bool(enqueue_supplier_purchase_orders(sales_plan))
 
 	return generated
 

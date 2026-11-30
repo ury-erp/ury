@@ -66,3 +66,39 @@ def get_manufacture_trigger_time():
 		return "On Bill Print"
 	return "On KOT Serve"
 
+
+
+PURCHASE_WAREHOUSE_STORE = "Store"
+PURCHASE_WAREHOUSE_DEPARTMENT = "Department"
+
+
+def purchase_request_warehouse_mode():
+	"""'Store' (default) or 'Department': where Purchase Material Requests
+	receive goods -- see URY Production Settings."""
+	value = frappe.db.get_single_value("URY Production Settings", "purchase_request_warehouse")
+	if value == "Department Warehouse":
+		return PURCHASE_WAREHOUSE_DEPARTMENT
+	return PURCHASE_WAREHOUSE_STORE
+
+
+def use_store_stock_before_purchase():
+	"""Department mode only. Default on: Store stock is transferred first and
+	only the remainder is purchased into the department warehouse."""
+	# get_single_value casts an unsaved Check to 0, which would read as "off"
+	# on sites migrated before the field existed; read the raw Singles row so
+	# "never saved" keeps the documented default of on.
+	singles = frappe.qb.DocType("Singles")
+	rows = (
+		frappe.qb.from_(singles)
+		.select(singles.value)
+		.where(
+			(singles.doctype == "URY Production Settings")
+			& (singles.field == "use_store_stock_before_purchase")
+		)
+	).run()
+	value = rows[0][0] if rows else None
+	return True if value in (None, "") else bool(int(value))
+
+
+def auto_supplier_wise_purchase_order_enabled():
+	return bool(frappe.db.get_single_value("URY Production Settings", "enable_auto_supplier_wise_purchase_order"))
