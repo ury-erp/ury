@@ -854,7 +854,8 @@ def getPosProfileFull(pos_profile):
         "warehouse": profile.warehouse,
         "campaign": profile.get("campaign"),
         "company_address": profile.company_address,
-        "restaurant": profile.restaurant,
+        # Deprecated alias of `branch`; the POS frontends gate menu loading on it until they read `branch`.
+        "restaurant": profile.branch,
         "branch": profile.branch,
         "currency": profile.currency,
         "paid_limit": profile.paid_limit,
@@ -1288,7 +1289,7 @@ def create_pos_opening_entry(pos_profile: str, company: str = None, balance_deta
     """Create and submit a POS Opening Entry for the ORI native screen.
 
     Wraps the standard ERPNext flow but fills URY-mandatory fields
-    (branch, restaurant, and company) from the selected POS Profile so ORI
+    (branch and company) from the selected POS Profile so ORI
     users do not need to leave the React app, and so a caller cannot submit
     an Opening Entry against a company the POS Profile isn't actually
     configured for.
@@ -1308,9 +1309,7 @@ def create_pos_opening_entry(pos_profile: str, company: str = None, balance_deta
     pos_profile_doc = frappe.get_doc("POS Profile", pos_profile)
 
     if not pos_profile_doc.branch:
-        frappe.throw(_("Selected POS Profile has no Branch."))
-    if not pos_profile_doc.restaurant:
-        frappe.throw(_("Selected POS Profile has no Restaurant."))
+        frappe.throw(_("POS Profile {0} has no Branch").format(pos_profile_doc.name))
     if not pos_profile_doc.company:
         frappe.throw(_("Selected POS Profile has no Company."))
 
@@ -1318,7 +1317,7 @@ def create_pos_opening_entry(pos_profile: str, company: str = None, balance_deta
         frappe.throw(_("Not permitted to use this POS Profile."), frappe.PermissionError)
 
     # U24: derive company from the resolved POS Profile the same way
-    # branch/restaurant already are, rather than trusting a caller-supplied
+    # branch already is, rather than trusting a caller-supplied
     # value that may not match the profile at all.
     company = pos_profile_doc.company
 
@@ -1336,7 +1335,6 @@ def create_pos_opening_entry(pos_profile: str, company: str = None, balance_deta
             "company": company,
             "pos_profile": pos_profile,
             "branch": pos_profile_doc.branch,
-            "restaurant": pos_profile_doc.restaurant,
         }
     )
     opening.set("balance_details", balance_details)
@@ -1351,7 +1349,7 @@ def get_pos_opening_screen_data() -> dict:
 
     This is a read-only, permission-aware context call. It aggregates the
     current user/company, the POS Profiles the user may open, the active
-    POS Profile data (including branch, restaurant and multi-cashier flags),
+    POS Profile data (including branch and multi-cashier flags),
     payment modes seeded with an opening amount of zero, the daily-close
     pre-check status, create/submit permission flags, and any existing open
     POS Opening Entry for the current user.
@@ -1388,7 +1386,8 @@ def get_pos_opening_screen_data() -> dict:
                 "pos_profile": pos_profile_doc.name,
                 "branch": pos_profile_doc.branch,
                 "company": pos_profile_doc.company,
-                "restaurant": pos_profile_doc.restaurant,
+                # Deprecated alias of `branch`.
+                "restaurant": pos_profile_doc.branch,
                 "warehouse": pos_profile_doc.warehouse,
                 "cashier": user,
                 "multiple_cashier": pos_profile_doc.custom_enable_multiple_cashier,
@@ -1472,7 +1471,8 @@ def get_pos_opening_screen_data() -> dict:
         "allowed_profiles": allowed_profiles,
         "selected_profile": pos_profile_name,
         "branch": pos_profile_data.get("branch") if pos_profile_data else None,
-        "restaurant": pos_profile_data.get("restaurant") if pos_profile_data else None,
+        # Deprecated alias of `branch`; kept until the POS frontends stop reading it.
+        "restaurant": pos_profile_data.get("branch") if pos_profile_data else None,
         "payment_modes": payment_modes,
         "daily_close_pending": daily_close_pending,
         "multi_cashier": multi_cashier,

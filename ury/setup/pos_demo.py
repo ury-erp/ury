@@ -51,7 +51,6 @@ def create_pos_opening(company):
         "doctype": "POS Opening Entry",
         "company": company,
         "pos_profile": pos_profile,
-        "restaurant": profile_doc.restaurant,
         "branch": getattr(profile_doc, "branch", None),
         "user": cashier,
         "period_start_date": nowdate(),

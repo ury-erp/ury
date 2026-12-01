@@ -1,5 +1,9 @@
 import frappe
-from ury.ury.utils.branch_settings import get_branch_room_menu, get_branch_settings
+from ury.ury.utils.branch_settings import (
+    get_branch_room_menu,
+    get_branch_series_prefix,
+    get_branch_settings,
+)
 from datetime import datetime
 from frappe.utils import now_datetime, get_time, now, flt, getdate, get_first_day, get_last_day, get_datetime
 from ury.ury.doctype.ury_order.ury_order import release_merge_cluster_tables
@@ -438,26 +442,16 @@ def pos_invoice_naming(doc, method):
     if not frappe.db.exists("POS Profile", doc.pos_profile):
         return
 
-    pos_profile = frappe.db.get_value("POS Profile", doc.pos_profile, ["restaurant"], as_dict=True)
-    if not pos_profile or not pos_profile.get("restaurant"):
+    # Former gate was "POS Profile has a restaurant"; now "POS Profile has a branch".
+    branch = frappe.db.get_value("POS Profile", doc.pos_profile, "branch")
+    if not branch:
         return
 
-    restaurant = pos_profile.get("restaurant")
-
     if not doc.restaurant_table:
-        prefix = frappe.db.get_value(
-            "URY Restaurant", restaurant, "invoice_series_prefix"
-        )
+        # Aggregator orders use the aggregator prefix when set, else the invoice prefix.
+        prefix = get_branch_series_prefix(branch, aggregator=doc.order_type == "Aggregators")
         if prefix:
             doc.naming_series = prefix
-
-        if doc.order_type == "Aggregators":
-            agg_prefix = frappe.db.get_value(
-                "URY Restaurant", restaurant, "aggregator_series_prefix"
-            )
-            if agg_prefix:
-                doc.naming_series = agg_prefix
-    
 
 
 def order_type_update(doc, method):

@@ -636,7 +636,6 @@ def split_bill(source_invoice, items_to_move, customer=None):
         "is_pos",
         "update_stock",
         "naming_series",
-        "restaurant",
         "branch",
         "restaurant_table",
         "custom_restaurant_room",
@@ -826,18 +825,17 @@ def split_bill(source_invoice, items_to_move, customer=None):
 
 
 
-def _resolve_pos_invoice_naming_series(restaurant):
-    """Resolve the POS Invoice naming series for `restaurant`.
+def _resolve_pos_invoice_naming_series(branch):
+    """Resolve the POS Invoice naming series for `branch`.
 
     Single source of truth for both the dine-in (table) and non-dine-in
     (Take Away/Aggregator) new-invoice paths in `_resolve_or_create_pos_invoice`,
-    so they cannot structurally drift apart on this field again. Mirrors
-    `frappe.db.get_value` behavior of returning None when the restaurant has
-    no `invoice_series_prefix` configured, so a new POS Invoice falls back to
+    so they cannot structurally drift apart on this field again. Returns
+    None when the branch has no `custom_invoice_series_prefix` configured, so a new POS Invoice falls back to
     ERPNext's default POS Profile series exactly as the dine-in path already
     does in that case.
     """
-    return frappe.db.get_value("URY Restaurant", restaurant, "invoice_series_prefix")
+    return get_branch_settings(branch).get("custom_invoice_series_prefix") or None
 
 
 def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, check_permission=True, override_branch=None):
@@ -891,7 +889,7 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
 
         invoices = frappe.get_all("POS Invoice", filters=filters, or_filters=or_filters, limit=1)
         invoice_name = invoices[0].name if invoices else None
-        branch, menu_name, restaurant = get_restaurant_and_menu_name(table)
+        branch, menu_name, _unused = get_restaurant_and_menu_name(table)
 
         if invoice_name:
             invoice = frappe.get_doc("POS Invoice", invoice_name)
@@ -912,10 +910,9 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
         else:
             invoice = frappe.new_doc("POS Invoice")
 
-            invoice.naming_series = _resolve_pos_invoice_naming_series(restaurant)
+            invoice.naming_series = _resolve_pos_invoice_naming_series(branch)
 
             invoice.is_pos = 1
-            invoice.restaurant = restaurant
             invoice.branch = branch
 
             is_take_away = frappe.db.get_value("URY Table", table, "is_take_away")
@@ -924,9 +921,7 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
             else:
                 invoice.order_type= "Dine In"
 
-        invoice.taxes_and_charges = frappe.db.get_value(
-            "URY Restaurant", restaurant, "default_tax_template"
-        )
+        invoice.taxes_and_charges = get_branch_settings(branch).get("custom_default_tax_template")
 
         invoice.selling_price_list = frappe.db.get_value(
             "Price List", dict(restaurant_menu=menu_name, enabled=1)
@@ -978,15 +973,14 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
 
         branch = override_branch or getBranch()
         invoice.branch = branch
-        restaurant = frappe.db.get_value("URY Restaurant", {"branch": branch}, "name")
 
         if not invoice_name:
-            invoice.naming_series = _resolve_pos_invoice_naming_series(restaurant)
+            invoice.naming_series = _resolve_pos_invoice_naming_series(branch)
 
         menu=get_menu_name(order_type)
 
         if (order_type == "Aggregators" and frappe.db.get_value("Branch", branch, "custom_no_taxes") == 0) or order_type != "Aggregators":
-            invoice.taxes_and_charges = frappe.db.get_value("URY Restaurant", restaurant, "default_tax_template")
+            invoice.taxes_and_charges = get_branch_settings(branch).get("custom_default_tax_template")
 
         invoice.selling_price_list = frappe.db.get_value(
             "Price List", dict(restaurant_menu=menu, enabled=1)
