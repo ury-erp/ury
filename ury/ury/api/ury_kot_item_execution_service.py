@@ -394,14 +394,12 @@ def seed_kot_item_executions_on_submit(doc, method=None):
 		# no error surfaced anywhere (found while live-bench verifying
 		# tracks/sa-nontable-production-gap; see test_seed_on_submit_uses_kot_name_not_document
 		# for the regression test).
-		created = seed_kot_item_executions(doc.name)
-		from ury.ury.api.ury_production_settings import get_manufacture_trigger_time
-
-		if get_manufacture_trigger_time() == "On KOT Create":
-			from ury.ury.api.ury_fulfilment_posting_service import post_intents_for_kot
-
-			post_intents_for_kot(doc.name)
-		return created
+		# "On KOT Create" posting is deliberately NOT done here: a MADE_TO_ORDER
+		# line's Work Order is created by `create_kot_doc` after `submit()`
+		# returns, and the Manufacture Stock Entry must carry that Work Order
+		# link. `create_kot_doc` calls `post_intents_for_kot` once the Work
+		# Orders exist (tracks/sa-mto-order-manufacture-e2e).
+		return seed_kot_item_executions(doc.name)
 	except ItemExecutionError as exc:
 		if exc.reason_code == ITEM_EXECUTION_DOCTYPE_NOT_FOUND:
 			frappe.logger("ury").warning(
