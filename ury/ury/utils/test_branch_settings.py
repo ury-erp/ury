@@ -19,6 +19,8 @@ import frappe
 from ury.ury.utils import branch_settings
 from ury.ury.utils.branch_settings import (
 	get_branch_menu,
+	get_branch_order_type_menu,
+	get_branch_room_menu,
 	get_branch_series_prefix,
 	get_branch_settings,
 )
@@ -108,6 +110,27 @@ class BranchMenuPrecedenceTest(unittest.TestCase):
 	def test_unknown_branch_returns_none(self):
 		menu, _ = self._menu(frappe._dict())
 		self.assertIsNone(menu)
+
+
+class BranchRawRowMenuTest(unittest.TestCase):
+	def test_room_row_ignores_switch_and_has_no_fallback(self):
+		with patch(f"{MODULE}._get_child_menu", return_value=None) as child:
+			self.assertIsNone(get_branch_room_menu("B1", "AC"))
+		child.assert_called_once_with("B1", "Menu for Room", "custom_menu_for_room", {"room": "AC"})
+
+	def test_order_type_row(self):
+		with patch(f"{MODULE}._get_child_menu", return_value="TA") as child:
+			self.assertEqual(get_branch_order_type_menu("B1", "Take Away"), "TA")
+		child.assert_called_once_with(
+			"B1", "Order Type Menu", "custom_order_type_menu", {"order_type": "Take Away"}
+		)
+
+	def test_missing_inputs_return_none_without_query(self):
+		with patch(f"{MODULE}._get_child_menu") as child:
+			self.assertIsNone(get_branch_room_menu(None, "AC"))
+			self.assertIsNone(get_branch_room_menu("B1", None))
+			self.assertIsNone(get_branch_order_type_menu("B1", None))
+		child.assert_not_called()
 
 
 class BranchSeriesPrefixTest(unittest.TestCase):

@@ -4,6 +4,7 @@ from collections import defaultdict
 import frappe
 from frappe.utils import flt
 
+from ury.ury.utils.branch_settings import get_branch_menu, get_branch_room_menu
 from ury.ury.api.ury_kot_routing import resolve_production_units
 from ury.ury.api.ury_production_context import resolve_production_context
 # Reuse the reservation service's stable per-line key derivation instead of
@@ -125,8 +126,9 @@ def create_kot_doc(
         kot_doc.validation_dedup_key = validation_dedup_key
     if restaurant_table:
         room = frappe.db.get_value("URY Table", restaurant_table, "restaurant_room")
-        restaurant = frappe.db.get_value("URY Table", restaurant_table, "restaurant")
-        menu = frappe.db.get_value("Menu for Room", {"room": room,"parent":restaurant}, "menu")
+        table_branch = frappe.db.get_value("URY Table", restaurant_table, "branch")
+        # Room row only, regardless of the room-wise switch (former behaviour).
+        menu = get_branch_room_menu(table_branch, room)
 
     else:
         # No-table orders (Takeaway/Delivery/Aggregators/QR-pickup) have no
@@ -137,7 +139,7 @@ def create_kot_doc(
         # whenever those differ (e.g. a billing/back-office user operating
         # across branches). Same bug class as PR #373 bug #1
         # (_resolve_or_create_pos_invoice not setting invoice.branch).
-        menu = frappe.db.get_value("URY Restaurant", {"branch": pos_invoice.branch}, "active_menu")
+        menu = get_branch_menu(pos_invoice.branch)
 
     for item in items:
         course = frappe.db.get_value("URY Menu Item", {"item": item["item_code"],"parent":menu}, "course")
@@ -438,8 +440,9 @@ def create_cancel_kot_doc(
 
     if restaurant_table:
         room = frappe.db.get_value("URY Table", restaurant_table, "restaurant_room")
-        restaurant = frappe.db.get_value("URY Table", restaurant_table, "restaurant")
-        menu = frappe.db.get_value("Menu for Room", {"room": room,"parent":restaurant}, "menu")
+        table_branch = frappe.db.get_value("URY Table", restaurant_table, "branch")
+        # Room row only, regardless of the room-wise switch (former behaviour).
+        menu = get_branch_room_menu(table_branch, room)
 
     else:
         # No-table cancel KOTs must derive branch from the invoice being
@@ -449,7 +452,7 @@ def create_cancel_kot_doc(
         # menu (and therefore the wrong course grouping) whenever the
         # cancelling user's session branch differs from the invoice's own
         # branch.
-        menu = frappe.db.get_value("URY Restaurant", {"branch": pos_invoice.branch}, "active_menu")
+        menu = get_branch_menu(pos_invoice.branch)
     for cancelItem in cancel_items:
         course = frappe.db.get_value("URY Menu Item", {"item": cancelItem["item_code"],"parent":menu}, "course")
         cancel_line_key = cancelItem.get("reservation_line_key")

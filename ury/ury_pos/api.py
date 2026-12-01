@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 from frappe.utils import validate_phone_number
 
 from ury.ury_pos.default_customer import get_default_customer_config
+from ury.ury.utils.branch_settings import get_branch_menu
 
 
 #GetTable  decripted temporarily
@@ -34,48 +35,10 @@ def resolve_restaurant_menu(branch, room=None, order_type=None, cashier=False):
     menu_items = []
     menu_items_with_image = []
 
-    restaurant = frappe.db.get_value("URY Restaurant", {"branch": branch}, "name")
-
-    if room:
-
-        room_wise_menu = frappe.db.get_value(
-            "URY Restaurant", restaurant, "room_wise_menu"
-        )
-
-        if room_wise_menu:
-            menu = frappe.db.get_value(
-                "Menu for Room",
-                {"parent": restaurant, "room": room},
-                "menu"
-            )
-            if not menu:
-                 menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
-        else:
-            menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
-
-    elif cashier and order_type:
-        order_type_wise_menu = frappe.db.get_value(
-            "URY Restaurant", restaurant, "order_type_wise_menu"
-        )
-
-        if order_type_wise_menu:
-            menu = frappe.db.get_value(
-                "Order Type Menu",
-                {"parent": restaurant, "order_type": order_type},
-                "menu"
-            )
-            if not menu:
-                 menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
-
-        else:
-            menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
-
-    # Default menu if nothing is selected
-    else:
-        menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
+    menu = get_branch_menu(branch, room=room, order_type=order_type, cashier=cashier)
 
     if not menu:
-        frappe.throw(_("Please set an active menu for Restaurant {0}").format(restaurant))
+        frappe.throw(_("Please set a Default Menu on Branch {0}").format(branch))
 
 
     # Get menu items (your existing code)

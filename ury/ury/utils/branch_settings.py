@@ -46,6 +46,22 @@ def _get_child_menu(branch, doctype, parentfield, filters):
 	)
 
 
+def get_branch_room_menu(branch, room):
+	"""The Menu for Room row of ``room`` on ``branch``, ignoring the room-wise
+	switch and with no fallback. None when there is no row."""
+	if not branch or not room:
+		return None
+	return _get_child_menu(branch, "Menu for Room", MENU_FOR_ROOM_FIELD, {"room": room})
+
+
+def get_branch_order_type_menu(branch, order_type):
+	"""The Order Type Menu row of ``order_type`` on ``branch``, ignoring the
+	order-type-wise switch and with no fallback. None when there is no row."""
+	if not branch or not order_type:
+		return None
+	return _get_child_menu(branch, "Order Type Menu", ORDER_TYPE_MENU_FIELD, {"order_type": order_type})
+
+
 def get_branch_menu(branch, room=None, order_type=None, cashier=False):
 	"""Resolve the URY Menu for ``branch``.
 

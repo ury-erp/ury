@@ -298,7 +298,9 @@ def _ordering_context_response(raw_session_token, source, profile, table, layout
     return {
         "session": raw_session_token,
         "source": source,
-        "restaurant": profile.restaurant,
+        "branch": profile.branch,
+        # Deprecated alias of "branch" (URY Restaurant removed); kept for one release for old self-order clients.
+        "restaurant": profile.branch,
         # Company for the V3-44 availability display check (get_item_availability
         # requires branch+company; see self-order's lib/availability.ts). Derived
         # from profile.branch the same way _resolve_or_create_pos_invoice() already
