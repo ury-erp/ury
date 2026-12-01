@@ -172,9 +172,10 @@ def getBranchRoom():
 def getRoom():
     user = frappe.session.user
     sql_query = """
-        SELECT b.branch, a.room
+        SELECT b.branch, a.room, r.disabled
         FROM `tabURY User` AS a
         INNER JOIN `tabBranch` AS b ON a.parent = b.name
+        LEFT JOIN `tabURY Room` AS r ON r.name = a.room
         WHERE a.user = %s
     """
     branch_array = frappe.db.sql(sql_query, user, as_dict=True)
@@ -185,8 +186,9 @@ def getRoom():
     room_details = [
         {
             "name": row.get("room"),
-            "branch": row.get("branch")
-        } 
+            "branch": row.get("branch"),
+            "disabled": row.get("disabled"),
+        }
         for row in branch_array
     ]
 

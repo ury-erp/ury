@@ -19,8 +19,12 @@ phase) because the autoname logic under test directly reads
 `self.restaurant`'s *name*, which only exists once a document is created.
 """
 
+import json
+import os
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import cint
 
 from ury.ury.tests.factories import make_branch
 
@@ -88,3 +92,19 @@ class TestURYTable(FrappeTestCase):
 		table_a = self._make_table(restaurant, room, branch)
 		table_b = self._make_table(restaurant, room, branch)
 		self.assertNotEqual(table_a.name, table_b.name)
+
+	def test_disabled_field_schema_default(self):
+		# The `disabled` Check (default 0, shown in list view) drives the
+		# new-selection exclusion in reservation availability and the desk
+		# order form's table grid. Asserted at JSON-source level so it runs
+		# before `bench migrate` syncs the column into `tabURY Table`.
+		json_path = os.path.join(os.path.dirname(__file__), "ury_table.json")
+		with open(json_path) as f:
+			meta = json.load(f)
+
+		field = next((f for f in meta["fields"] if f.get("fieldname") == "disabled"), None)
+		self.assertIsNotNone(field, "URY Table must define a `disabled` field")
+		self.assertEqual(field["fieldtype"], "Check")
+		self.assertEqual(field["default"], "0")
+		self.assertEqual(cint(field["in_list_view"]), 1)
+		self.assertIn("disabled", meta["field_order"])

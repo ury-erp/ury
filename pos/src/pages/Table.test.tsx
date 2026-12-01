@@ -35,6 +35,13 @@ vi.mock("../lib/table-utils", () => ({
   sortTablesByMergeGroups: (tables: any[]) => tables,
   formatReservationTime: vi.fn(() => ""),
   isReservationLockWindowActive: vi.fn(() => false),
+  isTableDisabled: (table: any) => Number(table?.disabled) === 1,
+  isOperationalTableVisible: (table: any) =>
+    table.occupied === 1 || Number(table?.disabled) !== 1,
+  filterOperationalTables: (tables: any[]) =>
+    tables.filter(
+      (table: any) => table.occupied === 1 || Number(table?.disabled) !== 1
+    ),
 }));
 
 // Mock order API
@@ -173,7 +180,7 @@ describe("Table View", () => {
 
     render(<Table />);
 
-    expect(screen.getByTestId("spinner")).toBeInTheDocument();
+    expect(screen.getAllByTestId("spinner").length).toBeGreaterThan(0);
   });
 
   it("displays rooms as tab buttons", async () => {
@@ -191,6 +198,24 @@ describe("Table View", () => {
     await waitFor(() => {
       const badges = screen.getAllByTestId("badge");
       expect(badges.length).toBeGreaterThan(0);
+    });
+  });
+
+  it("refreshes cached room counts from the API", async () => {
+    sessionStorage.setItem(
+      "ury_room_counts_Kozhikode",
+      JSON.stringify({ "Main Hall": 7, VIP: 7 })
+    );
+    getTableCountMock.mockResolvedValue(9);
+
+    render(<Table />);
+
+    await waitFor(() => {
+      expect(getTableCountMock).toHaveBeenCalledTimes(2);
+    });
+    expect(JSON.parse(sessionStorage.getItem("ury_room_counts_Kozhikode")!)).toEqual({
+      "Main Hall": 9,
+      VIP: 9,
     });
   });
 
@@ -261,5 +286,48 @@ describe("Table View", () => {
     await waitFor(() => {
       expect(screen.getByText(/tables.no_tables_found/i)).toBeInTheDocument();
     });
+  });
+
+  it("hides disabled free tables but keeps disabled occupied tables on the floor grid", async () => {
+    getTablesMock.mockResolvedValue([
+      { name: "T1", occupied: 0, restaurant_room: "Main Hall" },
+      { name: "T2", occupied: 0, disabled: 1, restaurant_room: "Main Hall" },
+      { name: "T3", occupied: 1, disabled: 1, restaurant_room: "Main Hall" },
+    ]);
+
+    render(<Table />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("table-T1")).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("table-T2")).not.toBeInTheDocument();
+    // Disabled but occupied: the open order must stay reachable for settlement.
+    expect(screen.getByTestId("table-T3")).toBeInTheDocument();
+  });
+
+  it("brings a re-enabled table back after refresh", async () => {
+    const user = userEvent.setup();
+    getTablesMock
+      .mockResolvedValueOnce([
+        { name: "T1", occupied: 0, disabled: 1, restaurant_room: "Main Hall" },
+      ])
+      .mockResolvedValueOnce([
+        { name: "T1", occupied: 0, disabled: 0, restaurant_room: "Main Hall" },
+      ]);
+
+    render(<Table />);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("table-T1")).not.toBeInTheDocument();
+    });
+
+    // Re-selecting the current room forces a fresh load (useCache: false),
+    // the same path the refresh buttons take.
+    await user.click(screen.getByText("Main Hall"));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("table-T1")).toBeInTheDocument();
+    });
+    expect(getTablesMock).toHaveBeenCalledTimes(2);
   });
 });

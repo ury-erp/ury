@@ -4,11 +4,12 @@ import { usePOSStore } from '../store/pos-store';
 import { Dialog, DialogContent } from '@ury/ui';
 import { Button } from '@ury/ui';
 import { cn } from '@ury/ui';
+import { naturalCompare } from '@ury/core';
 import { getRooms, getTables, Room, Table } from '../lib/table-api';
 import { Badge } from '@ury/ui';
 import { Spinner } from '@ury/ui';
 import { TableShapeIcon } from './TableShapeIcon';
-import { getMergeGroupMembers, formatMergedTableLabelFromGroup } from '../lib/table-utils';
+import { getMergeGroupMembers, formatMergedTableLabelFromGroup, filterOperationalTables } from '../lib/table-utils';
 import { t } from '../i18n';
 
 interface Props {
@@ -26,7 +27,7 @@ const TableSelectionDialog: React.FC<Props> = ({ onClose }) => {
   const [error, setError] = useState<string | null>(null);
 
   const sortTables = (tables: Table[]): Table[] => {
-    return [...tables].sort((a, b) => a.name.localeCompare(b.name));
+    return [...tables].sort((a, b) => naturalCompare(a.name, b.name));
   };
 
   // Fetch rooms on mount with session storage
@@ -37,26 +38,11 @@ const TableSelectionDialog: React.FC<Props> = ({ onClose }) => {
       setError(null);
 
       try {
-        // Try to get rooms from session storage first
         const sessionKey = `ury_rooms_${posProfile.branch}`;
-        const cachedRooms = sessionStorage.getItem(sessionKey);
-        
-        if (cachedRooms) {
-          const parsedRooms = JSON.parse(cachedRooms) as Room[];
-          setRooms(parsedRooms);
-          if (parsedRooms.length > 0) {
-            setSelectedRoom(parsedRooms[0].name);
-          }
-        } else {
-          // If not in session storage, fetch from API
-          const fetchedRooms = await getRooms(posProfile.branch);
-          setRooms(fetchedRooms);
-          if (fetchedRooms.length > 0) {
-            setSelectedRoom(fetchedRooms[0].name);
-          }
-          // Store in session storage
-          sessionStorage.setItem(sessionKey, JSON.stringify(fetchedRooms));
-        }
+        const fetchedRooms = await getRooms(posProfile.branch);
+        setRooms(fetchedRooms);
+        setSelectedRoom(fetchedRooms[0]?.name ?? null);
+        sessionStorage.setItem(sessionKey, JSON.stringify(fetchedRooms));
       } catch (e) {
         setError(t('errors.failed_load_rooms') || 'Failed to load rooms');
       } finally {
@@ -73,16 +59,19 @@ const TableSelectionDialog: React.FC<Props> = ({ onClose }) => {
       setError(null);
       // If already cached, use cache
       if (tablesCache[selectedRoom]) {
-        setTables(sortTables(tablesCache[selectedRoom]));
+        setTables(sortTables(filterOperationalTables(tablesCache[selectedRoom])));
         setLoadingTables(false);
         return;
       }
       setLoadingTables(true);
       try {
         const fetchedTables = await getTables(selectedRoom);
-        const sortedTables = sortTables(fetchedTables);
+        // Never offer a disabled free table for a new order; disabled tables
+        // with an active order stay selectable so staff can open them.
+        const visibleTables = filterOperationalTables(fetchedTables);
+        const sortedTables = sortTables(visibleTables);
         setTables(sortedTables);
-        setTablesCache(prev => ({ ...prev, [selectedRoom]: fetchedTables }));
+        setTablesCache(prev => ({ ...prev, [selectedRoom]: visibleTables }));
       } catch (e) {
         setError(t('errors.failed_load_tables') || 'Failed to load tables');
         setTables([]);

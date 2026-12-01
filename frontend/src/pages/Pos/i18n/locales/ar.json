@@ -208,7 +208,9 @@
     "editing_layout_hint_title": "تعديل المخطط",
     "drag_tables_hint": "• اسحب الطاولات لتغيير موضعها",
     "autosave_hint": "• يتم حفظ التغييرات تلقائيًا",
-    "zoom_pan_hint": "استخدم التمرير للتكبير • اسحب الخلفية للتحريك"
+    "zoom_pan_hint": "استخدم التمرير للتكبير • اسحب الخلفية للتحريك",
+    "attention_badge_label": "يحتاج إلى انتباه",
+    "attention_badge_tooltip": "مشغول منذ {{minutes}} دقيقة أو أكثر — يحتاج إلى انتباه"
   },
   "footer": {
     "dashboard": "نظرة عامة",

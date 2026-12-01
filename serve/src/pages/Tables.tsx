@@ -26,6 +26,7 @@ import {
 import {
   getMergeGroupMembers,
   getTableMergeActions,
+  filterFloorTables,
   sortTablesByMergeGroups,
 } from '../lib/table-utils'
 import {
@@ -35,6 +36,11 @@ import {
   type ActiveTableOrder,
   type BranchCaptain,
 } from '../lib/captain-table-api'
+import {
+  ATTENTION_CLOCK_MS,
+  fetchServerTimeOffsetMs,
+  resolveAttentionThresholdMinutes,
+} from '../lib/table-attention'
 import { captainTransfer, tableTransfer } from '../lib/order-api'
 import CaptainTableCard, { type CaptainTableOwnership } from '../components/CaptainTableCard'
 import { OperationalTools } from '../operations'
@@ -52,7 +58,7 @@ export default function TablesPage() {
     error: contextError,
     refetch,
   } = useCaptainContext()
-  const { hasUnsentDraft, draftTable, discardDraft, startTakeaway, getDraftDestination, needsReconcile } =
+  const { hasUnsentDraft, draftTable, discardDraft, startTakeaway, getDraftDestination, needsReconcile, posProfile } =
     useServeStore()
   const logoutUser = useRootStore((s) => s.logoutUser)
 
@@ -60,6 +66,12 @@ export default function TablesPage() {
   const canAccessOther = Boolean(capabilities?.canAccessOtherCaptainsTables)
   const canTransferCaptain = Boolean(capabilities?.canTransferCaptain)
   const multipleCashier = Boolean(context?.pos_profile?.custom_enable_multiple_cashier)
+
+  // Attention badge threshold comes from the REAL cached POS Profile in the
+  // serve store (`getCombinedPosProfile()` → `tableAttention`), NOT from
+  // `useCaptainContext`'s capability shim, whose `tableAttention: 0` is a
+  // placeholder. Positive minutes only — otherwise the feature stays off.
+  const attentionThresholdMinutes = resolveAttentionThresholdMinutes(posProfile?.tableAttention)
 
   const [selectedRoom, setSelectedRoom] = useState<string | null>(null)
   const [branchRooms, setBranchRooms] = useState<Room[]>([])
@@ -156,7 +168,9 @@ export default function TablesPage() {
     try {
       const fetched = await getTables(roomName)
       if (requestId !== tablesRequestIdRef.current) return
-      setTables(sortTablesByMergeGroups(fetched))
+      // `disabled=1` blocks NEW selection: free disabled tables leave the grid
+      // while occupied disabled tables stay reachable for active-order access.
+      setTables(sortTablesByMergeGroups(filterFloorTables(fetched)))
     } catch {
       if (requestId !== tablesRequestIdRef.current) return
       setTablesError('Failed to load tables')
@@ -204,6 +218,39 @@ export default function TablesPage() {
     }, POLL_MS)
     return () => window.clearInterval(id)
   }, [selectedRoom, branch, loadTables, loadActiveOrders])
+
+  // Attention/elapsed clock, independent of the 15 s data polling above: the
+  // data poll re-renders with (possibly identical) fetched state, while this
+  // clock ticks "now" at least every 30 s and immediately when the tab becomes
+  // visible again, so elapsed minutes and the attention badge keep moving even
+  // when no new data arrived. No API calls — one fixed offset against the
+  // device clock, fetched once per screen load from the existing server-time
+  // endpoint (safe fallback: 0, i.e. trust the device clock).
+  const [serverTimeOffsetMs, setServerTimeOffsetMs] = useState(0)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchServerTimeOffsetMs().then((offset) => {
+      if (!cancelled) setServerTimeOffsetMs(offset)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    const tick = () => setNowMs(Date.now())
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') tick()
+    }
+    const intervalId = window.setInterval(tick, ATTENTION_CLOCK_MS)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [])
 
   useEffect(() => {
     if (!captainTransferSource || !branch) return
@@ -499,6 +546,8 @@ export default function TablesPage() {
                   ownership={ownership}
                   ownerName={ownership === 'mine' ? undefined : ownerNames.get(order?.waiter ?? '')}
                   mergePartners={mergePartners}
+                  attentionThresholdMinutes={attentionThresholdMinutes}
+                  serverNowMs={nowMs + serverTimeOffsetMs}
                   onTap={() => handleTableTap(table, order)}
                   menuOpen={menuOpenForTable === table.name}
                   onMenuOpenChange={(open) => setMenuOpenForTable(open ? table.name : null)}
