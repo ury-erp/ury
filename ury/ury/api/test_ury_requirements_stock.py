@@ -101,7 +101,7 @@ class TestGetPlanStockOnHandResolution(FrappeTestCase):
 		self.assertEqual(row["projected_qty"], 8)
 		self.assertEqual(row["allocatable_qty"], 6)
 		self.assertEqual(row["valuation_rate"], 12.5)
-		mock_get_allocatable_qty.assert_called_once_with("ITEM-1", "WH-KITCHEN", "Test Co")
+		mock_get_allocatable_qty.assert_called_once_with("ITEM-1", "WH-KITCHEN", "Test Co", for_planning=True)
 
 	@patch(f"{MODULE}.get_allocatable_qty")
 	@patch(f"{MODULE}.frappe.get_all")

@@ -139,7 +139,7 @@ def get_plan_stock_on_hand(branch=None, items=None):
 			continue
 
 		# Get allocatable quantity (via inventory projection module)
-		stock_data = get_allocatable_qty(item_code, resolved_warehouse, company)
+		stock_data = get_allocatable_qty(item_code, resolved_warehouse, company, for_planning=True)
 
 		# Get valuation rate from Item
 		valuation_rate = frappe.db.get_value("Item", item_code, "valuation_rate") or 0.0
