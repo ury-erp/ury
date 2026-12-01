@@ -13,9 +13,9 @@
   "minimum_seating",
   "table_shape",
   "column_break_vub4k",
+  "branch",
   "restaurant",
   "restaurant_room",
-  "branch",
   "layout_position_section",
   "layout_x",
   "layout_width",
@@ -55,7 +55,8 @@
    "fieldtype": "Link",
    "label": "Restaurant",
    "options": "URY Restaurant",
-   "reqd": 1
+   "hidden": 1,
+   "description": "DEPRECATED: Will be removed in future. Use Branch instead."
   },
   {
    "fieldname": "restaurant_room",
@@ -65,7 +66,6 @@
    "reqd": 1
   },
   {
-   "fetch_from": "restaurant.branch",
    "fieldname": "branch",
    "fieldtype": "Link",
    "label": "Branch",
@@ -149,7 +149,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-06-17 15:45:13.235634",
+ "modified": "2026-12-01 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Table",
