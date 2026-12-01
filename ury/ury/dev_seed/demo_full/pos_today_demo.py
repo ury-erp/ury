@@ -105,6 +105,8 @@ from datetime import timedelta
 import frappe
 from frappe.utils import cint, flt, get_datetime, now_datetime, today
 
+from ury.ury.utils.branch_settings import get_branch_settings
+
 MARK = "pos_today_demo"
 
 PAID_COUNT = 10
@@ -245,13 +247,13 @@ def _resolve_context(branch, user, force):
 	candidates = [branch] if branch else frappe.get_all("Branch", order_by="creation asc", pluck="name")
 	for b in candidates:
 		profile = frappe.db.exists("POS Profile", {"branch": b})  # == what getPosProfile() resolves
-		restaurant = frappe.db.get_value("URY Restaurant", {"branch": b}, "name")
-		if profile and restaurant:
-			ctx.branch, ctx.profile, ctx.restaurant = b, profile, restaurant
+		branch_settings = get_branch_settings(b)
+		if profile and branch_settings:
+			ctx.branch, ctx.profile, ctx.branch_settings = b, profile, branch_settings
 			break
 	else:
 		raise frappe.ValidationError(
-			"pos_today_demo: no Branch with both a POS Profile and a URY Restaurant found"
+			"pos_today_demo: no Branch with a POS Profile found"
 		)
 
 	pp = frappe.db.get_value(
@@ -271,7 +273,7 @@ def _resolve_context(branch, user, force):
 		_note(ctx, f"Branch.company ({branch_company}) != POS Profile.company ({ctx.company}); using the profile's")
 
 	ctx.rooms = frappe.get_all("URY Room", filters={"branch": ctx.branch}, pluck="name", order_by="name asc")
-	ctx.default_room = frappe.db.get_value("URY Restaurant", ctx.restaurant, "default_room") or (
+	ctx.default_room = ctx.branch_settings.get("custom_default_room") or (
 		ctx.rooms[0] if ctx.rooms else None
 	)
 	ctx.payment_modes = [
@@ -591,7 +593,6 @@ def _step_open_pos(ctx):
 					"company": ctx.company,
 					"pos_profile": ctx.profile,
 					"branch": ctx.branch,
-					"restaurant": ctx.restaurant,
 					"balance_details": balances,
 				}
 			)
