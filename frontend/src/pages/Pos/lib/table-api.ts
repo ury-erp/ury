@@ -1,5 +1,5 @@
 import { DOCTYPES } from '../data/doctypes';
-import { db } from '@ury/core';
+import { db, naturalCompare } from '@ury/core';
 
 export interface Room {
   name: string;
@@ -108,7 +108,7 @@ export async function getVacantTablesForBranch(
 
   return vacant.sort(
     (a, b) =>
-      a.restaurant_room.localeCompare(b.restaurant_room) || a.name.localeCompare(b.name)
+      a.restaurant_room.localeCompare(b.restaurant_room) || naturalCompare(a.name, b.name)
   );
 }
 

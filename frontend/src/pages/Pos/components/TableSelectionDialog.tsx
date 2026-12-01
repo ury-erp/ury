@@ -4,6 +4,7 @@ import { usePOSStore } from '../store/pos-store';
 import { Dialog, DialogContent } from '@ury/ui';
 import { Button } from '@ury/ui';
 import { cn } from '@ury/ui';
+import { naturalCompare } from '@ury/core';
 import { getRooms, getTables, Room, Table } from '../lib/table-api';
 import { Badge } from '@ury/ui';
 import { Spinner } from '@ury/ui';
@@ -26,7 +27,7 @@ const TableSelectionDialog: React.FC<Props> = ({ onClose }) => {
   const [error, setError] = useState<string | null>(null);
 
   const sortTables = (tables: Table[]): Table[] => {
-    return [...tables].sort((a, b) => a.name.localeCompare(b.name));
+    return [...tables].sort((a, b) => naturalCompare(a.name, b.name));
   };
 
   // Fetch rooms on mount with session storage

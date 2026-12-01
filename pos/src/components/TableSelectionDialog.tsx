@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { X, Square, AlertTriangle } from 'lucide-react';
+import { naturalCompare } from '@ury/core';
 import { usePOSStore } from '../store/pos-store';
 import { Dialog, DialogContent, Button, Badge, Spinner, showToast, cn } from '@ury/ui';
 import { getRooms, getTables, getActiveReservations, checkTableReservation, Room, Table, TableReservation } from '../lib/table-api';
@@ -25,7 +26,7 @@ const TableSelectionDialog: React.FC<Props> = ({ onClose }) => {
   const [tableWarning, setTableWarning] = useState<string | null>(null);
 
   const sortTables = (tables: Table[]): Table[] => {
-    return [...tables].sort((a, b) => a.name.localeCompare(b.name));
+    return [...tables].sort((a, b) => naturalCompare(a.name, b.name));
   };
 
   // Fetch active reservations for the branch

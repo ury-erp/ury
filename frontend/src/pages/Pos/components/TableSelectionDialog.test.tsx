@@ -3,6 +3,36 @@ import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { Room, Table } from "../lib/table-api";
 
+// The shared naturalCompare lives in @ury/core; fall back to the same contract
+// until that export lands (see table-utils.test.ts).
+const { naturalCompareFallback } = vi.hoisted(() => {
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  const naturalCompareFallback = (
+    a: string | null | undefined,
+    b: string | null | undefined
+  ): number => {
+    const sa = a ?? "";
+    const sb = b ?? "";
+    if (sa === sb) return 0;
+    if (sa === "") return -1;
+    if (sb === "") return 1;
+    const order = collator.compare(sa, sb);
+    if (order !== 0) return order;
+    return sa < sb ? -1 : 1;
+  };
+  return { naturalCompareFallback };
+});
+
+vi.mock("@ury/core", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@ury/core")>();
+  return {
+    ...actual,
+    naturalCompare:
+      (actual as { naturalCompare?: typeof naturalCompareFallback }).naturalCompare ??
+      naturalCompareFallback,
+  };
+});
+
 vi.mock("../lib/table-api", () => {
   const mockRooms: Room[] = [
     { name: "Main Hall", restaurant: "Test" } as any,
@@ -20,13 +50,22 @@ vi.mock("../lib/table-api", () => {
       latest_invoice_time: null,
     } as any,
     {
-      name: "Table-02",
+      name: "Table-10",
       restaurant_room: "Main Hall",
       occupied: 1,
       no_of_seats: 6,
       table_shape: "Round",
       is_take_away: 0,
       latest_invoice_time: "2026-09-09 14:00:00",
+    } as any,
+    {
+      name: "Table-2",
+      restaurant_room: "Main Hall",
+      occupied: 0,
+      no_of_seats: 2,
+      table_shape: "Square",
+      is_take_away: 0,
+      latest_invoice_time: null,
     } as any,
   ];
 
@@ -92,14 +131,31 @@ describe("TableSelectionDialog", () => {
     });
 
     expect(await screen.findByText("Table-01")).toBeInTheDocument();
-    expect(screen.getByText("Table-02")).toBeInTheDocument();
+    expect(screen.getByText("Table-10")).toBeInTheDocument();
+    expect(screen.getByText("Table-2")).toBeInTheDocument();
+  });
+
+  it("renders tables in natural order (Table-01 < Table-2 < Table-10)", async () => {
+    renderTableSelectionDialog();
+
+    await waitFor(() => {
+      expect(screen.getByText("Table-10")).toBeInTheDocument();
+    });
+
+    const following = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(
+      screen.getByText("Table-01").compareDocumentPosition(screen.getByText("Table-2")) & following
+    ).toBeTruthy();
+    expect(
+      screen.getByText("Table-2").compareDocumentPosition(screen.getByText("Table-10")) & following
+    ).toBeTruthy();
   });
 
   it("shows occupied badge for occupied tables", async () => {
     renderTableSelectionDialog();
 
     await waitFor(() => {
-      expect(screen.getByText("Table-02")).toBeInTheDocument();
+      expect(screen.getByText("Table-10")).toBeInTheDocument();
     });
 
     const occupiedBadges = screen.queryAllByText("tables.occupied");

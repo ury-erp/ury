@@ -1,3 +1,4 @@
+import { naturalCompare } from '@ury/core';
 import type { Table, TableReservation } from './table-api';
 
 export function formatReservationTime(reservedAt?: string | null): string {
@@ -97,7 +98,7 @@ export function getMergeGroupMembers(table: Table, allTables: Table[]): string[]
     }
   }
 
-  return members.sort((a, b) => a.localeCompare(b));
+  return members.sort(naturalCompare);
 }
 
 export function formatMergedTableLabel(
@@ -107,12 +108,12 @@ export function formatMergedTableLabel(
   if (!primary) return '';
   const partners = parseMergedWith(mergedTables);
   if (!partners.length) return primary;
-  return [primary, ...partners.sort((a, b) => a.localeCompare(b))].join(' + ');
+  return [primary, ...partners.sort(naturalCompare)].join(' + ');
 }
 
 export function formatMergedTableLabelFromGroup(members: string[]): string {
   if (!members.length) return '';
-  return [...members].sort((a, b) => a.localeCompare(b)).join(' + ');
+  return [...members].sort(naturalCompare).join(' + ');
 }
 
 function buildMergeClusters(tables: Table[]): string[][] {
@@ -147,10 +148,10 @@ function buildMergeClusters(tables: Table[]): string[][] {
         }
       }
     }
-    clusters.push(cluster.sort((a, b) => a.localeCompare(b)));
+    clusters.push(cluster.sort(naturalCompare));
   }
 
-  clusters.sort((a, b) => a[0].localeCompare(b[0]));
+  clusters.sort((a, b) => naturalCompare(a[0], b[0]));
   return clusters;
 }
 

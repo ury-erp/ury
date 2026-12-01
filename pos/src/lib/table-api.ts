@@ -1,5 +1,5 @@
 import { DOCTYPES } from '../data/doctypes';
-import { db, call } from '@ury/core';
+import { db, call, naturalCompare } from '@ury/core';
 
 export function extractErrorMessage(error: any, fallback = 'Failed to process reservation.'): string {
   if (!error) return fallback;
@@ -173,7 +173,7 @@ export async function getVacantTablesForBranch(
 
   return vacant.sort(
     (a, b) =>
-      a.restaurant_room.localeCompare(b.restaurant_room) || a.name.localeCompare(b.name)
+      a.restaurant_room.localeCompare(b.restaurant_room) || naturalCompare(a.name, b.name)
   );
 }
 

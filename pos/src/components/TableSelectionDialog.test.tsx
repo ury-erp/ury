@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import TableSelectionDialog from "./TableSelectionDialog";
 
@@ -230,5 +230,44 @@ describe("TableSelectionDialog", () => {
     await userEvent.click(room1Button);
 
     expect(getTablesMock.mock.calls.length).toBe(callCount);
+  });
+
+  // Asserts that the rendered table cards appear in exactly this order,
+  // regardless of the order the API returned them in.
+  const expectTableDomOrder = async (...names: string[]) => {
+    await waitFor(() => {
+      const elements = names.map((name) => screen.getByText(name));
+      for (let i = 0; i + 1 < elements.length; i += 1) {
+        expect(
+          elements[i].compareDocumentPosition(elements[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+      }
+    });
+  };
+
+  it("displays tables in natural name order (T1 < T2 < T10, Takeaway1 < Takeaway2 < Takeaway10)", async () => {
+    getTablesMock.mockResolvedValue([
+      { name: "T10", occupied: 0, table_shape: "Rectangle", no_of_seats: 4, layout_x: 300, layout_y: 100 },
+      { name: "T2", occupied: 0, table_shape: "Circle", no_of_seats: 2, layout_x: 200, layout_y: 100 },
+      { name: "Takeaway10", occupied: 0, table_shape: "Square", no_of_seats: 2, layout_x: 400, layout_y: 100 },
+      { name: "T1", occupied: 0, table_shape: "Square", no_of_seats: 6, layout_x: 100, layout_y: 100 },
+      { name: "Takeaway2", occupied: 0, table_shape: "Rectangle", no_of_seats: 4, layout_x: 500, layout_y: 100 },
+      { name: "Takeaway1", occupied: 0, table_shape: "Circle", no_of_seats: 2, layout_x: 600, layout_y: 100 },
+    ]);
+    render(<TableSelectionDialog onClose={vi.fn()} />);
+
+    await expectTableDomOrder("T1", "T2", "T10", "Takeaway1", "Takeaway2", "Takeaway10");
+  });
+
+  it("uses natural order for multi-number names and ignores case", async () => {
+    getTablesMock.mockResolvedValue([
+      { name: "A1B10", occupied: 0, table_shape: "Rectangle", no_of_seats: 4, layout_x: 100, layout_y: 100 },
+      { name: "T10", occupied: 0, table_shape: "Circle", no_of_seats: 2, layout_x: 200, layout_y: 100 },
+      { name: "A1B2", occupied: 0, table_shape: "Square", no_of_seats: 6, layout_x: 300, layout_y: 100 },
+      { name: "t2", occupied: 0, table_shape: "Square", no_of_seats: 2, layout_x: 400, layout_y: 100 },
+    ]);
+    render(<TableSelectionDialog onClose={vi.fn()} />);
+
+    await expectTableDomOrder("A1B2", "A1B10", "t2", "T10");
   });
 });

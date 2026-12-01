@@ -1,5 +1,5 @@
 import { DOCTYPES } from '../data/doctypes';
-import { db, call } from '@ury/core';
+import { db, call, naturalCompare } from '@ury/core';
 import type { Filter } from 'frappe-js-sdk/lib/db/types';
 import { parseMergedWith } from './table-utils';
 
@@ -163,7 +163,7 @@ export async function getVacantTablesForBranch(
     .filter((table) => !parseMergedWith(table.merged_with).length)
     .sort(
       (a, b) =>
-        a.restaurant_room.localeCompare(b.restaurant_room) || a.name.localeCompare(b.name)
+        a.restaurant_room.localeCompare(b.restaurant_room) || naturalCompare(a.name, b.name)
     )
 }
 
