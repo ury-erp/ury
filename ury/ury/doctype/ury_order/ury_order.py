@@ -1874,6 +1874,92 @@ def _backfill_previous_line_keys(previous_items, current_items):
     return previous_items
 
 
+def _resolve_order_type_change(invoice_name, order_type, posprofile):
+    """Describe an order type change on an existing invoice, or return None.
+
+    Changing the order type of an open invoice is allowed only when the POS
+    Profile has "Enable Order Type Edit" (`custom_edit_order_type`) set.
+    """
+    if not invoice_name or not order_type:
+        return None
+
+    existing = frappe.db.get_value(
+        "POS Invoice",
+        invoice_name,
+        ["order_type", "restaurant_table", "custom_merged_tables"],
+        as_dict=True,
+    )
+    if not existing or not existing.order_type or existing.order_type == order_type:
+        return None
+
+    if not cint(posprofile.get("custom_edit_order_type")):
+        frappe.throw(
+            _("Changing the order type is not enabled in the POS Profile."),
+            frappe.PermissionError,
+        )
+
+    # Every table the invoice currently holds (primary + merged partners). The
+    # ones the order will no longer occupy are freed after the save; entering
+    # Dine In removes the newly chosen table from this list.
+    release = []
+    for t in [existing.restaurant_table] + (existing.custom_merged_tables or "").split(","):
+        t = (t or "").strip()
+        if t and t not in release:
+            release.append(t)
+
+    return {
+        "old": existing.order_type,
+        "new": order_type,
+        "release": release,
+    }
+
+
+def _apply_order_type_change(invoice, change, table):
+    """Re-resolve table, price list and taxes on an invoice whose order type changed.
+
+    The invoice must have been loaded without a table lookup, so its price list
+    comes from the new order type's menu (`get_menu_name`, which honours
+    "Order Type Wise Menu"). Returns the table `sync_order` should use: the
+    requested table for Dine In, otherwise None. Tables of an order that leaves
+    a table are released by the caller after the invoice saves
+    (`change["release"]`).
+    """
+    if change["new"] == "Dine In":
+        if not table:
+            frappe.throw(_("Please select a table for a Dine In order."))
+        if table != invoice.restaurant_table and (
+            frappe.db.get_value("URY Table", table, "occupied") or _open_invoice_names_for_table(table)
+        ):
+            frappe.throw(_("Table {0} is already occupied.").format(table))
+
+        _branch, menu_name, restaurant = get_restaurant_and_menu_name(table)
+        # Tables the order held before (e.g. a take-away table) are freed,
+        # except the one it is now seated at.
+        change["release"] = [t for t in change["release"] if t != table]
+        invoice.restaurant_table = table
+        invoice.custom_merged_tables = None
+        invoice.taxes_and_charges = frappe.db.get_value(
+            "URY Restaurant", restaurant, "default_tax_template"
+        )
+        invoice.selling_price_list = frappe.db.get_value(
+            "Price List", dict(restaurant_menu=menu_name, enabled=1)
+        )
+        return table
+
+    invoice.restaurant_table = None
+    invoice.custom_merged_tables = None
+
+    if change["new"] == "Aggregators":
+        branch_applies_taxes = frappe.db.get_value("Branch", invoice.branch, "custom_no_taxes") == 0
+        if not branch_applies_taxes:
+            # The non-table lookup leaves the previous template in place for
+            # this case; an Aggregators order without taxes must not keep it.
+            invoice.taxes_and_charges = None
+            invoice.set("taxes", [])
+    # Aggregators price list is resolved from Aggregator Settings in sync_order.
+    return None
+
+
 @frappe.whitelist()
 def sync_order(
     items,
@@ -1915,7 +2001,15 @@ def sync_order(
         )
         return {"status": "Failure"}
 
-    invoice = get_order_invoice(table, invoice,order_type)
+    order_type_change = _resolve_order_type_change(invoice, order_type, posprofile)
+    if order_type_change:
+        # Load by name without the table lookup: the price list then comes from
+        # the new order type's menu, and a requested Dine In table (not the
+        # invoice's current one) would not be found by a table lookup.
+        invoice = get_order_invoice(None, invoice, order_type)
+        table = _apply_order_type_change(invoice, order_type_change, table)
+    else:
+        invoice = get_order_invoice(table, invoice,order_type)
 
     if invoice.name and not frappe.has_permission("POS Invoice", "write", doc=invoice):
         frappe.throw(_("Not permitted to modify this order"), frappe.PermissionError)
@@ -1953,7 +2047,7 @@ def sync_order(
         # Enforce server-side reservation lock check ONLY for NEW table orders or table changes
         is_new_order = not bool(getattr(invoice, "name", None)) or (
             getattr(invoice, "restaurant_table", None) and invoice.restaurant_table != table
-        )
+        ) or bool(order_type_change and order_type_change["new"] == "Dine In")
         if is_new_order and (order_type == "Dine In" or (invoice and getattr(invoice, "order_type", None) == "Dine In")):
             from ury.ury.api.table_reservation import check_table_reservation, parse_to_datetime
             active_res = check_table_reservation(table)
@@ -2057,7 +2151,8 @@ def sync_order(
     if not customer:
         frappe.throw("Please enter valid customer details")
     else:
-        _validate_customer_change(invoice, customer)
+        if not order_type_change:
+            _validate_customer_change(invoice, customer)
         invoice.customer = customer
 
     if order_type:
@@ -2241,8 +2336,17 @@ def sync_order(
         frappe.log_error(error_msg, "KOT Error")
         frappe.throw(_("Failed to create kitchen order ticket(s) for this order: {0}").format(str(e)))
 
+    # An order moved off Dine In frees the table(s) it was holding.
+    for released_table in (order_type_change or {}).get("release", []):
+        frappe.db.set_value(
+            "URY Table",
+            released_table,
+            {"occupied": 0, "latest_invoice_time": None},
+            update_modified=False,
+        )
+
     # table status
-    if invoice.invoice_printed == 0:
+    if invoice.invoice_printed == 0 and invoice.restaurant_table:
         frappe.db.set_value(
             "URY Table", invoice.restaurant_table, {"occupied": 1, "latest_invoice_time": invoice.creation}
         )
