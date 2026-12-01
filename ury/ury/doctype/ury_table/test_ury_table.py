@@ -4,19 +4,18 @@
 """Doctype-level coverage for URY Table.
 
 TRACK.md Phase 2 item 2 / COVERAGE_GAP_ANALYSIS.md Table 3: the doctype had
-no test file at all. Unlike its sibling stubs (`URY Room`, `URY Restaurant`,
-which are bare `pass` controllers with no logic to test beyond framework
-CRUD), `URYTable.autoname()` has real logic: it slugifies the linked
-restaurant's name (collapsing repeated "-" from spaces) and appends a
-running counter via `make_autoname`. That naming scheme drives every
-table-scoped reference in the order/KOT flow, so a regression here (e.g. a
-restaurant name change breaking the slug) would be silent everywhere else.
+no test file at all. Unlike its sibling stubs (`URY Room`, which is a bare
+`pass` controller with no logic to test beyond framework CRUD),
+`URYTable.autoname()` has real logic: it slugifies the linked *branch's* name
+(collapsing repeated "-" from spaces) and appends a running counter via
+`make_autoname`. That naming scheme drives every table-scoped reference in the
+order/KOT flow, so a regression here (e.g. a branch name change breaking the
+slug) would be silent everywhere else. The prefix used to come from the
+(now deprecated) URY Restaurant; it is the Branch since the
+restaurant-to-branch change, so no URY Restaurant fixture is needed.
 
-`restaurant`/`restaurant_room` are mandatory Links; building real `URY
-Restaurant`/`URY Room` fixtures is unavoidable here (unlike the
-payment-terminal-transaction and self-ordering-profile tests in this same
-phase) because the autoname logic under test directly reads
-`self.restaurant`'s *name*, which only exists once a document is created.
+Branch names are passed explicitly: the `make_branch()` factory otherwise
+falls back to Faker, which is not installed on every bench.
 """
 
 import frappe
@@ -40,51 +39,40 @@ class TestURYTable(FrappeTestCase):
 		room.insert(ignore_permissions=True, ignore_mandatory=True)
 		return room
 
-	def _make_restaurant(self, branch, room, restaurant_name):
-		company = frappe.db.get_value("Company", {}, "name") or "_Test Company"
-		restaurant = frappe.get_doc({
-			"doctype": "URY Restaurant",
-			"name": restaurant_name,
-			"company": company,
-			"invoice_series_prefix": frappe.generate_hash(length=4).upper(),
-			"branch": branch.name,
-			"default_room": room.name,
-		})
-		restaurant.insert(ignore_permissions=True, ignore_mandatory=True)
-		return restaurant
-
-	def _make_table(self, restaurant, room, branch):
+	def _make_table(self, room, branch):
 		table = frappe.get_doc({
 			"doctype": "URY Table",
-			"restaurant": restaurant.name,
 			"restaurant_room": room.name,
 			"branch": branch.name,
 		})
 		table.insert(ignore_permissions=True, ignore_mandatory=True)
 		return table
 
-	def test_autoname_uses_restaurant_name_as_prefix(self):
-		branch = make_branch()
+	def test_autoname_uses_branch_name_as_prefix(self):
+		branch = make_branch(branch="Grillax Downtown")
 		room = self._make_room(branch)
-		restaurant = self._make_restaurant(branch, room, "Grillax Downtown")
-		table = self._make_table(restaurant, room, branch)
+		table = self._make_table(room, branch)
 		self.assertTrue(table.name.startswith("Grillax-Downtown-"))
 
 	def test_autoname_collapses_repeated_dashes_from_spaces(self):
-		# restaurant.replace(" ", "-") on a name with multiple consecutive
+		# branch.replace(" ", "-") on a name with multiple consecutive
 		# spaces would otherwise leave "--" in the slug; re.sub("-+", "-", ...)
 		# is supposed to collapse that.
-		branch = make_branch()
+		branch = make_branch(branch="Grillax  Multi   Space")
 		room = self._make_room(branch)
-		restaurant = self._make_restaurant(branch, room, "Grillax  Multi   Space")
-		table = self._make_table(restaurant, room, branch)
+		table = self._make_table(room, branch)
 		self.assertNotIn("--", table.name)
 		self.assertTrue(table.name.startswith("Grillax-Multi-Space-"))
 
-	def test_two_tables_for_same_restaurant_get_distinct_names(self):
-		branch = make_branch()
+	def test_two_tables_for_same_branch_get_distinct_names(self):
+		branch = make_branch(branch="Grillax Distinct Names")
 		room = self._make_room(branch)
-		restaurant = self._make_restaurant(branch, room, "Grillax Distinct Names")
-		table_a = self._make_table(restaurant, room, branch)
-		table_b = self._make_table(restaurant, room, branch)
+		table_a = self._make_table(room, branch)
+		table_b = self._make_table(room, branch)
 		self.assertNotEqual(table_a.name, table_b.name)
+
+	def test_autoname_requires_branch(self):
+		# Naming runs before mandatory validation, so the controller guards it.
+		table = frappe.get_doc({"doctype": "URY Table", "restaurant_room": "Any Room"})
+		with self.assertRaises(frappe.ValidationError):
+			table.autoname()

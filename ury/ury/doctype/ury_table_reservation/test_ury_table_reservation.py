@@ -22,7 +22,6 @@ class TestURYTableReservation(FrappeTestCase):
     def setUp(self):
         cust_group = frappe.db.get_value("Customer Group", {"is_group": 0}, "name") or "Individual"
         territory = frappe.db.get_value("Territory", {"is_group": 0}, "name") or "All Territories"
-        restaurant = "KFC"
         self.branch = "KFC"
 
         # Create test customer if not exists
@@ -74,27 +73,12 @@ class TestURYTableReservation(FrappeTestCase):
             })
             room.insert(ignore_permissions=True)
 
-        # Create test restaurant if not exists (URY Table links to it, and it
-        # requires a company and a default room on version-16)
-        if not frappe.db.exists("URY Restaurant", restaurant):
-            restaurant_doc = frappe.get_doc({
-                "doctype": "URY Restaurant",
-                "name": restaurant,
-                "restaurant_name": restaurant,
-                "company": frappe.db.get_value("Company", {}, "name"),
-                "invoice_series_prefix": "KFC-",
-                "branch": self.branch,
-                "default_room": "_Test Reservation Room",
-            })
-            restaurant_doc.insert(ignore_permissions=True)
-
         # Create test table if not exists
         if not frappe.db.exists("URY Table", "_Test Reservation Table 1"):
             table = frappe.get_doc({
                 "doctype": "URY Table",
                 "name": "_Test Reservation Table 1",
                 "table_name": "_Test Reservation Table 1",
-                "restaurant": restaurant,
                 "restaurant_room": "_Test Reservation Room",
                 "branch": self.branch,
                 "no_of_seats": 4,

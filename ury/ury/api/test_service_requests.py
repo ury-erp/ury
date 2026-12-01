@@ -358,7 +358,7 @@ class TestServiceRequestRealPermissionBoundary(FrappeTestCase):
     actual doctype-level 'write' permission check on URY Service Request has
     never run for real against a real session/role-permission table -- same
     class of gap as round 3's branch-operational-state/service-line findings.
-    Builds a real Branch -> URY Room -> URY Restaurant -> URY Table -> URY
+    Builds a real Branch -> URY Room -> URY Table -> URY
     Service Request fixture chain (per each doctype's own required-field
     list) rather than mocking get_doc, so the has_permission(doc=req) call
     evaluates against a real document.
@@ -370,10 +370,9 @@ class TestServiceRequestRealPermissionBoundary(FrappeTestCase):
         from ury.ury.tests.factories import make_branch
 
         cls.branch = make_branch(branch="P4R4 SR Branch")
-        company = frappe.db.get_value("Company", {}, "name") or "_Test Company"
 
-        # Both URY Room and URY Restaurant use "autoname": "prompt"/"Prompt"
-        # (confirmed by reading their doctype JSON), so `name` must be set
+        # URY Room uses "autoname": "prompt"
+        # (confirmed by reading its doctype JSON), so `name` must be set
         # explicitly -- omitting it hits Frappe's own "Please set the
         # document name" ValidationError before this fixture is ever
         # created, not a bug in the guard under test.
@@ -386,18 +385,6 @@ class TestServiceRequestRealPermissionBoundary(FrappeTestCase):
                 "branch": cls.branch.name,
             }).insert(ignore_permissions=True, ignore_mandatory=True)
 
-        if frappe.db.exists("URY Restaurant", {"branch": cls.branch.name}):
-            cls.restaurant = frappe.get_doc("URY Restaurant", {"branch": cls.branch.name})
-        else:
-            cls.restaurant = frappe.get_doc({
-                "doctype": "URY Restaurant",
-                "name": "P4R4 SR Restaurant",
-                "company": company,
-                "invoice_series_prefix": "P4R4SR",
-                "branch": cls.branch.name,
-                "default_room": cls.room.name,
-            }).insert(ignore_permissions=True, ignore_mandatory=True)
-
         # URY Table also autonames via "prompt" -- confirmed via its
         # doctype JSON's autoname field, not assumed.
         if frappe.db.exists("URY Table", "P4R4 SR Table"):
@@ -406,7 +393,6 @@ class TestServiceRequestRealPermissionBoundary(FrappeTestCase):
             cls.table = frappe.get_doc({
                 "doctype": "URY Table",
                 "name": "P4R4 SR Table",
-                "restaurant": cls.restaurant.name,
                 "restaurant_room": cls.room.name,
                 "branch": cls.branch.name,
             }).insert(ignore_permissions=True, ignore_mandatory=True)

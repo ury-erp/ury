@@ -21,6 +21,22 @@ from ury.ury.doctype.ury_order.ury_order import get_order_invoice
 from ury.ury.doctype.ury_order.ury_order import get_table_order_context, get_captain_context
 from ury.ury.doctype.ury_order.ury_order import table_transfer, captain_transfer
 
+def _branch_settings(**overrides):
+    """Shape returned by `get_branch_settings` (one Branch `get_value(as_dict=True)`)."""
+    settings = frappe._dict(
+        company="Company A",
+        custom_invoice_series_prefix=None,
+        custom_aggregator_series_prefix=None,
+        custom_active_menu=None,
+        custom_default_tax_template=None,
+        custom_default_room=None,
+        custom_room_wise_menu=0,
+        custom_order_type_wise_menu=0,
+    )
+    settings.update(overrides)
+    return settings
+
+
 class TestURYOrderSEC11(FrappeTestCase):
     @patch("ury.ury.doctype.ury_order.ury_order.getBranch")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
@@ -339,8 +355,8 @@ class TestURYOrder(FrappeTestCase):
         mock_get_branch.return_value = "Test Branch"
 
         def get_value_side_effect(doctype, filters=None, fieldname=None, **kwargs):
-            if doctype == "URY Table" and fieldname == ["restaurant", "branch", "restaurant_room"]:
-                return ("Test Restaurant", "Test Branch", "Main Hall")
+            if doctype == "Branch":
+                return _branch_settings(custom_active_menu="Menu A")
             if doctype == "URY Table" and fieldname == ["branch", "restaurant_room"]:
                 return ("Test Branch", "Main Hall")
             if doctype == "URY Menu":
@@ -354,11 +370,11 @@ class TestURYOrder(FrappeTestCase):
         # it hit the real (empty) test DB and threw before this test's own
         # assertions ever ran. get_restaurant_and_menu_name() also calls the
         # top-level frappe.get_value() (distinct from frappe.db.get_value,
-        # already mocked above) to unpack (restaurant, branch, room) for
+        # already mocked above) to unpack (branch, room) for
         # the table -- also unmocked, also hitting the real empty test DB.
         with patch("ury.ury.doctype.ury_order.ury_order.frappe.db.sql"), \
              patch("ury.ury.doctype.ury_order.ury_order.frappe.db.exists", return_value=True), \
-             patch("ury.ury.doctype.ury_order.ury_order.frappe.get_value", return_value=("Restaurant A", "Test Branch", "Main Hall")):
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.get_value", return_value=("Test Branch", "Main Hall")):
             sync_order(
                 items='[{"item": "ITEM-1", "qty": 3}]',
                 cashier="fake_cashier",
@@ -440,8 +456,8 @@ class TestURYOrder(FrappeTestCase):
         mock_get_branch.return_value = "Test Branch"
 
         def get_value_side_effect(doctype, filters=None, fieldname=None, **kwargs):
-            if doctype == "URY Table" and fieldname == ["restaurant", "branch", "restaurant_room"]:
-                return ("Test Restaurant", "Test Branch", "Main Hall")
+            if doctype == "Branch":
+                return _branch_settings(custom_active_menu="Menu A")
             if doctype == "URY Table" and fieldname == ["branch", "restaurant_room"]:
                 return ("Test Branch", "Main Hall")
             if doctype == "URY Menu":
@@ -519,8 +535,8 @@ class TestURYOrder(FrappeTestCase):
         mock_get_branch.return_value = "Untouched Branch"
 
         def get_value_side_effect(doctype, filters=None, fieldname=None, **kwargs):
-            if doctype == "URY Table" and fieldname == ["restaurant", "branch", "restaurant_room"]:
-                return ("Test Restaurant", "Untouched Branch", "Main Hall")
+            if doctype == "Branch":
+                return _branch_settings(custom_active_menu="Menu A")
             if doctype == "URY Table" and fieldname == ["branch", "restaurant_room"]:
                 return ("Untouched Branch", "Main Hall")
             if doctype == "URY Menu":
@@ -573,7 +589,7 @@ class TestURYOrder(FrappeTestCase):
         mock_validate_menu,
         mock_get_restaurant_and_menu_name,
     ):
-        mock_get_restaurant_and_menu_name.return_value = ("Test Branch", "Menu A", "Test Restaurant")
+        mock_get_restaurant_and_menu_name.return_value = ("Test Branch", "Menu A", None)
         """A KOT/routing failure must abort sync_order loudly instead of being
         logged and swallowed -- otherwise a customer can be charged (invoice
         saved) while the kitchen never receives the item
@@ -613,8 +629,8 @@ class TestURYOrder(FrappeTestCase):
             # own logic ever runs, masking what this test is actually meant
             # to prove (see the same drift noted for other tests in this
             # file, sa-post-373-review-fixes verification).
-            if doctype == "URY Table" and fieldname == ["restaurant", "branch", "restaurant_room"]:
-                return ("Test Restaurant", "Test Branch", "Main Hall")
+            if doctype == "Branch":
+                return _branch_settings(custom_active_menu="Menu A")
             if doctype == "URY Table" and fieldname == ["branch", "restaurant_room"]:
                 return ("Test Branch", "Main Hall")
             if doctype == "URY Menu":
@@ -678,7 +694,9 @@ class TestURYOrder(FrappeTestCase):
         mock_get_roles.return_value = ["URY Manager"]
         mock_session.user = "manager@example.com"
         mock_has_permission.return_value = True
-        mock_get_value.return_value = "Menu A"
+        mock_get_value.side_effect = lambda doctype, *args, **kwargs: (
+            _branch_settings(custom_active_menu="Menu A") if doctype == "Branch" else "Menu A"
+        )
 
         with patch("ury.ury.doctype.ury_order.ury_order.frappe.db.sql"):
             with self.assertRaises(frappe.ValidationError):
@@ -698,11 +716,13 @@ class TestURYOrder(FrappeTestCase):
         mock_kot_execute.assert_not_called()
         self.assertEqual(mock_invoice.items, [existing_line])
 
+    @patch("ury.ury.doctype.ury_order.ury_order.get_menu_name", return_value="Menu A")
+    @patch("ury.ury.doctype.ury_order.ury_order.get_branch_settings", return_value=_branch_settings())
     @patch("ury.ury.doctype.ury_order.ury_order.getBranch")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_value")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.new_doc")
     def test_resolve_or_create_pos_invoice_sets_branch_for_no_table_new_invoice(
-        self, mock_new_doc, mock_get_value, mock_getBranch
+        self, mock_new_doc, mock_get_value, mock_getBranch, mock_settings, mock_menu
     ):
         """Regression for the 'Order reservation scope is incomplete' bug:
         the no-table (Take Away/Delivery) path built a new invoice but never
@@ -735,74 +755,96 @@ class TestURYOrder(FrappeTestCase):
         self.assertIsNone(invoice_name)
         self.assertEqual(invoice.branch, "Test Branch")
 
-    @patch("ury.ury.doctype.ury_order.ury_order.getBranch")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_value")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.new_doc")
-    def test_resolve_or_create_pos_invoice_sets_naming_series_for_no_table_new_invoice(
-        self, mock_new_doc, mock_db_get_value, mock_get_value, mock_getBranch
-    ):
+    def _resolve_no_table_new_invoice(self, settings, order_type="Take Away"):
+        """Run the no-table new-invoice path with Branch settings mocked at the
+        helper boundary (`get_branch_settings` as imported by ury_order)."""
+        mock_invoice = MagicMock()
+        mock_invoice.restaurant_table = None
+        with patch("ury.ury.doctype.ury_order.ury_order.getBranch", return_value="Test Branch"), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.get_value", return_value=None), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value", return_value=0), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.new_doc", return_value=mock_invoice), \
+             patch("ury.ury.doctype.ury_order.ury_order.get_menu_name", return_value="Menu A"), \
+             patch("ury.ury.doctype.ury_order.ury_order.get_branch_settings", return_value=settings):
+            invoice, invoice_name = _resolve_or_create_pos_invoice(
+                table=None, invoiceNo=None, order_type=order_type, is_payment=None
+            )
+        self.assertIsNone(invoice_name)
+        return invoice
+
+    def test_resolve_or_create_pos_invoice_sets_naming_series_for_no_table_new_invoice(self):
         """Regression for B01: a new non-dine-in (Take Away/Aggregator) POS
-        Invoice must resolve `naming_series` from `URY Restaurant.
-        invoice_series_prefix` the same way the dine-in (table) path already
+        Invoice must resolve `naming_series` from the Branch's
+        `custom_invoice_series_prefix` the same way the dine-in (table) path
         does, instead of silently falling back to the POS Profile default.
         """
-        mock_invoice = MagicMock()
-        mock_invoice.restaurant_table = None
-        mock_new_doc.return_value = mock_invoice
-        mock_getBranch.return_value = "Test Branch"
-        mock_get_value.return_value = None  # no existing open invoice
-
-        def db_get_value_side_effect(doctype, filters=None, fieldname=None, *args, **kwargs):
-            if doctype == "URY Restaurant" and filters == {"branch": "Test Branch"} and fieldname == "name":
-                return "Test Restaurant"
-            if doctype == "URY Restaurant" and filters == "Test Restaurant" and fieldname == "invoice_series_prefix":
-                return "TR-INV-"
-            return "Menu A"
-
-        mock_db_get_value.side_effect = db_get_value_side_effect
-
-        invoice, invoice_name = _resolve_or_create_pos_invoice(
-            table=None, invoiceNo=None, order_type="Take Away", is_payment=None
+        invoice = self._resolve_no_table_new_invoice(
+            _branch_settings(custom_invoice_series_prefix="TR-INV-")
         )
-
-        self.assertIsNone(invoice_name)
         self.assertEqual(invoice.naming_series, "TR-INV-")
 
-    @patch("ury.ury.doctype.ury_order.ury_order.getBranch")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_value")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.new_doc")
-    def test_resolve_or_create_pos_invoice_naming_series_none_when_unconfigured(
-        self, mock_new_doc, mock_db_get_value, mock_get_value, mock_getBranch
-    ):
-        """A restaurant with no `invoice_series_prefix` configured must not
-        crash order creation for the non-dine-in path -- mirrors the
-        dine-in path's existing behavior of leaving naming_series as
-        whatever frappe.db.get_value returns (None), not inventing a
-        different fallback.
+    def test_resolve_or_create_pos_invoice_naming_series_none_when_unconfigured(self):
+        """A branch with no `custom_invoice_series_prefix` configured must not
+        crash order creation for the non-dine-in path -- naming_series is left
+        as None (POS Profile default), no invented fallback.
         """
+        invoice = self._resolve_no_table_new_invoice(_branch_settings())
+        self.assertIsNone(invoice.naming_series)
+
+    def test_resolve_or_create_pos_invoice_no_table_uses_branch_tax_template(self):
+        invoice = self._resolve_no_table_new_invoice(
+            _branch_settings(custom_default_tax_template="VAT 5% - T")
+        )
+        self.assertEqual(invoice.taxes_and_charges, "VAT 5% - T")
+
+    def test_resolve_or_create_pos_invoice_no_table_aggregator_skips_tax_when_no_taxes(self):
+        """Aggregator orders on a branch with `custom_no_taxes` = 1 keep no tax
+        template (the template is only applied when custom_no_taxes == 0)."""
         mock_invoice = MagicMock()
         mock_invoice.restaurant_table = None
-        mock_new_doc.return_value = mock_invoice
-        mock_getBranch.return_value = "Test Branch"
-        mock_get_value.return_value = None
+        mock_invoice.taxes_and_charges = None
+        with patch("ury.ury.doctype.ury_order.ury_order.getBranch", return_value="Test Branch"), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.get_value", return_value=None), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value", return_value=1), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.new_doc", return_value=mock_invoice), \
+             patch("ury.ury.doctype.ury_order.ury_order.get_menu_name", return_value="Menu A"), \
+             patch(
+                 "ury.ury.doctype.ury_order.ury_order.get_branch_settings",
+                 return_value=_branch_settings(custom_default_tax_template="VAT 5% - T"),
+             ):
+            invoice, _name = _resolve_or_create_pos_invoice(
+                table=None, invoiceNo=None, order_type="Aggregators", is_payment=None
+            )
+        self.assertNotEqual(invoice.taxes_and_charges, "VAT 5% - T")
 
-        def db_get_value_side_effect(doctype, filters=None, fieldname=None, *args, **kwargs):
-            if doctype == "URY Restaurant" and filters == {"branch": "Test Branch"} and fieldname == "name":
-                return "Test Restaurant"
-            if doctype == "URY Restaurant" and filters == "Test Restaurant" and fieldname == "invoice_series_prefix":
-                return None
-            return "Menu A"
-
-        mock_db_get_value.side_effect = db_get_value_side_effect
-
-        invoice, invoice_name = _resolve_or_create_pos_invoice(
-            table=None, invoiceNo=None, order_type="Take Away", is_payment=None
-        )
-
+    def test_resolve_or_create_pos_invoice_table_path_uses_branch_settings(self):
+        """Dine-in (table) path: naming series and tax template come from the
+        Branch; menu from `get_restaurant_and_menu_name` (branch, menu, None)."""
+        mock_invoice = MagicMock()
+        mock_invoice.restaurant_table = "T1"
+        with patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all", return_value=[]), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value", return_value=0), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.new_doc", return_value=mock_invoice), \
+             patch(
+                 "ury.ury.doctype.ury_order.ury_order.get_restaurant_and_menu_name",
+                 return_value=("Test Branch", "Menu A", None),
+             ), \
+             patch(
+                 "ury.ury.doctype.ury_order.ury_order.get_branch_settings",
+                 return_value=_branch_settings(
+                     custom_invoice_series_prefix="TR-INV-", custom_default_tax_template="VAT 5% - T"
+                 ),
+             ), \
+             patch(
+                 "ury.ury.api.table_reservation.get_completed_reservation_for_table", return_value=None
+             ):
+            invoice, invoice_name = _resolve_or_create_pos_invoice(
+                table="T1", invoiceNo=None, order_type="Dine In", is_payment=None
+            )
         self.assertIsNone(invoice_name)
-        self.assertIsNone(invoice.naming_series)
+        self.assertEqual(invoice.naming_series, "TR-INV-")
+        self.assertEqual(invoice.taxes_and_charges, "VAT 5% - T")
+        self.assertEqual(invoice.branch, "Test Branch")
 
     @patch("ury.ury.doctype.ury_order.ury_order.reconcile_order_reservations")
     @patch("ury.ury.doctype.ury_order.ury_order.kot_execute")
@@ -843,7 +885,8 @@ class TestURYOrder(FrappeTestCase):
         # menu check's Item.disabled lookup truthily (since "Menu A" is a
         # non-empty string), wrongly throwing "Item ITEM-1 is disabled".
         mock_get_value.side_effect = lambda doctype, *args, **kwargs: (
-            0 if doctype == "Item" else "Menu A"
+            _branch_settings(custom_active_menu="Menu A") if doctype == "Branch"
+            else 0 if doctype == "Item" else "Menu A"
         )
 
         # _require_open_cashier_session() (fail-closed POS-open check) and the
@@ -990,7 +1033,8 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
         # Biryani is disabled". Restaurant/menu-name lookups just need a
         # truthy value; the disabled check specifically needs a falsy one.
         mock_get_value.side_effect = lambda doctype, *args, **kwargs: (
-            0 if doctype == "Item" else "Menu A"
+            _branch_settings(custom_active_menu="Menu A") if doctype == "Branch"
+            else 0 if doctype == "Item" else "Menu A"
         )
 
         priced = [{"item_code": "Biryani", "item_name": "Biryani", "qty": 1, "comment": None,
@@ -1686,7 +1730,9 @@ class TestGetOrderInvoiceOwnership(FrappeTestCase):
         mock_get_roles.return_value = ["URY Manager"]
         mock_session.user = "manager@example.com"
 
-        result = get_order_invoice(invoiceNo="POS-INV-001")
+        with patch("ury.ury.doctype.ury_order.ury_order.get_menu_name", return_value="Menu A"), \
+             patch("ury.ury.doctype.ury_order.ury_order.get_branch_settings", return_value=_branch_settings()):
+            result = get_order_invoice(invoiceNo="POS-INV-001")
 
         self.assertEqual(result.name, "POS-INV-001")
         # Elevated access short-circuits the room-membership lookup.

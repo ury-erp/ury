@@ -1204,7 +1204,6 @@ class TestAssignDeviceTable(unittest.TestCase):
         profile = MagicMock()
         profile.name = name
         profile.branch = branch
-        profile.restaurant = "Restaurant A"
         profile.enable_product_detail_page = 1
         profile.show_item_images = 1
         profile.show_item_descriptions = 1
