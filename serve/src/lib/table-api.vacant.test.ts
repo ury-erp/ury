@@ -87,6 +87,31 @@ describe('getVacantTablesForBranch (transfer destinations)', () => {
     expect(tables.map((t) => t.name)).toEqual(['T1'])
   })
 
+  it('excludes disabled tables from transfer destinations', async () => {
+    getDocListMock.mockResolvedValue([
+      row('T1'),
+      row('T2', 'Hall A', { disabled: 1 }),
+      row('T3', 'Hall A', { disabled: 0 }),
+    ])
+
+    const tables = await getVacantTablesForBranch('Branch 1')
+
+    expect(tables.map((t) => t.name)).toEqual(['T1', 'T3'])
+  })
+
+  it('requests the disabled field for table lists', async () => {
+    getDocListMock.mockResolvedValue([])
+
+    await getVacantTablesForBranch('Branch 1')
+
+    expect(getDocListMock).toHaveBeenCalledWith(
+      'URY Table',
+      expect.objectContaining({
+        fields: expect.arrayContaining(['disabled']),
+      })
+    )
+  })
+
   it('excludes the source table when excludeTable is given', async () => {
     getDocListMock.mockResolvedValue([row('T10'), row('T2'), row('T1')])
 

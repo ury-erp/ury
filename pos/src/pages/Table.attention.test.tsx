@@ -36,6 +36,13 @@ vi.mock('../lib/table-utils', () => ({
   sortTablesByMergeGroups: (tables: any[]) => tables,
   formatReservationTime: vi.fn(() => ''),
   isReservationLockWindowActive: vi.fn(() => false),
+  isTableDisabled: (table: any) => Number(table?.disabled) === 1,
+  isOperationalTableVisible: (table: any) =>
+    table.occupied === 1 || Number(table?.disabled) !== 1,
+  filterOperationalTables: (tables: any[]) =>
+    tables.filter(
+      (table: any) => table.occupied === 1 || Number(table?.disabled) !== 1
+    ),
 }));
 
 vi.mock('../lib/order-api', () => ({

@@ -5,7 +5,7 @@ import { Button, Spinner, showToast } from '@ury/ui';
 import { useCaptainContext } from '../hooks/useCaptainContext';
 import { getRooms, getTables, checkTableReservation, type Room, type Table } from '../../lib/table-api';
 import { getTableOrder } from '../../lib/order-api';
-import { getMergeGroupMembers, sortTablesByMergeGroups, formatReservationTime, isReservationLockWindowActive } from '../../lib/table-utils';
+import { getMergeGroupMembers, sortTablesByMergeGroups, formatReservationTime, isReservationLockWindowActive, filterOperationalTables } from '../../lib/table-utils';
 import { t } from '../../i18n';
 import {
   getActiveTableOrders,
@@ -91,7 +91,9 @@ export default function CaptainTables() {
     setTablesError(null);
     try {
       const fetchedTables = await getTables(roomName);
-      setTables(sortTablesByMergeGroups(fetchedTables));
+      // Hide disabled free tables; keep disabled occupied tables reachable so
+      // their open orders can be settled. Refresh brings back re-enabled ones.
+      setTables(sortTablesByMergeGroups(filterOperationalTables(fetchedTables)));
     } catch (err) {
       console.error(err);
       setTablesError('Failed to load tables');

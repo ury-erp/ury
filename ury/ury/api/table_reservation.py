@@ -768,6 +768,8 @@ def get_available_tables_for_reservation(branch=None, reserved_at=None, exclude_
     Filters out:
     1. Tables that are currently occupied where expected finish time exceeds the reservation time.
     2. Tables with another Confirmed/Active/Requested reservation overlapping the reservation window.
+    3. Tables marked disabled (blocked for new selection; occupied disabled tables
+       remain reachable through the active-order flow, not through availability).
     (Excludes exclude_reservation so editing a reservation does not conflict with itself).
     """
     if not branch or not reserved_at:
@@ -787,6 +789,7 @@ def get_available_tables_for_reservation(branch=None, reserved_at=None, exclude_
             LEFT JOIN `tabURY Room` r ON t.restaurant_room = r.name
             WHERE (t.branch = %s OR r.branch = %s)
               AND (t.is_take_away = 0 OR t.is_take_away IS NULL)
+              AND (t.disabled = 0 OR t.disabled IS NULL)
             ORDER BY t.restaurant_room ASC, t.name ASC
             """,
             (branch, branch),

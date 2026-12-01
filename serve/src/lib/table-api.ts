@@ -1,7 +1,7 @@
 import { DOCTYPES } from '../data/doctypes';
 import { db, call, naturalCompare } from '@ury/core';
 import type { Filter } from 'frappe-js-sdk/lib/db/types';
-import { parseMergedWith } from './table-utils';
+import { isTableDisabled, parseMergedWith } from './table-utils';
 
 export interface Room {
   name: string;
@@ -26,6 +26,8 @@ export interface Table {
   layout_x?: number;
   layout_y?: number;
   minimum_seating?: number;
+  /** URY Table `disabled` (Check, 0/1). Optional: older backends may not return it. */
+  disabled?: number;
 }
 
 /**
@@ -114,7 +116,8 @@ export async function getTables(room: string): Promise<Table[]> {
       'no_of_seats',
       'layout_x',
       'layout_y',
-      'minimum_seating'
+      'minimum_seating',
+      'disabled'
     ],
     filters: [['restaurant_room', '=', room]],
     limit: 0,
@@ -136,6 +139,7 @@ const TABLE_LIST_FIELDS = [
   'layout_x',
   'layout_y',
   'minimum_seating',
+  'disabled',
 ] as const;
 
 export async function getVacantTablesForBranch(
@@ -158,9 +162,9 @@ export async function getVacantTablesForBranch(
   const rows = tables as Table[];
   const vacant = excludeTable ? rows.filter((table) => table.name !== excludeTable) : rows
 
-  // Transfer destinations must be free and not part of a merge cluster.
+  // Transfer destinations must be free, enabled, and not part of a merge cluster.
   return vacant
-    .filter((table) => !parseMergedWith(table.merged_with).length)
+    .filter((table) => !isTableDisabled(table) && !parseMergedWith(table.merged_with).length)
     .sort(
       (a, b) =>
         a.restaurant_room.localeCompare(b.restaurant_room) || naturalCompare(a.name, b.name)

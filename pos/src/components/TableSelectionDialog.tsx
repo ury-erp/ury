@@ -6,7 +6,7 @@ import { Dialog, DialogContent, Button, Badge, Spinner, showToast, cn } from '@u
 import { getRooms, getTables, getActiveReservations, checkTableReservation, Room, Table, TableReservation } from '../lib/table-api';
 import { getTableOrder } from '../lib/order-api';
 import { TableShapeIcon } from './TableShapeIcon';
-import { getMergeGroupMembers, formatMergedTableLabelFromGroup, formatReservationTime, isReservationLockWindowActive } from '../lib/table-utils';
+import { getMergeGroupMembers, formatMergedTableLabelFromGroup, formatReservationTime, isReservationLockWindowActive, filterOperationalTables } from '../lib/table-utils';
 import { t } from '../i18n';
 
 interface Props {
@@ -96,16 +96,19 @@ const TableSelectionDialog: React.FC<Props> = ({ onClose }) => {
       if (!selectedRoom) return;
       setError(null);
       if (tablesCache[selectedRoom]) {
-        setTables(sortTables(tablesCache[selectedRoom]));
+        setTables(sortTables(filterOperationalTables(tablesCache[selectedRoom])));
         setLoadingTables(false);
         return;
       }
       setLoadingTables(true);
       try {
         const fetchedTables = await getTables(selectedRoom);
-        const sortedTables = sortTables(fetchedTables);
+        // Never offer a disabled free table for a new order; disabled tables
+        // with an active order stay selectable so staff can open them.
+        const visibleTables = filterOperationalTables(fetchedTables);
+        const sortedTables = sortTables(visibleTables);
         setTables(sortedTables);
-        setTablesCache(prev => ({ ...prev, [selectedRoom]: fetchedTables }));
+        setTablesCache(prev => ({ ...prev, [selectedRoom]: visibleTables }));
       } catch (e) {
         setError(t('errors.failed_load_tables') || 'Failed to load tables');
         setTables([]);

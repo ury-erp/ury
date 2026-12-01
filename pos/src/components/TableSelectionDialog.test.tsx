@@ -35,6 +35,13 @@ vi.mock("../lib/table-utils", () => ({
   formatMergedTableLabelFromGroup: () => null,
   formatReservationTime: () => '',
   isReservationLockWindowActive: () => false,
+  isTableDisabled: (table: any) => Number(table?.disabled) === 1,
+  isOperationalTableVisible: (table: any) =>
+    table.occupied === 1 || Number(table?.disabled) !== 1,
+  filterOperationalTables: (tables: any[]) =>
+    tables.filter(
+      (table: any) => table.occupied === 1 || Number(table?.disabled) !== 1
+    ),
 }));
 
 vi.mock("../i18n", () => ({
@@ -269,5 +276,31 @@ describe("TableSelectionDialog", () => {
     render(<TableSelectionDialog onClose={vi.fn()} />);
 
     await expectTableDomOrder("A1B2", "A1B10", "t2", "T10");
+  });
+
+  it("never offers disabled free tables for new orders", async () => {
+    getTablesMock.mockResolvedValue([
+      { name: "Table-1", occupied: 0, table_shape: "Rectangle", no_of_seats: 4, layout_x: 100, layout_y: 100 },
+      { name: "Table-2", occupied: 0, disabled: 1, table_shape: "Circle", no_of_seats: 2, layout_x: 200, layout_y: 100 },
+    ]);
+    render(<TableSelectionDialog onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Table-1")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Table-2")).not.toBeInTheDocument();
+  });
+
+  it("keeps disabled occupied tables selectable so existing orders stay reachable", async () => {
+    getTablesMock.mockResolvedValue([
+      { name: "Table-1", occupied: 0, table_shape: "Rectangle", no_of_seats: 4, layout_x: 100, layout_y: 100 },
+      { name: "Table-2", occupied: 1, disabled: 1, table_shape: "Circle", no_of_seats: 2, layout_x: 200, layout_y: 100 },
+    ]);
+    render(<TableSelectionDialog onClose={vi.fn()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText("Table-2")).toBeInTheDocument();
+    });
+    expect(screen.getAllByText("tables.occupied").length).toBeGreaterThan(0);
   });
 });

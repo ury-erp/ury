@@ -32,11 +32,14 @@ vi.mock('@ury/core', async (importOriginal) => {
 });
 
 import {
+  filterOperationalTables,
   formatMergedTableLabel,
   formatMergedTableLabelFromGroup,
   getMergeGroupMembers,
   getTableRenderGroups,
   isMergedTable,
+  isOperationalTableVisible,
+  isTableDisabled,
   parseMergedWith,
   sortTablesByMergeGroups,
 } from './table-utils';
@@ -77,6 +80,34 @@ describe('isMergedTable', () => {
 
   it('is true when merged_with names at least one partner', () => {
     expect(isMergedTable(buildTable({ merged_with: 'T-2' }))).toBe(true);
+  });
+});
+
+describe('table disabled visibility (operational floor grids)', () => {
+  it('isTableDisabled is true only for disabled === 1', () => {
+    expect(isTableDisabled(buildTable({ disabled: 1 }))).toBe(true);
+    expect(isTableDisabled(buildTable({ disabled: 0 }))).toBe(false);
+    // Rows fetched before the field existed carry no value -> operational.
+    expect(isTableDisabled(buildTable({}))).toBe(false);
+    expect(isTableDisabled(buildTable({ disabled: null }))).toBe(false);
+  });
+
+  it('hides a disabled table only while it is free', () => {
+    expect(isOperationalTableVisible(buildTable({ occupied: 0, disabled: 1 }))).toBe(false);
+    expect(isOperationalTableVisible(buildTable({ occupied: 0, disabled: 0 }))).toBe(true);
+    expect(isOperationalTableVisible(buildTable({ occupied: 1, disabled: 1 }))).toBe(true);
+    expect(isOperationalTableVisible(buildTable({ occupied: 0 }))).toBe(true);
+  });
+
+  it('filterOperationalTables keeps disabled occupied tables for settlement', () => {
+    const enabled = buildTable({ name: 'T-1', disabled: 0 });
+    const disabledFree = buildTable({ name: 'T-2', occupied: 0, disabled: 1 });
+    const disabledOccupied = buildTable({ name: 'T-3', occupied: 1, disabled: 1 });
+
+    expect(filterOperationalTables([enabled, disabledFree, disabledOccupied])).toEqual([
+      enabled,
+      disabledOccupied,
+    ]);
   });
 });
 

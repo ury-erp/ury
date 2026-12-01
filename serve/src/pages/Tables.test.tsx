@@ -1033,3 +1033,90 @@ describe('TablesPage attention badge', () => {
     expect(getServerTime).toHaveBeenCalledWith('ury.ury.api.ury_server_time.get_server_time')
   })
 })
+
+describe('TablesPage disabled tables', () => {
+  const tableRow = (name: string, extra?: Record<string, unknown>) => ({
+    name,
+    occupied: 0,
+    latest_invoice_time: null,
+    is_take_away: 0,
+    restaurant_room: 'Hall A',
+    table_shape: 'Square',
+    ...extra,
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useServeStore.getState().discardDraft()
+    useServeStore.setState({
+      selectedTable: null,
+      selectedRoom: null,
+      draftTable: null,
+      activeOrders: [],
+      needsReconcile: false,
+      selectedOrderType: TAKEAWAY,
+      posProfile: null,
+    })
+    getRooms.mockResolvedValue([{ name: 'Hall A', branch: 'Main' }])
+    getActiveTableOrders.mockResolvedValue(new Map())
+    getUserFullNames.mockResolvedValue(new Map())
+    stubContext()
+  })
+
+  it('hides free disabled tables but keeps occupied disabled tables reachable for their active order', async () => {
+    const user = userEvent.setup()
+    getTables.mockResolvedValue([
+      tableRow('T1'),
+      tableRow('T-OFF', { disabled: 1 }),
+      tableRow('T9', {
+        disabled: 1,
+        occupied: 1,
+        latest_invoice_time: '2026-11-30 10:00:00',
+      }),
+    ])
+    getActiveTableOrders.mockResolvedValue(
+      new Map([
+        [
+          'T9',
+          {
+            invoiceName: 'INV-9',
+            waiter: 'captain1',
+            grandTotal: 40,
+            invoicePrinted: false,
+          },
+        ],
+      ])
+    )
+
+    render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /T1/i })).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('button', { name: /T-OFF/i })).not.toBeInTheDocument()
+
+    // Occupied + disabled stays visible and opens the order (settle access).
+    await user.click(screen.getByRole('button', { name: /T9/i }))
+    expect(navigate).toHaveBeenCalledWith('/table/T9')
+  })
+
+  it('shows a disabled free table again once re-enabled (refresh reloads the floor)', async () => {
+    const user = userEvent.setup()
+    getTables
+      .mockResolvedValueOnce([tableRow('T7', { disabled: 1 }), tableRow('T1')])
+      .mockResolvedValue([tableRow('T7'), tableRow('T1')])
+
+    render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /T1/i })).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('button', { name: /T7/i })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /T7/i })).toBeInTheDocument()
+    })
+  })
+})

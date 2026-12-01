@@ -19,7 +19,7 @@ import {
   type TableReservation,
   type BranchReservationSettings,
 } from '../lib/table-api';
-import { getMergeGroupMembers, formatMergedTableLabelFromGroup, getTableRenderGroups, sortTablesByMergeGroups, formatReservationTime, isReservationLockWindowActive } from '../lib/table-utils';
+import { getMergeGroupMembers, formatMergedTableLabelFromGroup, getTableRenderGroups, sortTablesByMergeGroups, formatReservationTime, isReservationLockWindowActive, filterOperationalTables } from '../lib/table-utils';
 import { Spinner } from '@ury/ui';
 import { Button } from '@ury/ui';
 import { Badge } from '@ury/ui';
@@ -264,7 +264,10 @@ const TableView = () => {
       setLoadingTables(true);
       try {
         const fetchedTables = await getTables(roomName);
-        const sortedTables = sortTablesByMergeGroups(fetchedTables);
+        // Disabled free tables never render on the operational floor grid;
+        // disabled occupied tables stay so their open orders can be settled.
+        const visibleTables = filterOperationalTables(fetchedTables);
+        const sortedTables = sortTablesByMergeGroups(visibleTables);
         setTables(sortedTables);
         setTablesCache((prev) => ({ ...prev, [roomName]: sortedTables }));
       } catch (e) {

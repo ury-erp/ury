@@ -35,7 +35,7 @@ vi.mock('@ury/core', async (importOriginal) => {
   };
 });
 
-import { getVacantTablesForBranch } from './table-api';
+import { getVacantTablesForBranch, getTableCount } from './table-api';
 import type { Table } from './table-api';
 
 const buildTable = (name: string, restaurant_room: string): Table =>
@@ -97,5 +97,76 @@ describe('getVacantTablesForBranch', () => {
     const result = await getVacantTablesForBranch('Kozhikode', 'T-1');
 
     expect(result.map((t) => t.name)).toEqual(['T-2']);
+  });
+
+  it('strictly excludes disabled tables from the results', async () => {
+    getDocListMock.mockResolvedValueOnce([
+      buildTable('T-1', 'Hall'),
+      { ...buildTable('T-2', 'Hall'), disabled: 1 },
+      { ...buildTable('T-3', 'Patio'), disabled: 1 },
+    ]);
+
+    const result = await getVacantTablesForBranch('Kozhikode');
+
+    expect(result.map((t) => t.name)).toEqual(['T-1']);
+  });
+
+  it('treats a missing disabled field as enabled (pre-migration sites)', async () => {
+    getDocListMock.mockResolvedValueOnce([
+      buildTable('T-1', 'Hall'),
+      buildTable('T-2', 'Hall'),
+    ]);
+
+    const result = await getVacantTablesForBranch('Kozhikode');
+
+    expect(result.map((t) => t.name)).toEqual(['T-1', 'T-2']);
+  });
+});
+
+describe('getTableCount (room badges match the operational floor grid)', () => {
+  beforeEach(() => {
+    getDocListMock.mockReset();
+  });
+
+  it('counts free and occupied tables when none are disabled', async () => {
+    getDocListMock.mockResolvedValueOnce([
+      { name: 'T-1', occupied: 0 },
+      { name: 'T-2', occupied: 1 },
+    ]);
+
+    await expect(getTableCount('Hall')).resolves.toBe(2);
+  });
+
+  it('excludes disabled free tables but keeps disabled occupied tables', async () => {
+    getDocListMock.mockResolvedValueOnce([
+      { name: 'T-1', occupied: 0 },
+      { name: 'T-2', occupied: 0, disabled: 1 },
+      { name: 'T-3', occupied: 1, disabled: 1 },
+    ]);
+
+    await expect(getTableCount('Hall')).resolves.toBe(2);
+  });
+
+  it('treats a missing disabled field as enabled (pre-migration sites)', async () => {
+    getDocListMock.mockResolvedValueOnce([{ name: 'T-1', occupied: 0 }]);
+
+    await expect(getTableCount('Hall')).resolves.toBe(1);
+  });
+
+  it('requests occupied/disabled fields for the room', async () => {
+    getDocListMock.mockResolvedValueOnce([]);
+
+    await getTableCount('Hall', 'Kozhikode');
+
+    expect(getDocListMock).toHaveBeenCalledWith(
+      'URY Table',
+      expect.objectContaining({
+        fields: expect.arrayContaining(['occupied', 'disabled']),
+        filters: [
+          ['restaurant_room', '=', 'Hall'],
+          ['branch', '=', 'Kozhikode'],
+        ],
+      }),
+    );
   });
 });

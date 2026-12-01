@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
   canUnmergeTable,
+  filterFloorTables,
   formatMergedTableLabel,
   formatMergedTableLabelFromGroup,
   getMergeGroupMembers,
   getTableMergeActions,
   getTableRenderGroups,
+  isTableDisabled,
   sortTablesByMergeGroups,
 } from './table-utils'
 import type { Table } from './table-api'
@@ -22,6 +24,37 @@ const freeTable = (name: string, extra?: Partial<Table>): Table => ({
   name,
   occupied: 0,
   ...extra,
+})
+
+describe('disabled tables (floor visibility + new-selection rule)', () => {
+  it('flags only explicit disabled=1 as disabled', () => {
+    expect(isTableDisabled(freeTable('T1', { disabled: 1 }))).toBe(true)
+    expect(isTableDisabled(freeTable('T1', { disabled: 0 }))).toBe(false)
+    // Older backends that do not return the field stay selectable.
+    expect(isTableDisabled(freeTable('T1'))).toBe(false)
+    expect(isTableDisabled(null)).toBe(false)
+  })
+
+  it('drops free disabled tables from the floor list', () => {
+    const tables = [freeTable('T1'), freeTable('T2', { disabled: 1 }), freeTable('T3')]
+    expect(filterFloorTables(tables).map((t) => t.name)).toEqual(['T1', 'T3'])
+  })
+
+  it('keeps occupied disabled tables so their active orders stay reachable', () => {
+    const tables = [
+      freeTable('T1'),
+      freeTable('T9', { disabled: 1, occupied: 1, latest_invoice_time: '2026-11-30 10:00:00' }),
+    ]
+    expect(filterFloorTables(tables).map((t) => t.name)).toEqual(['T1', 'T9'])
+  })
+
+  it('keeps free enabled tables alongside occupied disabled ones', () => {
+    const tables = [
+      freeTable('T9', { disabled: 1, occupied: 1, latest_invoice_time: '2026-11-30 10:00:00' }),
+      freeTable('T1'),
+    ]
+    expect(filterFloorTables(tables).map((t) => t.name)).toEqual(['T9', 'T1'])
+  })
 })
 
 describe('sortTablesByMergeGroups', () => {

@@ -86,4 +86,45 @@ describe("getVacantTablesForBranch (transfer destinations)", () => {
 
     expect(tables.map((t) => t.name)).toEqual(["T1", "T10"]);
   });
+
+  it("requests the disabled field so disabled tables can be excluded", async () => {
+    getDocListMock.mockResolvedValue([row("T1")]);
+
+    await getVacantTablesForBranch("Branch 1");
+
+    expect(getDocListMock).toHaveBeenCalledWith(
+      "URY Table",
+      expect.objectContaining({
+        fields: expect.arrayContaining(["disabled"]),
+      })
+    );
+  });
+
+  it("strictly excludes disabled tables from transfer destinations", async () => {
+    getDocListMock.mockResolvedValue([
+      row("T1"),
+      row("T2", "Hall A", { disabled: 1 }),
+      row("T3", "Hall B", { disabled: 1 }),
+    ]);
+
+    const tables = await getVacantTablesForBranch("Branch 1");
+
+    expect(tables.map((t) => t.name)).toEqual(["T1"]);
+  });
+
+  it("excludes disabled tables even when they match the excludeTable argument", async () => {
+    getDocListMock.mockResolvedValue([row("T1"), row("T2", "Hall A", { disabled: 1 })]);
+
+    const tables = await getVacantTablesForBranch("Branch 1", "T2");
+
+    expect(tables.map((t) => t.name)).toEqual(["T1"]);
+  });
+
+  it("treats a missing disabled field as enabled (pre-migration sites)", async () => {
+    getDocListMock.mockResolvedValue([row("T1"), row("T2")]);
+
+    const tables = await getVacantTablesForBranch("Branch 1");
+
+    expect(tables.map((t) => t.name)).toEqual(["T1", "T2"]);
+  });
 });

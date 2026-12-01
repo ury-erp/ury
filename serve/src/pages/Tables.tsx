@@ -26,6 +26,7 @@ import {
 import {
   getMergeGroupMembers,
   getTableMergeActions,
+  filterFloorTables,
   sortTablesByMergeGroups,
 } from '../lib/table-utils'
 import {
@@ -167,7 +168,9 @@ export default function TablesPage() {
     try {
       const fetched = await getTables(roomName)
       if (requestId !== tablesRequestIdRef.current) return
-      setTables(sortTablesByMergeGroups(fetched))
+      // `disabled=1` blocks NEW selection: free disabled tables leave the grid
+      // while occupied disabled tables stay reachable for active-order access.
+      setTables(sortTablesByMergeGroups(filterFloorTables(fetched)))
     } catch {
       if (requestId !== tablesRequestIdRef.current) return
       setTablesError('Failed to load tables')

@@ -61,10 +61,23 @@ export const useTableStore = defineStore("table", {
   }),
   getters: {
     filteredTables(state) {
-      return state.tables.filter((table) => table.is_take_away === 0);
+      return state.tables.filter(
+        (table) =>
+          table.is_take_away === 0 &&
+          (table.disabled !== 1 || table.occupied === 1)
+      );
     },
     takeAway(state) {
-      return state.tables.filter((table) => table.is_take_away === 1);
+      return state.tables.filter(
+        (table) =>
+          table.is_take_away === 1 &&
+          (table.disabled !== 1 || table.occupied === 1)
+      );
+    },
+    visibleTables(state) {
+      return state.tables.filter(
+        (table) => table.disabled !== 1 || table.occupied === 1
+      );
     },
     searchTable() {
       return this.transferTable.filter((table) => {
@@ -162,6 +175,7 @@ export const useTableStore = defineStore("table", {
           fields: [
             "name",
             "occupied",
+            "disabled",
             "latest_invoice_time",
             "is_take_away",
             "restaurant_room",
@@ -212,7 +226,7 @@ export const useTableStore = defineStore("table", {
     tableSearch() {
       this.db
         .getDocList("URY Table", {
-          filters: [["occupied", "like", "0%"]],
+          filters: [["occupied", "like", "0%"], ["disabled", "=", 0]],
           limit: 0,
         })
         .then((table) => {
@@ -231,7 +245,7 @@ export const useTableStore = defineStore("table", {
       this.showModalMergeFree = true;
       this.db
         .getDocList("URY Table", {
-          filters: [["occupied", "like", "0%"], ["name", "!=", this.mergeSourceTable], ["restaurant_room", "=", this.selectedRoom]],
+          filters: [["occupied", "like", "0%"], ["disabled", "=", 0], ["name", "!=", this.mergeSourceTable], ["restaurant_room", "=", this.selectedRoom]],
           limit: 0,
         })
         .then((tableList) => {
@@ -342,6 +356,9 @@ export const useTableStore = defineStore("table", {
       }
     },
     async addToSelectedTables(table) {
+      if (table.disabled === 1 && table.occupied !== 1) {
+        return;
+      }
       this.selectedTable = table.name;
       this.takeAwayTable = 0;
 

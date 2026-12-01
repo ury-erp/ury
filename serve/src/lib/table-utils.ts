@@ -17,6 +17,24 @@ export function isTableOccupied(table: Table | null | undefined): boolean {
   return Number(table?.occupied) === 1;
 }
 
+/**
+ * URY Table `disabled=1` blocks NEW selection only — it never deletes or
+ * orphans existing orders. Tolerant of missing values: backends that do not
+ * return `disabled` yet are treated as enabled.
+ */
+export function isTableDisabled(table: Table | null | undefined): boolean {
+  return Number(table?.disabled) === 1;
+}
+
+/**
+ * Floor-grid visibility rule: free disabled tables disappear (no new orders
+ * can start on them), occupied disabled tables stay so staff can open and
+ * settle their active/historical orders.
+ */
+export function filterFloorTables(tables: Table[]): Table[] {
+  return tables.filter((table) => !isTableDisabled(table) || isTableOccupied(table));
+}
+
 /** RN `canUnmergeTable`: every member of the merge cluster must be free. */
 export function canUnmergeTable(table: Table, allTables: Table[]): boolean {
   if (!isMergedTable(table)) return false;

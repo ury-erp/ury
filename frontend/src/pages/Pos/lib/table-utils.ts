@@ -13,6 +13,24 @@ export function isMergedTable(table: Table): boolean {
   return parseMergedWith(table.merged_with).length > 0;
 }
 
+export function isTableDisabled(table: Pick<Table, 'disabled'>): boolean {
+  return Number(table?.disabled) === 1;
+}
+
+/**
+ * Operational floor-grid visibility: a disabled table is hidden only while it
+ * is free. A disabled table with an active order stays visible so staff can
+ * open and settle it (disabling never orphans existing orders), and a
+ * re-enabled table reappears on the next refresh.
+ */
+export function isOperationalTableVisible(table: Table): boolean {
+  return table.occupied === 1 || !isTableDisabled(table);
+}
+
+export function filterOperationalTables(tables: Table[]): Table[] {
+  return tables.filter(isOperationalTableVisible);
+}
+
 function buildAdjacency(tables: Table[]): Map<string, Set<string>> {
   const tableNames = new Set(tables.map((t) => t.name));
   const adjacency = new Map<string, Set<string>>();

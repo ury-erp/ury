@@ -94,9 +94,17 @@ vi.mock("./TableShapeIcon", () => ({
 vi.mock("../lib/table-utils", () => ({
   getMergeGroupMembers: () => [],
   formatMergedTableLabelFromGroup: (members: string[]) => members.join(", "),
+  isTableDisabled: (table: any) => Number(table?.disabled) === 1,
+  isOperationalTableVisible: (table: any) =>
+    table.occupied === 1 || Number(table?.disabled) !== 1,
+  filterOperationalTables: (tables: any[]) =>
+    tables.filter(
+      (table: any) => table.occupied === 1 || Number(table?.disabled) !== 1
+    ),
 }));
 
 import TableSelectionDialog from "./TableSelectionDialog";
+import { getTables } from "../lib/table-api";
 
 const renderTableSelectionDialog = (onClose = vi.fn()) => {
   return render(<TableSelectionDialog onClose={onClose} />);
@@ -219,5 +227,67 @@ describe("TableSelectionDialog", () => {
 
     const closeButtons = screen.queryAllByRole("button");
     expect(closeButtons.length).toBeGreaterThan(0);
+  });
+
+  it("never offers disabled free tables for new orders", async () => {
+    vi.mocked(getTables).mockResolvedValue([
+      {
+        name: "Table-01",
+        restaurant_room: "Main Hall",
+        occupied: 0,
+        no_of_seats: 4,
+        table_shape: "Rectangle",
+        is_take_away: 0,
+        latest_invoice_time: null,
+      },
+      {
+        name: "Table-02",
+        restaurant_room: "Main Hall",
+        occupied: 0,
+        disabled: 1,
+        no_of_seats: 2,
+        table_shape: "Square",
+        is_take_away: 0,
+        latest_invoice_time: null,
+      },
+    ] as any);
+
+    renderTableSelectionDialog();
+
+    await waitFor(() => {
+      expect(screen.getByText("Table-01")).toBeInTheDocument();
+    });
+    expect(screen.queryByText("Table-02")).not.toBeInTheDocument();
+  });
+
+  it("keeps disabled occupied tables selectable so existing orders stay reachable", async () => {
+    vi.mocked(getTables).mockResolvedValue([
+      {
+        name: "Table-01",
+        restaurant_room: "Main Hall",
+        occupied: 0,
+        no_of_seats: 4,
+        table_shape: "Rectangle",
+        is_take_away: 0,
+        latest_invoice_time: null,
+      },
+      {
+        name: "Table-02",
+        restaurant_room: "Main Hall",
+        occupied: 1,
+        disabled: 1,
+        no_of_seats: 2,
+        table_shape: "Square",
+        is_take_away: 0,
+        latest_invoice_time: "2026-09-09 14:00:00",
+      },
+    ] as any);
+
+    renderTableSelectionDialog();
+
+    await waitFor(() => {
+      expect(screen.getByText("Table-02")).toBeInTheDocument();
+    });
+    expect(screen.getAllByText("tables.occupied").length).toBeGreaterThan(0);
   });
 });
