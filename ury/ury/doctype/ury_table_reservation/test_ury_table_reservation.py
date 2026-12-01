@@ -387,8 +387,9 @@ class TestURYTableReservation(FrappeTestCase):
             update_reservation_status(res_id, "Completed")
 
     @unittest.skipUnless(
-        frappe.db.has_column("URY Table", "disabled"),
-        "requires bench migrate to add `disabled` to tabURY Table",
+        frappe.db.has_column("URY Table", "disabled")
+        and frappe.db.has_column("URY Room", "disabled"),
+        "requires bench migrate to add `disabled` to URY Table and URY Room",
     )
     def test_disabled_table_excluded_from_availability(self):
         # disabled=1 must prevent NEW reservation selection: the disabled
@@ -416,4 +417,14 @@ class TestURYTableReservation(FrappeTestCase):
 
         self.assertIn("_Test Reservation Table 1", available_names)
         self.assertNotIn("_Test Reservation Table 2", available_names)
+
+        frappe.db.set_value("URY Room", "_Test Reservation Room", "disabled", 1)
+        room_disabled = get_available_tables_for_reservation(
+            branch=self.branch,
+            reserved_at=res_time,
+        )
+        self.assertNotIn(
+            "_Test Reservation Table 1",
+            [table.name for table in room_disabled],
+        )
 

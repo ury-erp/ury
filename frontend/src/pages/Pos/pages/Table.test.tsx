@@ -129,6 +129,17 @@ describe('TableView', () => {
     }, { timeout: 3000 });
   });
 
+  it('refreshes cached room counts from the API', async () => {
+    sessionStorage.setItem('ury_room_counts_test-branch', JSON.stringify({ 'Main Hall': 7 }));
+    vi.mocked(getRooms).mockResolvedValueOnce([{ name: 'Main Hall', branch: 'test-branch' }]);
+    vi.mocked(getTableCount).mockResolvedValueOnce(9);
+
+    render(<MemoryRouter><TableView /></MemoryRouter>);
+
+    await waitFor(() => expect(getTableCount).toHaveBeenCalledWith('Main Hall', 'test-branch'));
+    expect(JSON.parse(sessionStorage.getItem('ury_room_counts_test-branch')!)).toEqual({ 'Main Hall': 9 });
+  });
+
   it('hides disabled free tables but keeps disabled occupied tables on the floor grid', async () => {
     sessionStorage.clear();
     const mockGetRooms = vi.mocked(getRooms);

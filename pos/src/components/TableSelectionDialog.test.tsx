@@ -195,18 +195,19 @@ describe("TableSelectionDialog", () => {
     expect(cached).toBeTruthy();
   });
 
-  it("uses cached rooms on subsequent renders", async () => {
-    render(<TableSelectionDialog onClose={vi.fn()} />);
-
-    await waitFor(() => {
-      expect(screen.getByText("Room-1")).toBeInTheDocument();
-    });
-
-    const firstCallCount = getRoomsMock.mock.calls.length;
+  it("refreshes rooms instead of using a stale cached disabled room", async () => {
+    sessionStorage.setItem(
+      "ury_rooms_Main Branch",
+      JSON.stringify([{ name: "Disabled Room", branch: "Main Branch", disabled: 1 }])
+    );
+    getRoomsMock.mockResolvedValue([mockRooms[0]]);
 
     render(<TableSelectionDialog onClose={vi.fn()} />);
-    
-    expect(getRoomsMock.mock.calls.length).toBe(firstCallCount);
+
+    expect(await screen.findByText("Room-1")).toBeInTheDocument();
+    expect(screen.queryByText("Disabled Room")).not.toBeInTheDocument();
+    expect(getRoomsMock).toHaveBeenCalled();
+    expect(JSON.parse(sessionStorage.getItem("ury_rooms_Main Branch")!)).toEqual([mockRooms[0]]);
   });
 
   it("calls onClose when close button is clicked", async () => {

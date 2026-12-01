@@ -106,14 +106,18 @@ export const useTableStore = defineStore("table", {
       this.selectedOption = "Table";
       if (this.invoiceData.multipleCashier) {
         this.call.get("ury.ury_pos.api.getRoom").then((result) => {
-          this.rooms = result.message;
+          this.rooms = result.message.filter((room) => Number(room.disabled) !== 1);
           const selectedRoom = localStorage.getItem("selectedRoom");
           if (
             selectedRoom !== null &&
             selectedRoom !== "" &&
-            selectedRoom !== "null"
+            selectedRoom !== "null" &&
+            this.rooms.some((room) => room.name === selectedRoom)
           ) {
             this.selectedRoom = selectedRoom;
+            this.handleRoomChange();
+          } else {
+            this.selectedRoom = this.rooms.find((room) => room.name)?.name ?? null;
             this.handleRoomChange();
           }
 
@@ -121,8 +125,8 @@ export const useTableStore = defineStore("table", {
       } else {
         this.db
           .getDocList("URY Room", {
-            fields: ["name", "branch"],
-            filters: [["branch", "like", this.invoiceData.branch]],
+            fields: ["name", "branch", "disabled"],
+            filters: [["branch", "like", this.invoiceData.branch], ["disabled", "=", 0]],
             limit: 0,
           })
           .then((docs) => {
@@ -131,7 +135,8 @@ export const useTableStore = defineStore("table", {
             if (
               selectedRoom !== null &&
               selectedRoom !== "" &&
-              selectedRoom !== "null"
+              selectedRoom !== "null" &&
+              this.rooms.some((room) => room.name === selectedRoom)
             ) {
               this.selectedRoom = selectedRoom;
               this.handleRoomChange();
@@ -142,8 +147,12 @@ export const useTableStore = defineStore("table", {
                   filters: [["branch", "like", this.invoiceData.branch]],
                 })
                 .then((docs) => {
-                  let room = docs.find((room) => room.default_room);
-                  this.selectedRoom = room ? room.default_room : null;
+                  let room = docs.find((room) =>
+                    room.default_room && this.rooms.some((enabled) => enabled.name === room.default_room)
+                  );
+                  this.selectedRoom = room
+                    ? room.default_room
+                    : (this.rooms.find((enabled) => enabled.name)?.name ?? null);
 
                   this.handleRoomChange();
                 });

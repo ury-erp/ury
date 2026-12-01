@@ -180,7 +180,7 @@ describe("Table View", () => {
 
     render(<Table />);
 
-    expect(screen.getByTestId("spinner")).toBeInTheDocument();
+    expect(screen.getAllByTestId("spinner").length).toBeGreaterThan(0);
   });
 
   it("displays rooms as tab buttons", async () => {
@@ -198,6 +198,24 @@ describe("Table View", () => {
     await waitFor(() => {
       const badges = screen.getAllByTestId("badge");
       expect(badges.length).toBeGreaterThan(0);
+    });
+  });
+
+  it("refreshes cached room counts from the API", async () => {
+    sessionStorage.setItem(
+      "ury_room_counts_Kozhikode",
+      JSON.stringify({ "Main Hall": 7, VIP: 7 })
+    );
+    getTableCountMock.mockResolvedValue(9);
+
+    render(<Table />);
+
+    await waitFor(() => {
+      expect(getTableCountMock).toHaveBeenCalledTimes(2);
+    });
+    expect(JSON.parse(sessionStorage.getItem("ury_room_counts_Kozhikode")!)).toEqual({
+      "Main Hall": 9,
+      VIP: 9,
     });
   });
 

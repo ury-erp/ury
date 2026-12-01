@@ -43,6 +43,7 @@ export function extractErrorMessage(error: any, fallback = 'Failed to process re
 export interface Room {
   name: string;
   branch: string;
+  disabled?: number | null;
 }
 
 export interface BranchReservationSettings {
@@ -100,8 +101,8 @@ export async function getRestaurantMenu(posProfile: string, room?: string | null
 
 export async function getRooms(branch: string): Promise<Room[]> {
   const rooms = await db.getDocList(DOCTYPES.URY_ROOM, {
-    fields: ['name', 'branch'],
-    filters: [['branch', 'like', branch]],
+    fields: ['name', 'branch', 'disabled'],
+    filters: [['branch', 'like', branch], ['disabled', '=', 0]],
     limit: 0,
     asDict: true,
   });

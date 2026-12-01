@@ -186,18 +186,14 @@ const TableView = () => {
 
       try {
         const sessionKey = `ury_rooms_${branch}`;
-        const cachedRooms = sessionStorage.getItem(sessionKey);
-
-        if (cachedRooms) {
-          const parsedRooms = JSON.parse(cachedRooms) as Room[];
-          setRooms(parsedRooms);
-          setSelectedRoom((prev) => prev ?? (parsedRooms[0]?.name ?? null));
-        } else {
-          const fetchedRooms = await getRooms(branch);
-          setRooms(fetchedRooms);
-          setSelectedRoom((prev) => prev ?? (fetchedRooms[0]?.name ?? null));
-          sessionStorage.setItem(sessionKey, JSON.stringify(fetchedRooms));
-        }
+        const fetchedRooms = await getRooms(branch);
+        setRooms(fetchedRooms);
+        setSelectedRoom((prev) =>
+          prev && fetchedRooms.some((room) => room.name === prev)
+            ? prev
+            : (fetchedRooms[0]?.name ?? null)
+        );
+        sessionStorage.setItem(sessionKey, JSON.stringify(fetchedRooms));
       } catch (e) {
         console.error(e);
         setError(t('tables.failed_to_load_rooms'));
@@ -213,22 +209,13 @@ const TableView = () => {
     if (!branch || rooms.length === 0) return;
     const cacheKey = `ury_room_counts_${branch}`;
     const cachedCounts = sessionStorage.getItem(cacheKey);
-    let shouldFetch = true;
-
     if (cachedCounts) {
       try {
-        const parsedCounts = JSON.parse(cachedCounts) as Record<string, number>;
-        setRoomCounts(parsedCounts);
-        const hasAllRooms = rooms.every((room) => typeof parsedCounts[room.name] === 'number');
-        if (hasAllRooms) {
-          shouldFetch = false;
-        }
+        setRoomCounts(JSON.parse(cachedCounts) as Record<string, number>);
       } catch {
         sessionStorage.removeItem(cacheKey);
       }
     }
-
-    if (!shouldFetch) return;
 
     async function fetchRoomCounts() {
       try {

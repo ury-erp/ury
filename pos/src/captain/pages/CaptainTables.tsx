@@ -66,9 +66,8 @@ export default function CaptainTables() {
   // its room selector at all; it lists ALL branch rooms via `getRooms(branch)`
   // and lets the user pick. Match that pattern here — every table needs to be
   // reachable regardless of whether this Captain has a narrow room
-  // assignment, since room-level restriction (if any) is enforced
-  // server-side (captain_transfer's room-match, table_transfer's branch
-  // check), not by hiding rooms from the picker.
+  // assignment. Disabled rooms are excluded by getRooms; existing orders
+  // remain available through their direct/order-history workflows.
   useEffect(() => {
     if (!branch) return;
     let cancelled = false;
@@ -91,9 +90,13 @@ export default function CaptainTables() {
 
   // Default the selected tab to the Captain's own assigned room if they have
   // one (a real, non-null room name from get_captain_context), else the
-  // first branch room.
+  // first enabled branch room.
   useEffect(() => {
-    if (selectedRoom || branchRooms.length === 0) return;
+    if (branchRooms.length === 0) {
+      if (selectedRoom) setSelectedRoom(null);
+      return;
+    }
+    if (selectedRoom && branchRooms.some((room) => room.name === selectedRoom)) return;
     const assignedRoomName = rooms.find((r) => r.name)?.name;
     const defaultRoom = branchRooms.find((r) => r.name === assignedRoomName) ?? branchRooms[0];
     setSelectedRoom(defaultRoom.name);

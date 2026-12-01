@@ -4,6 +4,7 @@ import { db, naturalCompare } from '@ury/core';
 export interface Room {
   name: string;
   branch: string;
+  disabled?: number | null;
 }
 
 export interface Table {
@@ -35,8 +36,8 @@ export async function getRestaurantMenu(posProfile: string, room?: string | null
 
 export async function getRooms(branch: string): Promise<Room[]> {
   const rooms = await db.getDocList(DOCTYPES.URY_ROOM, {
-    fields: ['name', 'branch'],
-    filters: [['branch', 'like', branch]],
+    fields: ['name', 'branch', 'disabled'],
+    filters: [['branch', 'like', branch], ['disabled', '=', 0]],
     limit: "*" as unknown as number,
     asDict: true,
   });

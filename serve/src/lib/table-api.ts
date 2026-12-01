@@ -6,12 +6,14 @@ import { isTableDisabled, parseMergedWith } from './table-utils';
 export interface Room {
   name: string;
   branch: string;
+  disabled?: number | null;
 }
 
 /** Assignment row from `getRoom()` / `get_captain_context().rooms` (room may be null). */
 export interface AssignedRoom {
   name: string | null;
   branch?: string | null;
+  disabled?: number | null;
 }
 
 export interface Table {
@@ -44,12 +46,13 @@ export function resolveAllowedRooms(params: {
   branchRooms: Room[];
 }): Room[] {
   const { multipleCashier, assignedRooms, branchRooms } = params;
+  const enabledAssignments = assignedRooms.filter((room) => Number(room.disabled) !== 1)
 
   if (!multipleCashier) {
     return branchRooms;
   }
 
-  const hasBranchWideAccess = assignedRooms.some(
+  const hasBranchWideAccess = enabledAssignments.some(
     (room) => room.name == null || room.name === ''
   );
   if (hasBranchWideAccess) {
@@ -57,7 +60,7 @@ export function resolveAllowedRooms(params: {
   }
 
   const allowedNames = new Set(
-    assignedRooms
+    enabledAssignments
       .map((room) => room.name)
       .filter((name): name is string => Boolean(name))
   );
@@ -72,7 +75,7 @@ export function resolveAllowedRooms(params: {
 
   return [...allowedNames].map((name) => ({
     name,
-    branch: assignedRooms.find((room) => room.name === name)?.branch ?? '',
+    branch: enabledAssignments.find((room) => room.name === name)?.branch ?? '',
   }));
 }
 
@@ -87,8 +90,8 @@ export async function getRestaurantMenu(posProfile: string, room?: string | null
 
 export async function getRooms(branch: string): Promise<Room[]> {
   const rooms = await db.getDocList(DOCTYPES.URY_ROOM, {
-    fields: ['name', 'branch'],
-    filters: [['branch', 'like', branch]],
+    fields: ['name', 'branch', 'disabled'],
+    filters: [['branch', 'like', branch], ['disabled', '=', 0]],
     limit: 0,
     asDict: true,
   });

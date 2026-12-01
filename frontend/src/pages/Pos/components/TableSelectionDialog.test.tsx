@@ -104,7 +104,7 @@ vi.mock("../lib/table-utils", () => ({
 }));
 
 import TableSelectionDialog from "./TableSelectionDialog";
-import { getTables } from "../lib/table-api";
+import { getRooms, getTables } from "../lib/table-api";
 
 const renderTableSelectionDialog = (onClose = vi.fn()) => {
   return render(<TableSelectionDialog onClose={onClose} />);
@@ -129,6 +129,20 @@ describe("TableSelectionDialog", () => {
       expect(screen.getByText("Main Hall")).toBeInTheDocument();
       expect(screen.getByText("Patio")).toBeInTheDocument();
     });
+  });
+
+  it("refreshes rooms instead of using a stale cached disabled room", async () => {
+    sessionStorage.setItem(
+      "ury_rooms_Kozhikode",
+      JSON.stringify([{ name: "Disabled Hall", branch: "Kozhikode", disabled: 1 }])
+    );
+    vi.mocked(getRooms).mockResolvedValueOnce([{ name: "Main Hall", branch: "Kozhikode", disabled: 0 }]);
+
+    renderTableSelectionDialog();
+
+    expect(await screen.findByText("Main Hall")).toBeInTheDocument();
+    expect(screen.queryByText("Disabled Hall")).not.toBeInTheDocument();
+    expect(getRooms).toHaveBeenCalled();
   });
 
   it("loads and renders tables when room is selected", async () => {

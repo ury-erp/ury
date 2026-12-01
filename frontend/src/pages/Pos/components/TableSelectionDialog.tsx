@@ -38,26 +38,11 @@ const TableSelectionDialog: React.FC<Props> = ({ onClose }) => {
       setError(null);
 
       try {
-        // Try to get rooms from session storage first
         const sessionKey = `ury_rooms_${posProfile.branch}`;
-        const cachedRooms = sessionStorage.getItem(sessionKey);
-        
-        if (cachedRooms) {
-          const parsedRooms = JSON.parse(cachedRooms) as Room[];
-          setRooms(parsedRooms);
-          if (parsedRooms.length > 0) {
-            setSelectedRoom(parsedRooms[0].name);
-          }
-        } else {
-          // If not in session storage, fetch from API
-          const fetchedRooms = await getRooms(posProfile.branch);
-          setRooms(fetchedRooms);
-          if (fetchedRooms.length > 0) {
-            setSelectedRoom(fetchedRooms[0].name);
-          }
-          // Store in session storage
-          sessionStorage.setItem(sessionKey, JSON.stringify(fetchedRooms));
-        }
+        const fetchedRooms = await getRooms(posProfile.branch);
+        setRooms(fetchedRooms);
+        setSelectedRoom(fetchedRooms[0]?.name ?? null);
+        sessionStorage.setItem(sessionKey, JSON.stringify(fetchedRooms));
       } catch (e) {
         setError(t('errors.failed_load_rooms') || 'Failed to load rooms');
       } finally {
