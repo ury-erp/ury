@@ -287,7 +287,9 @@
     "reserved_for": "Réservée pour {{time}}",
     "reserved_choose_another": "La table {{table}} est réservée pour {{time}}. Veuillez choisir une autre table.",
     "assigned_to": "Assignée à {{owner}}",
-    "table_occupied": "Cette table est occupée"
+    "table_occupied": "Cette table est occupée",
+    "attention_badge_label": "À surveiller",
+    "attention_badge_tooltip": "Occupée depuis {{minutes}} minutes ou plus — à surveiller"
   },
   "reservations": {
     "page_title": "Réservations",

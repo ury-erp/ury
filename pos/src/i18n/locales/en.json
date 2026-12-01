@@ -375,7 +375,9 @@
     "no_rooms_for_branch": "No rooms found for this branch",
     "zoom_in": "Zoom In",
     "zoom_out": "Zoom Out",
-    "reset_zoom": "Reset Zoom & Pan"
+    "reset_zoom": "Reset Zoom & Pan",
+    "attention_badge_label": "Needs attention",
+    "attention_badge_tooltip": "Occupied for {{minutes}} minutes or more — needs attention"
   },
   "reservations": {
     "page_title": "Reservations",
