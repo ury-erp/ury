@@ -124,14 +124,15 @@ export const useTableStore = defineStore("table", {
               this.handleRoomChange();
             } else {
               this.db
-                .getDocList("URY Restaurant", {
-                  fields: ["branch", "default_room"],
-                  filters: [["branch", "like", this.invoiceData.branch]],
-                })
-                .then((docs) => {
-                  let room = docs.find((room) => room.default_room);
-                  this.selectedRoom = room ? room.default_room : null;
+                .getDoc("Branch", this.invoiceData.branch)
+                .then((branchDoc) => {
+                  this.selectedRoom = branchDoc.custom_default_room || null;
 
+                  this.handleRoomChange();
+                })
+                .catch(() => {
+                  // Same outcome as the former empty URY Restaurant lookup.
+                  this.selectedRoom = null;
                   this.handleRoomChange();
                 });
             }

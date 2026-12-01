@@ -71,6 +71,7 @@ const buildCapabilityProfileShim = (
     warehouse: '',
     campaign: null,
     company_address: null,
+    // Required by @ury/core PosProfileCombined; not a read source (see packages/core types).
     restaurant: '',
     branch: ctx.branch ?? '',
     currency: '',

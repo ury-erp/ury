@@ -376,7 +376,7 @@ function PortraitKioskLayout({ initialContext }: LayoutProps) {
           gridClassName="grid flex-1 grid-cols-2 gap-4 self-start"
           cardClassName="flex flex-col overflow-hidden rounded-xl border text-left transition active:scale-[0.98]"
           imageClassName="h-48 w-full object-cover"
-          branch={context?.restaurant}
+          branch={context?.branch}
           company={context?.company}
         />
       </div>
