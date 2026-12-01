@@ -7,7 +7,7 @@
  "fields": [
   {"fieldname": "reference_doctype", "fieldtype": "Link", "label": "Reference DocType", "options": "DocType", "read_only": 1, "reqd": 1},
   {"fieldname": "reference_name", "fieldtype": "Data", "label": "Reference Name", "read_only": 1, "reqd": 1, "search_index": 1},
-  {"fieldname": "control_type", "fieldtype": "Select", "label": "Control Type", "options": "purchase_price\npayment\nexpense\nbackdated", "read_only": 1, "reqd": 1, "search_index": 1},
+  {"fieldname": "control_type", "fieldtype": "Select", "label": "Control Type", "options": "purchase_price\npurchase_total\npayment\nexpense\nbackdated", "read_only": 1, "reqd": 1, "search_index": 1},
   {"fieldname": "action", "fieldtype": "Data", "label": "Action", "read_only": 1, "reqd": 1},
   {"fieldname": "branch", "fieldtype": "Link", "label": "Branch", "options": "Branch", "read_only": 1, "reqd": 1},
   {"fieldname": "requester", "fieldtype": "Link", "label": "Requester", "options": "User", "read_only": 1, "reqd": 1},

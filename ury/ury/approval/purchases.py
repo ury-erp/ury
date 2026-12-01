@@ -1,6 +1,7 @@
 import json
 
 import frappe
+from erpnext.buying.doctype.purchase_order.purchase_order import item_last_purchase_rate
 from erpnext.setup.utils import get_exchange_rate
 from frappe import _
 from frappe.utils import flt, getdate, nowdate
@@ -73,6 +74,15 @@ def validate(doc, method=None):
 		if result.get("warning"):
 			warnings.append(result["warning"])
 		if result.get("approval_level"):
+			result.update(
+				{
+					"item_name": row.get("item_name") or item.item_name,
+					"quantity": flt(row.get("qty")),
+					"uom": row.get("uom"),
+					"currency": doc.get("currency")
+					or frappe.get_cached_value("Company", doc.company, "default_currency"),
+				}
+			)
 			violations.append(result)
 	if not violations:
 		for warning in warnings:
@@ -147,20 +157,32 @@ def _capture_price_snapshot(doc, branch):
 			"posting_date": str(posting_date),
 			"currency": doc.get("currency"),
 			"conversion_rate": flt(doc.get("conversion_rate")),
+			"reference_policy": "last_purchase_then_price_list",
 		}
 		previous = existing.get(row.name) or {}
 		if previous.get("identity") == identity:
 			snapshots[row.name] = previous
 			continue
-		price = _price_list_price(doc, row, branch)
-		reference_rate = _document_currency_rate(doc, price) if price else 0
-		if price and reference_rate and price.uom != row.get("uom"):
-			reference_rate *= flt(row.get("conversion_factor")) or 1
+		last_purchase_rate = flt(
+			item_last_purchase_rate(
+				doc.name, doc.get("conversion_rate"), row.item_code, row.get("conversion_factor")
+			)
+		)
+		price = None
+		price_list_reference_rate = 0
+		if last_purchase_rate <= 0:
+			price = _price_list_price(doc, row, branch)
+			price_list_reference_rate = _document_currency_rate(doc, price) if price else 0
+			if price and price_list_reference_rate and price.uom != row.get("uom"):
+				price_list_reference_rate *= flt(row.get("conversion_factor")) or 1
 		snapshots[row.name] = {
 			"identity": identity,
 			"price_list": price_list,
 			"price_list_rate": flt(price.price_list_rate) if price else 0,
-			"reference_rate": reference_rate,
+			"price_list_reference_rate": price_list_reference_rate,
+			"last_purchase_rate": last_purchase_rate,
+			"reference_rate": last_purchase_rate or price_list_reference_rate,
+			"reference_source": "Last Purchase Rate" if last_purchase_rate > 0 else "Price List",
 		}
 	doc.custom_ury_price_control_snapshot = json.dumps(snapshots, sort_keys=True)
 	doc.flags.ury_purchase_price_snapshot = snapshots
@@ -171,7 +193,7 @@ def _evaluate_row(row, item, levels, snapshot):
 	if reference_rate <= 0:
 		return {
 			"warning": _(
-				"No Price List price exists for Item {0} in {1}; purchase price approval was not applied."
+				"No Last Purchase Rate or Price List price exists for Item {0} in {1}; purchase price approval was not applied."
 			).format(row.item_code, snapshot.get("price_list") or _("the configured buying price list"))
 		}
 	rate = flt(row.get("rate"))
@@ -179,9 +201,15 @@ def _evaluate_row(row, item, levels, snapshot):
 	if difference <= 0:
 		return {}
 	percentage = difference / reference_rate * 100
-	warning = _("Item {0}: rate {1} exceeds the {2} price {3} by {4} ({5:.2f}%).").format(
-		row.item_code, rate, snapshot.get("price_list"), reference_rate, difference, percentage
-	)
+	reference_source = snapshot.get("reference_source") or "Price List"
+	if reference_source == "Last Purchase Rate":
+		warning = _("Item {0}: rate {1} exceeds the Last Purchase Rate {2} by {3} ({4:.2f}%).").format(
+			row.item_code, rate, reference_rate, difference, percentage
+		)
+	else:
+		warning = _("Item {0}: rate {1} exceeds the {2} price {3} by {4} ({5:.2f}%).").format(
+			row.item_code, rate, snapshot.get("price_list"), reference_rate, difference, percentage
+		)
 	warning_crossed = _crosses(
 		difference,
 		percentage,
@@ -212,11 +240,29 @@ def _evaluate_row(row, item, levels, snapshot):
 		"item_row": row.name,
 		"price_list": snapshot.get("price_list"),
 		"price_list_rate": flt(snapshot.get("price_list_rate")),
+		"price_list_reference_rate": flt(snapshot.get("price_list_reference_rate")),
+		"last_purchase_rate": flt(snapshot.get("last_purchase_rate")),
+		"reference_source": reference_source,
 		"reference_rate": reference_rate,
 		"rate": rate,
 		"difference": difference,
 		"percentage": percentage,
 		"approval_level": approval_level,
+		"warning_limits": {
+			"price_limit": flt(item.custom_ury_warning_price_limit),
+			"percentage_limit": flt(item.custom_ury_warning_percentage_limit),
+		},
+		"approval_limits": [
+			{
+				"level": level["level"],
+				"price_limit": flt(limits[level["level"]].approval_price_limit),
+				"percentage_limit": flt(limits[level["level"]].approval_percentage_limit),
+				"amount_crossed": difference > flt(limits[level["level"]].approval_price_limit),
+				"percentage_crossed": percentage > flt(limits[level["level"]].approval_percentage_limit),
+			}
+			for level in levels
+			if level["level"] in limits
+		],
 		"warning": warning,
 	}
 

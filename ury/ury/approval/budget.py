@@ -74,7 +74,9 @@ def validate(doc, method=None):
 		)
 		_upsert_reservation(doc, branch, budget, distribution, account, cost_center, amount)
 	levels = get_approval_levels(branch, "expense", doc)
-	if not requires_higher_approval:
+	if requires_higher_approval:
+		levels = levels[-1:]
+	else:
 		levels = levels[:1]
 	total = sum(group["amount"] for group in groups.values())
 	if total <= 0:

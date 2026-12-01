@@ -1,0 +1,29 @@
+{
+ "actions": [],
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["level", "approver_role"],
+ "fields": [
+  {
+   "fieldname": "level",
+   "fieldtype": "Int",
+   "label": "Level",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Expense authority order. Within-budget expenses require Level 1 only; over-budget expenses require every configured level in sequence."
+  },
+  {
+   "fieldname": "approver_role",
+   "fieldtype": "Link",
+   "label": "Approver Role",
+   "options": "Role",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Role allowed to approve this expense level. Example: URY Manager or Finance Head."
+  }
+ ],
+ "istable": 1,
+ "module": "URY",
+ "name": "URY Expense Approval Level",
+ "permissions": []
+}

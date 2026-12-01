@@ -2,14 +2,13 @@
  "actions": [],
  "doctype": "DocType",
  "engine": "InnoDB",
- "field_order": ["level", "payment_type", "mode_of_payment", "threshold", "approver_role", "approver_user"],
+ "field_order": ["level", "payment_type", "mode_of_payment", "threshold", "approver_role"],
  "fields": [
-  {"fieldname": "level", "fieldtype": "Int", "label": "Level", "reqd": 1},
-  {"fieldname": "payment_type", "fieldtype": "Select", "label": "Payment Type", "options": "\nCash\nBank\nUPI\nEmployee Advance"},
-  {"fieldname": "mode_of_payment", "fieldtype": "Link", "label": "Mode of Payment", "options": "Mode of Payment"},
-  {"fieldname": "threshold", "fieldtype": "Currency", "label": "Payment Threshold", "non_negative": 1},
-  {"fieldname": "approver_role", "fieldtype": "Link", "label": "Approver Role", "options": "Role"},
-  {"fieldname": "approver_user", "fieldtype": "Link", "label": "Approver User", "options": "User"}
+  {"fieldname": "level", "fieldtype": "Int", "label": "Level", "reqd": 1, "description": "Authority rank and escalation order. Levels must start at 1 and continue without gaps: 1, 2, 3. Level 1 is the initial authority (example: URY Manager); Level 2 is the next higher authority (example: Finance Head); Level 3 is a higher authority when configured. Within-budget expenses require Level 1 only; over-budget expenses require every level in order. Payment rules select only the single authority level whose Payment Limit matches; a higher payment level does not require lower-level approval first."},
+  {"fieldname": "payment_type", "fieldtype": "Select", "label": "Payment Type", "options": "\nCash\nBank\nUPI\nEmployee Advance\nSupplier Advance\nStatutory\nElectricity\nInternet\nUtility", "depends_on": "eval:doc.parentfield=='custom_ury_payment_approval_levels'", "description": "Payment category to which this rule applies. Example: Bank."},
+  {"fieldname": "mode_of_payment", "fieldtype": "Link", "label": "Mode of Payment", "options": "Mode of Payment", "depends_on": "eval:doc.parentfield=='custom_ury_payment_approval_levels'", "description": "Optional specific payment mode. Leave blank to match every mode in the selected Payment Type. Example: Bank Transfer."},
+  {"fieldname": "threshold", "fieldtype": "Currency", "label": "Payment Limit", "non_negative": 1, "depends_on": "eval:doc.parentfield=='custom_ury_payment_approval_levels'", "description": "Maximum payment amount handled directly by this row. A zero or blank Bank limit uses Default Bank Payment Limit. Example: 100000."},
+  {"fieldname": "approver_role", "fieldtype": "Link", "label": "Approver Role", "options": "Role", "reqd": 1, "description": "Role allowed to approve this level. Example: Finance Head."}
  ],
  "istable": 1,
  "module": "URY",

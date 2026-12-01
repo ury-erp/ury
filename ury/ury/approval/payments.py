@@ -1,8 +1,14 @@
 import frappe
 
-from ury.ury.approval.config import control_enabled
+from ury.ury.approval.config import control_enabled, get_approval_levels, lock_payment_invoices
 from ury.ury.approval.documents import approval_branch, validate_mixed_branch
 from ury.ury.approval.service import assert_approved, invalidate_requests, request_approval
+
+
+def before_validate(doc, method=None):
+	branch = approval_branch(doc)
+	if branch and control_enabled(branch, "payment"):
+		lock_payment_invoices(doc)
 
 
 def validate(doc, method=None):
@@ -11,7 +17,9 @@ def validate(doc, method=None):
 	if not branch or doc.flags.ury_mixed_branches or not control_enabled(branch, "payment"):
 		return
 	amount = doc.get("advance_amount") if doc.doctype == "Employee Advance" else doc.get("base_paid_amount")
-	request_approval(doc, "payment", branch, amount=amount)
+	levels = get_approval_levels(branch, "payment", doc)
+	details = doc.get("custom_ury_payment_exposure_snapshot") if doc.doctype == "Payment Entry" else None
+	request_approval(doc, "payment", branch, amount=amount, levels=levels, details=details)
 	doc.flags.ury_payment_approval_required = True
 
 

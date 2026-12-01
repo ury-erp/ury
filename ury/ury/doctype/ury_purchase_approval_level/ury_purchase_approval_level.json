@@ -1,0 +1,37 @@
+{
+ "actions": [],
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["level", "payment_limit", "approver_role"],
+ "fields": [
+  {
+   "fieldname": "level",
+   "fieldtype": "Int",
+   "label": "Level",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Purchase authority rank. Levels must start at 1 and continue without gaps. Amounts up to Level 1's Payment Limit need no total approval; higher amounts route directly to the applicable authority."
+  },
+  {
+   "fieldname": "payment_limit",
+   "fieldtype": "Currency",
+   "label": "Payment Limit",
+   "non_negative": 1,
+   "in_list_view": 1,
+   "description": "Company-currency grand-total authority limit used only by Purchase Total Approval. Level 1 and intermediate levels require increasing positive limits. The final approver has no ceiling and its limit is saved as zero. Example: Level 1 = 500 and final Level 2 = 0."
+  },
+  {
+   "fieldname": "approver_role",
+   "fieldtype": "Link",
+   "label": "Approver Role",
+   "options": "Role",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Role allowed to approve this purchase level. Example: Finance Head."
+  }
+ ],
+ "istable": 1,
+ "module": "URY",
+ "name": "URY Purchase Approval Level",
+ "permissions": []
+}

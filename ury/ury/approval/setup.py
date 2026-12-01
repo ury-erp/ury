@@ -81,16 +81,36 @@ def create_approval_custom_fields():
 
 def get_approval_custom_fields():
 	branch_fields = [
-		_section("custom_ury_approval_control_section", "URY Approval & Control", "custom_no_taxes"),
+		_tab(
+			"custom_ury_approval_control_tab",
+			"URY Approval & Control",
+			"company",
+			"Branch-level approval, purchase price, budget, and backdated-entry controls.",
+		),
+		_section(
+			"custom_ury_approval_control_section",
+			"General Settings",
+			"custom_ury_approval_control_tab",
+			"Common settings used by all URY approval controls.",
+		),
 		_check(
 			"custom_ury_master_approval_control",
 			"Master Approval Control",
 			"custom_ury_approval_control_section",
+			description=(
+				"Master switch for all URY approvals on this branch; the individual feature switch must also "
+				"be enabled. Example: enable this and Enable Payment Approval to require payment approvals."
+			),
 		),
 		_check(
 			"custom_ury_allow_self_approval",
 			"Allow Requester Self Approval",
 			"custom_ury_master_approval_control",
+			description=(
+				"Allow requesters to approve their own requests when they are also the assigned approvers. "
+				"Exception while disabled: a URY Manager can approve their own Employee Advance at Level 1 "
+				"only when its amount does not exceed available budget."
+			),
 		),
 		{
 			"fieldname": "custom_ury_buying_price_list",
@@ -98,32 +118,64 @@ def get_approval_custom_fields():
 			"label": "Branch Buying Price List",
 			"options": "Price List",
 			"insert_after": "custom_ury_allow_self_approval",
+			"description": (
+				"Reference price list for purchase-price warnings and approvals. If empty, the purchase "
+				"document's Buying Price List is used. Example: Standard Buying."
+			),
 		},
-		_section("custom_ury_purchase_approval_section", "Purchase Approval", "custom_ury_buying_price_list"),
+		_section(
+			"custom_ury_purchase_approval_section",
+			"Purchase Approval",
+			"custom_ury_buying_price_list",
+			"Configure transaction-total approval and shared purchase approvers. Item price hikes are controlled on each Item.",
+		),
 		_check(
 			"custom_ury_enable_purchase_approval",
 			"Enable Purchase Approval",
 			"custom_ury_purchase_approval_section",
+			description=(
+				"Check company-currency grand total against Payment Limits in Purchase Orders, "
+				"Purchase Receipts, and Purchase Invoices. Requires Master Approval Control. Amounts up to "
+				"Level 1 need no total approval; higher amounts route to the highest matching level. Price-hike "
+				"approval is independently controlled by Enable Price Control and the limits on each Item."
+			),
 		),
 		_table(
 			"custom_ury_purchase_approval_levels",
 			"Purchase Approval Levels",
 			"custom_ury_enable_purchase_approval",
+			options="URY Purchase Approval Level",
+			description=(
+				"Share approver levels between purchase-price and purchase-total controls. Item limits determine "
+				"price-hike routing. Payment Limit is independent and used only by total approval. "
+				"Example: Level 1 = Restaurant Manager and Level 2 = Finance Head."
+			),
 		),
 		_section(
-			"custom_ury_payment_approval_section", "Payment Approval", "custom_ury_purchase_approval_levels"
+			"custom_ury_payment_approval_section",
+			"Payment Approval",
+			"custom_ury_purchase_approval_levels",
+			"Configure approvals for Payment Entries and Employee Advances.",
 		),
 		_check(
 			"custom_ury_enable_payment_approval",
 			"Enable Payment Approval",
 			"custom_ury_payment_approval_section",
+			description=(
+				"Require approval for branch Payment Entries and Employee Advances. Requires Master "
+				"Approval Control. Example: route a bank payment of 150000 to the configured approver."
+			),
 		),
 		{
 			"fieldname": "custom_ury_default_bank_threshold",
 			"fieldtype": "Currency",
-			"label": "Default Bank Payment Threshold",
+			"label": "Default Bank Payment Limit",
 			"default": "100000",
 			"insert_after": "custom_ury_enable_payment_approval",
+			"description": (
+				"Fallback amount limit for a Bank rule whose Payment Limit is zero or empty. Example: "
+				"with 100000, a matching Level 1 rule handles bank payments up to 100000."
+			),
 		},
 		{
 			"fieldname": "custom_ury_cash_approver_role",
@@ -132,6 +184,10 @@ def get_approval_custom_fields():
 			"options": "Role",
 			"default": "Finance Head",
 			"insert_after": "custom_ury_default_bank_threshold",
+			"description": (
+				"Fallback approver when no Payment Approval Rule matches a Cash payment. "
+				"Example: Finance Head."
+			),
 		},
 		{
 			"fieldname": "custom_ury_advance_approver_role",
@@ -140,26 +196,59 @@ def get_approval_custom_fields():
 			"options": "Role",
 			"default": "Finance Head",
 			"insert_after": "custom_ury_cash_approver_role",
+			"description": (
+				"Fallback approver when no Payment Approval Rule matches an Employee Advance or Supplier Advance. "
+				"Example: Finance Head."
+			),
 		},
 		_table(
-			"custom_ury_payment_approval_levels", "Payment Approval Rules", "custom_ury_advance_approver_role"
+			"custom_ury_payment_approval_levels",
+			"Payment Approval Rules",
+			"custom_ury_advance_approver_role",
+			description=(
+				"Route payments by type, optional mode, amount threshold, and authority level. Example: "
+				"Bank Level 1 up to 100000 = Restaurant Manager; higher amounts = Finance Head."
+			),
 		),
 		_section(
-			"custom_ury_expense_approval_section", "Expense Approval", "custom_ury_payment_approval_levels"
+			"custom_ury_expense_approval_section",
+			"Expense Approval",
+			"custom_ury_payment_approval_levels",
+			"Configure budget checks and approval routing for branch expenses.",
 		),
 		_check(
 			"custom_ury_enable_expense_approval",
 			"Enable Expense Approval",
 			"custom_ury_expense_approval_section",
+			description=(
+				"Check applicable budgets and require expense approval. Within-budget expenses use the "
+				"first level; over-budget expenses use all levels. Requires Master Approval Control."
+			),
 		),
 		_table(
 			"custom_ury_expense_approval_levels",
 			"Expense Approval Levels",
 			"custom_ury_enable_expense_approval",
+			options="URY Expense Approval Level",
+			description=(
+				"Assign approvers for budgeted expenses in authority order. Example: Level 1 = Restaurant "
+				"Manager for normal approval and Level 2 = Finance Head for over-budget escalation."
+			),
 		),
-		_section("custom_ury_backdated_section", "Backdated Control", "custom_ury_expense_approval_levels"),
+		_section(
+			"custom_ury_backdated_section",
+			"Backdated Control",
+			"custom_ury_expense_approval_levels",
+			"Control exception approvals for entries posted into locked periods.",
+		),
 		_check(
-			"custom_ury_enable_backdated_control", "Enable Backdated Control", "custom_ury_backdated_section"
+			"custom_ury_enable_backdated_control",
+			"Enable Backdated Control",
+			"custom_ury_backdated_section",
+			description=(
+				"Require exception approval for supported entries dated in a locked earlier period. "
+				"Requires Master Approval Control. Example: approve a payment backdated to last month."
+			),
 		),
 		{
 			"fieldname": "custom_ury_backdated_lock_day",
@@ -167,17 +256,30 @@ def get_approval_custom_fields():
 			"label": "Previous Month Lock Day",
 			"default": "5",
 			"insert_after": "custom_ury_enable_backdated_control",
+			"description": (
+				"Day of the following month, from 1 to 31, when a previous-month lock becomes active. "
+				"Example: 5 activates the October lock on November 5, subject to P&L finalization settings."
+			),
 		},
 		_check(
 			"custom_ury_pnl_finalization_required",
 			"P&L Finalization Required",
 			"custom_ury_backdated_lock_day",
 			default="1",
+			description=(
+				"Require the month to be finalized through URY Period Lock before it is treated as locked. "
+				"If disabled, locking depends only on Previous Month Lock Day. Example: finalize October "
+				"before October backdated entries require approval."
+			),
 		),
 		_table(
 			"custom_ury_backdated_approval_levels",
 			"Backdated Exception Approval Levels",
 			"custom_ury_pnl_finalization_required",
+			description=(
+				"Assign approvers for locked-period exceptions in authority order. Example: Level 1 = "
+				"Restaurant Manager and Level 2 = Finance Head."
+			),
 		),
 	]
 	fields = {"Branch": branch_fields}
@@ -185,7 +287,7 @@ def get_approval_custom_fields():
 		_section(
 			"custom_ury_price_control_section",
 			"URY Purchase Price Control",
-			"custom_yield_check_interval_days",
+			"pricing_tab",
 		),
 		_check(
 			"custom_ury_enable_price_control",
@@ -237,6 +339,30 @@ def get_approval_custom_fields():
 				"insert_after": "company",
 			}
 		]
+	fields["Payment Entry"].extend(
+		[
+			{
+				"fieldname": "custom_ury_payment_category",
+				"fieldtype": "Select",
+				"label": "URY Payment Category",
+				"options": "\nStatutory\nElectricity\nInternet\nUtility",
+				"insert_after": "custom_ury_branch",
+				"description": (
+					"Optional statutory or utility classification. Configure a matching Payment Approval Rule "
+					"on the URY Branch; normal payments should leave this blank."
+				),
+			},
+			{
+				"fieldname": "custom_ury_payment_exposure_snapshot",
+				"fieldtype": "Long Text",
+				"label": "URY Payment Exposure Snapshot",
+				"hidden": 1,
+				"read_only": 1,
+				"no_copy": 1,
+				"insert_after": "custom_ury_payment_category",
+			},
+		]
+	)
 	for doctype in ("Purchase Invoice", "Purchase Order", "Purchase Receipt"):
 		fields[doctype].append(
 			{
@@ -270,31 +396,44 @@ def get_approval_custom_fields():
 	return fields
 
 
-def _section(fieldname, label, insert_after):
+def _tab(fieldname, label, insert_after, description):
+	return {
+		"fieldname": fieldname,
+		"fieldtype": "Tab Break",
+		"label": label,
+		"insert_after": insert_after,
+		"description": description,
+	}
+
+
+def _section(fieldname, label, insert_after, description=None):
 	return {
 		"fieldname": fieldname,
 		"fieldtype": "Section Break",
 		"label": label,
 		"collapsible": 1,
 		"insert_after": insert_after,
+		"description": description,
 	}
 
 
-def _check(fieldname, label, insert_after, default="0"):
+def _check(fieldname, label, insert_after, default="0", description=None):
 	return {
 		"fieldname": fieldname,
 		"fieldtype": "Check",
 		"label": label,
 		"default": default,
 		"insert_after": insert_after,
+		"description": description,
 	}
 
 
-def _table(fieldname, label, insert_after):
+def _table(fieldname, label, insert_after, description=None, options="URY Approval Level"):
 	return {
 		"fieldname": fieldname,
 		"fieldtype": "Table",
 		"label": label,
-		"options": "URY Approval Level",
+		"options": options,
 		"insert_after": insert_after,
+		"description": description,
 	}
