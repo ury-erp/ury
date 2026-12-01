@@ -6,6 +6,8 @@ import { useCaptainContext } from '../hooks/useCaptainContext';
 import { getRooms, getTables, checkTableReservation, type Room, type Table } from '../../lib/table-api';
 import { getTableOrder } from '../../lib/order-api';
 import { getMergeGroupMembers, sortTablesByMergeGroups, formatReservationTime, isReservationLockWindowActive, filterOperationalTables } from '../../lib/table-utils';
+import { resolveAttentionThreshold, useAttentionClock } from '../../lib/table-attention';
+import { usePOSStore } from '../../store/pos-store';
 import { t } from '../../i18n';
 import {
   getActiveTableOrders,
@@ -35,6 +37,17 @@ export default function CaptainTables() {
 
   const currentUser = context?.user ?? null;
   const canAccessOtherCaptainsTables = Boolean(capabilities?.canAccessOtherCaptainsTables);
+
+  // Attention badge (legacy urypos parity). The threshold comes from the REAL
+  // cached POS Profile in the POS store — `useCaptainContext`'s shimmed
+  // `posProfile.tableAttention` is a hard-coded 0 placeholder, not the
+  // configured value. Positive minutes only; zero/missing disables the badge.
+  // The clock re-ticks at least every 30 s and immediately on visibility
+  // resume so badges light up and clear on their own; the offset fetch and
+  // the timer live here, once for the whole grid — cards stay timer-free.
+  const posProfile = usePOSStore((state) => state.posProfile);
+  const attentionThresholdMinutes = resolveAttentionThreshold(posProfile?.tableAttention);
+  const attentionClock = useAttentionClock();
 
   const [selectedRoom, setSelectedRoom] = useState<string | null>(null);
   const [branchRooms, setBranchRooms] = useState<Room[]>([]);
@@ -332,6 +345,9 @@ export default function CaptainTables() {
                   ownership={ownership}
                   ownerName={ownership === 'mine' ? undefined : ownerName}
                   mergePartners={mergePartners}
+                  attentionThresholdMinutes={attentionThresholdMinutes}
+                  serverTimeOffsetMs={attentionClock.serverTimeOffsetMs}
+                  nowMs={attentionClock.nowMs}
                   onTap={() => handleTableTap(table, order)}
                 />
               );

@@ -162,7 +162,7 @@ const TableCard = ({
               <span
                 role="img"
                 aria-label={t('tables.attention_badge_label')}
-                title={t('tables.attention_badge_tooltip', { minutes: attentionThresholdMinutes })}
+                title={t('tables.attention_badge_tooltip', { minutes: attentionThresholdMinutes ?? 0 })}
                 className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold leading-none text-white"
               >
                 !
