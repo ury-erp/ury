@@ -20,8 +20,6 @@ def finalize_period(branch, year, month):
 		"status": "Finalized",
 		"finalized_by": frappe.session.user,
 		"finalized_at": now_datetime(),
-		"reopened_by": None,
-		"reopened_at": None,
 	}
 	if name:
 		doc = frappe.get_doc("URY Period Lock", name)
