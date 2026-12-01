@@ -416,6 +416,23 @@ def get_split_group(invoice):
     return {"invoices": invoices, "current": invoice, "group": group}
 
 
+def _trim_to_requested_limit(rows, fetched_limit, status):
+    """Drop the look-ahead row fetched with `limit + 1` and return `has_next`.
+
+    "Recently Paid" is a single capped list (POS Profile `paid_limit`), so it is
+    trimmed to the requested size and never reports a next page. Previously the
+    look-ahead row was left in, so it returned `paid_limit + 1` invoices.
+    """
+    requested = fetched_limit - 1
+    if status == "Recently Paid":
+        del rows[requested:]
+        return False
+    if len(rows) == fetched_limit:
+        rows.pop()
+        return True
+    return False
+
+
 @frappe.whitelist()
 def getInvoiceForCashier(status, cashier, limit, limit_start):
     # U27: `cashier` was previously accepted as-is from the caller, so any
@@ -505,11 +522,7 @@ def getInvoiceForCashier(status, cashier, limit, limit_start):
         )
 
         updatedlist.extend(invoices)
-    if len(updatedlist) == limit and status != "Recently Paid":
-            next = True
-            updatedlist.pop()
-    else:
-            next = False   
+    next = _trim_to_requested_limit(updatedlist, limit, status)
     return  { "data":updatedlist,"next":next}
 
 
@@ -605,11 +618,7 @@ def getPosInvoice(status, limit, limit_start):
         )
 
         updatedlist.extend(invoices)
-    if len(updatedlist) == limit and status != "Recently Paid":
-            next = True
-            updatedlist.pop()
-    else:
-            next = False
+    next = _trim_to_requested_limit(updatedlist, limit, status)
     updatedlist = _enrich_split_group_meta(updatedlist)
     return  { "data":updatedlist,"next":next}
 
