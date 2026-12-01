@@ -15,14 +15,11 @@ def get_business_setup():
 
     # Fetch all branches instead of just the default one
     branches = frappe.get_all("Branch", fields=["*"])
-    
-    restaurant = frappe.get_doc("URY Restaurant", company_name) if frappe.db.exists("URY Restaurant", company_name) else None
 
     return {
         "status": "success",
         "data": {
             "branches": branches,
-            "restaurant": restaurant.as_dict() if restaurant else None,
             "company": company_name
         }
     }
@@ -34,95 +31,25 @@ def get_branches(company=None):
 
     comp = company or frappe.defaults.get_user_default("Company") or frappe.db.get_value("Company", {}, "name")
     tax_id = frappe.db.get_value("Company", comp, "tax_id") if comp else None
-    
-    branches = frappe.get_all("Branch", fields=["name", "branch"])
-    
-    rest_filters = {}
-    if company:
-        rest_filters["company"] = company
-    restaurants = frappe.get_all("URY Restaurant", filters=rest_filters, fields=["branch", "company", "invoice_series_prefix", "aggregator_series_prefix"])
-    rest_map = {}
-    for r in restaurants:
-        if r.get("branch"):
-            rest_map[r.get("branch")] = r
 
-    res = []
-    for b in branches:
-        r = rest_map.get(b.name) or rest_map.get(b.branch)
-        if company and not r:
-            continue
-        res.append({
+    filters = {"company": company} if company else {}
+    branches = frappe.get_all(
+        "Branch",
+        filters=filters,
+        fields=["name", "branch", "company", "custom_invoice_series_prefix", "custom_aggregator_series_prefix"],
+    )
+
+    return [
+        {
             "id": b.name,
             "name": b.branch,
             "tax_id": tax_id,
-            "company": r.get("company") if r else None,
-            "invoice_series_prefix": r.get("invoice_series_prefix") if r else None,
-            "aggregator_series_prefix": r.get("aggregator_series_prefix") if r else None
-        })
-    return res
-
-@frappe.whitelist()
-def update_business_setup(branch=None, restaurant=None):
-    if frappe.session.user == "Guest":
-        frappe.throw("Not permitted")
-
-    # Branch/Restaurant are business-configuration records; require the
-    # caller to actually hold write permission on them (URY Manager per
-    # this app's DocPerm fixtures -- note System Manager is NOT granted
-    # write on Branch/URY Restaurant here, live-verified against the
-    # actual fixtures) rather than trusting any authenticated session.
-    if not frappe.has_permission("Branch", "write") or not frappe.has_permission("URY Restaurant", "write"):
-        frappe.throw(_("Not permitted"), frappe.PermissionError)
-
-    if branch:
-        if isinstance(branch, str):
-            branch = frappe.parse_json(branch)
-            
-        branches_data = branch if isinstance(branch, list) else [branch]
-        
-        for b_data in branches_data:
-            # Check if we should update or create
-            branch_name = b_data.get("name") or b_data.get("branch")
-            tax_id = b_data.get("tax_id") or b_data.get("taxId")
-            if tax_id:
-                comp = frappe.defaults.get_user_default("Company") or frappe.db.get_value("Company", {}, "name")
-                if comp:
-                    frappe.db.set_value("Company", comp, "tax_id", tax_id)
-
-            if branch_name and frappe.db.exists("Branch", branch_name):
-                doc = frappe.get_doc("Branch", branch_name)
-                doc.update(b_data)
-                doc.save(ignore_permissions=True)
-            elif branch_name:
-                doc = frappe.new_doc("Branch")
-                doc.branch = branch_name
-                doc.update(b_data)
-                doc.insert(ignore_permissions=True)
-            
-    if restaurant:
-        if isinstance(restaurant, str):
-            restaurant = frappe.parse_json(restaurant)
-            
-        restaurants_data = restaurant if isinstance(restaurant, list) else [restaurant]
-        
-        company = frappe.get_all("Company", limit=1)
-        company_name = company[0].name if company else None
-        
-        for r_data in restaurants_data:
-            restaurant_name = r_data.get("name") or r_data.get("restaurant_name") or company_name
-            if restaurant_name and frappe.db.exists("URY Restaurant", restaurant_name):
-                rdoc = frappe.get_doc("URY Restaurant", restaurant_name)
-                rdoc.update(r_data)
-                rdoc.save(ignore_permissions=True)
-            elif restaurant_name:
-                rdoc = frappe.new_doc("URY Restaurant")
-                rdoc.name = restaurant_name
-                if not r_data.get("company"):
-                    rdoc.company = company_name
-                rdoc.update(r_data)
-                rdoc.insert(ignore_permissions=True)
-            
-    return {"status": "success"}
+            "company": b.company,
+            "invoice_series_prefix": b.custom_invoice_series_prefix,
+            "aggregator_series_prefix": b.custom_aggregator_series_prefix,
+        }
+        for b in branches
+    ]
 
 # Roles a non-System-Manager caller is allowed to hand out via
 # create_setup_user(). Anything not in this set (System Manager,
@@ -286,23 +213,23 @@ def _run_configure_data(data, results, user):
         b = data["branch"]
         branch_name = b.get("branchName") or default_company
         tax_id = b.get("taxId")
-        if tax_id:
+        if tax_id and not frappe.db.get_value("Company", default_company, "tax_id"):
             frappe.db.set_value("Company", default_company, "tax_id", tax_id)
 
         if not frappe.db.exists("Branch", branch_name):
             branch_doc = frappe.get_doc({
                 "doctype": "Branch",
                 "branch": branch_name,
+                "company": default_company,
                 "custom_invoice_series_prefix": b.get("invoicePrefix", "INV-"),
                 "custom_aggregator_series_prefix": b.get("aggregatorPrefix", "AGG-"),
-                "tax_id": tax_id,
                 "user": [{"user": frappe.session.user}]
             })
             branch_doc.insert(ignore_permissions=True)
             results["branch"] = branch_doc.name
         else:
-            if tax_id:
-                frappe.db.set_value("Branch", branch_name, "tax_id", tax_id)
+            if not frappe.db.get_value("Branch", branch_name, "company"):
+                frappe.db.set_value("Branch", branch_name, "company", default_company)
             results["branch"] = branch_name
 
     # 2. URY Rooms
@@ -339,24 +266,10 @@ def _run_configure_data(data, results, user):
             room_doc.insert(ignore_permissions=True)
             results["rooms"].append(room_doc.name)
 
-    # 3. URY Restaurant (Required dependency for URY Table!)
-    restaurant_name = default_company
-    if not frappe.db.exists("URY Restaurant", restaurant_name):
-        rest_doc = frappe.get_doc({
-            "doctype": "URY Restaurant",
-            "name": restaurant_name,
-            "company": default_company,
-            "branch": branch_name,
-            "invoice_series_prefix": data.get("branch", {}).get("invoicePrefix", "INV-"),
-            "aggregator_series_prefix": data.get("branch", {}).get("aggregatorPrefix", "AGG-"),
-            "default_room": first_room_name
-        })
-        rest_doc.insert(ignore_permissions=True)
-        results["restaurant"] = rest_doc.name
-    else:
-        results["restaurant"] = restaurant_name
+    # 3. Branch defaults (room exists now)
+    frappe.db.set_value("Branch", branch_name, "custom_default_room", first_room_name)
 
-    # 4. URY Tables (linked to Restaurant & Room!)
+    # 4. URY Tables (linked to Branch & Room)
     results["tables"] = []
     results["tables_created"] = []
     results["tables_reused"] = []
@@ -374,7 +287,6 @@ def _run_configure_data(data, results, user):
             table_doc = frappe.get_doc({
                 "doctype": "URY Table",
                 "name": t_name,
-                "restaurant": restaurant_name,
                 "restaurant_room": room_link,
                 "branch": branch_name,
                 "no_of_seats": int(t.get("seats", 4)),
@@ -458,8 +370,8 @@ def _run_configure_data(data, results, user):
         menu_doc.insert(ignore_permissions=True)
         results["menu"] = menu_doc.name
         
-        # Link menu to restaurant
-        frappe.db.set_value("URY Restaurant", restaurant_name, "active_menu", menu_name)
+        # Link menu to branch
+        frappe.db.set_value("Branch", branch_name, "custom_active_menu", menu_name)
     elif frappe.db.exists("URY Menu", menu_name):
         results["menu"] = menu_name
 
@@ -593,13 +505,13 @@ def _run_configure_data(data, results, user):
                 "selling_price_list": selling_price_list,
                 "customer": customer,
                 "update_stock": 1,
+                "taxes_and_charges": tax_template_name,
                 "custom_kot_naming_series": "KOT-URY-",
                 "kot_naming_series": "KOT-URY-",
                 "custom_kot_warning_time": 15,
                 "table_attention_time": 30,
                 "role_allowed_for_billing": "URY Cashier",
                 "transfer_role_permissions": "URY Manager",
-                "restaurant": restaurant_name,
                 "branch": branch_name,
                 "payments": [{"mode_of_payment": pm, "default": 1 if i == 0 else 0} for i, pm in enumerate(results.get("payment_methods", []))],
                 "applicable_for_users": [{"user": email, "default": 1} for email in cashier_emails]
@@ -632,8 +544,7 @@ def _run_configure_data(data, results, user):
             pos_doc = frappe.get_doc(pos_dict)
             
             if tax_template_name:
-                if frappe.db.exists("URY Restaurant", restaurant_name):
-                    frappe.db.set_value("URY Restaurant", restaurant_name, "default_tax_template", tax_template_name)
+                frappe.db.set_value("Branch", branch_name, "custom_default_tax_template", tax_template_name)
                 
             pos_doc.insert(ignore_permissions=True)
             results["pos_profile"] = pos_doc.name
@@ -648,7 +559,6 @@ def _run_configure_data(data, results, user):
                 "table_attention_time": 30,
                 "role_allowed_for_billing": "URY Cashier",
                 "transfer_role_permissions": "URY Manager",
-                "restaurant": restaurant_name,
                 "branch": branch_name,
             }
             for k, v in update_fields.items():
