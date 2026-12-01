@@ -1,6 +1,6 @@
 import { apiErrorMessage } from '../lib/api-error'
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft, ClipboardList, Loader2, MessageSquare, UtensilsCrossed } from 'lucide-react'
 import {
   Button,
@@ -63,7 +63,8 @@ export default function OrderPage() {
   const { table } = useParams<{ table: string }>()
   const navigate = useNavigate()
   const user = useRootStore((s: RootState) => s.user)
-  const isTakeaway = !table || table === 'takeaway'
+  const isDelivery = useLocation().pathname === '/delivery'
+  const isTakeaway = !table || table === 'takeaway' || isDelivery
   const {
     capabilities,
     context: captainContext,
@@ -108,6 +109,7 @@ export default function OrderPage() {
     setSubmitting,
     selectedOrderType,
     startTakeaway,
+    startDelivery,
     hasUnsentDraft,
   } = useServeStore()
 
@@ -138,10 +140,11 @@ export default function OrderPage() {
 
   useEffect(() => {
     if (isTakeaway) {
-      startTakeaway()
+      if (isDelivery) startDelivery()
+      else startTakeaway()
       setMode('menu')
     }
-  }, [isTakeaway, startTakeaway])
+  }, [isTakeaway, isDelivery, startTakeaway, startDelivery])
 
   useEffect(() => {
     if (!table || !isOrderReady || isContextLoading || context?.table?.name !== table) return
@@ -287,7 +290,7 @@ export default function OrderPage() {
         return
       }
       if (isTakeaway && !canTakeawayOrder) {
-        showToast.error('Takeaway is not enabled for your role.')
+        showToast.error('Takeaway and delivery are not enabled for your role.')
         return
       }
       if (!canModify) {
@@ -573,9 +576,9 @@ export default function OrderPage() {
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
         <div className="max-w-sm text-center">
-          <p className="mb-2 text-lg font-semibold">Takeaway not permitted</p>
+          <p className="mb-2 text-lg font-semibold">Takeaway and delivery not permitted</p>
           <p className="text-sm text-gray-600">
-            Takeaway orders are enabled per role on this POS profile.
+            Takeaway and delivery orders are enabled per role on this POS profile.
           </p>
           <Button onClick={() => navigate('/')} variant="outline" className="mt-4">
             Back
@@ -614,7 +617,7 @@ export default function OrderPage() {
           </Button>
           <div>
             <h1 className="font-semibold leading-tight text-gray-900">
-              {isTakeaway ? 'Takeaway' : `Table ${table}`}
+              {isDelivery ? 'Delivery' : isTakeaway ? 'Takeaway' : `Table ${table}`}
             </h1>
             <p className="text-xs text-gray-500">{isUpdatingOrder ? 'Updating order' : 'New order'}</p>
           </div>

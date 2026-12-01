@@ -53,6 +53,7 @@ export default function App() {
                 <Route index element={<TablesPage />} />
                 <Route path="/table/:table" element={<OrderPage />} />
                 <Route path="/takeaway" element={<OrderPage />} />
+                <Route path="/delivery" element={<OrderPage />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
           </AppBoot>
