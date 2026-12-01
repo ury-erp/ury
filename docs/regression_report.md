@@ -11,17 +11,17 @@
 
 ## Focused automated tests
 
-Final result: **33 tests passed**.
+Latest executed result: **104 tests passed**, including direct final-level expense routing and open-request re-routing.
 
 | Test | Expected result | Actual result | Result |
 |---|---|---|---|
 | `test_approval_log_cannot_be_edited_or_deleted` | Normal document writes and deletes are denied | `PermissionError` on edit and delete | PASS |
 | `test_approval_records_cannot_be_forged_through_document_api` | Direct creation of approved requests/logs is denied | Both forged creates raised `PermissionError` | PASS |
 | `test_branch_requires_approver_when_control_enabled` | Enabled control without an approver cannot be saved | Branch validation raised `ValidationError` | PASS |
-| `test_budget_reservations_change_routing_and_release` | Within-budget uses level 1; excess uses all levels; rejection releases reservation | Plans had 1 and 2 levels; rejected reservation became `Released` | PASS |
+| `test_budget_reservations_change_routing_and_release` | Within-budget uses level 1; excess uses final level only; rejection releases reservation | Requests routed to levels 1 and 2; rejected reservation became `Released` | PASS |
 | `test_changed_amount_invalidates_approval` | Amount change invalidates old approval and opens a new request | Old `Invalidated`; new `Pending` | PASS |
 | `test_changed_purchase_rate_invalidates_price_approval` | Rate change invalidates a purchase-price approval | Old request invalidated; new pending request created | PASS |
-| `test_concurrent_expenses_do_not_share_available_budget` | Simultaneous expenses serialize against available budget | Committed requests had plans of lengths 1 and 2 | PASS |
+| `test_concurrent_expenses_do_not_share_available_budget` | Simultaneous expenses serialize against available budget | Committed requests started at levels 1 and 2 | PASS |
 | `test_consumed_reservations_do_not_double_count_actuals_or_po_commitments` | Native actuals/commitments are not double counted | Available amounts matched expected values | PASS |
 | `test_disabled_feature_preserves_pending_request` | Disabled payment control stops checks and preserves configuration/request | Status/hash/configuration unchanged | PASS |
 | `test_disabled_purchase_price_control_preserves_pending_request` | Disabled purchase control preserves its pending request and level configuration | Request/hash and both levels unchanged | PASS |
@@ -42,7 +42,7 @@ Final result: **33 tests passed**.
 | `test_real_advance_requires_independent_draft_approvals_before_submit` | Advance needs independent payment and expense approvals | Both unapproved submits blocked; approved submit succeeded; reservation lifecycle correct | PASS |
 | `test_real_backdated_payment_requires_exception_approval` | Locked-period payment blocks, alerts, then submits after exception approval | All steps passed | PASS |
 | `test_real_bank_payment_limit_boundaries` | Real payments follow exact configured boundaries and approved boundary payment submits | ₹99,999/RM, ₹1,00,000/RM, ₹1,00,001/Finance; approved submit passed | PASS |
-| `test_real_expense_above_budget_uses_all_configured_levels` | Over-budget advance requires sequential configured levels | Level 1 then level 2 decisions required; submission succeeded | PASS |
+| `test_real_expense_above_budget_uses_final_level_only` | Over-budget advance routes directly to the final configured level | Only Level 2 Finance Head approval was required; submission succeeded | PASS |
 | `test_real_purchase_price_approval_blocks_then_allows_submit` | Real Purchase Order blocks until exact version is approved | Unapproved submit blocked; persisted hash matched; approved submit succeeded | PASS |
 | `test_repeated_save_reuses_open_request_and_notifies_once` | Repeated save reuses request and sends no duplicate status notification | Same request; no notification increase | PASS |
 | `test_self_approval_requires_explicit_branch_permission` | Self-approval works only when explicitly enabled | Enabled branch allowed requester approval | PASS |
