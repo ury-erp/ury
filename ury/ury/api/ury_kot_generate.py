@@ -171,6 +171,23 @@ def create_kot_doc(
             message=frappe.get_traceback(),
         )
 
+    # "On KOT Create" manufacture posting. Must run after the Work Orders
+    # above exist so the Manufacture Stock Entry links to its Work Order
+    # (otherwise the Work Order never leaves "Not Started"). Never blocks KOT
+    # creation; failures stay on the posting intents / Error Log.
+    try:
+        from ury.ury.api.ury_production_settings import get_manufacture_trigger_time
+
+        if get_manufacture_trigger_time() == "On KOT Create":
+            from ury.ury.api.ury_fulfilment_posting_service import post_intents_for_kot
+
+            post_intents_for_kot(kot_doc.name)
+    except Exception:
+        frappe.log_error(
+            title="ury_kot_generate.create_kot_doc: On KOT Create posting failed",
+            message=frappe.get_traceback(),
+        )
+
     return kot_doc.name
 
 # Function to get all production item groups for a given branch
