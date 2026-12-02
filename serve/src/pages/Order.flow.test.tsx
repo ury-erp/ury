@@ -98,6 +98,7 @@ const {
       store.selectedOrderType = t
     }),
     startTakeaway: vi.fn(),
+    startDelivery: vi.fn(),
     hasUnsentDraft: vi.fn(() => false),
     needsReconcile: false,
     setNeedsReconcile: vi.fn((v: boolean) => {
@@ -188,6 +189,7 @@ const {
 vi.mock('react-router-dom', () => ({
   useNavigate: () => navigate,
   useParams: () => ({ table: tableParam }),
+  useLocation: () => ({ pathname: tableParam ? `/table/${tableParam}` : '/takeaway' }),
 }))
 
 vi.mock('@ury/ui', async () => {
@@ -490,6 +492,7 @@ function resetFixtures(opts: {
   store.orderComment = ''
   store.hasUnsentDraft = vi.fn(() => false)
   store.startTakeaway = vi.fn()
+  store.startDelivery = vi.fn()
   store.updateQuantity = vi.fn()
   store.removeFromOrder = vi.fn()
   store.setOrderComment = vi.fn((c: string) => {

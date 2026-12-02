@@ -58,7 +58,7 @@ export default function TablesPage() {
     error: contextError,
     refetch,
   } = useCaptainContext()
-  const { hasUnsentDraft, draftTable, discardDraft, startTakeaway, getDraftDestination, needsReconcile, posProfile } =
+  const { hasUnsentDraft, draftTable, discardDraft, startTakeaway, startDelivery, getDraftDestination, needsReconcile, posProfile } =
     useServeStore()
   const logoutUser = useRootStore((s) => s.logoutUser)
 
@@ -290,6 +290,11 @@ export default function TablesPage() {
       navigate('/takeaway')
       return
     }
+    if (destination === 'delivery') {
+      startDelivery()
+      navigate('/delivery')
+      return
+    }
     navigate(`/table/${destination}`)
   }
 
@@ -322,6 +327,10 @@ export default function TablesPage() {
 
   const openTakeaway = () => {
     openDestination('takeaway')
+  }
+
+  const openDelivery = () => {
+    openDestination('delivery')
   }
 
   const handleTableTap = (table: Table, order: ActiveTableOrder | undefined) => {
@@ -475,7 +484,7 @@ export default function TablesPage() {
         </div>
 
         {capabilities?.canTakeawayOrder && (
-          <div className="mt-2">
+          <div className="mt-2 flex gap-2">
             <Button
               variant="outline"
               size="sm"
@@ -483,6 +492,14 @@ export default function TablesPage() {
               onClick={openTakeaway}
             >
               Takeaway order
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-11"
+              onClick={openDelivery}
+            >
+              Delivery order
             </Button>
           </div>
         )}
@@ -746,5 +763,6 @@ export default function TablesPage() {
 function draftLabel(destination: string | null | undefined): string {
   if (!destination) return 'another order'
   if (destination === 'takeaway') return 'Takeaway'
+  if (destination === 'delivery') return 'Delivery'
   return destination
 }
