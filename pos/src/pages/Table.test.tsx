@@ -1,7 +1,9 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import Table from "./Table";
+
+const subscribeTableOccupancyMock = vi.hoisted(() => vi.fn());
 
 // Mock the API calls
 const getRoomsMock = vi.fn();
@@ -86,11 +88,16 @@ vi.mock("react-router-dom", () => ({
 }));
 
 // Mock core functions
-vi.mock("@ury/core", () => ({
-  formatCurrency: (amount: number) => `Rs. ${amount}`,
-  canCaptainTransfer: vi.fn(() => false),
-  isUserRestrictedFromTableOrders: vi.fn(() => false),
-}));
+vi.mock("@ury/core", async () => {
+  const actual = await vi.importActual<typeof import("@ury/core")>("@ury/core");
+  return {
+    ...actual,
+    formatCurrency: (amount: number) => `Rs. ${amount}`,
+    canCaptainTransfer: vi.fn(() => false),
+    isUserRestrictedFromTableOrders: vi.fn(() => false),
+    subscribeTableOccupancy: (...args: unknown[]) => subscribeTableOccupancyMock(...args),
+  };
+});
 
 // Mock UI components
 vi.mock("@ury/ui", () => ({
@@ -130,6 +137,7 @@ vi.mock("../components/TableCard", () => ({
   default: ({ table, onNavigate }: any) => (
     <div data-testid={`table-${table.name}`} onClick={onNavigate}>
       {table.name}
+      <span>{table.occupied === 1 ? "Occupied" : "Available"}</span>
     </div>
   ),
   TABLE_STATE_STYLES: {},
@@ -156,6 +164,7 @@ vi.mock("../data/order-types", () => ({
 describe("Table View", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    subscribeTableOccupancyMock.mockReturnValue(vi.fn());
     getRoomsMock.mockResolvedValue([
       { name: "Main Hall", branch: "Kozhikode" },
       { name: "VIP", branch: "Kozhikode" },
@@ -329,5 +338,38 @@ describe("Table View", () => {
       expect(screen.getByTestId("table-T1")).toBeInTheDocument();
     });
     expect(getTablesMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("updates only the affected table and reconciles on realtime recovery", async () => {
+    const unsubscribe = vi.fn();
+    subscribeTableOccupancyMock.mockReturnValue(unsubscribe);
+    const { unmount } = render(<Table />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("table-T1")).toBeInTheDocument();
+    });
+    const [handleUpdate, reconcile] = subscribeTableOccupancyMock.mock.calls[0];
+    act(() => {
+      handleUpdate({
+        name: "T1",
+        occupied: 1,
+        latest_invoice_time: "11:32:10",
+        restaurant: "URY",
+        restaurant_room: "Main Hall",
+        branch: "Kozhikode",
+        disabled: 0,
+      });
+    });
+
+    expect(within(screen.getByTestId("table-T1")).getByText("Occupied")).toBeInTheDocument();
+    expect(within(screen.getByTestId("table-T2")).getByText("Occupied")).toBeInTheDocument();
+
+    const loadsBeforeReconnect = getTablesMock.mock.calls.length;
+    act(() => reconcile());
+    await waitFor(() => {
+      expect(getTablesMock.mock.calls.length).toBeGreaterThan(loadsBeforeReconnect);
+    });
+    unmount();
+    expect(unsubscribe).toHaveBeenCalledOnce();
   });
 });

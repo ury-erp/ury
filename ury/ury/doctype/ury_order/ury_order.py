@@ -22,6 +22,7 @@ from ury.ury.api.ury_order_reservation_service import (
 )
 from ury.ury.api.ury_stock_policy import get_branch_stock_policy
 from ury.ury.api.ury_production_context import production_context_cache
+from ury.ury.api.table_occupancy import publish_table_occupancy_updates
 from ury.ury.doctype.alert_settings.alert_settings import get_alert_rule
 from ury.ury.api.ury_kot_notification import create_system_notification, get_users_with_role
 
@@ -229,6 +230,8 @@ def _sync_active_order_with_merge_cluster(table):
             },
         )
 
+    publish_table_occupancy_updates(members)
+
 def _parse_merged_with(merged_with):
     if not merged_with:
         return []
@@ -395,6 +398,8 @@ def release_merge_cluster_tables(table_or_tables, commit=True):
             update_modified=False,
         )
 
+    publish_table_occupancy_updates(cluster)
+
     if commit:
         frappe.db.commit()
 
@@ -425,6 +430,7 @@ def release_tables_after_print(invoice):
             },
         )
 
+    publish_table_occupancy_updates(tables)
     frappe.db.commit()
 
     return True
@@ -2383,8 +2389,10 @@ def _sync_order(
         frappe.log_error(error_msg, "KOT Error")
         frappe.throw(_("Failed to create kitchen order ticket(s) for this order: {0}").format(str(e)))
 
+    occupancy_changed_tables = list((order_type_change or {}).get("release", []))
+
     # An order moved off Dine In frees the table(s) it was holding.
-    for released_table in (order_type_change or {}).get("release", []):
+    for released_table in occupancy_changed_tables:
         frappe.db.set_value(
             "URY Table",
             released_table,
@@ -2397,11 +2405,16 @@ def _sync_order(
         frappe.db.set_value(
             "URY Table", invoice.restaurant_table, {"occupied": 1, "latest_invoice_time": invoice.creation}
         )
+        occupancy_changed_tables.append(invoice.restaurant_table)
         if invoice.custom_merged_tables:
             for merged_table in invoice.custom_merged_tables.split(","):
+                merged_table = merged_table.strip()
                 frappe.db.set_value(
-                    "URY Table", merged_table.strip(), {"occupied": 1, "latest_invoice_time": invoice.creation}
+                    "URY Table", merged_table, {"occupied": 1, "latest_invoice_time": invoice.creation}
                 )
+                occupancy_changed_tables.append(merged_table)
+
+    publish_table_occupancy_updates(occupancy_changed_tables)
 
     return invoice.as_dict()
 
@@ -2600,6 +2613,7 @@ def table_transfer(table, newTable, invoice):
     # inconsistent. An empty matching-KOT set is a valid no-op and does not
     # raise.
     change_table_in_kot(pos_invoice.name, new_table.name, pos_invoice.branch)
+    publish_table_occupancy_updates([current_table.name, new_table.name])
 
 
 @frappe.whitelist()

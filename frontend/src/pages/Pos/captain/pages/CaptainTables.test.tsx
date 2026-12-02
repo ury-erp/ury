@@ -4,6 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BrowserRouter } from "react-router-dom";
 import CaptainTables from "./CaptainTables";
 
+vi.mock("@ury/core", async () => {
+  const actual = await vi.importActual<typeof import("@ury/core")>("@ury/core");
+  return { ...actual, subscribeTableOccupancy: vi.fn(() => vi.fn()) };
+});
+
 const mockUseCaptainContext = vi.fn();
 const mockGetRooms = vi.fn();
 const mockGetTables = vi.fn();
