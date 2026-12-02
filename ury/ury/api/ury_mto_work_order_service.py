@@ -45,7 +45,8 @@ It never touches `ury_batch_manufacture_service.py`,
 Idempotency: the created Work Order's name is written back onto the KOT
 item row's `custom_ury_work_order` field (see
 `ury/ury/fixtures/custom_field.json`) so a repeated call for the same KOT
-never double-creates a Work Order for a row that already has one.
+never double-creates a Work Order for a row that already has one. A KOT row
+lock serializes the deferred creator with READY posting's lazy creation path.
 
 Failure isolation: each item row is processed inside its own
 `frappe.db.savepoint`/try-except so one item's failure (e.g. no resolvable
@@ -204,6 +205,7 @@ def create_work_orders_for_kot(kot_name):
         result["errors"].append({"kot": kot_name, "reason": "KOT_NOT_FOUND"})
         return result
 
+    frappe.db.get_value(KOT_DOCTYPE, kot_name, "name", for_update=True)
     kot = frappe.get_doc(KOT_DOCTYPE, kot_name)
     branch = kot.get("branch")
 
