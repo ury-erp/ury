@@ -262,6 +262,43 @@ class TestCreateWorkOrdersForKot(FrappeTestCase):
         self.assertEqual(result["errors"][0]["item_code"], "ITEM-NO-BOM")
         mock_log_error.assert_called_once()
 
+    def test_kot_row_is_locked_before_work_orders_are_read_or_created(self):
+        """The post-commit job and a posting that finds a Work Order missing can
+        both call this for one KOT. The KOT row lock serializes them, so the
+        second sees the first's links and a line never gets two Work Orders
+        (tracks/sa-defer-mto-work-orders)."""
+        rows = [_kot_item_row("row-1", "ITEM-MTO")]
+        kot = _make_kot_doc(rows=rows)
+        order = []
+
+        def _get_doc(doctype_or_dict, name=None):
+            if isinstance(doctype_or_dict, dict):
+                doc = frappe._dict(dict(doctype_or_dict))
+                doc.name = "WO-1"
+                doc.flags = frappe._dict()
+                doc.insert = MagicMock()
+                doc.submit = MagicMock()
+                return doc
+            order.append("get_doc(KOT)")
+            return kot
+
+        def _get_value(doctype, filters=None, fieldname=None, *args, **kwargs):
+            if kwargs.get("for_update"):
+                order.append(f"lock({doctype},{filters})")
+            return "BOM-ITEM-MTO-001"
+
+        with patch(f"{MODULE}.frappe.db.exists", return_value=True), patch(
+            f"{MODULE}.frappe.get_doc", side_effect=_get_doc
+        ), patch(f"{MODULE}.frappe.get_meta") as mock_get_meta, patch(
+            f"{MODULE}.resolve_production_context", return_value=_context()
+        ), patch(f"{MODULE}.frappe.db.get_value", side_effect=_get_value), patch(
+            f"{MODULE}.frappe.db.set_value"
+        ), patch(f"{MODULE}.frappe.db.savepoint"):
+            mock_get_meta.return_value.has_field.return_value = True
+            create_work_orders_for_kot("KOT-1")
+
+        self.assertEqual(order[:2], ["lock(URY KOT,KOT-1)", "get_doc(KOT)"])
+
     def test_nonexistent_kot_returns_error_without_raising(self):
         with patch(f"{MODULE}.frappe.db.exists", return_value=False):
             result = create_work_orders_for_kot("KOT-DOES-NOT-EXIST")

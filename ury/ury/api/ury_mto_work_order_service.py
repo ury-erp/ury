@@ -45,7 +45,11 @@ It never touches `ury_batch_manufacture_service.py`,
 Idempotency: the created Work Order's name is written back onto the KOT
 item row's `custom_ury_work_order` field (see
 `ury/ury/fixtures/custom_field.json`) so a repeated call for the same KOT
-never double-creates a Work Order for a row that already has one.
+never double-creates a Work Order for a row that already has one. Callers
+are serialized per KOT by a row lock taken in `create_work_orders_for_kot`:
+the post-commit job (`ury_kot_generate.run_kot_create_production`) and a
+posting that finds a Work Order missing (`ury_fulfilment_posting_service.
+_ensure_work_order_created`) can both call it for the same KOT.
 
 Failure isolation: each item row is processed inside its own
 `frappe.db.savepoint`/try-except so one item's failure (e.g. no resolvable
@@ -204,6 +208,11 @@ def create_work_orders_for_kot(kot_name):
     if not kot_name or not frappe.db.exists(KOT_DOCTYPE, kot_name):
         result["errors"].append({"kot": kot_name, "reason": "KOT_NOT_FOUND"})
         return result
+
+    # Serialize callers per KOT. The second caller waits here, then sees the
+    # first one's Work Order links and skips those rows, so a line never gets
+    # two Work Orders. Held until the caller's transaction ends.
+    frappe.db.get_value(KOT_DOCTYPE, kot_name, "name", for_update=True)
 
     kot = frappe.get_doc(KOT_DOCTYPE, kot_name)
     branch = kot.get("branch")

@@ -155,40 +155,67 @@ def create_kot_doc(
     kot_doc.insert()
     kot_doc.submit()
 
-    # N4: additive, non-blocking Work Order creation for MADE_TO_ORDER
-    # items on this KOT. Never allowed to block/fail KOT creation itself --
-    # `create_work_orders_for_kot` already isolates and swallows per-item
-    # failures internally, but this call is wrapped defensively as well so a
-    # completely unexpected error in that module can never propagate into
-    # the live KOT-creation path.
+    # MADE_TO_ORDER Work Orders (and the "On KOT Create" posting that depends
+    # on them) are created by a background job after this transaction
+    # commits, not inside the order request: creating and submitting a Work
+    # Order per line was the largest in-request cost that nothing in the
+    # response depends on (tracks/sa-defer-mto-work-orders). Nothing is
+    # enqueued if the order rolls back. The enqueue itself must never fail
+    # the order; if it does, the Work Order is created when the item is
+    # posted (see `_ensure_work_order_created` in the posting service).
     try:
-        from ury.ury.api.ury_mto_work_order_service import create_work_orders_for_kot
-
-        create_work_orders_for_kot(kot_doc.name)
+        frappe.enqueue(
+            "ury.ury.api.ury_kot_generate.run_kot_create_production",
+            queue="short",
+            kot_name=kot_doc.name,
+            enqueue_after_commit=True,
+        )
     except Exception:
         frappe.log_error(
-            title="ury_kot_generate.create_kot_doc: MTO Work Order creation failed",
+            title="ury_kot_generate.create_kot_doc: enqueue KOT production job failed",
             message=frappe.get_traceback(),
         )
 
-    # "On KOT Create" manufacture posting. Must run after the Work Orders
-    # above exist so the Manufacture Stock Entry links to its Work Order
-    # (otherwise the Work Order never leaves "Not Started"). Never blocks KOT
-    # creation; failures stay on the posting intents / Error Log.
+    return kot_doc.name
+
+
+def run_kot_create_production(kot_name):
+    """Background job: Work Orders, then "On KOT Create" posting, for one KOT.
+
+    N4: additive, non-blocking Work Order creation for MADE_TO_ORDER items on
+    this KOT. `create_work_orders_for_kot` already isolates and swallows
+    per-item failures; it is wrapped here as well so that a completely
+    unexpected error in that module cannot stop the posting step below.
+
+    "On KOT Create" manufacture posting must run after the Work Orders exist
+    so the Manufacture Stock Entry links to its Work Order (otherwise the Work
+    Order never leaves "Not Started"). Failures stay on the posting intents /
+    Error Log. Other triggers (KOT serve, bill print) do not depend on this
+    job having run: posting creates a missing Work Order itself.
+    """
+    try:
+        from ury.ury.api.ury_mto_work_order_service import create_work_orders_for_kot
+
+        create_work_orders_for_kot(kot_name)
+    except Exception:
+        frappe.log_error(
+            title="ury_kot_generate.run_kot_create_production: MTO Work Order creation failed",
+            message=frappe.get_traceback(),
+        )
+
     try:
         from ury.ury.api.ury_production_settings import get_manufacture_trigger_time
 
         if get_manufacture_trigger_time() == "On KOT Create":
             from ury.ury.api.ury_fulfilment_posting_service import post_intents_for_kot
 
-            post_intents_for_kot(kot_doc.name)
+            post_intents_for_kot(kot_name)
     except Exception:
         frappe.log_error(
-            title="ury_kot_generate.create_kot_doc: On KOT Create posting failed",
+            title="ury_kot_generate.run_kot_create_production: On KOT Create posting failed",
             message=frappe.get_traceback(),
         )
 
-    return kot_doc.name
 
 # Function to get all production item groups for a given branch
 def get_all_production_item_groups(branch):
