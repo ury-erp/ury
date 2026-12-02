@@ -4,7 +4,6 @@ import re
 import frappe
 import frappe.sessions
 from frappe import _
-from frappe.utils import cint
 from frappe.utils.telemetry import capture
 
 no_cache = 1
@@ -40,12 +39,7 @@ def get_context(context):
 	boot_json = json.dumps(boot_json)
 
 	context.update(
-		{
-			"build_version": frappe.utils.get_build_version(),
-			"boot": boot_json,
-			"csrf_token": csrf_token,
-			"dev_server": cint(getattr(frappe.local, "dev_server", 0)),
-		}
+		{"build_version": frappe.utils.get_build_version(), "boot": boot_json, "csrf_token": csrf_token}
 	)
 	return context
 

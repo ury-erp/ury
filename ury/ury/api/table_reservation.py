@@ -12,7 +12,6 @@ from frappe.utils import (
     get_time,
 )
 from datetime import datetime, timedelta, time
-from ury.ury.api.table_occupancy import publish_table_occupancy_updates
 from ury.ury.report.average_table_time.average_table_time import (
     get_branch_last_day_avg_time,
     get_branch_last_week_avg_time,
@@ -611,7 +610,6 @@ def sync_branch_table_occupancy(branch=None):
             return
 
         now = now_datetime()
-        released_tables = []
 
         for t in occupied_tables:
             table_name = t.name
@@ -669,9 +667,6 @@ def sync_branch_table_occupancy(branch=None):
                 },
                 update_modified=False
             )
-            released_tables.append(table_name)
-
-        publish_table_occupancy_updates(released_tables)
     except Exception as e:
         frappe.log_error(f"Error in sync_branch_table_occupancy: {str(e)}", "Table Sync Error")
 

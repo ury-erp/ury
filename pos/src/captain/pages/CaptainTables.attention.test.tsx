@@ -66,7 +66,6 @@ vi.mock('@ury/core', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
   return {
     ...actual,
-    subscribeTableOccupancy: vi.fn(() => vi.fn()),
     call: { get: vi.fn() },
   };
 });
@@ -291,6 +290,6 @@ describe('CaptainTables — attention badge plumbing', () => {
     expect(clearIntervalSpy).toHaveBeenCalledTimes(1);
     expect(
       removeSpy.mock.calls.filter(([type]) => type === 'visibilitychange')
-    ).toHaveLength(2);
+    ).toHaveLength(1);
   });
 });

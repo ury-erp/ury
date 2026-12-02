@@ -69,7 +69,6 @@ vi.mock('@ury/core', () => ({
   isUserRestrictedFromTableOrders: vi.fn(() => false),
   naturalCompare: (a: string, b: string) =>
     String(a).localeCompare(String(b), undefined, { numeric: true }),
-  subscribeTableOccupancy: vi.fn(() => vi.fn()),
   call: { get: vi.fn() },
 }));
 

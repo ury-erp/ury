@@ -5,7 +5,6 @@ import frappe
 from frappe.model.document import Document
 from frappe import _
 from frappe.utils import now_datetime, get_datetime
-from ury.ury.api.table_occupancy import publish_table_occupancy_update
 
 
 class URYTableReservation(Document):
@@ -118,7 +117,6 @@ class URYTableReservation(Document):
                     "latest_invoice_time": now_datetime(),
                 },
             )
-            publish_table_occupancy_update(self.reserved_table)
 
     def validate_conflicts(self):
         # Only Confirmed / Active / Requested reservations require validation rules

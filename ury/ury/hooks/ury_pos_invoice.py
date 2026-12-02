@@ -2,7 +2,6 @@ import frappe
 from datetime import datetime
 from frappe.utils import now_datetime, get_time, now, flt, getdate, get_first_day, get_last_day, get_datetime
 from ury.ury.doctype.ury_order.ury_order import release_merge_cluster_tables
-from ury.ury.api.table_occupancy import publish_table_occupancy_updates
 from ury.ury.doctype.staff_discount_policy.staff_discount_policy import get_applicable_policy
 
 
@@ -694,7 +693,6 @@ def on_submit(doc, method):
 
 def release_merged_tables(doc):
 
-    released_tables = []
     invoices = [doc]
 
     if doc.custom_merged_pos_invoice:
@@ -726,6 +724,3 @@ def release_merged_tables(doc):
             },
             update_modified=False,
         )
-        released_tables.append(invoice.restaurant_table)
-
-    publish_table_occupancy_updates(released_tables)

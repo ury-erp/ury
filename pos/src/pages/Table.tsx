@@ -27,7 +27,7 @@ import { DINE_IN } from '../data/order-types';
 import { captainTransfer, getTableOrder, tableTransfer } from '../lib/order-api';
 import { printOrder } from '../lib/print';
 import { resolvePrintFormat } from '../lib/invoice-api';
-import { applyTableOccupancyUpdate, canCaptainTransfer, isUserRestrictedFromTableOrders, subscribeTableOccupancy, type TableOccupancyUpdate } from '@ury/core';
+import { canCaptainTransfer, isUserRestrictedFromTableOrders } from '@ury/core';
 import { showToast } from '@ury/ui';
 import { t } from '../i18n';
 import { resolveAttentionThreshold, useAttentionClock } from '../lib/table-attention';
@@ -272,66 +272,6 @@ const TableView = () => {
     if (!selectedRoom) return;
     loadTables(selectedRoom);
   }, [selectedRoom, loadTables]);
-
-  const tablesRef = useRef<Table[]>([]);
-  const loadTablesRef = useRef(loadTables);
-
-  useEffect(() => {
-    tablesRef.current = tables;
-  }, [tables]);
-
-  useEffect(() => {
-    loadTablesRef.current = loadTables;
-  }, [loadTables]);
-
-  useEffect(() => {
-    if (!selectedRoom) return;
-
-    const handleOccupancyUpdate = (payload: TableOccupancyUpdate) => {
-      if (payload.restaurant_room === selectedRoom) {
-        const result = applyTableOccupancyUpdate(tablesRef.current, payload);
-        if (!result.found) {
-          void loadTablesRef.current(selectedRoom, { useCache: false });
-        } else if (result.changed) {
-          const nextTables = sortTablesByMergeGroups(filterOperationalTables(result.tables));
-          tablesRef.current = nextTables;
-          setTables(nextTables);
-        }
-      }
-
-      setTablesCache((previous) => {
-        const cached = previous[payload.restaurant_room];
-        if (!cached) return previous;
-        const result = applyTableOccupancyUpdate(cached, payload);
-        if (!result.found) {
-          const nextCache = { ...previous };
-          delete nextCache[payload.restaurant_room];
-          return nextCache;
-        }
-        if (!result.changed) return previous;
-        return {
-          ...previous,
-          [payload.restaurant_room]: sortTablesByMergeGroups(filterOperationalTables(result.tables)),
-        };
-      });
-    };
-
-    const reconcile = () => {
-      void loadTablesRef.current(selectedRoom, { useCache: false });
-    };
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') reconcile();
-    };
-    const unsubscribe = subscribeTableOccupancy(handleOccupancyUpdate, reconcile);
-    window.addEventListener('online', reconcile);
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-
-    return () => {
-      unsubscribe();
-      window.removeEventListener('online', reconcile);
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-    };
-  }, [selectedRoom]);
 
   const handleNavigateToPOS = async (tableName: string) => {
     if (!selectedRoom) return;

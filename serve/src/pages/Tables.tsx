@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, Square, LogOut } from 'lucide-react'
-import { applyTableOccupancyUpdate, subscribeTableOccupancy, type TableOccupancyUpdate } from '@ury/core'
 import {
   Button,
   MultiSelectTableDialog,
@@ -45,6 +44,8 @@ import {
 import { captainTransfer, tableTransfer } from '../lib/order-api'
 import CaptainTableCard, { type CaptainTableOwnership } from '../components/CaptainTableCard'
 import { OperationalTools } from '../operations'
+
+const POLL_MS = 15000
 
 export default function TablesPage() {
   const navigate = useNavigate()
@@ -204,56 +205,22 @@ export default function TablesPage() {
 
   useEffect(() => {
     if (selectedRoom) void loadTables(selectedRoom)
+  }, [selectedRoom, loadTables])
+
+  useEffect(() => {
     if (branch) void loadActiveOrders(branch)
+  }, [branch, loadActiveOrders])
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (selectedRoom) void loadTables(selectedRoom)
+      if (branch) void loadActiveOrders(branch)
+    }, POLL_MS)
+    return () => window.clearInterval(id)
   }, [selectedRoom, branch, loadTables, loadActiveOrders])
 
-  const tablesRef = useRef<Table[]>([])
-  const loadTablesRef = useRef(loadTables)
-  const loadActiveOrdersRef = useRef(loadActiveOrders)
-  const refreshSelectedRoomRef = useRef(refreshSelectedRoom)
-
-  useEffect(() => {
-    tablesRef.current = tables
-    loadTablesRef.current = loadTables
-    loadActiveOrdersRef.current = loadActiveOrders
-    refreshSelectedRoomRef.current = refreshSelectedRoom
-  }, [tables, loadTables, loadActiveOrders, refreshSelectedRoom])
-
-  useEffect(() => {
-    if (!selectedRoom) return
-
-    const handleOccupancyUpdate = (payload: TableOccupancyUpdate) => {
-      if (payload.restaurant_room !== selectedRoom) return
-      const result = applyTableOccupancyUpdate(tablesRef.current, payload)
-      if (!result.found) {
-        void loadTablesRef.current(selectedRoom)
-        if (branch) void loadActiveOrdersRef.current(branch)
-        return
-      }
-      if (!result.changed) return
-
-      const nextTables = sortTablesByMergeGroups(filterFloorTables(result.tables))
-      tablesRef.current = nextTables
-      setTables(nextTables)
-      if (branch) void loadActiveOrdersRef.current(branch)
-    }
-
-    const reconcile = () => refreshSelectedRoomRef.current()
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') reconcile()
-    }
-    const unsubscribe = subscribeTableOccupancy(handleOccupancyUpdate, reconcile)
-    window.addEventListener('online', reconcile)
-    document.addEventListener('visibilitychange', handleVisibilityChange)
-
-    return () => {
-      unsubscribe()
-      window.removeEventListener('online', reconcile)
-      document.removeEventListener('visibilitychange', handleVisibilityChange)
-    }
-  }, [selectedRoom, branch])
-
-  // Attention/elapsed clock, independent of occupancy synchronization: this
+  // Attention/elapsed clock, independent of the 15 s data polling above: the
+  // data poll re-renders with (possibly identical) fetched state, while this
   // clock ticks "now" at least every 30 s and immediately when the tab becomes
   // visible again, so elapsed minutes and the attention badge keep moving even
   // when no new data arrived. No API calls — one fixed offset against the
