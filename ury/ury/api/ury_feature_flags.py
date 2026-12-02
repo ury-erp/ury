@@ -185,7 +185,13 @@ def _verify_fulfilment_posted_for_invoice(doc, strict=False):
 	"""
 	from ury.ury.api.ury_fulfilment_posting_service import process_posting_intent
 
-	kots = frappe.get_all("URY KOT", filters={"invoice": doc.name}, fields=["name"])
+	# A fully cancelled KOT produces nothing, so it can never owe a posting.
+	# Partially cancelled KOTs still carry live items and stay checked.
+	kots = frappe.get_all(
+		"URY KOT",
+		filters={"invoice": doc.name, "docstatus": ["!=", 2], "type": ["!=", "Cancelled"]},
+		fields=["name"],
+	)
 	if not kots:
 		return
 
@@ -218,13 +224,23 @@ def _verify_item_execution_intent(row, kot_name, doc, process_posting_intent, st
 		return
 
 	intent = _latest_intent(row.get("kot_item"))
+	heal_error = None
 	if not intent:
+		# The intent is normally created at READY (or at KOT submit under
+		# "On KOT Create"), but that step logs and swallows its own failures,
+		# so a lost intent would otherwise block the till permanently. Try
+		# once to create it now; report the real reason if that fails too.
+		heal_error = _heal_missing_intent(row)
+		intent = _latest_intent(row.get("kot_item"))
+	if not intent:
+		reason = _(" Reason: {0}").format(heal_error) if heal_error else ""
 		frappe.throw(
 			_(
 				"Production posting is missing for item {0} on KOT {1}. "
 				"The kitchen marked it ready but no stock posting was recorded, "
 				"so this invoice cannot be submitted."
-			).format(item_code, kot_name),
+			).format(item_code, kot_name)
+			+ reason,
 			frappe.ValidationError,
 		)
 
@@ -335,6 +351,31 @@ def _kot_item_scope(kot_item):
 	return row.get("item"), flt(row.get("quantity"))
 
 
+def _heal_missing_intent(row):
+	"""Create the missing posting intent for one item execution row.
+
+	Returns None on success (or when nothing was needed), else the failure
+	text, which is also written to the Error Log so it is visible to ops.
+	"""
+	try:
+		from ury.ury.api.ury_fulfilment_posting_service import (
+			create_or_get_posting_intent_for_ready,
+			enqueue_posting_intent,
+		)
+
+		execution = frappe.get_doc(ITEM_EXECUTION_DOCTYPE, row.get("name"))
+		intent = create_or_get_posting_intent_for_ready(execution)
+		if intent.get("name"):
+			enqueue_posting_intent(intent["name"])
+		return None
+	except Exception as exc:
+		frappe.log_error(
+			title="URY missing fulfilment posting intent could not be created",
+			message=frappe.get_traceback(),
+		)
+		return str(exc)
+
+
 def _is_made_to_order(item_code, branch, company):
 	"""True only for a resolvable MADE_TO_ORDER production configuration.
 
@@ -357,7 +398,15 @@ def _is_made_to_order(item_code, branch, company):
 		return False
 	if not context:
 		return False
-	return context.get("production_policy") == MADE_TO_ORDER
+	if context.get("production_policy") != MADE_TO_ORDER:
+		return False
+	# An Always Available item is never reserved (the order flow returns
+	# before creating a reservation, see `ury_order_reservation_service`),
+	# and the posting service builds its payload from the reservation, so it
+	# can never have an intent. Demanding one blocks every such sale.
+	from ury.ury.api.ury_availability import ALWAYS_AVAILABLE
+
+	return context.get("availability_mode") != ALWAYS_AVAILABLE
 
 
 def _closing_reconciliation_will_catch_this(row, doc):

@@ -259,6 +259,11 @@ class CustomPOSInvoice(POSInvoice):
 	def validate_bundle_stock(self, row, components, required_qty, available_qty, keys_to_check, branch=None):
 		error_msgs = []
 		for component in components:
+			# Each bundle child follows its own availability mode, as the menu
+			# and reservation layers already do: an Always Available child is
+			# never stock-gated at the till.
+			if branch and self._is_always_available(component.item_code, branch):
+				continue
 			warehouse = self._component_warehouse(component.item_code, row, branch)
 			key = (component.item_code, warehouse)
 			if key in keys_to_check and available_qty[key] < required_qty[key]:
