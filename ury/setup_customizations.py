@@ -595,19 +595,6 @@ def get_custom_fields():
 			},
 		],
 
-		"Work Order": [
-			{
-				"fieldname": "custom_ury_kot_item",
-				"fieldtype": "Data",
-				"label": "URY KOT Item",
-				"description": "URY KOT Items row this order-triggered Work Order was created for. A bundle line has one Work Order per made-to-order child, all pointing at the same KOT item.",
-				"insert_after": "production_item",
-				"read_only": 1,
-				"search_index": 1,
-				"translatable": 0,
-			},
-		],
-
 		"Production Plan": [
 			# Main tab -- compact 2-column URY identity section after company.
 			# Do NOT put a Tab Break here: that would pull po_items / mr_items

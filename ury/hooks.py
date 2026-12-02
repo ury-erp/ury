@@ -572,6 +572,7 @@ fixtures = [
                     "Production Plan-custom_ury_execution_heartbeat",
                     "Production Plan-custom_ury_execution_step",
                     "URY KOT Items-custom_ury_work_order",
+                    "Work Order-custom_ury_kot_item",
                     "URY Sales Plan-custom_ury_production_plan",
                     "POS Invoice-custom_restaurant_room",
                     "POS Invoice-column_break_gd1mq",
