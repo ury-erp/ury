@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Tridz Technologies Pvt. Ltd and Contributors
 # See license.txt
 
+import unittest
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime, add_to_date, get_datetime
@@ -11,6 +13,7 @@ from ury.ury.api.table_reservation import (
     update_reservation_status,
     check_table_reservation,
     get_branch_reservation_settings,
+    get_available_tables_for_reservation,
 )
 from ury.ury.api.reservation_scheduler import process_reservation_no_shows
 from ury.ury.report.average_table_time.average_table_time import (
@@ -382,4 +385,46 @@ class TestURYTableReservation(FrappeTestCase):
         update_reservation_status(res_id, "Cancelled")
         with self.assertRaises(frappe.ValidationError):
             update_reservation_status(res_id, "Completed")
+
+    @unittest.skipUnless(
+        frappe.db.has_column("URY Table", "disabled")
+        and frappe.db.has_column("URY Room", "disabled"),
+        "requires bench migrate to add `disabled` to URY Table and URY Room",
+    )
+    def test_disabled_table_excluded_from_availability(self):
+        # disabled=1 must prevent NEW reservation selection: the disabled
+        # table disappears from availability while a regular table stays.
+        if not frappe.db.exists("URY Table", "_Test Reservation Table 2"):
+            disabled_table = frappe.get_doc({
+                "doctype": "URY Table",
+                "name": "_Test Reservation Table 2",
+                "table_name": "_Test Reservation Table 2",
+                "restaurant": "KFC",
+                "restaurant_room": "_Test Reservation Room",
+                "branch": self.branch,
+                "no_of_seats": 4,
+                "occupied": 0,
+                "disabled": 1,
+            })
+            disabled_table.insert(ignore_permissions=True)
+
+        res_time = (now_datetime() + timedelta(days=1)).strftime("%Y-%m-%d 19:00:00")
+        available = get_available_tables_for_reservation(
+            branch=self.branch,
+            reserved_at=res_time,
+        )
+        available_names = [t.name for t in available]
+
+        self.assertIn("_Test Reservation Table 1", available_names)
+        self.assertNotIn("_Test Reservation Table 2", available_names)
+
+        frappe.db.set_value("URY Room", "_Test Reservation Room", "disabled", 1)
+        room_disabled = get_available_tables_for_reservation(
+            branch=self.branch,
+            reserved_at=res_time,
+        )
+        self.assertNotIn(
+            "_Test Reservation Table 1",
+            [table.name for table in room_disabled],
+        )
 

@@ -19,7 +19,7 @@ import {
   type TableReservation,
   type BranchReservationSettings,
 } from '../lib/table-api';
-import { getMergeGroupMembers, formatMergedTableLabelFromGroup, getTableRenderGroups, sortTablesByMergeGroups, formatReservationTime, isReservationLockWindowActive } from '../lib/table-utils';
+import { getMergeGroupMembers, formatMergedTableLabelFromGroup, getTableRenderGroups, sortTablesByMergeGroups, formatReservationTime, isReservationLockWindowActive, filterOperationalTables } from '../lib/table-utils';
 import { Spinner } from '@ury/ui';
 import { Button } from '@ury/ui';
 import { Badge } from '@ury/ui';
@@ -30,6 +30,7 @@ import { resolvePrintFormat } from '../lib/invoice-api';
 import { canCaptainTransfer, isUserRestrictedFromTableOrders } from '@ury/core';
 import { showToast } from '@ury/ui';
 import { t } from '../i18n';
+import { resolveAttentionThreshold, useAttentionClock } from '../lib/table-attention';
 import LayoutView from '../components/LayoutView';
 import TableMergeDialog from '../components/TableMergeDialog';
 import TableUnmergeDialog from '../components/TableUnmergeDialog';
@@ -46,6 +47,15 @@ const TableView = () => {
   const showCaptainTransfer = canCaptainTransfer(user, posProfile);
 
   const branch = posProfile?.branch ?? null;
+
+  // Attention badge (legacy urypos parity): the threshold comes from the
+  // cached POS Profile (`tableAttention`, positive minutes only — zero or
+  // missing disables the badge); the clock re-ticks at least every 30 s and
+  // immediately on visibility resume so badges light up and clear on their
+  // own. The offset fetch and the timer live here, once for the whole grid —
+  // individual cards stay timer-free.
+  const attentionThresholdMinutes = resolveAttentionThreshold(posProfile?.tableAttention);
+  const attentionClock = useAttentionClock();
   const [rooms, setRooms] = useState<Room[]>([]);
   const [selectedRoom, setSelectedRoom] = useState<string | null>(null);
   const [tables, setTables] = useState<Table[]>([]);
@@ -176,18 +186,14 @@ const TableView = () => {
 
       try {
         const sessionKey = `ury_rooms_${branch}`;
-        const cachedRooms = sessionStorage.getItem(sessionKey);
-
-        if (cachedRooms) {
-          const parsedRooms = JSON.parse(cachedRooms) as Room[];
-          setRooms(parsedRooms);
-          setSelectedRoom((prev) => prev ?? (parsedRooms[0]?.name ?? null));
-        } else {
-          const fetchedRooms = await getRooms(branch);
-          setRooms(fetchedRooms);
-          setSelectedRoom((prev) => prev ?? (fetchedRooms[0]?.name ?? null));
-          sessionStorage.setItem(sessionKey, JSON.stringify(fetchedRooms));
-        }
+        const fetchedRooms = await getRooms(branch);
+        setRooms(fetchedRooms);
+        setSelectedRoom((prev) =>
+          prev && fetchedRooms.some((room) => room.name === prev)
+            ? prev
+            : (fetchedRooms[0]?.name ?? null)
+        );
+        sessionStorage.setItem(sessionKey, JSON.stringify(fetchedRooms));
       } catch (e) {
         console.error(e);
         setError(t('tables.failed_to_load_rooms'));
@@ -203,22 +209,13 @@ const TableView = () => {
     if (!branch || rooms.length === 0) return;
     const cacheKey = `ury_room_counts_${branch}`;
     const cachedCounts = sessionStorage.getItem(cacheKey);
-    let shouldFetch = true;
-
     if (cachedCounts) {
       try {
-        const parsedCounts = JSON.parse(cachedCounts) as Record<string, number>;
-        setRoomCounts(parsedCounts);
-        const hasAllRooms = rooms.every((room) => typeof parsedCounts[room.name] === 'number');
-        if (hasAllRooms) {
-          shouldFetch = false;
-        }
+        setRoomCounts(JSON.parse(cachedCounts) as Record<string, number>);
       } catch {
         sessionStorage.removeItem(cacheKey);
       }
     }
-
-    if (!shouldFetch) return;
 
     async function fetchRoomCounts() {
       try {
@@ -254,7 +251,10 @@ const TableView = () => {
       setLoadingTables(true);
       try {
         const fetchedTables = await getTables(roomName);
-        const sortedTables = sortTablesByMergeGroups(fetchedTables);
+        // Disabled free tables never render on the operational floor grid;
+        // disabled occupied tables stay so their open orders can be settled.
+        const visibleTables = filterOperationalTables(fetchedTables);
+        const sortedTables = sortTablesByMergeGroups(visibleTables);
         setTables(sortedTables);
         setTablesCache((prev) => ({ ...prev, [roomName]: sortedTables }));
       } catch (e) {
@@ -581,6 +581,9 @@ const TableView = () => {
       onPreview={(event) => handlePreviewTable(table, event)}
       onPrint={(event) => handlePrintTable(table, event)}
       isPrinting={printingTable === table.name}
+      attentionThresholdMinutes={attentionThresholdMinutes}
+      serverTimeOffsetMs={attentionClock.serverTimeOffsetMs}
+      nowMs={attentionClock.nowMs}
     />
     );
   };

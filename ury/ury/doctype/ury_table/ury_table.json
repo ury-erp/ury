@@ -24,6 +24,7 @@
   "layout_height",
   "section_break_mcm3o",
   "is_take_away",
+  "disabled",
   "active_info_tab",
   "occupied",
   "column_break_280tb",
@@ -81,6 +82,13 @@
    "fieldname": "is_take_away",
    "fieldtype": "Check",
    "label": "Is Take Away"
+  },
+  {
+   "default": "0",
+   "fieldname": "disabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Disabled"
   },
   {
    "fieldname": "active_info_tab",
@@ -149,7 +157,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-06-17 15:45:13.235634",
+ "modified": "2026-12-01 21:28:13.607004",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Table",

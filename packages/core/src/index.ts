@@ -41,6 +41,7 @@ export type {
   ResolvedDefaultCustomer,
 } from './utils/defaultCustomer';
 export { validateFieldValue } from './utils/validateField';
+export { naturalCompare } from './utils/naturalCompare';
 export type { ValidationMessages } from './utils/validateField';
 export { validatePhoneNumber, sanitizePhoneNumber, getCountryCallingCode, COUNTRY_CALLING_CODES } from './utils/phoneValidation';
 export type { PhoneValidationResult } from './utils/phoneValidation';

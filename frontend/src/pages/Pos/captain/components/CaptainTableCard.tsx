@@ -1,8 +1,9 @@
-import { AlertTriangle, Lock, User, Users } from 'lucide-react';
+import { Lock, User, Users } from 'lucide-react';
 import { cn } from '@ury/ui';
 import { Badge } from '@ury/ui';
 import { formatCurrency } from '@ury/core';
 import type { Table } from '../../lib/table-api';
+import { minutesSinceBareTime, tableNeedsAttention } from '../../lib/table-attention';
 import type { ActiveTableOrder } from '../lib/captain-table-api';
 import TableActionsMenu from '../../components/TableActionsMenu';
 
@@ -16,16 +17,15 @@ export interface CaptainTableCardProps {
   /** Names of other tables merged into this one's cluster (excludes `table.name` itself). */
   mergePartners?: string[];
   onTap: () => void;
-  /** Per-branch attention threshold, from `posProfile.tableAttention`. `null` while
+  /** Per-branch attention threshold in minutes, from `posProfile.tableAttention`. `null` while
    * unresolved or when the profile has no threshold configured — the indicator renders
    * nothing in either case, matching the previous "not implemented" behavior. */
   attentionThresholdMinutes?: number | null;
-  /** `serverNow - Date.now()` at the time it was fetched (see `CaptainTables.tsx`), so
-   * elapsed-time math lines up with `latest_invoice_time`'s site-timezone value instead
-   * of the viewing device's own (possibly different-timezone, possibly wrong) clock.
-   * Defaults to 0 (trust the device clock) if the server-time fetch hasn't resolved yet
-   * or failed — the same behavior this had before the fix existed. */
-  serverTimeOffsetMs?: number;
+  /** Server-anchored "now" (epoch ms), re-ticked by the page at least every 30 s and on
+   * visibility resume, so elapsed labels and the attention badge keep moving without any
+   * user interaction. Falls back to the device clock at render time when omitted. The page
+   * already folded the one-shot server-time offset into this value. */
+  nowMs?: number;
   /** Table-level merge/unmerge overflow menu (sa-v3-captain-app-parity/GAPS.md Gap 3).
    * Omit both handlers to hide the menu entirely (e.g. while permissions are loading). */
   showTableActions?: boolean;
@@ -36,42 +36,12 @@ export interface CaptainTableCardProps {
 }
 
 /**
- * `URY Table.latest_invoice_time` is a Frappe `Time` field — a bare
- * "HH:MM:SS(.ffffff)" string with no date component, not a full timestamp.
- * `new Date("16:45:26.537906")` is not valid ISO 8601 and parses to
- * `Invalid Date` in every browser, so this was silently broken (returning
- * `null`, no elapsed label at all) before this attention-indicator feature
- * existed too — reusing the field's actual value on today's date is the
- * only way to get a real elapsed duration out of it. This assumes the table
- * was last occupied today, which holds for the normal case (a captain
- * screen showing live floor state) but can undercount right after midnight
- * for a table that's been open since the previous day — an inherent limit
- * of the field being Time-only, not something a client-side parse fix can
- * fully correct.
- *
- * `serverTimeOffsetMs` (see `CaptainTables.tsx`) anchors "today"/"now" to
- * the SITE's configured timezone rather than the viewing device's own —
- * `latest_invoice_time` was written server-side in that timezone, and a
- * captain's tablet, a manager's laptop, or just a misconfigured device
- * clock can easily be a different timezone (or simply wrong), which would
- * otherwise silently skew every comparison against it.
+ * Compact elapsed label for the occupied-since row ("just now", "12m",
+ * "1h 30m"). The underlying math is the shared `minutesSinceBareTime` in
+ * `lib/table-attention.ts`: `URY Table.latest_invoice_time` is a bare
+ * "HH:MM:SS(.ffffff)" Frappe `Time` value with no date component, anchored to
+ * "today" relative to the page-supplied, server-anchored `nowMs`.
  */
-const minutesElapsed = (time: string | null, serverTimeOffsetMs: number): number | null => {
-  if (!time) return null;
-  const match = /^(\d{1,2}):(\d{2}):(\d{2})/.exec(time);
-  if (!match) return null;
-
-  const [, hours, minutes, seconds] = match;
-  const nowMs = Date.now() + serverTimeOffsetMs;
-  const started = new Date(nowMs);
-  started.setHours(Number(hours), Number(minutes), Number(seconds), 0);
-
-  const startedMs = started.getTime();
-  if (Number.isNaN(startedMs)) return null;
-
-  return Math.max(0, Math.round((nowMs - startedMs) / 60000));
-};
-
 const elapsedLabel = (minutes: number | null): string | null => {
   if (minutes === null) return null;
   if (minutes < 1) return 'just now';
@@ -101,7 +71,7 @@ const CaptainTableCard = ({
   mergePartners,
   onTap,
   attentionThresholdMinutes,
-  serverTimeOffsetMs = 0,
+  nowMs,
   showTableActions = false,
   menuOpen = false,
   onMenuOpenChange,
@@ -111,16 +81,20 @@ const CaptainTableCard = ({
   const isOccupied = table.occupied === 1;
   const isBilled = Boolean(order?.invoicePrinted);
   const hasMergePartners = Boolean(mergePartners && mergePartners.length > 0);
+  const attentionNowMs = nowMs ?? Date.now();
   const minutesOpen = isOccupied
-    ? minutesElapsed(table.latest_invoice_time, serverTimeOffsetMs)
+    ? minutesSinceBareTime(table.latest_invoice_time, attentionNowMs)
     : null;
   const elapsed = elapsedLabel(minutesOpen);
-  const needsAttention =
-    isOccupied &&
-    !isBilled &&
-    typeof attentionThresholdMinutes === 'number' &&
-    minutesOpen !== null &&
-    minutesOpen >= attentionThresholdMinutes;
+  // Occupied-only check, shared with the main POS grid: any occupied table
+  // past the threshold qualifies — including billed-but-still-occupied ones,
+  // which still need clearing. The badge never recolors the card itself.
+  const needsAttention = tableNeedsAttention(
+    table,
+    attentionThresholdMinutes ?? null,
+    attentionNowMs
+  );
+  const attentionLabel = `Needs attention — open ${elapsed ?? `${minutesOpen ?? 0}m`}`;
 
   const colorClasses = isBilled
     ? 'border-success-tint-border bg-success-tint text-success'
@@ -172,10 +146,14 @@ const CaptainTableCard = ({
         </span>
         <div className="flex shrink-0 items-center gap-1">
           {needsAttention && (
-            <AlertTriangle
-              className="h-4 w-4 shrink-0"
-              aria-label={`Needs attention — open ${elapsed ?? `${minutesOpen}m`}`}
-            />
+            <span
+              role="img"
+              aria-label={attentionLabel}
+              title={attentionLabel}
+              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold leading-none text-white"
+            >
+              !
+            </span>
           )}
           {isBilled && <Lock className="h-4 w-4 shrink-0" aria-label="Billed / locked" />}
           {showTableActions && (onMerge || onUnmerge) && (

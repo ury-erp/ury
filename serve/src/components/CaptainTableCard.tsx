@@ -3,6 +3,7 @@ import { cn, Badge, TableActionsMenu, type TableActionsMenuLabels } from '@ury/u
 import { formatCurrency } from '@ury/core'
 import type { Table } from '../lib/table-api'
 import type { ActiveTableOrder } from '../lib/captain-table-api'
+import { formatElapsedMinutes, minutesSinceTableTime, resolveAttentionThresholdMinutes } from '../lib/table-attention'
 
 export type CaptainTableOwnership = 'free' | 'mine' | 'other' | 'occupied-unknown'
 
@@ -14,6 +15,10 @@ export interface CaptainTableCardProps {
   /** Names of other tables merged into this one's cluster (excludes `table.name` itself). */
   mergePartners?: string[]
   onTap: () => void
+  /** Per-branch attention threshold in minutes from the cached POS Profile (`posProfile.tableAttention`). Positive minutes only — anything else renders no badge. */
+  attentionThresholdMinutes?: number | null
+  /** Server-anchored "now" (epoch ms) for elapsed-time math; falls back to the device clock while unset. */
+  serverNowMs?: number
   menuOpen?: boolean
   onMenuOpenChange?: (open: boolean) => void
   onMerge?: () => void
@@ -33,24 +38,13 @@ const DEFAULT_MENU_LABELS: TableActionsMenuLabels = {
   transferCaptain: 'Transfer captain',
 }
 
-const elapsedLabel = (isoTimestamp: string | null): string | null => {
-  if (!isoTimestamp) return null
-  const started = new Date(isoTimestamp).getTime()
-  if (Number.isNaN(started)) return null
-
-  const minutes = Math.max(0, Math.round((Date.now() - started) / 60000))
-  if (minutes < 1) return 'just now'
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  const remainder = minutes % 60
-  return remainder ? `${hours}h ${remainder}m` : `${hours}h`
-}
-
 /**
  * Large, touch-friendly table card for the Captain's mobile "Tables" home
  * screen. Sized for ~44px+ tap targets and readable labels, aligned with POS
  * `TableCard` status coloring (free / mine / other / billed) without cashier
  * chrome. Optional rows stay reserved so free and occupied cards share height.
+ * The attention badge only marks occupied tables past the configured
+ * threshold — it never recolors the card itself.
  */
 const CaptainTableCard = ({
   table,
@@ -59,6 +53,8 @@ const CaptainTableCard = ({
   ownerName,
   mergePartners,
   onTap,
+  attentionThresholdMinutes,
+  serverNowMs,
   menuOpen = false,
   onMenuOpenChange,
   onMerge,
@@ -73,7 +69,14 @@ const CaptainTableCard = ({
   const isAvailable = table.occupied === 0
   const isBilled = Boolean(order?.invoicePrinted)
   const hasMergePartners = Boolean(mergePartners && mergePartners.length > 0)
-  const elapsed = isOccupied ? elapsedLabel(table.latest_invoice_time) : null
+  const minutesOpen = isOccupied
+    ? minutesSinceTableTime(table.latest_invoice_time, serverNowMs ?? Date.now())
+    : null
+  const elapsed = formatElapsedMinutes(minutesOpen)
+  const attentionMinutes = resolveAttentionThresholdMinutes(attentionThresholdMinutes)
+  const needsAttention =
+    isOccupied && attentionMinutes !== null && minutesOpen !== null && minutesOpen >= attentionMinutes
+  const attentionLabel = `Needs attention — open ${elapsed}`
   const showOwner = isOccupied && ownership !== 'mine' && Boolean(ownerName)
   const showMenu = Boolean(onMenuOpenChange)
 
@@ -124,6 +127,16 @@ const CaptainTableCard = ({
           {table.name}
         </span>
         <div className="flex shrink-0 items-center gap-1">
+          {needsAttention && (
+            <span
+              role="img"
+              aria-label={attentionLabel}
+              title={attentionLabel}
+              className="flex h-5 w-5 shrink-0 select-none items-center justify-center rounded-full bg-red-600 text-[11px] font-bold leading-none text-white"
+            >
+              !
+            </span>
+          )}
           {isBilled && <Lock className="h-5 w-5 shrink-0" aria-label="Billed / locked" />}
           {showMenu && onMenuOpenChange && (
             <TableActionsMenu

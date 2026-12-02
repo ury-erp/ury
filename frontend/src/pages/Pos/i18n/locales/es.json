@@ -278,7 +278,9 @@
     "no_destination_tables": "No hay mesas libres en esta sucursal",
     "transfer_not_for_merged": "No se puede transferir una mesa unida. Sepárala primero.",
     "order_already_billed": "Este pedido ya fue facturado",
-    "no_captains_found": "No se encontraron capitanes"
+    "no_captains_found": "No se encontraron capitanes",
+    "attention_badge_label": "Necesita atención",
+    "attention_badge_tooltip": "Ocupada durante {{minutes}} minutos o más — necesita atención"
   },
   "bill_split": {
     "split_bill": "Dividir cuenta",
