@@ -2,7 +2,7 @@ from unittest.mock import patch
 
 from frappe.tests.utils import FrappeTestCase
 
-from ury.ury.api.ury_production_context import resolve_production_context
+from ury.ury.api.ury_production_context import production_context_cache, resolve_production_context
 
 
 class TestResolveProductionContext(FrappeTestCase):
@@ -145,3 +145,20 @@ class TestResolveProductionContext(FrappeTestCase):
 			self.assertIsNone(resolve_production_context("ITEM-CAKE", "Branch A", company="Test Company"))
 
 		self.assertIn(("Branch", "Branch A", "company"), [c.args for c in mock_get_value.call_args_list])
+
+
+class TestProductionContextCache(FrappeTestCase):
+	@patch("ury.ury.api.ury_production_context._resolve_production_context")
+	def test_cache_is_scoped_and_returns_independent_copies(self, mock_resolve):
+		mock_resolve.return_value = {"item": "ITEM-CAKE", "warehouse": "WH-1"}
+		args = ("ITEM-CAKE", "Branch A", "Test Company", None)
+
+		with production_context_cache():
+			first = resolve_production_context(*args)
+			first["warehouse"] = "Changed"
+			second = resolve_production_context(*args)
+			self.assertEqual(second["warehouse"], "WH-1")
+			mock_resolve.assert_called_once_with(*args)
+
+		resolve_production_context(*args)
+		self.assertEqual(mock_resolve.call_count, 2)
