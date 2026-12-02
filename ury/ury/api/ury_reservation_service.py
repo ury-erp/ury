@@ -1132,7 +1132,7 @@ def create_reservation(
 		doc.insert(ignore_permissions=False)
 		created_names.append(doc.name)
 
-	# Queue cheap component events and the deferred rich fan-out for each
+	# Emit realtime events (cheap component-level + rich fan-out) for each
 	# distinct component_item affected. `publish_component_stock_fanout` is
 	# itself fully failure-isolated (see H1/ury_bom_compiler.py), so no
 	# try/except is needed here -- but this loop must still never raise, so
@@ -1471,7 +1471,7 @@ def release_reservation(reservation_name, reason=None):
 	"""
 	result = _transition_group(reservation_name, RESERVED, RELEASED, reason, event="release")
 
-	# Queue cheap component events and the deferred rich fan-out for each
+	# Emit realtime events (cheap component-level + rich fan-out) for each
 	# distinct component_item affected.
 	# Extract distinct components from the released reservation group.
 	# Since _transition_group transitions the entire group, get distinct

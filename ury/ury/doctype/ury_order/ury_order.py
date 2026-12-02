@@ -21,7 +21,6 @@ from ury.ury.api.ury_order_reservation_service import (
     _warehouse_for_context,
 )
 from ury.ury.api.ury_stock_policy import get_branch_stock_policy
-from ury.ury.api.ury_production_context import production_context_cache
 from ury.ury.api.table_occupancy import publish_table_occupancy_updates
 from ury.ury.doctype.alert_settings.alert_settings import get_alert_rule
 from ury.ury.api.ury_kot_notification import create_system_notification, get_users_with_role
@@ -1064,19 +1063,11 @@ def price_items_for_invoice(items, price_list, pos_profile, branch, menu):
     they are deducted once, at closing, from that default warehouse.
     """
     company = frappe.db.get_value("Branch", branch, "company")
-    cost_center = frappe.db.get_value("POS Profile", pos_profile, "cost_center")
-    item_codes = [d.get("item") for d in items if d.get("item")]
-    course_rows = frappe.get_all(
-        "URY Menu Item",
-        filters={"item": ["in", item_codes], "parent": menu},
-        fields=["item", "course"],
-    ) if item_codes else []
-    courses = {row.item: row.course for row in course_rows}
     priced_items = []
 
     for d in items:
 
-        course = courses.get(d.get("item"))
+        course = frappe.db.get_value("URY Menu Item", {"item": d.get("item"), "parent": menu}, "course")
 
         item_prices = frappe.db.get_list(
             "Item Price",
@@ -1101,7 +1092,9 @@ def price_items_for_invoice(items, price_list, pos_profile, branch, menu):
                     rate = item_prices[0].price_list_rate,
                     price_list_rate = item_prices[0].price_list_rate,
                     base_price_list_rate = item_prices[0].price_list_rate,
-                    cost_center=cost_center,
+                    cost_center = frappe.db.get_value(
+                        "POS Profile", pos_profile, "cost_center"
+                        ),
                 )
             )
 
@@ -1993,47 +1986,7 @@ def sync_order(
     room=None,
     merged_tables=None
 ):
-    with production_context_cache():
-        return _sync_order(
-            items=items,
-            cashier=cashier,
-            owner=owner,
-            mode_of_payment=mode_of_payment,
-            customer=customer,
-            no_of_pax=no_of_pax,
-            last_invoice=last_invoice,
-            waiter=waiter,
-            pos_profile=pos_profile,
-            last_modified_time=last_modified_time,
-            table=table,
-            invoice=invoice,
-            comments=comments,
-            order_type=order_type,
-            aggregator_id=aggregator_id,
-            room=room,
-            merged_tables=merged_tables,
-        )
 
-
-def _sync_order(
-    items,
-    cashier,
-    owner,
-    mode_of_payment,
-    customer,
-    no_of_pax,
-    last_invoice,
-    waiter,
-    pos_profile,
-    last_modified_time=None,
-    table=None,
-    invoice=None,
-    comments=None,
-    order_type=None,
-    aggregator_id=None,
-    room=None,
-    merged_tables=None
-):
     user_role = frappe.get_roles()
     posprofile = frappe.get_doc("POS Profile", pos_profile)
     

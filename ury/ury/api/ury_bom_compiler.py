@@ -547,17 +547,6 @@ def _explode_bom_recursive(bom_name, parent_qty, components, visited):
 		entry["qty"] += line_qty
 
 
-def _branch_made_to_order_component_index(branch, company):
-	made_to_order_items = frappe.get_all(
-		"URY Item Production Configuration",
-		filters={"branch": branch, "production_policy": "MADE_TO_ORDER", "active": 1},
-		pluck="item",
-	)
-	if not made_to_order_items:
-		return {}
-	return compile_shared_component_index(made_to_order_items, company, skip_invalid_items=True)
-
-
 @frappe.whitelist(allow_guest=False)
 def get_items_affected_by_component(component_item, branch, company):
 	"""Return top-level menu/finished items affected by a component shortage.
@@ -599,99 +588,35 @@ def get_items_affected_by_component(component_item, branch, company):
 	if not company:
 		frappe.throw(_("Company is required"), frappe.ValidationError)
 
-	index = _branch_made_to_order_component_index(branch, company)
+	# Query all active MADE_TO_ORDER items configured for this branch.
+	made_to_order_items = frappe.get_all(
+		"URY Item Production Configuration",
+		filters={"branch": branch, "production_policy": "MADE_TO_ORDER", "active": 1},
+		pluck="item",
+	)
+
+	if not made_to_order_items:
+		return []
+
+	# Compile the reverse dependency index across all MADE_TO_ORDER items.
+	#
+	# `skip_invalid_items=True` is deliberate. This lookup feeds H1's
+	# best-effort realtime fan-out (`publish_component_stock_fanout`), whose
+	# outer try/except correctly swallows any failure here so a reservation
+	# write is never broken by it. The consequence, before this flag existed,
+	# was that a SINGLE active MADE_TO_ORDER item with no active BOM -- a menu
+	# item added before its recipe is finalised, entirely routine -- made
+	# `compile_bom_vector` raise, aborted the whole reverse-index build, and so
+	# silently stopped the rich `menu_availability_update_*` event from firing
+	# for EVERY item in the branch, for every component change, with no signal
+	# beyond one error-log line. (Live-reproduced on bench sa-prodctrl-unif-live
+	# via the LMNT fixture.) Degrading to "that one item's changes don't
+	# propagate" is both correct and already the accepted behaviour for it;
+	# blinding the entire branch is not.
+	index = compile_shared_component_index(made_to_order_items, company, skip_invalid_items=True)
 
 	# Return affected items for this specific component (or empty list if unused).
 	return index.get(component_item, [])
-
-
-_PENDING_FANOUT_ATTRIBUTE = "ury_pending_rich_fanout"
-
-
-def _publish_rich_fanout(component_item, branch, department, affected):
-	affected_items = [row["top_level_item"] for row in affected or [] if row.get("top_level_item")]
-	if not affected_items:
-		return
-	frappe.publish_realtime(
-		"menu_availability_update_{0}".format(branch),
-		{
-			"affected_items": affected_items,
-			"component_item": component_item,
-			"branch": branch,
-			"department": department,
-		},
-	)
-
-
-def _queue_rich_fanout(component_item, company, branch, department):
-	pending = getattr(frappe.local, _PENDING_FANOUT_ATTRIBUTE, None)
-	if pending is None:
-		pending = {}
-		setattr(frappe.local, _PENDING_FANOUT_ATTRIBUTE, pending)
-		frappe.db.after_commit.add(_flush_pending_rich_fanout)
-		frappe.db.after_rollback.add(_discard_pending_rich_fanout)
-
-	components = pending.setdefault((branch, company), {})
-	components[(component_item, department)] = {
-		"component_item": component_item,
-		"department": department,
-	}
-
-
-def _discard_pending_rich_fanout():
-	if hasattr(frappe.local, _PENDING_FANOUT_ATTRIBUTE):
-		delattr(frappe.local, _PENDING_FANOUT_ATTRIBUTE)
-
-
-def _flush_pending_rich_fanout():
-	pending = getattr(frappe.local, _PENDING_FANOUT_ATTRIBUTE, None)
-	if not pending:
-		return
-	_discard_pending_rich_fanout()
-	payload = [
-		{
-			"branch": branch,
-			"company": company,
-			"components": list(components.values()),
-		}
-		for (branch, company), components in pending.items()
-	]
-	try:
-		frappe.enqueue(
-			"ury.ury.api.ury_bom_compiler.publish_pending_rich_fanout",
-			queue="short",
-			pending_fanout=payload,
-		)
-	except Exception:
-		frappe.logger("ury_bom_compiler").exception("Failed to enqueue rich availability fan-out")
-
-
-def publish_pending_rich_fanout(pending_fanout):
-	logger = frappe.logger("ury_bom_compiler")
-	for group in pending_fanout or []:
-		branch = group["branch"]
-		company = group["company"]
-		try:
-			index = _branch_made_to_order_component_index(branch, company)
-		except Exception:
-			logger.exception("Failed to build rich availability index for branch {0}".format(branch))
-			continue
-
-		for component in group["components"]:
-			component_item = component["component_item"]
-			try:
-				_publish_rich_fanout(
-					component_item,
-					branch,
-					component.get("department"),
-					index.get(component_item, []),
-				)
-			except Exception:
-				logger.exception(
-					"Failed to publish rich availability fan-out for component {0}".format(
-						component_item
-					)
-				)
 
 
 def publish_component_stock_fanout(
@@ -703,7 +628,47 @@ def publish_component_stock_fanout(
 	logger_name="ury_bom_compiler",
 	after_commit=False,
 ):
-	"""Publish component and item-resolved availability events without blocking orders."""
+	"""Publish G1's cheap component-level event, then best-effort fan out a
+	richer, item-resolved event to a branch-scoped channel frontend clients
+	can subscribe to (task H1).
+
+	This is the single seam every write-side mutation site (reservation
+	create/release, fulfilment posting) should call INSTEAD of calling
+	`frappe.publish_realtime("ury_component_stock_changed", ...)` directly,
+	so the dual-publish behaviour and its failure isolation live in exactly
+	one place.
+
+	Two publishes happen here, each independently failure-isolated:
+
+	1. The cheap, unchanged `ury_component_stock_changed` event (component,
+	   warehouse, company only -- no BOM explosion). This is G1's original
+	   event; other consumers may still want just this. Its own publish
+	   failure is logged and swallowed.
+	2. A richer `menu_availability_update_{branch}` event carrying which
+	   MADE_TO_ORDER top-level items are affected by this component's stock
+	   change (resolved via F2's `get_items_affected_by_component`), plus
+	   `component_item`/`branch`/`department`. The channel name mirrors the
+	   `"{event}_{branch}_{scope}"` convention used by
+	   `ury_order.change_table_in_kot`'s `kot_update_{branch}_{production}`
+	   channel (branch-scoped fan-out channel per event family).
+
+	Both steps are independently wrapped: a failure resolving/publishing the
+	rich event is logged and skipped, and never suppresses or is suppressed
+	by the cheap event -- neither publish can become a single point of
+	failure for the caller's stock mutation. Callers should not call this
+	from anywhere but a best-effort, already-committed context, mirroring
+	how G1's original call sites wrapped `publish_realtime` directly.
+
+	A caller that is still INSIDE its transaction must pass
+	`after_commit=True`, which defers both publishes to the transaction's
+	commit hook instead of emitting them immediately. Without it a
+	transaction that later rolls back has already told every connected POS
+	and self-order client that these components changed -- phantom
+	availability events for a mutation that never happened. The default
+	stays False so genuinely post-commit callers keep firing immediately;
+	`after_commit=True` on an already-committed connection would queue a
+	callback that nothing is left to flush.
+	"""
 	logger = frappe.logger(logger_name)
 
 	try:
@@ -717,18 +682,30 @@ def publish_component_stock_fanout(
 			after_commit=after_commit,
 		)
 	except Exception:
+		# Failure to publish is best-effort, fire-and-forget.
 		logger.exception(
 			"Failed to publish ury_component_stock_changed for component {0}".format(component_item)
 		)
 
-	if after_commit:
-		_queue_rich_fanout(component_item, company, branch, department)
-		return
-
 	try:
 		affected = get_items_affected_by_component(component_item, branch, company) or []
-		_publish_rich_fanout(component_item, branch, department, affected)
+		affected_items = [row["top_level_item"] for row in affected if row.get("top_level_item")]
+		if not affected_items:
+			return
+		frappe.publish_realtime(
+			"menu_availability_update_{0}".format(branch),
+			{
+				"affected_items": affected_items,
+				"component_item": component_item,
+				"branch": branch,
+				"department": department,
+			},
+			after_commit=after_commit,
+		)
 	except Exception:
+		# The rich fan-out lookup/publish is best-effort: log and move on.
+		# The cheap event above has already fired independently and this
+		# failure must never suppress it or propagate to the caller.
 		logger.exception(
 			"Failed to resolve/publish menu_availability_update fan-out for component {0}".format(
 				component_item

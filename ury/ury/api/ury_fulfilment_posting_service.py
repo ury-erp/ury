@@ -887,9 +887,9 @@ def _resolve_work_order_for_item(payload):
 	"""Return (work_order_name, bom_no) for the KOT item row, or (None, None).
 
 	`custom_ury_work_order` is written onto `URY KOT Items` by
-	`ury_mto_work_order_service.create_work_orders_for_kot` after KOT commit.
-	If posting wins that race, this resolver runs the same idempotent creation
-	path before reading the link again.
+	`ury_mto_work_order_service.create_work_orders_for_kot` at KOT submit
+	time -- always before the posting intent is enqueued, so there is no
+	race between the write and this read.
 
 	Also reads the Work Order's `bom_no` so the Stock Entry can carry both
 	links, which lets ERPNext's `mark_finished_and_scrap_items()` correctly
@@ -908,18 +908,6 @@ def _resolve_work_order_for_item(payload):
 		if not meta.has_field("custom_ury_work_order"):
 			return None, None
 		wo_name = frappe.db.get_value("URY KOT Items", kot_item, "custom_ury_work_order") or None
-		if not wo_name:
-			fg_item = payload.get("fg_item_code") or payload.get("item_code")
-			configured_bom = frappe.db.get_value(
-				"URY Item Production Configuration",
-				{"item": fg_item, "branch": payload.get("branch"), "active": 1},
-				"bom",
-			)
-			from ury.ury.api.ury_mto_work_order_service import _resolve_bom, create_work_orders_for_kot
-
-			if payload.get("kot") and fg_item and _resolve_bom(fg_item, configured_bom):
-				create_work_orders_for_kot(payload["kot"])
-				wo_name = frappe.db.get_value("URY KOT Items", kot_item, "custom_ury_work_order") or None
 		if not wo_name:
 			return None, None
 		bom_no = frappe.db.get_value("Work Order", wo_name, "bom_no") or None
