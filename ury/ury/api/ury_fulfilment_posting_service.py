@@ -1207,13 +1207,56 @@ def _stock_entry_items(payload):
 	return items
 
 
+def _ensure_work_order_created(kot_item, fg_item):
+	"""Create the missing Work Order(s) for this KOT item's KOT, if one can be built.
+
+	Work Orders are created by a background job after the order commits
+	(`ury_kot_generate.run_kot_create_production`), so a posting can reach its
+	Work Order lookup before that job has run (late job, worker down). Running
+	the same idempotent creation here keeps the Manufacture entry linked to its
+	Work Order instead of posting without one. `create_work_orders_for_kot`
+	locks the KOT row, so this and the job cannot both create a Work Order for
+	one line.
+
+	Skipped when `fg_item` has no active BOM (configured or default): creation
+	would fail again and log the same "No active BOM" error on every posting.
+	Never raises.
+	"""
+	if not kot_item or not fg_item:
+		return
+	try:
+		from ury.ury.api.ury_mto_work_order_service import _resolve_bom, create_work_orders_for_kot
+
+		kot_name = frappe.db.get_value("URY KOT Items", kot_item, "parent")
+		if not kot_name:
+			return
+		branch = frappe.db.get_value("URY KOT", kot_name, "branch")
+		configured_bom = (
+			frappe.db.get_value(
+				"URY Item Production Configuration",
+				{"item": fg_item, "branch": branch, "active": 1},
+				"bom",
+			)
+			if branch
+			else None
+		)
+		if _resolve_bom(fg_item, configured_bom):
+			create_work_orders_for_kot(kot_name)
+	except Exception:
+		frappe.log_error(
+			title="ury_fulfilment_posting_service._ensure_work_order_created",
+			message=frappe.get_traceback(),
+		)
+
+
 def _resolve_work_order_for_item(payload):
 	"""Return (work_order_name, bom_no) for the KOT item row, or (None, None).
 
 	`custom_ury_work_order` is written onto `URY KOT Items` by
-	`ury_mto_work_order_service.create_work_orders_for_kot` at KOT submit
-	time -- always before the posting intent is enqueued, so there is no
-	race between the write and this read.
+	`ury_mto_work_order_service.create_work_orders_for_kot`, which runs in a
+	background job after the order commits. A posting can reach this lookup
+	before that job has run, so a missing link triggers the same idempotent
+	creation (`_ensure_work_order_created`) and is read again.
 
 	Also reads the Work Order's `bom_no` so the Stock Entry can carry both
 	links, which lets ERPNext's `mark_finished_and_scrap_items()` correctly
@@ -1232,6 +1275,9 @@ def _resolve_work_order_for_item(payload):
 		if not meta.has_field("custom_ury_work_order"):
 			return None, None
 		wo_name = frappe.db.get_value("URY KOT Items", kot_item, "custom_ury_work_order") or None
+		if not wo_name:
+			_ensure_work_order_created(kot_item, payload.get("fg_item_code") or payload.get("item_code"))
+			wo_name = frappe.db.get_value("URY KOT Items", kot_item, "custom_ury_work_order") or None
 		if not wo_name:
 			return None, None
 		bom_no = frappe.db.get_value("Work Order", wo_name, "bom_no") or None
@@ -1307,6 +1353,17 @@ def _work_order_for_child(kot_item, fg_item):
 	"""(work_order, bom_no) created for this KOT item and finished good, or (None, None)."""
 	try:
 		if frappe.get_meta("Work Order").has_field(WORK_ORDER_KOT_ITEM_FIELD):
+			row = frappe.db.get_value(
+				"Work Order",
+				{WORK_ORDER_KOT_ITEM_FIELD: kot_item, "production_item": fg_item, "docstatus": 1},
+				["name", "bom_no"],
+				as_dict=True,
+			)
+			if row:
+				return row.name, row.bom_no
+			# Bundle child: its Work Order is created by the post-commit job;
+			# create it now if posting got here first, then look again.
+			_ensure_work_order_created(kot_item, fg_item)
 			row = frappe.db.get_value(
 				"Work Order",
 				{WORK_ORDER_KOT_ITEM_FIELD: kot_item, "production_item": fg_item, "docstatus": 1},
