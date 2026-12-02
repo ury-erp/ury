@@ -86,6 +86,7 @@ vi.mock('@ury/core', () => ({
   formatInvoiceTime: () => '10:00 AM',
   canCaptainTransfer: vi.fn(() => false),
   isUserRestrictedFromTableOrders: vi.fn(() => false),
+  subscribeTableOccupancy: vi.fn(() => vi.fn()),
   call: { get: vi.fn() },
 }));
 

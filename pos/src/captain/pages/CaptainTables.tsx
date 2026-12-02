@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, Square } from 'lucide-react';
 import { Button, Spinner, showToast } from '@ury/ui';
@@ -8,6 +8,7 @@ import { getTableOrder } from '../../lib/order-api';
 import { getMergeGroupMembers, sortTablesByMergeGroups, formatReservationTime, isReservationLockWindowActive, filterOperationalTables } from '../../lib/table-utils';
 import { resolveAttentionThreshold, useAttentionClock } from '../../lib/table-attention';
 import { usePOSStore } from '../../store/pos-store';
+import { applyTableOccupancyUpdate, subscribeTableOccupancy, type TableOccupancyUpdate } from '@ury/core';
 import { t } from '../../i18n';
 import {
   getActiveTableOrders,
@@ -138,18 +139,61 @@ export default function CaptainTables() {
     if (selectedRoom) {
       loadTables(selectedRoom);
     }
-  }, [selectedRoom, loadTables]);
-
-  useEffect(() => {
     if (branch) {
       loadActiveOrders(branch);
     }
-  }, [branch, loadActiveOrders]);
+  }, [selectedRoom, branch, loadTables, loadActiveOrders]);
 
   const refresh = useCallback(() => {
     if (selectedRoom) loadTables(selectedRoom);
     if (branch) loadActiveOrders(branch);
   }, [selectedRoom, branch, loadTables, loadActiveOrders]);
+
+  const tablesRef = useRef<Table[]>([]);
+  const loadTablesRef = useRef(loadTables);
+  const loadActiveOrdersRef = useRef(loadActiveOrders);
+  const refreshRef = useRef(refresh);
+
+  useEffect(() => {
+    tablesRef.current = tables;
+    loadTablesRef.current = loadTables;
+    loadActiveOrdersRef.current = loadActiveOrders;
+    refreshRef.current = refresh;
+  }, [tables, loadTables, loadActiveOrders, refresh]);
+
+  useEffect(() => {
+    if (!selectedRoom) return;
+
+    const handleOccupancyUpdate = (payload: TableOccupancyUpdate) => {
+      if (payload.restaurant_room !== selectedRoom) return;
+      const result = applyTableOccupancyUpdate(tablesRef.current, payload);
+      if (!result.found) {
+        void loadTablesRef.current(selectedRoom);
+        if (branch) void loadActiveOrdersRef.current(branch);
+        return;
+      }
+      if (!result.changed) return;
+
+      const nextTables = sortTablesByMergeGroups(filterOperationalTables(result.tables));
+      tablesRef.current = nextTables;
+      setTables(nextTables);
+      if (branch) void loadActiveOrdersRef.current(branch);
+    };
+
+    const reconcile = () => refreshRef.current();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') reconcile();
+    };
+    const unsubscribe = subscribeTableOccupancy(handleOccupancyUpdate, reconcile);
+    window.addEventListener('online', reconcile);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('online', reconcile);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [selectedRoom, branch]);
 
   const tableGroups = useMemo(() => sortTablesByMergeGroups(tables), [tables]);
 

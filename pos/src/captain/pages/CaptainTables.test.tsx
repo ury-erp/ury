@@ -3,6 +3,11 @@ import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import CaptainTables from './CaptainTables';
 
+vi.mock('@ury/core', async () => {
+  const actual = await vi.importActual<typeof import('@ury/core')>('@ury/core');
+  return { ...actual, subscribeTableOccupancy: vi.fn(() => vi.fn()) };
+});
+
 vi.mock('../hooks/useCaptainContext', () => ({
   useCaptainContext: () => ({
     context: {

@@ -64,6 +64,7 @@ vi.mock("@ury/ui", () => ({
 
 vi.mock("@ury/core", () => ({
   formatCurrency: (amount: number) => `Rs. ${amount}`,
+  subscribeTableOccupancy: vi.fn(() => vi.fn()),
   naturalCompare: (a: string, b: string) =>
     String(a).localeCompare(String(b), undefined, { numeric: true }),
   call: { get: vi.fn() },

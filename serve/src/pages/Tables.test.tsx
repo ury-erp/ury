@@ -20,6 +20,7 @@ const {
   showToastError,
   showToastSuccess,
   getServerTime,
+  subscribeTableOccupancy,
 } = vi.hoisted(() => ({
   getRooms: vi.fn(),
   getTables: vi.fn(),
@@ -34,6 +35,7 @@ const {
   showToastError: vi.fn(),
   showToastSuccess: vi.fn(),
   getServerTime: vi.fn(),
+  subscribeTableOccupancy: vi.fn(),
 }))
 
 vi.mock('react-router-dom', () => ({
@@ -73,6 +75,7 @@ vi.mock('@ury/core', async () => {
   return {
     ...actual,
     formatCurrency: (n: number) => `₹${n}`,
+    subscribeTableOccupancy: (...args: unknown[]) => subscribeTableOccupancy(...args),
     call: {
       get: (...args: unknown[]) => getServerTime(...args),
     },
@@ -114,6 +117,10 @@ import TablesPage from './Tables'
 import { useCaptainContext } from '../hooks/useCaptainContext'
 
 const mockedUseCaptainContext = vi.mocked(useCaptainContext)
+
+beforeEach(() => {
+  subscribeTableOccupancy.mockReturnValue(vi.fn())
+})
 
 type StubOpts = {
   rooms?: Array<{ name: string | null; branch: string }>
@@ -428,6 +435,40 @@ describe('TablesPage room selection + ownership', () => {
       expect(screen.getByRole('button', { name: 'Hall A' })).toBeInTheDocument()
     })
     expect(screen.queryByRole('button', { name: 'Takeaway order' })).not.toBeInTheDocument()
+  })
+
+  it('updates occupancy from realtime and reconciles after socket recovery', async () => {
+    const unsubscribe = vi.fn()
+    subscribeTableOccupancy.mockReturnValue(unsubscribe)
+    stubContext()
+    const { unmount } = render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /T1/i })).toBeInTheDocument()
+    })
+    const [handleUpdate, reconcile] = subscribeTableOccupancy.mock.calls[0]
+    const initialOrderLoads = getActiveTableOrders.mock.calls.length
+    act(() => {
+      handleUpdate({
+        name: 'T1',
+        occupied: 1,
+        latest_invoice_time: '2026-12-02 11:32:10',
+        restaurant: 'Main',
+        restaurant_room: 'Hall A',
+        branch: 'Main',
+        disabled: 0,
+      })
+    })
+
+    expect(within(screen.getByRole('button', { name: /T1/i })).getByText('Occupied')).toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: /T2/i })).getByText('Free')).toBeInTheDocument()
+    expect(getActiveTableOrders.mock.calls.length).toBeGreaterThan(initialOrderLoads)
+
+    const initialTableLoads = getTables.mock.calls.length
+    act(() => reconcile())
+    await waitFor(() => expect(getTables.mock.calls.length).toBeGreaterThan(initialTableLoads))
+    unmount()
+    expect(unsubscribe).toHaveBeenCalledOnce()
   })
 })
 
@@ -924,7 +965,7 @@ describe('TablesPage attention badge', () => {
     })
   })
 
-  it('updates on the 30-second clock even when the data poll returns identical data', async () => {
+  it('updates on the 30-second clock without requiring a table refetch', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date(2026, 11, 1, 12, 0, 0))
     try {
@@ -942,7 +983,7 @@ describe('TablesPage attention badge', () => {
       const t9Card = screen.getByRole('button', { name: /T9/i })
       expect(within(t9Card).queryByRole('img', { name: ATTENTION_BADGE })).toBeNull()
 
-      // 15s data poll fires with identical data — badge must stay off.
+      // No occupancy event arrives — badge must stay off.
       await act(async () => {
         await vi.advanceTimersByTimeAsync(15_000)
       })
