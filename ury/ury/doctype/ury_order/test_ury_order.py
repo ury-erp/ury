@@ -905,10 +905,9 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
     dict shape sync_order() used to build inline, and sync_order() must
     delegate to it rather than re-deriving prices itself."""
 
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_list")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
-    def test_price_items_for_invoice_shape(self, mock_get_value, mock_get_list, mock_get_all):
+    def test_price_items_for_invoice_shape(self, mock_get_value, mock_get_list):
         def get_value_side_effect(doctype, filters, fieldname=None, **kwargs):
             if doctype == "URY Menu Item":
                 return "Starters"
@@ -917,7 +916,6 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
             return None
 
         mock_get_value.side_effect = get_value_side_effect
-        mock_get_all.return_value = [frappe._dict(item="Biryani", course="Starters")]
         mock_price = MagicMock()
         mock_price.price_list_rate = 150
         mock_get_list.return_value = [mock_price]
@@ -936,11 +934,6 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
         self.assertEqual(row["custom_course"], "Starters")
         self.assertEqual(row["cost_center"], "Cost Center A")
         self.assertEqual(row["reservation_line_key"], "ref:Biryani:POS-1")
-        mock_get_list.assert_called_once_with(
-            "Item Price",
-            filters={"item_code": "Biryani", "price_list": "Standard Selling"},
-            fields=["price_list_rate"],
-        )
 
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_list")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")

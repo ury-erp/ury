@@ -410,7 +410,7 @@ class TestURYWaiterPrint(FrappeTestCase):
 		mock_print_by_server.assert_not_called()
 		mock_log_error.assert_called_once()
 
-	@patch("ury.ury.api.ury_kot_generate.frappe.enqueue")
+	@patch("ury.ury.api.ury_waiter_print.print_combined_waiter_order_slip")
 	@patch("ury.ury.api.ury_kot_generate.process_items_for_cancel_kot")
 	@patch("ury.ury.api.ury_kot_generate.process_items_for_kot")
 	@patch("ury.ury.api.ury_kot_generate.frappe.get_doc")
@@ -419,7 +419,7 @@ class TestURYWaiterPrint(FrappeTestCase):
 		mock_get_doc,
 		mock_process_kot,
 		mock_process_cancel,
-		mock_enqueue,
+		mock_print_combined,
 	):
 		from ury.ury.api.ury_kot_generate import kot_execute
 
@@ -448,13 +448,10 @@ class TestURYWaiterPrint(FrappeTestCase):
 			],
 		)
 
-		mock_enqueue.assert_called_once_with(
-			"ury.ury.api.ury_waiter_print.print_combined_waiter_order_slip",
-			queue="short",
-			invoice_id="INV-001",
-			kot_names=["KOT-1", "KOT-2", "CNCL-1"],
-			restaurant_table="T-01",
-			enqueue_after_commit=True,
+		mock_print_combined.assert_called_once_with(
+			"INV-001",
+			["KOT-1", "KOT-2", "CNCL-1"],
+			"T-01",
 		)
 
 	@patch("ury.ury.api.ury_kot_reprint.print_by_server")

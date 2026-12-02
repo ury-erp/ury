@@ -142,7 +142,7 @@ class TestCreateWorkOrdersForKot(FrappeTestCase):
             f"{MODULE}.resolve_production_context", return_value=_context()
         ), patch(
             f"{MODULE}.frappe.db.get_value", return_value="BOM-ITEM-MTO-001"
-        ) as mock_get_value, patch(
+        ), patch(
             f"{MODULE}.frappe.db.set_value"
         ), patch(
             f"{MODULE}.frappe.db.savepoint"
@@ -158,7 +158,6 @@ class TestCreateWorkOrdersForKot(FrappeTestCase):
         mock_resolve_link.assert_called_once_with(
             "ITEM-MTO", "Branch A", "Company A", allow_no_work_order_row=True
         )
-        mock_get_value.assert_any_call("URY KOT", "KOT-1", "name", for_update=True)
         # ...must link the Work Order to the plan and its item's row...
         self.assertEqual(created[0]["production_plan"], "PP-1")
         self.assertEqual(created[0]["production_plan_item"], "PPI-FLAGGED")

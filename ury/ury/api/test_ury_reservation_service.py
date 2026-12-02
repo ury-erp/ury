@@ -1418,8 +1418,11 @@ class TestRealtimeEventEmission(FrappeTestCase):
 		self.assertEqual(len(created), 1)
 
 	def test_create_reservation_emits_rich_fanout_event_with_affected_items(self):
-		"""The commit flush publishes rich events from one branch index alongside
-		the unchanged cheap component events."""
+		"""H1: create_reservation() for a MADE_TO_ORDER item with a shared
+		component also publishes a richer `menu_availability_update_{branch}`
+		event per component, carrying the items resolved by
+		`get_items_affected_by_component` (mocked here to a known list),
+		alongside the unchanged cheap `ury_component_stock_changed` event."""
 		get_doc_side_effect, created = _new_doc_recorder()
 
 		def sql_side_effect(query, params, **kwargs):
@@ -1431,6 +1434,9 @@ class TestRealtimeEventEmission(FrappeTestCase):
 			"FLOUR": [{"top_level_item": "MENU-A", "qty_per_unit": 2, "stock_uom": "Kg"}],
 			"SUGAR": [{"top_level_item": "MENU-A", "qty_per_unit": 1, "stock_uom": "Kg"}],
 		}
+
+		def get_items_affected_side_effect(component_item, branch, company):
+			return affected_by_component.get(component_item, [])
 
 		# Component resolution for a MADE_TO_ORDER item goes through
 		# compile_bom_vector() (a real function in a different module) --
@@ -1457,8 +1463,8 @@ class TestRealtimeEventEmission(FrappeTestCase):
 				],
 			},
 		), patch(
-			f"{BOM_MODULE}._branch_made_to_order_component_index", return_value=affected_by_component
-		), patch(f"{BOM_MODULE}.frappe.enqueue") as mock_enqueue, patch(
+			f"{BOM_MODULE}.get_items_affected_by_component", side_effect=get_items_affected_side_effect
+		), patch(
 			f"{MODULE}.frappe.publish_realtime"
 		) as mock_publish:
 			create_reservation(
@@ -1470,15 +1476,6 @@ class TestRealtimeEventEmission(FrappeTestCase):
 				order_ref="ORDER-FANOUT",
 				policy="MADE_TO_ORDER",
 			)
-
-			from ury.ury.api.ury_bom_compiler import (
-				_flush_pending_rich_fanout,
-				publish_pending_rich_fanout,
-			)
-
-			_flush_pending_rich_fanout()
-			for enqueue_call in mock_enqueue.call_args_list:
-				publish_pending_rich_fanout(enqueue_call.kwargs["pending_fanout"])
 
 		calls = mock_publish.call_args_list
 		# Two components -> two cheap events + two rich fan-out events.
@@ -1495,8 +1492,11 @@ class TestRealtimeEventEmission(FrappeTestCase):
 		self.assertEqual(rich_payloads["SUGAR"]["affected_items"], ["MENU-A"])
 
 	def test_create_reservation_fanout_lookup_failure_does_not_abort_or_raise(self):
-		"""A worker-side fan-out lookup failure does not abort reservation or
-		suppress the independent cheap component event."""
+		"""H1 defensive requirement: if `get_items_affected_by_component`
+		raises, create_reservation() still completes normally (the reservation
+		is created, no exception propagates), and the cheap
+		`ury_component_stock_changed` event still fires independently -- a
+		fan-out failure must never be a single point of failure."""
 		get_doc_side_effect, created = _new_doc_recorder()
 
 		with patch(f"{MODULE}.frappe.has_permission", return_value=True), patch(
@@ -1509,9 +1509,8 @@ class TestRealtimeEventEmission(FrappeTestCase):
 		), patch(
 			f"{MODULE}.frappe.generate_hash", return_value="GRP-FANOUT-FAIL"
 		), patch(
-			f"{BOM_MODULE}._branch_made_to_order_component_index",
-			side_effect=Exception("bom index unavailable"),
-		), patch(f"{BOM_MODULE}.frappe.enqueue") as mock_enqueue, patch(
+			f"{BOM_MODULE}.get_items_affected_by_component", side_effect=Exception("bom index unavailable")
+		), patch(
 			f"{MODULE}.frappe.publish_realtime"
 		) as mock_publish:
 			# Should not raise, even though the fan-out lookup failed.
@@ -1523,15 +1522,6 @@ class TestRealtimeEventEmission(FrappeTestCase):
 				company="Company A",
 				order_ref="ORDER-FANOUT-FAIL",
 			)
-
-			from ury.ury.api.ury_bom_compiler import (
-				_flush_pending_rich_fanout,
-				publish_pending_rich_fanout,
-			)
-
-			_flush_pending_rich_fanout()
-			for enqueue_call in mock_enqueue.call_args_list:
-				publish_pending_rich_fanout(enqueue_call.kwargs["pending_fanout"])
 
 		# Reservation should still be created despite the fan-out failure.
 		self.assertEqual(result["reservation_group"], "GRP-FANOUT-FAIL")

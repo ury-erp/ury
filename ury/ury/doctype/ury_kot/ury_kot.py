@@ -7,18 +7,9 @@ import json
 from frappe.model.document import Document
 
 
-def print_kot_job(kot_name):
-    frappe.get_doc("URY KOT", kot_name).multi_print_kot()
-
-
 class URYKOT(Document):
     def on_submit(self):
-        frappe.enqueue(
-            "ury.ury.doctype.ury_kot.ury_kot.print_kot_job",
-            queue="short",
-            kot_name=self.name,
-            enqueue_after_commit=True,
-        )
+        self.multi_print_kot()
         self.kotDisplayRealtime()
 
     def before_submit(self):
