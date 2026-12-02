@@ -9,7 +9,7 @@
 # git diff --check on both files in this change.
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import frappe
 
@@ -650,6 +650,93 @@ class TestGetItemsAffectedByComponent(unittest.TestCase):
             get_items_affected_by_component("Cheese Slice", "Delhi Branch", "")
 
         mock_throw.assert_called()
+
+
+class TestDeferredRichFanout(unittest.TestCase):
+    def tearDown(self):
+        from ury.ury.api.ury_bom_compiler import _discard_pending_rich_fanout
+
+        _discard_pending_rich_fanout()
+
+    @patch(f"{MOD}.frappe.db", new_callable=MagicMock)
+    @patch(f"{MOD}.frappe.enqueue")
+    @patch(f"{MOD}.get_items_affected_by_component")
+    @patch(f"{MOD}.frappe.publish_realtime")
+    def test_after_commit_defers_and_dedupes_rich_fanout(
+        self, mock_publish, mock_get_items, mock_enqueue, mock_db
+    ):
+        from ury.ury.api.ury_bom_compiler import (
+            _flush_pending_rich_fanout,
+            publish_component_stock_fanout,
+        )
+
+        for _ in range(2):
+            publish_component_stock_fanout(
+                "Milk", "WH-1", "URY Co", "Branch A", "Kitchen", after_commit=True
+            )
+        publish_component_stock_fanout(
+            "Milk", "WH-1", "URY Co", "Branch A", "Bar", after_commit=True
+        )
+
+        mock_get_items.assert_not_called()
+        self.assertEqual(mock_publish.call_count, 3)
+        mock_db.after_commit.add.assert_called_once()
+        mock_db.after_rollback.add.assert_called_once()
+        mock_enqueue.assert_not_called()
+
+        _flush_pending_rich_fanout()
+
+        mock_enqueue.assert_called_once()
+        payload = mock_enqueue.call_args.kwargs["pending_fanout"]
+        self.assertEqual(len(payload), 1)
+        self.assertEqual(payload[0]["branch"], "Branch A")
+        self.assertEqual(
+            {(row["component_item"], row["department"]) for row in payload[0]["components"]},
+            {("Milk", "Kitchen"), ("Milk", "Bar")},
+        )
+
+    @patch(f"{MOD}.frappe.publish_realtime")
+    @patch(f"{MOD}._branch_made_to_order_component_index")
+    def test_worker_builds_one_index_per_branch(self, mock_index, mock_publish):
+        from ury.ury.api.ury_bom_compiler import publish_pending_rich_fanout
+
+        mock_index.return_value = {
+            "Milk": [{"top_level_item": "Coffee"}],
+            "Sugar": [{"top_level_item": "Coffee"}],
+        }
+        publish_pending_rich_fanout(
+            [
+                {
+                    "branch": "Branch A",
+                    "company": "URY Co",
+                    "components": [
+                        {"component_item": "Milk", "department": "Kitchen"},
+                        {"component_item": "Sugar", "department": "Kitchen"},
+                    ],
+                }
+            ]
+        )
+
+        mock_index.assert_called_once_with("Branch A", "URY Co")
+        self.assertEqual(mock_publish.call_count, 2)
+        self.assertTrue(
+            all(call.args[0] == "menu_availability_update_Branch A" for call in mock_publish.call_args_list)
+        )
+
+    @patch(f"{MOD}.frappe.db", new_callable=MagicMock)
+    @patch(f"{MOD}.frappe.enqueue")
+    @patch(f"{MOD}.frappe.publish_realtime")
+    def test_rollback_discards_pending_fanout(self, mock_publish, mock_enqueue, mock_db):
+        from ury.ury.api.ury_bom_compiler import (
+            _discard_pending_rich_fanout,
+            _flush_pending_rich_fanout,
+            publish_component_stock_fanout,
+        )
+
+        publish_component_stock_fanout("Milk", "WH-1", "URY Co", "Branch A", after_commit=True)
+        _discard_pending_rich_fanout()
+        _flush_pending_rich_fanout()
+        mock_enqueue.assert_not_called()
 
 
 if __name__ == "__main__":

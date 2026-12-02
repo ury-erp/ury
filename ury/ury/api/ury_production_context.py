@@ -1,15 +1,47 @@
 """Single authoritative resolver for branch-scoped item production context."""
 
+from contextlib import contextmanager
+from copy import deepcopy
+
 import frappe
 
 from ury.ury.api.ury_production_validation import normalize_production_policy
 
 
 DOCTYPE = "URY Item Production Configuration"
+_CACHE_ATTRIBUTE = "ury_production_context_cache"
+
+
+@contextmanager
+def production_context_cache():
+	existing = getattr(frappe.local, _CACHE_ATTRIBUTE, None)
+	if existing is not None:
+		yield existing
+		return
+
+	cache = {}
+	setattr(frappe.local, _CACHE_ATTRIBUTE, cache)
+	try:
+		yield cache
+	finally:
+		delattr(frappe.local, _CACHE_ATTRIBUTE)
 
 
 @frappe.whitelist()
 def resolve_production_context(item, branch, company=None, department=None):
+	cache = getattr(frappe.local, _CACHE_ATTRIBUTE, None)
+	key = (item, branch, company, department)
+	if cache is not None and key in cache:
+		return deepcopy(cache[key])
+
+	context = _resolve_production_context(item, branch, company, department)
+	if cache is not None:
+		cache[key] = deepcopy(context)
+		return deepcopy(context)
+	return context
+
+
+def _resolve_production_context(item, branch, company=None, department=None):
 	"""Return one active, branch-scoped production context or ``None``."""
 	if not item or not branch:
 		return None
