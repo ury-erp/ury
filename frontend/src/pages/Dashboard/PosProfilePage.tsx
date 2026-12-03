@@ -56,7 +56,7 @@ export const PosProfilePage: React.FC = () => {
   const [addForm, setAddForm] = useState({
     name: '', company: '', warehouse: '', branch: activeBranchId === 'all' ? '' : activeBranchId, custom_kot_naming_series: '',
     selling_price_list: '', print_format: '',
-    applicable_for_users: [{ user: '', default: 0 }], payments: [{ mode_of_payment: '', default: 0 }]
+    applicable_for_users: [{ user: '', default: 0 }], payments: [{ mode_of_payment: '', default: 1 }]
   });
   const [options, setOptions] = useState<any>({ companies: [], warehouses: [], users: [], payments: [] });
 
@@ -77,7 +77,7 @@ export const PosProfilePage: React.FC = () => {
       selling_price_list: '',
       print_format: '',
       applicable_for_users: [{ user: '', default: 0 }],
-      payments: [{ mode_of_payment: '', default: 0 }]
+      payments: [{ mode_of_payment: '', default: 1 }]
     });
     setIsAddDrawerOpen(true);
   };
@@ -103,6 +103,19 @@ export const PosProfilePage: React.FC = () => {
 
   const handleAddProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    // Frontend validation
+    const validPayments = addForm.payments.filter(p => p.mode_of_payment);
+    if (validPayments.length === 0) {
+      showToast.error('Please select at least one Mode of Payment.');
+      return;
+    }
+    const hasDefaultPayment = validPayments.some(p => p.default === 1);
+    if (!hasDefaultPayment) {
+      showToast.error('Please mark one Mode of Payment as default.');
+      return;
+    }
+
     setSaving(true);
     try {
       let defaultCurrency = '';
@@ -138,6 +151,12 @@ export const PosProfilePage: React.FC = () => {
         }
       }
 
+      if (!defaultCostCenter) {
+        showToast.error('Could not find a Cost Center for the selected company. Please configure one in ERPNext.');
+        setSaving(false);
+        return;
+      }
+
       await call('frappe.client.insert', {
         doc: {
           doctype: 'POS Profile',
@@ -148,18 +167,30 @@ export const PosProfilePage: React.FC = () => {
           branch: addForm.branch || undefined,
           selling_price_list: addForm.selling_price_list || 'Standard Selling',
           currency: defaultCurrency || undefined,
-          cost_center: defaultCostCenter || undefined,
+          cost_center: defaultCostCenter,
           print_format: addForm.print_format || undefined,
           custom_kot_naming_series: addForm.custom_kot_naming_series || undefined,
           applicable_for_users: addForm.applicable_for_users.filter(u => u.user).map(u => ({ user: u.user, default: u.default })),
-          payments: addForm.payments.filter(p => p.mode_of_payment).map(p => ({ mode_of_payment: p.mode_of_payment, default: p.default }))
+          payments: validPayments.map(p => ({ mode_of_payment: p.mode_of_payment, default: p.default }))
         }
       });
       showToast.success('POS Profile created successfully');
       setIsAddDrawerOpen(false);
       fetchProfiles();
     } catch (err: any) {
-      showToast.error(err.message || 'Failed to create POS Profile');
+      let errorMessage = 'Failed to create POS Profile';
+      if (err._server_messages) {
+        try {
+          const messages = JSON.parse(err._server_messages);
+          if (messages.length > 0) {
+            const lastMessage = JSON.parse(messages[messages.length - 1]);
+            errorMessage = lastMessage.message || errorMessage;
+          }
+        } catch {}
+      } else if (err.message) {
+        errorMessage = err.message;
+      }
+      showToast.error(errorMessage);
     } finally {
       setSaving(false);
     }

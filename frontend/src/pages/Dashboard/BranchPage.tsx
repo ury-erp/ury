@@ -82,7 +82,7 @@ export const BranchPage: React.FC = () => {
     try {
       const res = await call<any>('frappe.client.get_list', {
         doctype: 'Branch',
-        fields: ['name', 'branch', 'address', 'custom_no_taxes'],
+        fields: ['name', 'branch', 'custom_no_taxes'],
         limit_page_length: 100
       });
       list = Array.isArray(res) ? res : (res?.message || []);
@@ -393,13 +393,12 @@ export const BranchPage: React.FC = () => {
         currentBranchName = newBranchName;
       }
 
-      // Save Branch fields (address and reservation settings)
+      // Save Branch fields (reservation settings)
       await call('frappe.client.set_value', {
         doctype: 'Branch',
         name: currentBranchName,
         fieldname: {
           branch: branchForm.branch_name,
-          address: branchForm.address,
           custom_no_taxes: branchForm.custom_no_taxes ? 1 : 0,
           custom_enable_reservation: branchForm.custom_enable_reservation ? 1 : 0,
           custom_buffer_time: branchForm.custom_buffer_time != null && branchForm.custom_buffer_time !== '' ? Number(branchForm.custom_buffer_time) : 0,
