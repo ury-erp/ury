@@ -17,7 +17,7 @@ walk, so behaviour matches V3-41's documented contract exactly rather than
 merely mirroring it:
 
   - Capacity formula mirrors V3-42's ``get_allocatable_qty``:
-    ``allocatable_qty = Bin.projected_qty - active URY reservation qty``,
+    ``allocatable_qty = Bin.actual_qty - active URY reservation qty``,
     where "active" means status in (Reserved,) only -- see
     ``ACTIVE_STATUSES``. A Fulfilled reservation has, by definition,
     already been reflected in `Bin` by the stock posting that fulfilled
@@ -246,7 +246,7 @@ def _lock_bin_row(item_code, warehouse):
 	"""
 	rows = frappe.db.sql(
 		"""
-		SELECT name, actual_qty, projected_qty
+		SELECT name, actual_qty
 		FROM `tabBin`
 		WHERE item_code = %(item_code)s AND warehouse = %(warehouse)s
 		FOR UPDATE
@@ -557,8 +557,8 @@ def get_available_capacity(
 ):
 	"""Return allocatable capacity for `item_code`/`warehouse`, per V3-42's formula.
 
-	``allocatable_qty = Bin.projected_qty - active URY reservation qty``. A
-	missing Bin row is treated as projected_qty=0. Pass `locked_bin` (the
+	``allocatable_qty = Bin.actual_qty - active URY reservation qty``. A
+	missing Bin row is treated as actual_qty=0. Pass `locked_bin` (the
 	dict returned by `_lock_bin_row`) to reuse an already-locked snapshot
 	instead of re-reading; if omitted this re-reads (unlocked) via
 	`frappe.db.get_value`, which is fine for read-only availability queries
@@ -573,16 +573,16 @@ def get_available_capacity(
 	rejected. Read-only availability callers leave it False.
 	"""
 	if locked_bin is not None:
-		bin_projected_qty = locked_bin.get("projected_qty") or 0
+		bin_actual_qty = locked_bin.get("actual_qty") or 0
 	else:
-		bin_projected_qty = frappe.db.get_value(
-			BIN_DOCTYPE, {"item_code": item_code, "warehouse": warehouse}, "projected_qty"
+		bin_actual_qty = frappe.db.get_value(
+			BIN_DOCTYPE, {"item_code": item_code, "warehouse": warehouse}, "actual_qty"
 		) or 0
 
 	reservation_qty = _active_reservation_qty(
 		item_code, warehouse, company, read_committed=read_committed, committed_conn=committed_conn
 	)
-	return bin_projected_qty - reservation_qty
+	return bin_actual_qty - reservation_qty
 
 
 # ---------------------------------------------------------------------------

@@ -233,7 +233,7 @@ def fulfil_reservations_on_consolidation(doc, method=None):
     is enabled) and `release_order_reservations` only from cancellation. So
     every successful sale left its reservations Reserved forever while `Bin`
     was separately reduced here, and since
-    `get_available_capacity() = Bin.projected_qty - active reservations`,
+    `get_available_capacity() = Bin.actual_qty - active reservations`,
     availability was double-debited and drifted monotonically toward zero.
 
     Because it hangs off the consolidated Sales Invoice, this runs for every

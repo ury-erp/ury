@@ -18,7 +18,7 @@ Four entry points:
   warehouse.
 - `project_fg_allocatable(item_code, warehouse, company)`: V3-40's
   pre-produced formula --
-  `fg_allocatable = ERPNext actual/projected department FG stock - active URY reservations`.
+  `fg_allocatable = ERPNext on-hand department FG stock - active URY reservations`.
 - `project_component_allocatable(component_items, warehouse, company)`: for
   MTO items, per-component allocatable stock (one call to
   `get_allocatable_qty` per component), keyed by component_item -- consumes
@@ -110,16 +110,12 @@ def active_ury_reservation_qty(item_code, warehouse, company):
 	return sum(row.get("qty") or 0 for row in rows)
 
 
-def get_allocatable_qty(item_code, warehouse, company):
+def get_allocatable_qty(item_code, warehouse, company, *, for_planning=False):
 	"""Return ERPNext Bin stock for `item_code`/`warehouse` minus active reservations.
 
-	Reads `Bin.actual_qty` and `Bin.projected_qty` read-only via
-	`frappe.db.get_value`. Uses `projected_qty` as the allocatable base
-	(ERPNext's own forward-looking figure, i.e. actual_qty adjusted for
-	reserved/ordered/planned quantities already known to ERPNext), then
-	further subtracts URY's own active reservation qty on top of that, per
-	V3-40's formula. A missing Bin row is treated as actual_qty=0,
-	projected_qty=0 (see module docstring), not as an error.
+	Service uses physical stock in the warehouse. Purchasing can explicitly use
+	projected stock, including incoming supply. Both deduct active restaurant
+	reservations. A missing Bin contributes zero stock.
 
 	Returns a dict:
 		{
@@ -144,7 +140,8 @@ def get_allocatable_qty(item_code, warehouse, company):
 
 	reservation_qty = active_ury_reservation_qty(item_code, warehouse, company)
 
-	allocatable_qty = (bin_projected_qty or 0) - (reservation_qty or 0)
+	stock_qty = bin_projected_qty if for_planning else bin_actual_qty
+	allocatable_qty = (stock_qty or 0) - (reservation_qty or 0)
 
 	return {
 		"item_code": item_code,
@@ -160,7 +157,7 @@ def get_allocatable_qty(item_code, warehouse, company):
 def project_fg_allocatable(item_code, warehouse, company):
 	"""Pre-produced finished-goods allocatable stock, per V3-40's formula.
 
-	`fg_allocatable = ERPNext actual/projected department FG stock - active URY reservations`
+	`fg_allocatable = ERPNext on-hand department FG stock - active URY reservations`
 
 	`warehouse` is the department FG warehouse for this item/company. This is
 	a thin, named wrapper over `get_allocatable_qty` -- kept as a distinct

@@ -16,17 +16,19 @@ from ury.ury.api.ury_inventory_projection import (
 
 
 class TestGetAllocatableQty(FrappeTestCase):
+	@patch("ury.ury.api.ury_inventory_projection.active_ury_reservation_qty", return_value=1)
 	@patch("ury.ury.api.ury_inventory_projection.frappe.db.get_value")
-	def test_allocatable_qty_from_bin_projected_qty_zero_reservations(self, mock_get_value):
-		# Bin.projected_qty=40 minus a stubbed (always-0) reservation qty.
-		mock_get_value.return_value = frappe._dict({"actual_qty": 50, "projected_qty": 40})
+	def test_incoming_supply_only_counts_for_planning_until_receipt(self, mock_get_value, _reserved):
+		stock = frappe._dict(actual_qty=1.5, projected_qty=2.5)
+		mock_get_value.return_value = stock
+		args = ("URY-FG-ITEM", "Main - URY", "URY Co")
 
-		result = get_allocatable_qty("URY-FG-ITEM", "Main - URY", "URY Co")
-
-		self.assertEqual(result["bin_actual_qty"], 50)
-		self.assertEqual(result["bin_projected_qty"], 40)
-		self.assertEqual(result["ury_reservation_qty"], 0)
-		self.assertEqual(result["allocatable_qty"], 40)
+		self.assertEqual(get_allocatable_qty(*args)["allocatable_qty"], 0.5)
+		self.assertEqual(get_allocatable_qty(*args, for_planning=True)["allocatable_qty"], 1.5)
+		stock.actual_qty = 1.75  # Partial receipt still leaves less than one unit.
+		self.assertEqual(get_allocatable_qty(*args)["allocatable_qty"], 0.75)
+		stock.actual_qty = 2.5
+		self.assertEqual(get_allocatable_qty(*args)["allocatable_qty"], 1.5)
 
 	@patch("ury.ury.api.ury_inventory_projection.frappe.db.get_value")
 	def test_allocatable_qty_missing_bin_returns_zero(self, mock_get_value):
@@ -41,13 +43,13 @@ class TestGetAllocatableQty(FrappeTestCase):
 
 class TestProjectFgAllocatable(FrappeTestCase):
 	@patch("ury.ury.api.ury_inventory_projection.frappe.db.get_value")
-	def test_fg_allocatable_matches_bin_projected_qty_minus_reservations(self, mock_get_value):
+	def test_fg_allocatable_matches_bin_actual_qty_minus_reservations(self, mock_get_value):
 		mock_get_value.return_value = frappe._dict({"actual_qty": 100, "projected_qty": 80})
 
 		result = project_fg_allocatable("URY-CAKE-001", "FG - Kitchen - URY", "URY Co")
 
-		# Reservation stub returns 0, so fg_allocatable == bin_projected_qty.
-		self.assertEqual(result["allocatable_qty"], 80)
+		# No active restaurant reservations.
+		self.assertEqual(result["allocatable_qty"], 100)
 		self.assertEqual(result["item_code"], "URY-CAKE-001")
 		self.assertEqual(result["warehouse"], "FG - Kitchen - URY")
 
@@ -71,7 +73,7 @@ class TestProjectComponentAllocatable(FrappeTestCase):
 		)
 
 		self.assertEqual(set(result.keys()), {"URY-FLOUR", "URY-SUGAR", "URY-EGGS"})
-		self.assertEqual(result["URY-FLOUR"]["allocatable_qty"], 15)
+		self.assertEqual(result["URY-FLOUR"]["allocatable_qty"], 20)
 		self.assertEqual(result["URY-SUGAR"]["allocatable_qty"], 5)
 		self.assertEqual(result["URY-EGGS"]["allocatable_qty"], 0)
 

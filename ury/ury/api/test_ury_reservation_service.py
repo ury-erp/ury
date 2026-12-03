@@ -150,12 +150,12 @@ class TestCreateReservationSimpleItem(FrappeTestCase):
         self.assertEqual(audit[0]["event"], "create")
 
     def test_reservation_exceeding_capacity_is_rejected(self):
-        """Requesting more than Bin.projected_qty minus active reservations raises and inserts nothing."""
+        """Incoming supply cannot cover an order that exceeds physical stock."""
         get_doc_side_effect, created = _new_doc_recorder()
 
         with patch(f"{MODULE}.frappe.has_permission", return_value=True), patch(
             f"{MODULE}.frappe.db.sql",
-            return_value=[{"name": "BIN-1", "actual_qty": 3, "projected_qty": 3}],
+            return_value=[{"name": "BIN-1", "actual_qty": 3, "projected_qty": 8}],
         ), patch(f"{MODULE}.frappe.db.get_value", return_value=None), patch(
             f"{MODULE}.frappe.get_all", return_value=[]
         ), patch(
@@ -192,8 +192,8 @@ class TestCreateReservationCompositeItem(FrappeTestCase):
         Hand-traced trace (also reported to the caller): item MENU-A has an
         active default BOM exploding to component_item=FLOUR (qty_per_unit=2)
         and component_item=SUGAR (qty_per_unit=1), for order qty=3, so
-        required qty is FLOUR=6, SUGAR=3. Bin.projected_qty for FLOUR is 10
-        (plenty), Bin.projected_qty for SUGAR is 2 (short by 1). Expected:
+        required qty is FLOUR=6, SUGAR=3. Bin.actual_qty for FLOUR is 10
+        (plenty), Bin.actual_qty for SUGAR is 2 (short by 1). Expected:
         the whole call raises frappe.ValidationError and NO reservation row
         is created for FLOUR either, even though FLOUR alone had capacity --
         this is the all-or-nothing behaviour under test.
