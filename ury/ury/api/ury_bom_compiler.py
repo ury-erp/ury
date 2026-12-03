@@ -98,8 +98,15 @@ POLICY_DIRECT_RETAIL = "DIRECT_RETAIL"
 POLICY_BUNDLE = "BUNDLE"
 
 
-def compile_bom_vector(item_code, qty, company):
+def compile_bom_vector(item_code, qty, company, bom=None):
 	"""Explode `item_code`'s active BOM for `company` into a flat component vector.
+
+	`bom` selects the BOM explicitly (the order path passes
+	`URY Item Production Configuration.bom`); it must be submitted, active and
+	belong to `item_code` (and `company` when given), else ValidationError.
+	Without `bom`, the item's active default BOM is looked up as before. The
+	per-unit vector is read from the Redis recipe cache (`ury_recipe_cache`)
+	and scaled to `qty`.
 
 	Returns a dict:
 		{
@@ -122,24 +129,45 @@ def compile_bom_vector(item_code, qty, company):
 	if qty is None or qty <= 0:
 		frappe.throw(_("Quantity must be greater than zero"), frappe.ValidationError)
 
-	bom_name = _resolve_active_bom(item_code, company)
+	from ury.ury.api.ury_recipe_cache import get_bom_vector, is_usable
 
-	components_by_item, source = _explode_bom_components(bom_name, qty)
+	if bom:
+		bom_name = bom
+		entry = get_bom_vector(bom_name)
+		if not entry or entry.get("docstatus") != 1 or not entry.get("is_active"):
+			frappe.throw(
+				_("BOM {0} for item {1} is not submitted and active").format(bom_name, item_code),
+				frappe.ValidationError,
+			)
+		if entry.get("item") != item_code:
+			frappe.throw(
+				_("BOM {0} does not belong to item {1}").format(bom_name, item_code),
+				frappe.ValidationError,
+			)
+		if company and entry.get("company") != company:
+			frappe.throw(
+				_("BOM {0} does not belong to company {1}").format(bom_name, company),
+				frappe.ValidationError,
+			)
+	else:
+		bom_name = _resolve_active_bom(item_code, company)
+		entry = get_bom_vector(bom_name)
 
-	if not components_by_item:
+	if not is_usable(entry):
 		frappe.throw(
-			_("BOM {0} for item {1} has no exploded components").format(bom_name, item_code),
+			(entry or {}).get("error")
+			or _("BOM {0} for item {1} has no exploded components").format(bom_name, item_code),
 			frappe.ValidationError,
 		)
 
 	components = [
 		{
-			"component_item": component_item,
-			"qty": row["qty"],
+			"component_item": row["component_item"],
+			"qty": row["qty_per_unit"] * qty,
 			"stock_uom": row["stock_uom"],
-			"qty_per_unit": row["qty"] / qty,
+			"qty_per_unit": row["qty_per_unit"],
 		}
-		for component_item, row in sorted(components_by_item.items())
+		for row in entry["components"]
 	]
 
 	return {
@@ -147,7 +175,7 @@ def compile_bom_vector(item_code, qty, company):
 		"bom": bom_name,
 		"qty": qty,
 		"company": company,
-		"source": source,
+		"source": entry.get("source"),
 		"components": components,
 	}
 
@@ -601,13 +629,18 @@ def _branch_made_to_order_component_index(branch, company):
 	read it per component, as `publish_pending_menu_availability_updates` does.
 	"""
 	# Query all active MADE_TO_ORDER items configured for this branch.
-	made_to_order_items = frappe.get_all(
+	# Each item uses the BOM on its production configuration, the same BOM the
+	# order path checks and reserves against (Plan v3). An item without one is
+	# skipped, as an item without an active BOM was before.
+	bom_by_item = {}
+	for row in frappe.get_all(
 		"URY Item Production Configuration",
 		filters={"branch": branch, "production_policy": "MADE_TO_ORDER", "active": 1},
-		pluck="item",
-	)
+		fields=["item", "bom"],
+	):
+		bom_by_item.setdefault(row.item, row.bom)
 
-	if not made_to_order_items:
+	if not bom_by_item:
 		return {}
 
 	# Compile the reverse dependency index across all MADE_TO_ORDER items.
@@ -625,7 +658,7 @@ def _branch_made_to_order_component_index(branch, company):
 	# via the LMNT fixture.) Degrading to "that one item's changes don't
 	# propagate" is both correct and already the accepted behaviour for it;
 	# blinding the entire branch is not.
-	return _build_component_index_batched(made_to_order_items, company)
+	return _build_component_index(list(bom_by_item), {item: bom for item, bom in bom_by_item.items() if bom}, company)
 
 
 def publish_component_stock_change(
@@ -746,65 +779,32 @@ def publish_component_stock_change(
 
 def _build_component_index_batched(item_codes, company):
 	"""Same result as `compile_shared_component_index(item_codes, company, skip_invalid_items=True)`
-	with a fixed number of queries instead of 4-6 per item.
+	with one BOM query plus one Redis read per BOM (BOM queries only on a miss).
 
-	Queries: one for the active BOM of every item, two per BOM tree level for
-	the pre-produced stop-point check, one for every BOM Explosion Item row.
-	An item whose tree has a pre-produced stop point, or whose BOM has no
-	explosion rows, needs manual recursion; it falls back to
-	`compile_bom_vector`, so the result stays identical. Items with no active
-	BOM or no components are skipped and logged, as in the per-item path.
+	Each item's BOM is its active default BOM (`_resolve_active_bom` rules).
+	Items with no active BOM or no components are skipped and logged, as in the
+	per-item path.
 	"""
 	item_codes = list(dict.fromkeys(item_codes))
 	if not item_codes:
 		return {}
+	return _build_component_index(item_codes, _active_boms_by_item(item_codes, company), company)
 
-	bom_by_item = _active_boms_by_item(item_codes, company)
-	roots = list(dict.fromkeys(bom_by_item.values()))
-	stop_point_roots = _roots_with_stop_point(roots)
-	fast_roots = [bom for bom in roots if bom not in stop_point_roots]
 
-	explosion_by_bom = {}
-	if fast_roots:
-		for row in frappe.get_all(
-			BOM_EXPLOSION_ITEM_DOCTYPE,
-			filters={"parent": ["in", fast_roots], "parenttype": BOM_DOCTYPE, "docstatus": ("<", 2)},
-			fields=["parent", "item_code", "qty_consumed_per_unit", "stock_uom"],
-		):
-			explosion_by_bom.setdefault(row.parent, []).append(row)
+def _build_component_index(item_codes, bom_by_item, company):
+	"""Reverse index component_item -> consumers for `item_codes`, each read from `bom_by_item[item]`."""
+	from ury.ury.api.ury_recipe_cache import get_bom_vectors, is_usable
+
+	entries = get_bom_vectors(list(bom_by_item.values()))
 
 	index = {}
 	skipped = []
 	for item_code in item_codes:
-		bom_name = bom_by_item.get(item_code)
-		if not bom_name:
-			# `compile_bom_vector` would raise "No active BOM" for it.
+		entry = entries.get(bom_by_item.get(item_code))
+		if not is_usable(entry):
 			skipped.append(item_code)
 			continue
-		rows = explosion_by_bom.get(bom_name)
-		if rows:
-			components = {}
-			for row in rows:
-				entry = components.setdefault(row.item_code, {"qty": 0.0, "stock_uom": row.stock_uom})
-				entry["qty"] += row.qty_consumed_per_unit or 0
-			vector_components = [
-				{"component_item": code, "qty_per_unit": entry["qty"], "stock_uom": entry["stock_uom"]}
-				for code, entry in sorted(components.items())
-			]
-		else:
-			# A pre-produced stop point or no explosion rows: manual
-			# recursion in the per-item path.
-			try:
-				vector_components = compile_bom_vector(item_code, 1, company)["components"]
-			except Exception:
-				skipped.append(item_code)
-				frappe.logger("ury_bom_compiler").exception(
-					"_build_component_index_batched: skipping item {0} (company {1}); "
-					"its BOM vector could not be compiled.".format(item_code, company)
-				)
-				continue
-
-		for component in vector_components:
+		for component in entry["components"]:
 			index.setdefault(component["component_item"], []).append(
 				{
 					"top_level_item": item_code,
@@ -815,12 +815,86 @@ def _build_component_index_batched(item_codes, company):
 
 	if skipped:
 		frappe.logger("ury_bom_compiler").warning(
-			"_build_component_index_batched (company {0}): built index from {1} of {2} "
-			"items; skipped {3} with uncompilable BOMs: {4}".format(
+			"_build_component_index (company {0}): built index from {1} of {2} "
+			"items; skipped {3} with no usable BOM: {4}".format(
 				company, len(item_codes) - len(skipped), len(item_codes), len(skipped), ", ".join(skipped)
 			)
 		)
 	return index
+
+
+def build_bom_entries(bom_names):
+	"""{bom: entry} built from the database (entry shape: `ury_recipe_cache.get_bom_vectors`).
+
+	One query for the BOM headers, then each BOM is exploded at qty 1 by
+	`_explode_bom_components` (BOM Explosion Item, or manual recursion when the
+	tree has a PRE_PRODUCED stop point). Runs only on a Redis miss, so per-BOM
+	queries here are paid once per BOM, not once per order line.
+	"""
+	bom_names = list(dict.fromkeys(bom_names))
+	if not bom_names:
+		return {}
+
+	headers = _bom_headers(bom_names)
+	entries = {}
+	for bom_name in bom_names:
+		header = headers.get(bom_name)
+		if not header:
+			entries[bom_name] = {
+				"bom": bom_name,
+				"item": None,
+				"company": None,
+				"is_active": 0,
+				"docstatus": None,
+				"source": None,
+				"components": [],
+				"error": _("BOM {0} not found").format(bom_name),
+			}
+			continue
+
+		entry = {
+			"bom": bom_name,
+			"item": header.get("item"),
+			"company": header.get("company"),
+			"is_active": header.get("is_active"),
+			"docstatus": header.get("docstatus"),
+			"source": None,
+			"components": [],
+		}
+		components = {}
+		try:
+			components, entry["source"] = _explode_bom_components(bom_name, 1)
+		except frappe.ValidationError as exc:
+			entry["error"] = str(exc)
+			# Raised again by the caller that reads this entry; drop the
+			# duplicate from the response's message log.
+			message_log = getattr(frappe.local, "message_log", None)
+			if message_log:
+				message_log.pop()
+
+		if not components and not entry.get("error"):
+			entry["error"] = _("BOM {0} for item {1} has no exploded components").format(
+				bom_name, entry["item"]
+			)
+
+		entry["components"] = [
+			{"component_item": code, "qty_per_unit": part["qty"], "stock_uom": part["stock_uom"]}
+			for code, part in sorted(components.items())
+		]
+		entries[bom_name] = entry
+	return entries
+
+
+def _bom_headers(bom_names):
+	"""{bom: {name, item, company, is_active, docstatus}} in one query."""
+	return {
+		row.name: row
+		for row in frappe.get_all(
+			BOM_DOCTYPE,
+			filters={"name": ["in", list(bom_names)]},
+			fields=["name", "item", "company", "is_active", "docstatus"],
+		)
+	}
 
 
 def _active_boms_by_item(item_codes, company):
@@ -841,66 +915,6 @@ def _active_boms_by_item(item_codes, company):
 	):
 		bom_by_item.setdefault(row.item, row.name)
 	return bom_by_item
-
-
-def _roots_with_stop_point(root_boms):
-	"""Root BOMs whose tree has an independently stocked (PRE_PRODUCED) sub-assembly.
-
-	Batched form of `_bom_tree_has_independently_stocked_subassembly`: loads
-	the sub-assembly graph of all trees one level at a time (one BOM Item query
-	and one production configuration query per level), then answers per root
-	in memory.
-	"""
-	sub_boms = {}  # bom -> sub-assembly BOMs that are not stop points
-	direct_stop = set()  # boms with a PRE_PRODUCED sub-assembly line
-	seen = set(root_boms)
-	frontier = list(root_boms)
-	while frontier:
-		lines = frappe.get_all(
-			BOM_ITEM_DOCTYPE,
-			filters={
-				"parent": ["in", frontier],
-				"parenttype": BOM_DOCTYPE,
-				"docstatus": ("<", 2),
-				"bom_no": ["is", "set"],
-			},
-			fields=["parent", "item_code", "bom_no"],
-		)
-		if not lines:
-			break
-		pre_produced = set(
-			frappe.get_all(
-				PRODUCTION_CONFIG_DOCTYPE,
-				filters={
-					"item": ["in", list({line.item_code for line in lines})],
-					"active": 1,
-					"production_policy": POLICY_PRE_PRODUCED,
-				},
-				pluck="item",
-			)
-		)
-		frontier = []
-		for line in lines:
-			if line.item_code in pre_produced:
-				direct_stop.add(line.parent)
-				continue
-			sub_boms.setdefault(line.parent, []).append(line.bom_no)
-			if line.bom_no not in seen:
-				seen.add(line.bom_no)
-				frontier.append(line.bom_no)
-
-	memo = {}
-
-	def has_stop(bom, path):
-		if bom in memo:
-			return memo[bom]
-		if bom in path:  # cycle: same answer as the per-item walk (False on revisit)
-			return False
-		result = bom in direct_stop or any(has_stop(sub, path | {bom}) for sub in sub_boms.get(bom, []))
-		memo[bom] = result
-		return result
-
-	return {bom for bom in root_boms if has_stop(bom, frozenset())}
 
 
 # ---------------------------------------------------------------------------

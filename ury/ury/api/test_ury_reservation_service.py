@@ -174,6 +174,17 @@ class TestCreateReservationSimpleItem(FrappeTestCase):
         self.assertEqual(created, [])
 
 
+
+
+def _usable_bom_headers(bom_names):
+    """Mocked BOMs are submitted and active (recipe cache header read, Plan v3)."""
+    return {
+        name: frappe._dict(name=name, item=None, company=None, is_active=1, docstatus=1)
+        for name in bom_names
+    }
+
+
+@patch("ury.ury.api.ury_bom_compiler._bom_headers", new=_usable_bom_headers)
 class TestCreateReservationCompositeItem(FrappeTestCase):
     def setUp(self):
         patch_read_committed_reservation_rows(self)

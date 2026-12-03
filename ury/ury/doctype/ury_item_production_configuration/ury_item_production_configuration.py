@@ -9,6 +9,7 @@ from frappe import _
 class URYItemProductionConfiguration(Document):
     def validate(self):
         self.validate_link_ownership()
+        self._validate_made_to_order_bom()
         self._validate_bundle_config()
         # self.validate_no_cross_department_bom_components()
 
@@ -46,6 +47,27 @@ class URYItemProductionConfiguration(Document):
             if unit_branch != self.branch:
                 frappe.throw(_("Production Unit {0} does not belong to Branch {1}").format(self.production_unit, self.branch))
             self._validate_company_scope("Production Unit", self.production_unit, unit_company, branch_company)
+
+    def _validate_made_to_order_bom(self):
+        """An active MADE_TO_ORDER item needs a submitted, active BOM.
+
+        The order path reads this BOM to check and reserve ingredients, and
+        Work Orders are created from it, so both use the same recipe. See
+        tracks/sa-sync-order-performance (Plan v3).
+        """
+        if self.production_policy == "MADE_TO_ORDER" and self.active and not self.bom:
+            frappe.throw(
+                _("BOM is required for an active MADE_TO_ORDER configuration of Item {0}").format(self.item),
+                frappe.ValidationError,
+            )
+        if not self.bom:
+            return
+        bom = frappe.db.get_value("BOM", self.bom, ["is_active", "docstatus"], as_dict=True)
+        if not bom or bom.docstatus != 1 or not bom.is_active:
+            frappe.throw(
+                _("BOM {0} must be submitted and active").format(self.bom),
+                frappe.ValidationError,
+            )
 
     def _validate_bundle_config(self):
         """Enforce Product Bundle consistency when production_policy is BUNDLE."""

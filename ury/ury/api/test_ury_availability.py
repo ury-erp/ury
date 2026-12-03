@@ -44,6 +44,8 @@ def _config(**overrides):
         "controlled_by_sales_plan": 1,
         "allow_over_plan_sale": 0,
         "availability_mode": "Plan Available",
+        # MADE_TO_ORDER reads its recipe from the configuration's BOM (Plan v3).
+        "bom": "BOM-TEST-001",
     }
     base.update(overrides)
     return base
@@ -165,6 +167,31 @@ class TestGetItemAvailabilityMadeToOrder(FrappeTestCase):
         self.assertEqual(result["reason_code"], "MISSING_BOM")
         self.assertFalse(result["sellable"])
         self.assertEqual(result["available_qty"], 0)
+
+    @patch(f"{MODULE}.compile_bom_vector")
+    @patch(f"{MODULE}._resolve_production_config")
+    def test_config_without_bom_is_missing_bom(self, mock_config, mock_compile):
+        mock_config.return_value = _config(production_policy="MADE_TO_ORDER", bom=None)
+
+        result = get_item_availability("ITEM-BURGER", "Branch A", "Company A")
+
+        self.assertEqual(result["reason_code"], "MISSING_BOM")
+        self.assertFalse(result["sellable"])
+        mock_compile.assert_not_called()
+
+    @patch(f"{MODULE}._resolve_plan_remaining")
+    @patch(f"{MODULE}.project_component_allocatable")
+    @patch(f"{MODULE}.compile_bom_vector")
+    @patch(f"{MODULE}._resolve_production_config")
+    def test_recipe_is_read_from_configured_bom(self, mock_config, mock_compile, mock_alloc, mock_plan):
+        mock_config.return_value = _config(production_policy="MADE_TO_ORDER", bom="BOM-CONFIGURED")
+        mock_compile.return_value = {"components": []}
+        mock_alloc.return_value = {}
+        mock_plan.return_value = None
+
+        get_item_availability("ITEM-BURGER", "Branch A", "Company A")
+
+        mock_compile.assert_called_once_with("ITEM-BURGER", 1, "Company A", bom="BOM-CONFIGURED")
 
     @patch(f"{MODULE}._resolve_plan_remaining")
     @patch(f"{MODULE}.project_component_allocatable")

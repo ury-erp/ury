@@ -164,6 +164,7 @@ from frappe.utils import cint, flt
 
 from ury.ury.api.ury_bom_compiler import compile_bom_vector, publish_component_stock_change
 from ury.ury.api.ury_production_context import resolve_production_context
+from ury.ury.api.ury_recipe_cache import get_bundle_children
 from ury.ury.api.ury_sales_plan_commit import apply_commit_delta
 
 # Slack allowed when comparing a required quantity against available capacity,
@@ -571,6 +572,7 @@ def _resolve_components(
 	production_policy=None,
 	branch=None,
 	warehouse=None,
+	bom=None,
 ):
 	"""Return [{"component_item": ..., "qty": ..., "warehouse": ...}, ...] for `item_code` at `qty`.
 
@@ -607,7 +609,9 @@ def _resolve_components(
 		return [{"component_item": item_code, "qty": qty, "warehouse": warehouse, "policy": production_policy}]
 
 	if production_policy == POLICY_MADE_TO_ORDER:
-		vector = compile_bom_vector(item_code, qty, company)
+		# `bom`: the production configuration's BOM (order path). Without it
+		# (direct or legacy callers) the item's active default BOM is used.
+		vector = compile_bom_vector(item_code, qty, company, bom=bom)
 		return [
 			{
 				"component_item": component["component_item"],
@@ -698,12 +702,7 @@ def _resolve_bundle_components(item_code, qty, company, branch=None, default_war
 			frappe.ValidationError,
 		)
 
-	children = frappe.get_all(
-		"Product Bundle Item",
-		filters={"parent": product_bundle},
-		fields=["item_code", "qty"],
-		order_by="idx asc",
-	)
+	children = get_bundle_children(product_bundle)
 	if not children:
 		frappe.throw(
 			_("Product Bundle {0} for item {1} has no child items").format(product_bundle, item_code),
@@ -723,9 +722,11 @@ def _resolve_bundle_components(item_code, qty, company, branch=None, default_war
 		child_policy = None
 		child_wh = None
 		child_mode = None
+		child_bom = None
 		if child_context:
 			child_mode = child_context.get("availability_mode")
 			child_policy = child_context.get("production_policy")
+			child_bom = child_context.get("bom")
 			child_wh = child_context.get("warehouse") or child_context.get("direct_retail_warehouse")
 		else:
 			# Fallback when no branch-specific IPC is found
@@ -775,6 +776,7 @@ def _resolve_bundle_components(item_code, qty, company, branch=None, default_war
 			production_policy=child_policy,
 			branch=branch,
 			warehouse=child_wh,
+			bom=child_bom,
 		)
 		for comp in child_components:
 			wh = comp.get("warehouse") or child_wh or default_warehouse
@@ -896,7 +898,13 @@ def create_reservation(
 		return {"reservation_group": None, "reservations": []}
 
 	components = _resolve_components(
-		item_code, qty, company, production_policy=policy, branch=branch, warehouse=warehouse
+		item_code,
+		qty,
+		company,
+		production_policy=policy,
+		branch=branch,
+		warehouse=warehouse,
+		bom=(frozen_context or {}).get("bom"),
 	)
 	if not components:
 		# A bundle whose children are all "Always Available": nothing to reserve.

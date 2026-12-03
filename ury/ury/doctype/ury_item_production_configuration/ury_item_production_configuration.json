@@ -105,9 +105,11 @@
    "options": "PRE_PRODUCED\nMADE_TO_ORDER\nDIRECT_RETAIL\nBUNDLE"
   },
   {
+   "description": "The recipe used to check, reserve and produce this item. Required for an active MADE_TO_ORDER configuration. Must be a submitted, active BOM.",
    "fieldname": "bom",
    "fieldtype": "Link",
    "label": "BOM",
+   "mandatory_depends_on": "eval:doc.production_policy==\"MADE_TO_ORDER\" && doc.active",
    "options": "BOM"
   },
   {
@@ -192,7 +194,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-24 10:00:00.000000",
+ "modified": "2026-12-03 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Item Production Configuration",

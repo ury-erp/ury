@@ -24,6 +24,26 @@ from ury.ury.api.ury_bom_compiler import (
 MOD = "ury.ury.api.ury_bom_compiler"
 
 
+def _usable_bom_headers(bom_names):
+    """Every BOM is submitted and active. These tests mock BOM rows per call
+    and do not model the BOM header query added for the recipe cache."""
+    return {
+        name: frappe._dict(name=name, item=None, company=None, is_active=1, docstatus=1)
+        for name in bom_names
+    }
+
+
+_headers_patch = patch(f"{MOD}._bom_headers", new=_usable_bom_headers)
+
+
+def setUpModule():
+    _headers_patch.start()
+
+
+def tearDownModule():
+    _headers_patch.stop()
+
+
 def _row(item_code, qty_consumed_per_unit, stock_uom="Nos"):
     return frappe._dict(
         item_code=item_code, qty_consumed_per_unit=qty_consumed_per_unit, stock_uom=stock_uom
@@ -42,6 +62,13 @@ def _with_batched_queries(per_item_get_all, per_item_get_value):
 
     def get_all(doctype, filters=None, fields=None, **kwargs):
         filters = filters or {}
+        if doctype == "URY Item Production Configuration" and fields and "bom" in fields:
+            # The branch index reads each item's configured BOM (Plan v3);
+            # the configured BOM is the stubbed active BOM for the item.
+            items = per_item_get_all(doctype, filters=filters, fields=None, pluck="item") or []
+            return [
+                frappe._dict(item=item, bom=per_item_get_value("BOM", {"item": item})) for item in items
+            ]
         if doctype == "BOM" and isinstance(filters.get("item"), list):
             rows = []
             for item in filters["item"][1]:

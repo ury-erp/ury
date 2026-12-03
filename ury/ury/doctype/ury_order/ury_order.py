@@ -4,6 +4,8 @@
 import json
 from collections import defaultdict
 
+import functools
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
@@ -20,6 +22,7 @@ from ury.ury.api.ury_order_reservation_service import (
     resolve_production_context,
     _warehouse_for_context,
 )
+from ury.ury.api.ury_production_context import production_context_memo
 from ury.ury.api.ury_stock_policy import get_branch_stock_policy
 from ury.ury.api.table_occupancy import publish_table_occupancy_updates
 from ury.ury.doctype.alert_settings.alert_settings import get_alert_rule
@@ -1966,7 +1969,24 @@ def _apply_order_type_change(invoice, change, table):
     return None
 
 
+def _with_production_context_memo(fn):
+    """Run `fn` with the production context memo on.
+
+    Pricing, reservation and KOT routing each resolve the same items'
+    production configuration; inside one order request it is read once per
+    item (tracks/sa-sync-order-performance, Plan v3).
+    """
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        with production_context_memo():
+            return fn(*args, **kwargs)
+
+    return wrapper
+
+
 @frappe.whitelist()
+@_with_production_context_memo
 def sync_order(
     items,
     cashier,
