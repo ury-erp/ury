@@ -1969,24 +1969,27 @@ def _apply_order_type_change(invoice, change, table):
     return None
 
 
-def _with_production_context_memo(fn):
-    """Run `fn` with the production context memo on.
+def _with_request_memos(fn):
+    """Run `fn` with the production context and table reservation memos on.
 
     Pricing, reservation and KOT routing each resolve the same items'
-    production configuration; inside one order request it is read once per
-    item (tracks/sa-sync-order-performance, Plan v3).
+    production configuration, and `sync_order` and the POS Invoice hooks each
+    check the same table's reservation; inside one order request each is read
+    once (tracks/sa-sync-order-performance).
     """
 
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
-        with production_context_memo():
+        from ury.ury.api.table_reservation import table_reservation_memo
+
+        with production_context_memo(), table_reservation_memo():
             return fn(*args, **kwargs)
 
     return wrapper
 
 
 @frappe.whitelist()
-@_with_production_context_memo
+@_with_request_memos
 def sync_order(
     items,
     cashier,
