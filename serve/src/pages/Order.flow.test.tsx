@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
@@ -581,6 +581,31 @@ describe('Order page flow', () => {
     expect(screen.queryByRole('button', { name: 'Review Order' })).not.toBeInTheDocument()
     expect(screen.getAllByPlaceholderText('Search customer').length).toBeGreaterThan(0)
     expect(screen.getAllByText('Pax').length).toBeGreaterThan(0)
+  })
+
+  it('pins customer and pax outside the mobile cart scroll area', async () => {
+    const user = userEvent.setup()
+    resetFixtures({ existingOrder: false, withCart: true })
+    render(<OrderPage />)
+
+    // Menu tab: the Review Order CTA lives in the pinned footer.
+    const menuFooter = screen.getByTestId('order-footer')
+    expect(within(menuFooter).getByRole('button', { name: 'Review Order' })).toBeInTheDocument()
+    expect(screen.queryByTestId('order-customer-section')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Review Order' }))
+
+    // Order tab: customer + pax sit in their own band, not in the scrolling cart list.
+    const band = screen.getByTestId('order-customer-section')
+    const scroll = screen.getByTestId('order-items-scroll')
+    expect(within(band).getByPlaceholderText('Search customer')).toBeInTheDocument()
+    expect(within(band).getByText('Pax')).toBeInTheDocument()
+    expect(within(scroll).queryByPlaceholderText('Search customer')).not.toBeInTheDocument()
+    expect(within(scroll).queryByText('Pax')).not.toBeInTheDocument()
+    expect(band.contains(scroll) || scroll.contains(band)).toBe(false)
+    expect(
+      within(screen.getByTestId('order-footer')).getByRole('button', { name: 'Send Order' })
+    ).toBeInTheDocument()
   })
 
   it('blocks sync when no customer is selected', async () => {

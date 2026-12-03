@@ -421,8 +421,10 @@ export default function OrderPage() {
     return match?.image ?? null
   }
 
-  const renderOrderList = () => (
-    <div className="space-y-4 p-3">
+  // Plain helpers, not nested components: a nested component type remounts on every
+  // render and wipes CustomerPicker search state (customer-picker-remount.test.tsx).
+  const renderCustomerSection = () => (
+    <>
       {canModify && (
         <CustomerPicker
           value={selectedCustomer}
@@ -498,7 +500,11 @@ export default function OrderPage() {
           </div>
         </div>
       )}
+    </>
+  )
 
+  const renderOrderItems = () => (
+    <>
       {activeOrders.length === 0 && alreadyOrderedLines.length === 0 ? (
         <div className="flex flex-col items-center py-16 text-center">
           <ClipboardList className="mb-3 h-10 w-10 text-gray-300" />
@@ -547,7 +553,7 @@ export default function OrderPage() {
           ))}
         </>
       )}
-    </div>
+    </>
   )
 
   if (!isTakeaway && (isContextLoading || !isOrderReady)) {
@@ -609,8 +615,11 @@ export default function OrderPage() {
   )
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-gray-50">
-      <div className="z-20 flex shrink-0 items-center justify-between border-b border-border bg-white px-3 py-3">
+    // Mobile (below lg): 100vh is taller than the visible area while the browser toolbar
+    // shows, which made the document scroll and pushed the header and footer out of view.
+    // dvh tracks the visible height; desktop keeps h-screen.
+    <div className="flex h-screen flex-col overflow-hidden bg-gray-50 max-lg:h-dvh">
+      <div className="z-20 flex shrink-0 items-center justify-between border-b border-border bg-white px-3 py-3 max-lg:pt-[calc(0.75rem+env(safe-area-inset-top))]">
         <div className="flex items-center gap-2">
           <Button onClick={() => navigate('/')} variant="ghost" size="icon" aria-label="Back">
             <ChevronLeft className="h-5 w-5" />
@@ -724,8 +733,33 @@ export default function OrderPage() {
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:hidden">
-        {canModify && mode === 'menu' ? <ServeMenu canAddItems={canModify && !isInteractionDisabled} canReduce={canReduce} canRemove={canRemove} /> : renderOrderList()}
+      {/* Mobile: this region does not scroll itself. The menu grid (inside ServeMenu) or
+          the cart list is the only scroll container, so the header, the customer band
+          and the footer stay pinned. No overflow-hidden here: it would clip the customer
+          search dropdown at the footer edge. */}
+      <div className="flex min-h-0 flex-1 flex-col lg:hidden">
+        {canModify && mode === 'menu' ? (
+          <ServeMenu canAddItems={canModify && !isInteractionDisabled} canReduce={canReduce} canRemove={canRemove} />
+        ) : (
+          <>
+            {canModify && (
+              // z-30 sits above the footer (z-20) so the customer search dropdown can
+              // overlay it instead of being clipped by the cart scroll area.
+              <div
+                className="relative z-30 shrink-0 space-y-3 border-b border-border bg-gray-50 p-3"
+                data-testid="order-customer-section"
+              >
+                {renderCustomerSection()}
+              </div>
+            )}
+            <div
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3"
+              data-testid="order-items-scroll"
+            >
+              {renderOrderItems()}
+            </div>
+          </>
+        )}
       </div>
 
       <div className="hidden min-h-0 flex-1 overflow-hidden lg:flex">
@@ -736,13 +770,19 @@ export default function OrderPage() {
             </div>
           )}
           <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border bg-white">
-            {renderOrderList()}
+            <div className="space-y-4 p-3">
+              {renderCustomerSection()}
+              {renderOrderItems()}
+            </div>
           </div>
         </div>
       </div>
 
       {canModify && (
-        <div className="z-20 shrink-0 space-y-2 border-t border-border bg-white p-3">
+        <div
+          className="z-20 shrink-0 space-y-2 border-t border-border bg-white p-3 max-lg:pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
+          data-testid="order-footer"
+        >
           {needsReconcile && (() => {
             const copy = reconcileBannerCopy({ isTakeaway, reason: reconcileReason })
             return (
