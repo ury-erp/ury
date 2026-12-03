@@ -1,8 +1,11 @@
 [pre_model_sync]
 # Patches added in this section will be executed before doctypes are migrated
+ury.patches.v2_0.clean_no_of_pax_field
 
 [post_model_sync]
 # Patches added in this section will be executed after doctypes are migrated
 ury.patches.v2_0.default_permissions
 ury.patches.v2_0.fix_waiter_order_slip_print_format
 ury.patches.v2_0.admin_permissions
+ury.patches.v2_0.set_cash_mode_of_payment_account
+ury.patches.v2_0.validate_cost_center_exists
