@@ -5,7 +5,7 @@ import frappe
 from frappe.utils import flt
 
 from ury.ury.api.ury_kot_routing import resolve_production_units
-from ury.ury.api.ury_production_context import resolve_production_context
+from ury.ury.api.ury_production_context import request_doc, resolve_production_context
 # Reuse the reservation service's stable per-line key derivation instead of
 # inventing a second concept. `_line_ref` prefers an explicit client-supplied
 # identifier (reservation_line_key/name/etc.); `_line_context` falls back to
@@ -42,6 +42,22 @@ def _menu_courses(menu, item_codes):
     ):
         courses.setdefault(row.item, row.course)
     return courses
+
+
+def _kot_menu(restaurant_table, pos_invoice):
+    """Menu whose courses label the KOT lines.
+
+    Table orders use the menu of the table's room in its restaurant.
+    No-table orders (Takeaway/Delivery/Aggregators/QR-pickup) use the active
+    menu of the invoice's own branch, not the acting user's session branch
+    (getBranch()), which differs for billing/back-office users operating
+    across branches (same bug class as PR #373 bug #1).
+    """
+    if restaurant_table:
+        room = frappe.db.get_value("URY Table", restaurant_table, "restaurant_room")
+        restaurant = frappe.db.get_value("URY Table", restaurant_table, "restaurant")
+        return frappe.db.get_value("Menu for Room", {"room": room, "parent": restaurant}, "menu")
+    return frappe.db.get_value("URY Restaurant", {"branch": pos_invoice.branch}, "active_menu")
 
 
 # Create a list of order items from a list of input items
@@ -108,8 +124,13 @@ def create_kot_doc(
     kot_naming_series,
     production,
     validation_dedup_key=None,
+    pos_invoice=None,
+    menu=None,
 ):
-    pos_invoice = frappe.get_doc("POS Invoice", invoice_id)
+    # `process_items_for_kot` passes the invoice it already loaded and the
+    # menu it resolved once for all KOTs of the order
+    # (tracks/sa-sync-order-performance). KOT submit does not change the invoice.
+    pos_invoice = pos_invoice or frappe.get_doc("POS Invoice", invoice_id)
     order_number = pos_invoice.custom_ury_order_number
     is_aggregator = 0
     if pos_invoice.order_type == "Aggregators":
@@ -143,21 +164,8 @@ def create_kot_doc(
         # etc.) must not collide with it, so callers only pass this for that
         # first-KOT case.
         kot_doc.validation_dedup_key = validation_dedup_key
-    if restaurant_table:
-        room = frappe.db.get_value("URY Table", restaurant_table, "restaurant_room")
-        restaurant = frappe.db.get_value("URY Table", restaurant_table, "restaurant")
-        menu = frappe.db.get_value("Menu for Room", {"room": room,"parent":restaurant}, "menu")
-
-    else:
-        # No-table orders (Takeaway/Delivery/Aggregators/QR-pickup) have no
-        # session-branch-independent context of their own -- the invoice
-        # being ticketed is the only reliable source of branch. Using
-        # getBranch() here derives the menu from the ACTING USER's session
-        # branch instead of the invoice's own branch, which is wrong
-        # whenever those differ (e.g. a billing/back-office user operating
-        # across branches). Same bug class as PR #373 bug #1
-        # (_resolve_or_create_pos_invoice not setting invoice.branch).
-        menu = frappe.db.get_value("URY Restaurant", {"branch": pos_invoice.branch}, "active_menu")
+    if menu is None:
+        menu = _kot_menu(restaurant_table, pos_invoice)
 
     courses = _menu_courses(menu, [item["item_code"] for item in items])
     for item in items:
@@ -272,10 +280,13 @@ def process_items_for_kot(
     pos_profile_id,
     kot_naming_series,
     kot_type,
+    pos_invoice=None,
+    pos_profile=None,
 ):
     kot_items = create_order_items(items)
-    pos_profile = frappe.get_doc("POS Profile", pos_profile_id)
-    pos_invoice = frappe.get_doc("POS Invoice", invoice_id)
+    pos_profile = pos_profile or frappe.get_doc("POS Profile", pos_profile_id)
+    pos_invoice = pos_invoice or frappe.get_doc("POS Invoice", invoice_id)
+    menu = None
 
     created_kot_names = []
 
@@ -333,6 +344,8 @@ def process_items_for_kot(
             )
 
     # Create one KOT per production unit
+    if production_items_map:
+        menu = _kot_menu(restaurant_table, pos_invoice)
     for production_unit, production_items in production_items_map.items():
         invoice_exist = frappe.db.exists(
             "URY KOT",
@@ -365,6 +378,8 @@ def process_items_for_kot(
             kot_naming_series,
             production_unit,
             validation_dedup_key=validation_dedup_key,
+            pos_invoice=pos_invoice,
+            menu=menu,
         )
         created_kot_names.append(kot_name)
 
@@ -382,11 +397,13 @@ def process_items_for_cancel_kot(
     cancel_kot_naming_series,
     kot_type,
     invoiceItems,
+    pos_invoice=None,
+    pos_profile=None,
 ):
 
     kot_items = create_order_items(items)
-    pos_profile = frappe.get_doc("POS Profile", pos_profile_id)
-    pos_invoice = frappe.get_doc("POS Invoice", invoice_id)
+    pos_profile = pos_profile or frappe.get_doc("POS Profile", pos_profile_id)
+    pos_invoice = pos_invoice or frappe.get_doc("POS Invoice", invoice_id)
 
     created_kot_names = []
 
@@ -582,7 +599,8 @@ def kot_execute(
 ):
     from frappe import _
 
-    pos_invoice = frappe.get_doc("POS Invoice", invoice_id)
+    # Loaded once per order request (tracks/sa-sync-order-performance); read-only here.
+    pos_invoice = request_doc("POS Invoice", invoice_id)
     if not frappe.has_permission("POS Invoice", "write", doc=pos_invoice):
         frappe.throw(_("Not permitted to execute KOT for this invoice"), frappe.PermissionError)
 
@@ -627,7 +645,7 @@ def kot_execute(
         removed_item.append(item)
 
     pos_profile_id = pos_invoice.pos_profile
-    pos_profile = frappe.get_doc("POS Profile", pos_profile_id)
+    pos_profile = request_doc("POS Profile", pos_profile_id)
     kot_naming_series = pos_profile.custom_kot_naming_series
     if kot_naming_series:
         cancel_kot_naming_series = "CNCL-" + kot_naming_series
@@ -653,6 +671,8 @@ def kot_execute(
                 pos_profile_id,
                 kot_naming_series,
                 "New Order",
+                pos_invoice=pos_invoice,
+                pos_profile=pos_profile,
             )
         )
     if total_cancel_items:
@@ -667,6 +687,8 @@ def kot_execute(
                 cancel_kot_naming_series,
                 "Partially cancelled",
                 list(previous_lines.values()),
+                pos_invoice=pos_invoice,
+                pos_profile=pos_profile,
             )
         )
 

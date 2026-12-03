@@ -307,7 +307,10 @@ class TestProductionContextMemo(FrappeTestCase):
 		with patch("ury.ury.api.ury_production_context.frappe.get_all", wraps=frappe.get_all) as get_all:
 			resolve_production_context(config.item, config.branch)
 			resolve_production_context(config.item, config.branch)
-		self.assertEqual(get_all.call_count, 2)
+		config_reads = [
+			c for c in get_all.call_args_list if c.args and c.args[0] == "URY Item Production Configuration"
+		]
+		self.assertEqual(len(config_reads), 2)
 
 
 class TestReconcileChecksEachLineOnce(FrappeTestCase):

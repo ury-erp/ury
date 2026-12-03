@@ -22,7 +22,12 @@ from ury.ury.api.ury_order_reservation_service import (
     resolve_production_context,
     _warehouse_for_context,
 )
-from ury.ury.api.ury_production_context import production_context_memo
+from ury.ury.api.ury_production_context import (
+    prefetch_production_contexts,
+    production_context_memo,
+    remember_doc,
+    request_doc,
+)
 from ury.ury.api.ury_stock_policy import get_branch_stock_policy
 from ury.ury.api.table_occupancy import publish_table_occupancy_updates
 from ury.ury.doctype.alert_settings.alert_settings import get_alert_rule
@@ -1066,40 +1071,52 @@ def price_items_for_invoice(items, price_list, pos_profile, branch, menu):
     they are deducted once, at closing, from that default warehouse.
     """
     company = frappe.db.get_value("Branch", branch, "company")
-    priced_items = []
-
-    for d in items:
-
-        course = frappe.db.get_value("URY Menu Item", {"item": d.get("item"), "parent": menu}, "course")
-
-        item_prices = frappe.db.get_list(
+    item_codes = list(dict.fromkeys(d.get("item") for d in items if d.get("item")))
+    # One read each for the courses and prices of all lines, and for the
+    # production contexts that give the department warehouse
+    # (tracks/sa-sync-order-performance). The first row per item wins, as
+    # the per-line `get_value` / `get_list(...)[0]` did.
+    courses = {}
+    prices = {}
+    if item_codes:
+        for row in frappe.get_all(
+            "URY Menu Item",
+            filters={"parent": menu, "item": ["in", item_codes]},
+            fields=["item", "course"],
+        ):
+            courses.setdefault(row.item, row.course)
+        for row in frappe.db.get_list(
             "Item Price",
-            filters={"item_code": d.get("item"), "price_list": price_list},
-            fields=["price_list_rate"],
-        )
+            filters={"item_code": ["in", item_codes], "price_list": price_list},
+            fields=["item_code", "price_list_rate"],
+        ):
+            prices.setdefault(row.item_code, row.price_list_rate)
+        prefetch_production_contexts(item_codes, branch)
+    cost_center = frappe.db.get_value("POS Profile", pos_profile, "cost_center")
 
-        if not item_prices:
+    priced_items = []
+    for d in items:
+        if d.get("item") not in prices:
             frappe.throw(_("No item price found for Item: {0} in Price List: {1}. Please check the price list settings.").format(d.get("item"), price_list))
 
-        else:
-            department_warehouse = _department_warehouse_for_item(d.get("item"), branch, company)
-            priced_items.append(
-                dict(
-                    item_code=d.get("item"),
-                    item_name=d.get("item_name"),
-                    qty=d.get("qty"),
-                    reservation_line_key=d.get("reservation_line_key"),
-                    **({"custom_course": course} if course else {}),
-                    **({"warehouse": department_warehouse} if department_warehouse else {}),
-                    comment=d.get("comment"),
-                    rate = item_prices[0].price_list_rate,
-                    price_list_rate = item_prices[0].price_list_rate,
-                    base_price_list_rate = item_prices[0].price_list_rate,
-                    cost_center = frappe.db.get_value(
-                        "POS Profile", pos_profile, "cost_center"
-                        ),
-                )
+        course = courses.get(d.get("item"))
+        rate = prices[d.get("item")]
+        department_warehouse = _department_warehouse_for_item(d.get("item"), branch, company)
+        priced_items.append(
+            dict(
+                item_code=d.get("item"),
+                item_name=d.get("item_name"),
+                qty=d.get("qty"),
+                reservation_line_key=d.get("reservation_line_key"),
+                **({"custom_course": course} if course else {}),
+                **({"warehouse": department_warehouse} if department_warehouse else {}),
+                comment=d.get("comment"),
+                rate=rate,
+                price_list_rate=rate,
+                base_price_list_rate=rate,
+                cost_center=cost_center,
             )
+        )
 
     return priced_items
 
@@ -2011,7 +2028,7 @@ def sync_order(
 ):
 
     user_role = frappe.get_roles()
-    posprofile = frappe.get_doc("POS Profile", pos_profile)
+    posprofile = request_doc("POS Profile", pos_profile)
     
     billing_user = any(
         role.role in user_role for role in posprofile.role_allowed_for_billing
@@ -2352,6 +2369,8 @@ def sync_order(
     except Exception as e:
         frappe.throw(f"Error while updating order: {e}")   
 
+    # kot_execute reads this saved invoice instead of loading it again.
+    remember_doc(invoice)
     try:
         kot_execute(invoice.name, customer, table, items, past_item, comments)
     except Exception as e:
