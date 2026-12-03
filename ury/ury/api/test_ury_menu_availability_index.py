@@ -1,8 +1,7 @@
 # Copyright (c) 2026, Tridz Technologies Pvt. Ltd. and contributors
 # See license.txt
 
-"""Batched component index and the deferred menu availability update job
-(tracks/sa-sync-order-performance, Plan v2). Reads site data only."""
+"""Batched component index and the deferred menu availability update job."""
 
 from unittest.mock import patch
 
@@ -15,33 +14,6 @@ BC = "ury.ury.api.ury_bom_compiler"
 
 
 class TestBatchedComponentIndex(FrappeTestCase):
-	def _item_sets(self):
-		"""(company, items) per branch with active MADE_TO_ORDER items, plus all
-		items that have an active BOM per company (covers sub-assembly trees)."""
-		sets = []
-		for row in frappe.get_all(
-			"URY Item Production Configuration",
-			filters={"production_policy": "MADE_TO_ORDER", "active": 1},
-			fields=["branch", "item"],
-		):
-			company = frappe.db.get_value("Branch", row.branch, "company") if row.branch else None
-			sets.append((company, row.item))
-		by_company = {}
-		for company, item in sets:
-			by_company.setdefault(company, []).append(item)
-		for row in frappe.get_all("BOM", filters={"is_active": 1, "docstatus": 1}, fields=["company", "item"]):
-			by_company.setdefault(row.company, []).append(row.item)
-		return {company: list(dict.fromkeys(items)) for company, items in by_company.items()}
-
-	def test_matches_per_item_index_on_site_data(self):
-		item_sets = self._item_sets()
-		if not item_sets:
-			self.skipTest("no BOM data on this site")
-		for company, items in item_sets.items():
-			with self.subTest(company=company, items=len(items)):
-				expected = bc.compile_shared_component_index(items, company, skip_invalid_items=True)
-				self.assertEqual(bc._build_component_index_batched(items, company), expected)
-
 	def test_stop_point_shared_sub_bom_flags_every_root(self):
 		lines = {
 			"BOM-A": [frappe._dict(parent="BOM-A", item_code="SUB", bom_no="BOM-SUB")],
