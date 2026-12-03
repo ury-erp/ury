@@ -588,6 +588,18 @@ def get_items_affected_by_component(component_item, branch, company):
 	if not company:
 		frappe.throw(_("Company is required"), frappe.ValidationError)
 
+	# Return affected items for this specific component (or empty list if unused).
+	return _branch_made_to_order_component_index(branch, company).get(component_item, [])
+
+
+def _branch_made_to_order_component_index(branch, company):
+	"""Reverse index component_item -> consuming MADE_TO_ORDER items for a branch.
+
+	Built with a fixed number of batched queries (see
+	`_build_component_index_batched`), not one BOM explosion per item.
+	Callers resolving several components for one branch build it once and
+	read it per component, as `publish_pending_menu_availability_updates` does.
+	"""
 	# Query all active MADE_TO_ORDER items configured for this branch.
 	made_to_order_items = frappe.get_all(
 		"URY Item Production Configuration",
@@ -596,12 +608,12 @@ def get_items_affected_by_component(component_item, branch, company):
 	)
 
 	if not made_to_order_items:
-		return []
+		return {}
 
 	# Compile the reverse dependency index across all MADE_TO_ORDER items.
 	#
 	# `skip_invalid_items=True` is deliberate. This lookup feeds H1's
-	# best-effort realtime fan-out (`publish_component_stock_fanout`), whose
+	# best-effort menu availability update (`publish_component_stock_change`), whose
 	# outer try/except correctly swallows any failure here so a reservation
 	# write is never broken by it. The consequence, before this flag existed,
 	# was that a SINGLE active MADE_TO_ORDER item with no active BOM -- a menu
@@ -613,13 +625,10 @@ def get_items_affected_by_component(component_item, branch, company):
 	# via the LMNT fixture.) Degrading to "that one item's changes don't
 	# propagate" is both correct and already the accepted behaviour for it;
 	# blinding the entire branch is not.
-	index = compile_shared_component_index(made_to_order_items, company, skip_invalid_items=True)
-
-	# Return affected items for this specific component (or empty list if unused).
-	return index.get(component_item, [])
+	return _build_component_index_batched(made_to_order_items, company)
 
 
-def publish_component_stock_fanout(
+def publish_component_stock_change(
 	component_item,
 	warehouse,
 	company,
@@ -627,8 +636,9 @@ def publish_component_stock_fanout(
 	department=None,
 	logger_name="ury_bom_compiler",
 	after_commit=False,
+	top_level_item=None,
 ):
-	"""Publish G1's cheap component-level event, then best-effort fan out a
+	"""Publish G1's cheap component-level event, then best-effort publish a
 	richer, item-resolved event to a branch-scoped channel frontend clients
 	can subscribe to (task H1).
 
@@ -650,7 +660,7 @@ def publish_component_stock_fanout(
 	   `component_item`/`branch`/`department`. The channel name mirrors the
 	   `"{event}_{branch}_{scope}"` convention used by
 	   `ury_order.change_table_in_kot`'s `kot_update_{branch}_{production}`
-	   channel (branch-scoped fan-out channel per event family).
+	   channel (branch-scoped channel per event family).
 
 	Both steps are independently wrapped: a failure resolving/publishing the
 	rich event is logged and skipped, and never suppresses or is suppressed
@@ -668,6 +678,13 @@ def publish_component_stock_fanout(
 	stays False so genuinely post-commit callers keep firing immediately;
 	`after_commit=True` on an already-committed connection would queue a
 	callback that nothing is left to flush.
+
+	With `after_commit=True` the rich event is also resolved outside the
+	transaction: the component is queued for this transaction and one priority
+	background job publishes every queued component after commit (see
+	`_queue_menu_availability_update`). When `department` is not given, the job resolves it
+	from `top_level_item` (one query for all items). See
+	tracks/sa-sync-order-performance (Plan v2).
 	"""
 	logger = frappe.logger(logger_name)
 
@@ -687,6 +704,15 @@ def publish_component_stock_fanout(
 			"Failed to publish ury_component_stock_changed for component {0}".format(component_item)
 		)
 
+	if after_commit:
+		try:
+			_queue_menu_availability_update(component_item, branch, company, department, top_level_item)
+		except Exception:
+			logger.exception(
+				"Failed to queue menu_availability_update for component {0}".format(component_item)
+			)
+		return
+
 	try:
 		affected = get_items_affected_by_component(component_item, branch, company) or []
 		affected_items = [row["top_level_item"] for row in affected if row.get("top_level_item")]
@@ -703,11 +729,309 @@ def publish_component_stock_fanout(
 			after_commit=after_commit,
 		)
 	except Exception:
-		# The rich fan-out lookup/publish is best-effort: log and move on.
+		# The menu availability update lookup/publish is best-effort: log and move on.
 		# The cheap event above has already fired independently and this
 		# failure must never suppress it or propagate to the caller.
 		logger.exception(
-			"Failed to resolve/publish menu_availability_update fan-out for component {0}".format(
+			"Failed to resolve/publish menu_availability_update for component {0}".format(
 				component_item
 			)
 		)
+
+
+# ---------------------------------------------------------------------------
+# Batched reverse index (tracks/sa-sync-order-performance, Plan v2)
+# ---------------------------------------------------------------------------
+
+
+def _build_component_index_batched(item_codes, company):
+	"""Same result as `compile_shared_component_index(item_codes, company, skip_invalid_items=True)`
+	with a fixed number of queries instead of 4-6 per item.
+
+	Queries: one for the active BOM of every item, two per BOM tree level for
+	the pre-produced stop-point check, one for every BOM Explosion Item row.
+	An item whose tree has a pre-produced stop point, or whose BOM has no
+	explosion rows, needs manual recursion; it falls back to
+	`compile_bom_vector`, so the result stays identical. Items with no active
+	BOM or no components are skipped and logged, as in the per-item path.
+	"""
+	item_codes = list(dict.fromkeys(item_codes))
+	if not item_codes:
+		return {}
+
+	bom_by_item = _active_boms_by_item(item_codes, company)
+	roots = list(dict.fromkeys(bom_by_item.values()))
+	stop_point_roots = _roots_with_stop_point(roots)
+	fast_roots = [bom for bom in roots if bom not in stop_point_roots]
+
+	explosion_by_bom = {}
+	if fast_roots:
+		for row in frappe.get_all(
+			BOM_EXPLOSION_ITEM_DOCTYPE,
+			filters={"parent": ["in", fast_roots], "parenttype": BOM_DOCTYPE, "docstatus": ("<", 2)},
+			fields=["parent", "item_code", "qty_consumed_per_unit", "stock_uom"],
+		):
+			explosion_by_bom.setdefault(row.parent, []).append(row)
+
+	index = {}
+	skipped = []
+	for item_code in item_codes:
+		bom_name = bom_by_item.get(item_code)
+		if not bom_name:
+			# `compile_bom_vector` would raise "No active BOM" for it.
+			skipped.append(item_code)
+			continue
+		rows = explosion_by_bom.get(bom_name)
+		if rows:
+			components = {}
+			for row in rows:
+				entry = components.setdefault(row.item_code, {"qty": 0.0, "stock_uom": row.stock_uom})
+				entry["qty"] += row.qty_consumed_per_unit or 0
+			vector_components = [
+				{"component_item": code, "qty_per_unit": entry["qty"], "stock_uom": entry["stock_uom"]}
+				for code, entry in sorted(components.items())
+			]
+		else:
+			# A pre-produced stop point or no explosion rows: manual
+			# recursion in the per-item path.
+			try:
+				vector_components = compile_bom_vector(item_code, 1, company)["components"]
+			except Exception:
+				skipped.append(item_code)
+				frappe.logger("ury_bom_compiler").exception(
+					"_build_component_index_batched: skipping item {0} (company {1}); "
+					"its BOM vector could not be compiled.".format(item_code, company)
+				)
+				continue
+
+		for component in vector_components:
+			index.setdefault(component["component_item"], []).append(
+				{
+					"top_level_item": item_code,
+					"qty_per_unit": component["qty_per_unit"],
+					"stock_uom": component["stock_uom"],
+				}
+			)
+
+	if skipped:
+		frappe.logger("ury_bom_compiler").warning(
+			"_build_component_index_batched (company {0}): built index from {1} of {2} "
+			"items; skipped {3} with uncompilable BOMs: {4}".format(
+				company, len(item_codes) - len(skipped), len(item_codes), len(skipped), ", ".join(skipped)
+			)
+		)
+	return index
+
+
+def _active_boms_by_item(item_codes, company):
+	"""{item_code: bom} using `_resolve_active_bom` rules, in one query.
+
+	Default BOM first, then any active BOM; most recently modified first in
+	each group. Items with no active submitted BOM are absent.
+	"""
+	filters = {"item": ["in", item_codes], "is_active": 1, "docstatus": 1}
+	if company:
+		filters["company"] = company
+	bom_by_item = {}
+	for row in frappe.get_all(
+		BOM_DOCTYPE,
+		filters=filters,
+		fields=["name", "item"],
+		order_by="is_default desc, modified desc",
+	):
+		bom_by_item.setdefault(row.item, row.name)
+	return bom_by_item
+
+
+def _roots_with_stop_point(root_boms):
+	"""Root BOMs whose tree has an independently stocked (PRE_PRODUCED) sub-assembly.
+
+	Batched form of `_bom_tree_has_independently_stocked_subassembly`: loads
+	the sub-assembly graph of all trees one level at a time (one BOM Item query
+	and one production configuration query per level), then answers per root
+	in memory.
+	"""
+	sub_boms = {}  # bom -> sub-assembly BOMs that are not stop points
+	direct_stop = set()  # boms with a PRE_PRODUCED sub-assembly line
+	seen = set(root_boms)
+	frontier = list(root_boms)
+	while frontier:
+		lines = frappe.get_all(
+			BOM_ITEM_DOCTYPE,
+			filters={
+				"parent": ["in", frontier],
+				"parenttype": BOM_DOCTYPE,
+				"docstatus": ("<", 2),
+				"bom_no": ["is", "set"],
+			},
+			fields=["parent", "item_code", "bom_no"],
+		)
+		if not lines:
+			break
+		pre_produced = set(
+			frappe.get_all(
+				PRODUCTION_CONFIG_DOCTYPE,
+				filters={
+					"item": ["in", list({line.item_code for line in lines})],
+					"active": 1,
+					"production_policy": POLICY_PRE_PRODUCED,
+				},
+				pluck="item",
+			)
+		)
+		frontier = []
+		for line in lines:
+			if line.item_code in pre_produced:
+				direct_stop.add(line.parent)
+				continue
+			sub_boms.setdefault(line.parent, []).append(line.bom_no)
+			if line.bom_no not in seen:
+				seen.add(line.bom_no)
+				frontier.append(line.bom_no)
+
+	memo = {}
+
+	def has_stop(bom, path):
+		if bom in memo:
+			return memo[bom]
+		if bom in path:  # cycle: same answer as the per-item walk (False on revisit)
+			return False
+		result = bom in direct_stop or any(has_stop(sub, path | {bom}) for sub in sub_boms.get(bom, []))
+		memo[bom] = result
+		return result
+
+	return {bom for bom in root_boms if has_stop(bom, frozenset())}
+
+
+# ---------------------------------------------------------------------------
+# Menu availability updates deferred to one priority job per transaction
+# ---------------------------------------------------------------------------
+#
+# `publish_component_stock_change(..., after_commit=True)` runs once per
+# component on every reservation create and release inside order acceptance.
+# Components are collected per transaction instead, and one job builds each
+# branch index once after commit. A rollback discards the queue, so no event
+# is sent for a mutation that never happened.
+#
+# The job is enqueued on `short` with `at_front=True`. The KOT print job
+# (ury.ury.printing.kot_print_jobs) is also `at_front`; its flush is
+# registered later in the order transaction (KOT submit comes after
+# reservation), so it is enqueued after this one and runs first.
+
+MENU_AVAILABILITY_QUEUE = "short"
+_PENDING_MENU_AVAILABILITY = "ury_pending_menu_availability_updates"
+
+
+def _queue_menu_availability_update(component_item, branch, company, department=None, top_level_item=None):
+	pending = getattr(frappe.local, _PENDING_MENU_AVAILABILITY, None)
+	if pending is None:
+		pending = {}
+		setattr(frappe.local, _PENDING_MENU_AVAILABILITY, pending)
+		frappe.db.after_commit.add(_flush_pending_menu_availability_updates)
+		frappe.db.after_rollback.add(_discard_pending_menu_availability_updates)
+	pending.setdefault((branch, company), set()).add((component_item, department, top_level_item))
+
+
+def _take_pending_menu_availability_updates():
+	pending = getattr(frappe.local, _PENDING_MENU_AVAILABILITY, None)
+	setattr(frappe.local, _PENDING_MENU_AVAILABILITY, None)
+	return pending or {}
+
+
+def _discard_pending_menu_availability_updates():
+	_take_pending_menu_availability_updates()
+
+
+def _flush_pending_menu_availability_updates():
+	pending = _take_pending_menu_availability_updates()
+	if not pending:
+		return
+	groups = [
+		{
+			"branch": branch,
+			"company": company,
+			"components": [
+				list(entry) for entry in sorted(entries, key=lambda e: tuple(v or "" for v in e))
+			],
+		}
+		for (branch, company), entries in pending.items()
+	]
+	try:
+		frappe.enqueue(
+			"ury.ury.api.ury_bom_compiler.publish_pending_menu_availability_updates",
+			queue=MENU_AVAILABILITY_QUEUE,
+			at_front=True,
+			groups=groups,
+		)
+	except Exception:
+		frappe.logger("ury_bom_compiler").exception("Failed to enqueue menu_availability_update")
+
+
+def publish_pending_menu_availability_updates(groups):
+	"""Background job: publish `menu_availability_update_{branch}` for queued components.
+
+	Per branch: builds the MADE_TO_ORDER component index once, resolves missing
+	departments with one query, then publishes one event per (component,
+	department) that affects at least one item. Payload is unchanged.
+	Best-effort: a failure for one branch or component is logged and the rest
+	still publish.
+	"""
+	logger = frappe.logger("ury_bom_compiler")
+	for group in groups or []:
+		branch, company = group.get("branch"), group.get("company")
+		if not branch or not company:
+			continue
+		try:
+			index = _branch_made_to_order_component_index(branch, company)
+			entries = [tuple(entry) + (None,) * (3 - len(entry)) for entry in group.get("components") or []]
+			departments = _departments_by_item(
+				branch, [item for _, department, item in entries if not department and item]
+			)
+		except Exception:
+			logger.exception("Failed to build component index for menu availability updates in branch {0}".format(branch))
+			continue
+
+		published = set()
+		for component_item, department, top_level_item in entries:
+			department = department or departments.get(top_level_item)
+			if (component_item, department) in published:
+				continue
+			published.add((component_item, department))
+			try:
+				affected_items = [
+					row["top_level_item"] for row in index.get(component_item, []) if row.get("top_level_item")
+				]
+				if not affected_items:
+					continue
+				frappe.publish_realtime(
+					"menu_availability_update_{0}".format(branch),
+					{
+						"affected_items": affected_items,
+						"component_item": component_item,
+						"branch": branch,
+						"department": department,
+					},
+				)
+			except Exception:
+				logger.exception(
+					"Failed to publish menu_availability_update for component {0}".format(component_item)
+				)
+
+
+def _departments_by_item(branch, item_codes):
+	"""{item: department} from active production configurations, in one query.
+
+	Replaces the per-line department lookup the reservation service used to
+	run in-request: first row per item wins, missing items map to None.
+	"""
+	item_codes = list(dict.fromkeys(item_codes))
+	if not item_codes:
+		return {}
+	departments = {}
+	for row in frappe.get_all(
+		PRODUCTION_CONFIG_DOCTYPE,
+		filters={"item": ["in", item_codes], "branch": branch, "active": 1},
+		fields=["item", "department"],
+	):
+		departments.setdefault(row.item, row.department)
+	return departments

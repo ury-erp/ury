@@ -15,6 +15,27 @@ from frappe.tests.utils import FrappeTestCase
 real_frappe = frappe
 frappe_dict = frappe._dict
 
+
+def _get_all_stub(courses=None, kot_items=None):
+    """frappe.get_all stand-in for the batched KOT lookups.
+
+    `courses`: {item_code: course} for `URY Menu Item`.
+    `kot_items`: {kot_name: [{"item", "reservation_line_key"}]} for `URY KOT Items`.
+    """
+
+    def get_all(doctype, filters=None, fields=None, **kwargs):
+        if doctype == "URY Menu Item":
+            return [frappe_dict(item=item, course=course) for item, course in (courses or {}).items()]
+        if doctype == "URY KOT Items":
+            return [
+                frappe_dict(parent=kot, **row)
+                for kot, rows in (kot_items or {}).items()
+                for row in rows
+            ]
+        return []
+
+    return get_all
+
 from ury.ury.api.ury_kot_generate import (
     load_json,
     create_order_items,
@@ -327,25 +348,31 @@ class TestCreateKotDoc(FrappeTestCase):
             "Room-1",  # room from table
             "Restaurant-1",  # restaurant from table
             "MENU-1",  # menu from room
-            "Appetizer",  # course for the single item
         ]
 
         items = [{"item_code": "ITEM-001", "item_name": "Biryani", "qty": 2, "comments": ""}]
 
-        result = create_kot_doc(
-            "INV-001",
-            "John Doe",
-            "TABLE-1",
-            items,
-            "New Order",
-            "Table is busy",
-            "POS-PROF-1",
-            "KOT-",
-            "UNIT-1",
-        )
+        # Courses for all lines come from one URY Menu Item query.
+        with patch(
+            f"{MODULE}.frappe.get_all", side_effect=_get_all_stub(courses={"ITEM-001": "Appetizer"})
+        ) as mock_get_all:
+            result = create_kot_doc(
+                "INV-001",
+                "John Doe",
+                "TABLE-1",
+                items,
+                "New Order",
+                "Table is busy",
+                "POS-PROF-1",
+                "KOT-",
+                "UNIT-1",
+            )
 
         self.assertEqual(result, "KOT-001")
+        mock_get_all.assert_called_once()
+        self.assertEqual(mock_get_all.call_args.kwargs["filters"]["parent"], "MENU-1")
         mock_kot_doc.append.assert_called_once()
+        self.assertEqual(mock_kot_doc.append.call_args[0][1]["course"], "Appetizer")
         mock_kot_doc.insert.assert_called_once()
         mock_kot_doc.submit.assert_called_once()
         self._assert_production_job_enqueued(mock_enqueue, "KOT-001")
@@ -374,22 +401,22 @@ class TestCreateKotDoc(FrappeTestCase):
 
         mock_db_get_value.side_effect = [
             "MENU-1",  # active menu from the invoice's branch
-            "Appetizer",  # course for the single item
         ]
 
         items = [{"item_code": "ITEM-002", "item_name": "Pizza", "qty": 1, "comments": ""}]
 
-        result = create_kot_doc(
-            "INV-002",
-            "Jane Doe",
-            None,
-            items,
-            "New Order",
-            "",
-            "POS-PROF-1",
-            "KOT-",
-            "UNIT-2",
-        )
+        with patch(f"{MODULE}.frappe.get_all", side_effect=_get_all_stub(courses={"ITEM-002": "Appetizer"})):
+            result = create_kot_doc(
+                "INV-002",
+                "Jane Doe",
+                None,
+                items,
+                "New Order",
+                "",
+                "POS-PROF-1",
+                "KOT-",
+                "UNIT-2",
+            )
 
         self.assertEqual(result, "KOT-002")
         self._assert_production_job_enqueued(mock_enqueue, "KOT-002")
@@ -412,25 +439,20 @@ class TestCreateCancelKotDoc(FrappeTestCase):
             {"custom_ury_order_number": "ORD-123", "order_type": "Dine In", "custom_aggregator_id": None}
         )
 
-        # The one original KOT this cancel item belongs to.
-        original_kot_item = frappe_dict({"item": "ITEM-001", "reservation_line_key": None})
-        original_kot_doc = MagicMock()
-        original_kot_doc.name = "KOT-001"
-        original_kot_doc.kot_items = [original_kot_item]
-
         mock_kot_ref = MagicMock()
         mock_kot_ref.name = "KOT-001"
         mock_db_get_list.return_value = [mock_kot_ref]
 
         mock_cancel_doc = MagicMock()
         mock_cancel_doc.name = "CNCL-KOT-001"
-        mock_get_doc.side_effect = [pos_invoice, original_kot_doc, mock_cancel_doc]
+        # Original KOT lines are read with one URY KOT Items query, not one
+        # KOT document load per cancel item.
+        mock_get_doc.side_effect = [pos_invoice, mock_cancel_doc]
 
         mock_db_get_value.side_effect = [
             "Room-1",  # room
             "Restaurant-1",  # restaurant
             "MENU-1",  # menu
-            "Appetizer",  # course
         ]
 
         cancel_items = [
@@ -440,20 +462,27 @@ class TestCreateCancelKotDoc(FrappeTestCase):
             {"item_code": "ITEM-001", "qty": 2}
         ]
 
-        result = create_cancel_kot_doc(
-            "INV-001",
-            "TABLE-1",
-            cancel_items,
-            "Partially cancelled",
-            "John Doe",
-            "",
-            "POS-PROF-1",
-            "CNCL-KOT-",
-            invoice_items,
-            "UNIT-1",
+        stub = _get_all_stub(
+            courses={"ITEM-001": "Appetizer"},
+            kot_items={"KOT-001": [{"item": "ITEM-001", "reservation_line_key": None}]},
         )
+        with patch(f"{MODULE}.frappe.get_all", side_effect=stub):
+            result = create_cancel_kot_doc(
+                "INV-001",
+                "TABLE-1",
+                cancel_items,
+                "Partially cancelled",
+                "John Doe",
+                "",
+                "POS-PROF-1",
+                "CNCL-KOT-",
+                invoice_items,
+                "UNIT-1",
+            )
 
         self.assertEqual(result, "CNCL-KOT-001")
+        self.assertEqual(mock_get_doc.call_args_list[1][0][0]["original_kot"], "KOT-001")
+        self.assertEqual(mock_cancel_doc.append.call_args[0][1]["course"], "Appetizer")
         mock_cancel_doc.insert.assert_called_once()
         mock_cancel_doc.submit.assert_called_once()
 
@@ -906,7 +935,7 @@ class TestKotExecuteLineIdentity(FrappeTestCase):
     """End-to-end regression: cancelling one of two identical-item lines
     must only affect that line's KOT delta, never the sibling line."""
 
-    @patch("ury.ury.api.ury_waiter_print.print_combined_waiter_order_slip")
+    @patch("ury.ury.printing.kot_print_jobs.queue_waiter_slip")
     @patch(f"{MODULE}.process_items_for_cancel_kot")
     @patch(f"{MODULE}.process_items_for_kot")
     @patch(f"{MODULE}.frappe.get_doc")
@@ -1038,18 +1067,25 @@ class TestCreateCancelKotDocLineIdentity(FrappeTestCase):
             {"item_code": "Biryani", "qty": 1, "reservation_line_key": "ref:Biryani:INVITEM-2"},
         ]
 
-        create_cancel_kot_doc(
-            invoice_id="INV-001",
-            restaurant_table=None,
-            cancel_items=cancel_items,
-            kot_type="Partially cancelled",
-            customer="John Doe",
-            comments="",
-            pos_profile_id="POS-1",
-            cancel_kot_naming_series="CNCL-KOT-",
-            invoiceItems=invoice_items,
-            production="Unit A",
+        stub = _get_all_stub(
+            kot_items={
+                "KOT-A": [{"item": "Biryani", "reservation_line_key": "ref:Biryani:INVITEM-1"}],
+                "KOT-B": [{"item": "Biryani", "reservation_line_key": "ref:Biryani:INVITEM-2"}],
+            }
         )
+        with patch(f"{MODULE}.frappe.get_all", side_effect=stub):
+            create_cancel_kot_doc(
+                invoice_id="INV-001",
+                restaurant_table=None,
+                cancel_items=cancel_items,
+                kot_type="Partially cancelled",
+                customer="John Doe",
+                comments="",
+                pos_profile_id="POS-1",
+                cancel_kot_naming_series="CNCL-KOT-",
+                invoiceItems=invoice_items,
+                production="Unit A",
+            )
 
         # Only the KOT that actually carries the cancelled line is linked.
         self.assertEqual(kot_cancel_doc.original_kot, "KOT-B")
