@@ -99,6 +99,7 @@ from frappe.utils import getdate, now_datetime
 
 from ury.ury.api.ury_bom_compiler import compile_bom_vector
 from ury.ury.api.ury_production_context import resolve_production_context
+from ury.ury.api.ury_recipe_cache import get_bundle_children
 from ury.ury.api.ury_inventory_projection import (
 	get_allocatable_qty,
 	project_component_allocatable,
@@ -192,6 +193,8 @@ def _resolve_production_config(item_code, branch, company, department=None):
 			"allow_over_plan_sale": row.get("allow_over_plan_sale"),
 			"availability_mode": row.get("availability_mode"),
 			"product_bundle": row.get("product_bundle"),
+			"bom": row.get("bom"),
+			"name": row.get("name"),
 			"production_unit_disabled": row.get("production_unit_disabled", 0),
 			"department_disabled": row.get("department_disabled", 0),
 		}
@@ -504,8 +507,14 @@ def _fill_made_to_order(response, item_code, branch, company, department, wareho
 	`allow_over_plan_sale` is True, PLAN_EXHAUSTED can be
 	overridden by available recipe capacity.
 	"""
+	# The recipe is the BOM on the production configuration (required for
+	# MADE_TO_ORDER), the same BOM reservation and Work Orders use. No BOM, or
+	# one that is no longer submitted and active, is MISSING_BOM.
+	configured_bom = config.get("bom") if config else None
 	try:
-		bom_vector = compile_bom_vector(item_code, 1, company)
+		if not configured_bom:
+			raise frappe.ValidationError
+		bom_vector = compile_bom_vector(item_code, 1, company, bom=configured_bom)
 	except frappe.ValidationError:
 		response["reason_code"] = "MISSING_BOM"
 		response["sellable"] = False
@@ -658,12 +667,7 @@ def _fetch_bundle_children(item_code, branch, company):
 	if not product_bundle:
 		return None
 
-	children = frappe.get_all(
-		"Product Bundle Item",
-		filters={"parent": product_bundle},
-		fields=["item_code", "qty"],
-		order_by="idx asc",
-	)
+	children = get_bundle_children(product_bundle)
 	if not children:
 		return None
 
@@ -741,7 +745,9 @@ def _fill_bundle(response, item_code, branch, company):
 
 		elif child_policy == POLICY_MADE_TO_ORDER:
 			try:
-				bom_vector = compile_bom_vector(child_item, qty_of, company)
+				if not child_config.get("bom"):
+					raise frappe.ValidationError
+				bom_vector = compile_bom_vector(child_item, qty_of, company, bom=child_config.get("bom"))
 			except frappe.ValidationError:
 				response["reason_code"] = "MISSING_BOM"
 				response["blocking_component"] = child_item

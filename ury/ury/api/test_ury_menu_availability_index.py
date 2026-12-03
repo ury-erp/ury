@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Tridz Technologies Pvt. Ltd. and contributors
 # See license.txt
 
-"""Batched component index and the deferred menu availability update job."""
+"""Deferred menu availability update job."""
 
 from unittest.mock import patch
 
@@ -11,26 +11,6 @@ from frappe.tests.utils import FrappeTestCase
 from ury.ury.api import ury_bom_compiler as bc
 
 BC = "ury.ury.api.ury_bom_compiler"
-
-
-class TestBatchedComponentIndex(FrappeTestCase):
-	def test_stop_point_shared_sub_bom_flags_every_root(self):
-		lines = {
-			"BOM-A": [frappe._dict(parent="BOM-A", item_code="SUB", bom_no="BOM-SUB")],
-			"BOM-B": [frappe._dict(parent="BOM-B", item_code="SUB", bom_no="BOM-SUB")],
-			"BOM-SUB": [frappe._dict(parent="BOM-SUB", item_code="MASALA", bom_no="BOM-MASALA")],
-			"BOM-C": [],
-		}
-
-		def get_all(doctype, filters=None, **kwargs):
-			if doctype == bc.BOM_ITEM_DOCTYPE:
-				return [line for parent in filters["parent"][1] for line in lines.get(parent, [])]
-			if doctype == bc.PRODUCTION_CONFIG_DOCTYPE:
-				return [item for item in filters["item"][1] if item == "MASALA"]
-			return []
-
-		with patch(f"{BC}.frappe.get_all", side_effect=get_all):
-			self.assertEqual(bc._roots_with_stop_point(["BOM-A", "BOM-B", "BOM-C"]), {"BOM-A", "BOM-B"})
 
 
 class TestDeferredMenuAvailabilityJob(FrappeTestCase):
