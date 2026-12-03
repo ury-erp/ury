@@ -1,6 +1,9 @@
 # Copyright (c) 2026, Tridz Technologies Pvt. Ltd and contributors
 # For license information, please see license.txt
 
+import copy
+from contextlib import contextmanager
+
 import frappe
 from frappe import _
 from frappe.utils import (
@@ -252,19 +255,55 @@ def validate_reservation_rules(table, branch, reserved_at, no_of_pax=1, exclude_
     )
 
 
+_TABLE_RESERVATION_MEMO = "ury_table_reservation_memo"
+
+
+@contextmanager
+def table_reservation_memo():
+    """Within the block, check each table's reservation once and reuse the answer.
+
+    `sync_order` and the POS Invoice `before_insert` and `validate` hooks all
+    check the same table for one order. Nested blocks share the outer memo.
+    """
+    if getattr(frappe.local, _TABLE_RESERVATION_MEMO, None) is not None:
+        yield
+        return
+    setattr(frappe.local, _TABLE_RESERVATION_MEMO, {})
+    try:
+        yield
+    finally:
+        setattr(frappe.local, _TABLE_RESERVATION_MEMO, None)
+
+
 @frappe.whitelist()
 def check_table_reservation(table):
     """
     Fetches the current active/protecting reservation or upcoming reservation for a table.
+
+    Read-only. Returns None when the table's branch does not have reservations
+    enabled. A Confirmed reservation past `reserved_at + grace_period` is
+    treated as gone; the scheduled `process_reservation_no_shows` job marks it
+    No Show. Inside `table_reservation_memo()` each table is checked once.
     """
     if not table:
         return None
 
-    try:
-        from ury.ury.api.reservation_scheduler import process_reservation_no_shows
-        process_reservation_no_shows()
+    memo = getattr(frappe.local, _TABLE_RESERVATION_MEMO, None)
+    if memo is not None and table in memo:
+        return copy.deepcopy(memo[table])
 
+    result = _check_table_reservation(table)
+    if memo is not None:
+        memo[table] = copy.deepcopy(result)
+    return result
+
+
+def _check_table_reservation(table):
+    try:
         branch = frappe.db.get_value("URY Table", table, "branch")
+        if not branch or not cint(frappe.db.get_value("Branch", branch, "custom_enable_reservation")):
+            return None
+
         settings = get_branch_reservation_settings(branch)
         buffer_mins = cint(settings.get("buffer_time", 0))
         grace_mins = cint(settings.get("grace_period", 0))
@@ -294,6 +333,17 @@ def check_table_reservation(table):
             order_by="reserved_at asc",
         )
 
+        # A Confirmed reservation past its grace period is a no-show, whether or
+        # not the scheduler has marked it yet.
+        reservations = [
+            res
+            for res in reservations
+            if not (
+                res.status == "Confirmed"
+                and now >= get_datetime(res.reserved_at) + timedelta(minutes=grace_mins)
+            )
+        ]
+
         if not reservations:
             return None
 
@@ -302,7 +352,6 @@ def check_table_reservation(table):
         for res in reservations:
             res_time = get_datetime(res.reserved_at)
             lock_start = res_time - timedelta(minutes=buffer_mins)
-            grace_end = res_time + timedelta(minutes=grace_mins)
 
             if now >= lock_start:
                 res["is_lock_window_active"] = True

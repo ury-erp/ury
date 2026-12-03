@@ -155,7 +155,7 @@ class URYKOT(Document):
         production = self.production
 
         if production:
-            production_doc = frappe.get_doc("URY Production Unit", production)
+            production_doc = frappe.get_cached_doc("URY Production Unit", production)
             if production_doc.enable_order_type_wise_display_on_mosaic:
                 invoice_order_type = frappe.db.get_value("POS Invoice", self.invoice, "order_type")
                 allowed_order_types = [row.order_type for row in production_doc.get("order_type", [])]
@@ -176,5 +176,4 @@ class URYKOT(Document):
         frappe.cache().set_value(cache_key, self.time)
 
     def userSetting(self):
-        userDoc = frappe.get_doc("User", self.owner)
-        self.user = userDoc.full_name
+        self.user = frappe.get_cached_value("User", self.owner, "full_name")

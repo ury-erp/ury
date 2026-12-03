@@ -29,6 +29,8 @@
 
 import frappe
 
+from ury.ury.api.ury_production_context import memoized_lookup
+
 ITEM_PRODUCTION_CONFIG_DOCTYPE = "URY Item Production Configuration"
 PRODUCTION_UNIT_DOCTYPE = "URY Production Unit"
 PRODUCTION_ITEM_GROUPS_DOCTYPE = "URY Production Item Groups"
@@ -146,7 +148,7 @@ def _get_exact_mappings(item_code, company, branch, department, production_polic
     Configuration` doctype (kept defensive since this module is additive and
     may run against a schema revision where some scoping fields, e.g.
     `company`/`service_context`, have not landed yet)."""
-    if not frappe.db.exists("DocType", ITEM_PRODUCTION_CONFIG_DOCTYPE):
+    if not _doctype_exists(ITEM_PRODUCTION_CONFIG_DOCTYPE):
         return []
 
     fieldnames = _doctype_fieldnames(ITEM_PRODUCTION_CONFIG_DOCTYPE)
@@ -248,13 +250,16 @@ def _legacy_item_group_fallback(item_code, branch):
 def _assert_department_enabled(department):
     if not department:
         return
-    if not frappe.db.exists("DocType", PRODUCTION_DEPARTMENT_DOCTYPE):
+    if not _doctype_exists(PRODUCTION_DEPARTMENT_DOCTYPE):
         # Doctype not present in this schema revision yet; nothing to gate on.
         return
     fieldnames = _doctype_fieldnames(PRODUCTION_DEPARTMENT_DOCTYPE)
     if "enabled" not in fieldnames:
         return
-    enabled = frappe.db.get_value(PRODUCTION_DEPARTMENT_DOCTYPE, department, "enabled")
+    enabled = memoized_lookup(
+        ("routing_department_enabled", department),
+        lambda: frappe.db.get_value(PRODUCTION_DEPARTMENT_DOCTYPE, department, "enabled"),
+    )
     if enabled is not None and not enabled:
         raise RoutingError(
             DEPARTMENT_DISABLED, f"URY Production Department {department} is disabled"
@@ -262,7 +267,10 @@ def _assert_department_enabled(department):
 
 
 def _assert_production_unit_enabled(production_unit):
-    if not frappe.db.exists(PRODUCTION_UNIT_DOCTYPE, production_unit):
+    if not memoized_lookup(
+        ("routing_unit_exists", production_unit),
+        lambda: frappe.db.exists(PRODUCTION_UNIT_DOCTYPE, production_unit),
+    ):
         raise RoutingError(
             ROUTING_NOT_CONFIGURED,
             f"Configured production_unit {production_unit} does not exist",
@@ -271,11 +279,22 @@ def _assert_production_unit_enabled(production_unit):
     if "enabled" not in fieldnames:
         # Field not present in this schema revision yet; nothing to gate on.
         return
-    enabled = frappe.db.get_value(PRODUCTION_UNIT_DOCTYPE, production_unit, "enabled")
+    enabled = memoized_lookup(
+        ("routing_unit_enabled", production_unit),
+        lambda: frappe.db.get_value(PRODUCTION_UNIT_DOCTYPE, production_unit, "enabled"),
+    )
     if enabled is not None and not enabled:
         raise RoutingError(
             PRODUCTION_UNIT_DISABLED, f"URY Production Unit {production_unit} is disabled"
         )
+
+
+def _doctype_exists(doctype):
+    # Memoized per order request: the same three lookups ran for every line
+    # (tracks/sa-sync-order-performance).
+    return memoized_lookup(
+        ("routing_doctype_exists", doctype), lambda: frappe.db.exists("DocType", doctype)
+    )
 
 
 def _doctype_fieldnames(doctype):

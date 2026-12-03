@@ -26,6 +26,8 @@ from ury.ury.api.ury_reservation_service import (
 	RESERVED,
 	create_reservation,
 	release_reservation,
+	reservation_batch,
+	resolve_components_for_reservation,
 )
 from ury.ury.api.ury_production_context import production_context_memo
 from ury.ury.api.ury_recipe_cache import get_bom_vectors
@@ -519,18 +521,63 @@ def _reconcile_changed_lines(order_ref, changed_lines, branch, company, actor):
 			)
 		frappe.throw(message, frappe.ValidationError)
 
-	for line_key, line, previous_qty in changed_lines:
-		_reconcile_line(
-			order_ref,
-			line_key,
-			line,
-			previous_qty,
-			branch,
-			company,
-			actor,
-			context=contexts.get(line_key),
-			preflighted=True,
+	with reservation_batch(lambda: _reservation_targets(changed_lines, contexts, branch, company)):
+		for line_key, line, previous_qty in changed_lines:
+			_reconcile_line(
+				order_ref,
+				line_key,
+				line,
+				previous_qty,
+				branch,
+				company,
+				actor,
+				context=contexts.get(line_key),
+				preflighted=True,
+			)
+
+
+def _reservation_targets(changed_lines, contexts, branch, company):
+	"""(component_item, warehouse) of every line `_reconcile_line` will reserve.
+
+	Mirrors `_reconcile_line` and `create_reservation`: lines with a positive
+	qty, a context and a warehouse, except ALWAYS_AVAILABLE non-bundle lines.
+	Runs inside the batch, so `create_reservation` reuses the components
+	resolved here (same arguments). A line whose components cannot be
+	resolved here is left out; it then reserves unbatched and raises its own
+	error there, so any message queued here is dropped.
+	"""
+	targets = []
+	for line_key, line, _previous_qty in changed_lines:
+		context = contexts.get(line_key)
+		if not context or flt(line["qty"]) <= 0:
+			continue
+		if (
+			context.get("availability_mode") == ALWAYS_AVAILABLE
+			and context.production_policy != POLICY_BUNDLE
+		):
+			continue
+		warehouse = _warehouse_for_context(context)
+		if not warehouse:
+			continue
+		message_count = len(frappe.local.message_log or [])
+		try:
+			components = resolve_components_for_reservation(
+				line["item_code"],
+				flt(line["qty"]),
+				company,
+				production_policy=context.production_policy,
+				branch=branch,
+				warehouse=warehouse,
+				bom=context.get("bom"),
+			)
+		except Exception:
+			del frappe.local.message_log[message_count:]
+			continue
+		targets.extend(
+			(component["component_item"], component.get("warehouse") or warehouse)
+			for component in components or []
 		)
+	return targets
 
 
 def _warm_recipe_cache(contexts):
