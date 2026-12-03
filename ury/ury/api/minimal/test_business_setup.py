@@ -302,7 +302,12 @@ class TestRunConfigureDataIntegration(unittest.TestCase):
             "users": [],
         }
         before = frappe.db.count("URY Restaurant")
-        _run_configure_data(payload, {}, frappe.session.user)
+        results = {}
+        # _run_configure_data commits at the end; keep everything inside the
+        # test transaction so the runner's rollback removes it.
+        with patch.object(frappe.db, "commit"):
+            _run_configure_data(payload, results, frappe.session.user)
+        self.assertNotIn("pos_profile_error", results)
         b = frappe.get_doc("Branch", branch)
         self.assertEqual(b.company, company)
         self.assertEqual(b.custom_default_room, f"WP5 Room {suffix}")
