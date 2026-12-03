@@ -410,6 +410,11 @@ def validate_invoice_print(doc, method):
     if not doc.restaurant_table:
         return
 
+    # cancel_order() submits a draft only to cancel it; printing is not required.
+    # Flags are server-side only and cannot be set from a request payload.
+    if doc.flags.get("ury_cancel_order"):
+        return
+
     pos_profile = getattr(doc, "pos_profile", None)
     if pos_profile:
         enable_pwp = frappe.db.get_value(
