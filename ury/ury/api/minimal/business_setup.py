@@ -374,6 +374,10 @@ def _run_configure_data(data, results, user):
         frappe.db.set_value("Branch", branch_name, "custom_active_menu", menu_name)
     elif frappe.db.exists("URY Menu", menu_name):
         results["menu"] = menu_name
+        # Re-run or shared site: link the existing menu when the branch has none,
+        # otherwise POS fails with "Please set a Default Menu on Branch".
+        if not frappe.db.get_value("Branch", branch_name, "custom_active_menu"):
+            frappe.db.set_value("Branch", branch_name, "custom_active_menu", menu_name)
 
     # 6. Mode of Payment
     results["payment_methods"] = []
