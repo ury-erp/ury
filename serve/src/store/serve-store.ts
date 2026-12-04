@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { storage, siteCurrencyCode } from '@ury/core'
+import { storage, siteCurrencyCode, setActiveCurrency } from '@ury/core'
 // Subpath import: keeps this pure helper independent of tests that mock the '@ury/core' barrel.
 import { resolveDefaultCustomer } from '@ury/core/default-customer'
 import { getRestaurantMenu, type MenuItem as APIMenuItem } from '../lib/menu-api'
@@ -308,7 +308,9 @@ export const useServeStore = create<ServeState>((set, get) => ({
       set({ posProfile: profile })
       get().applyAutoCustomer()
       if (profile.currency) {
+        setActiveCurrency({ code: profile.currency })
         const info = await getCurrencyInfo(profile.currency)
+        setActiveCurrency({ ...info, code: profile.currency })
         storage.setItem('currencySymbol', info.symbol || profile.currency)
         set({ currency: profile.currency, currencySymbol: info.symbol })
       }

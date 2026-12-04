@@ -5,6 +5,8 @@ export interface CurrencyInfo {
   /** ISO code, e.g. ``AED``. ``null`` means the scope spans several currencies. */
   code: string | null;
   symbol?: string | null;
+  symbol_on_right?: boolean | number | string | null;
+  number_format?: string | null;
 }
 
 /** ``null`` code: the active scope mixes currencies (e.g. "All companies"). */
@@ -45,7 +47,9 @@ export function currencyFractionDigits(code: string): number {
 }
 
 function resolveCurrency(currency?: CurrencyInfo | string | null): CurrencyInfo | undefined {
-  if (typeof currency === 'string') return { code: currency };
+  if (typeof currency === 'string') {
+    return activeCurrency?.code === currency ? activeCurrency : { code: currency };
+  }
   if (currency) return currency;
   // ``null`` passed explicitly falls through to the active currency too.
   return activeCurrency;
@@ -58,7 +62,20 @@ function isIndianGrouping(code: string | null | undefined): boolean {
 /** SAUDI RIYAL SIGN (U+20C1). No system font has it yet; the apps ship a one-glyph web font (sar-sign.css). */
 export const SAR_SIGN = '⃁';
 
-type BootWindow = { frappe?: { boot?: { sysdefaults?: { currency?: string } } } };
+type BootWindow = { frappe?: { boot?: { sysdefaults?: {
+  currency?: string;
+  number_format?: string;
+  use_number_format_from_currency?: boolean | number | string;
+  currency_precision?: number | string | null;
+} } } };
+
+function systemDefaults() {
+  return (globalThis as unknown as BootWindow).frappe?.boot?.sysdefaults;
+}
+
+function enabled(value: unknown): boolean {
+  return value === true || value === 1 || value === '1' || value === 'Yes';
+}
 
 /** Default currency of the site, from the Frappe boot payload (null when not booted, e.g. unit tests). */
 export function siteCurrencyCode(): string | null {
@@ -95,14 +112,58 @@ export function isRtlUi(): boolean {
   }
 }
 
-/**
- * Put symbol and number together. LTR UI: "SYMBOL 1,234.50". Arabic RTL UI: the amount
- * is isolated as LTR ("1,234.50 SYMBOL", LRI..PDI) so digits/sign never reorder.
- */
-function joinMoney(symbol: string, num: string, gap = ' '): string {
+/** Preserve RTL isolation; an explicit Currency setting takes precedence over UI direction. */
+function joinMoney(info: CurrencyInfo, num: string, gap = ' '): string {
+  const symbol = info.code ? currencyDisplaySymbol(info.code, info.symbol) : '';
   if (!symbol) return num;
-  if (isRtlUi()) return `⁦${num}${gap}${symbol}⁩`;
-  return `${symbol}${gap}${num}`;
+  const onRight = info.symbol_on_right == null ? isRtlUi() : enabled(info.symbol_on_right);
+  const value = onRight ? `${num}${gap}${symbol}` : `${symbol}${gap}${num}`;
+  return isRtlUi() ? `⁦${value}⁩` : value;
+}
+
+/** Frappe's Currency number-format opt-in and site precision, independent of browser locale. */
+function formatMoneyNumber(amount: number, info: CurrencyInfo): string {
+  const defaults = systemDefaults();
+  const format = ((enabled(defaults?.use_number_format_from_currency) || !defaults) && info.number_format)
+    || defaults?.number_format;
+  const configuredPrecision = defaults?.currency_precision;
+  const precision = configuredPrecision == null || configuredPrecision === ''
+    ? undefined : Number(configuredPrecision);
+  const validPrecision = precision !== undefined && Number.isInteger(precision) && precision >= 0 && precision <= 20
+    ? precision : undefined;
+
+  if (format) {
+    // Frappe patterns encode grouping and decimal separators, including spaces,
+    // apostrophes and secondary grouping (e.g. #,##,###.##).
+    const decimal = format.match(/([.,])(#+)$/);
+    const hasDecimal = decimal && (decimal[2].length !== 3 || format.slice(0, decimal.index).includes('#', 1));
+    const integerPattern = hasDecimal ? format.slice(0, decimal.index) : format;
+    const groups = integerPattern.split(/[^#]+/);
+    const separator = integerPattern.match(/[^#]+/)?.[0] || '';
+    const primary = groups[groups.length - 1].length;
+    const secondary = groups.length > 2 ? groups[groups.length - 2].length : primary;
+    const digits = validPrecision ?? (hasDecimal ? decimal[2].length : 0);
+    const [integer, fraction] = Math.abs(amount).toLocaleString('en', {
+      useGrouping: false, minimumFractionDigits: digits, maximumFractionDigits: digits,
+    }).split('.');
+    const chunks: string[] = [];
+    let end = integer.length;
+    let size = primary;
+    while (separator && size > 0 && end > size) {
+      chunks.unshift(integer.slice(end - size, end));
+      end -= size;
+      size = secondary;
+    }
+    chunks.unshift(integer.slice(0, end));
+    return `${amount < 0 ? '-' : ''}${chunks.join(separator)}${hasDecimal && fraction ? decimal[1] + fraction : ''}`;
+  }
+
+  // No Frappe formatting settings (older boots / standalone consumers): retain
+  // the existing ISO minor-unit fallback and optional fractional digits.
+  return amount.toLocaleString(isIndianGrouping(info.code) ? 'en-IN' : 'en', {
+    minimumFractionDigits: validPrecision,
+    maximumFractionDigits: validPrecision ?? currencyFractionDigits(info.code!),
+  });
 }
 
 /** Currency when a caller gives none: the site currency from boot, else the legacy rupee. */
@@ -118,25 +179,22 @@ function fallbackCurrency(): CurrencyInfo {
  * ``currency`` may be an ISO code or a ``CurrencyInfo``; when omitted, the
  * currency published via ``setActiveCurrency`` is used, then the site default
  * currency from the Frappe boot (``frappe.boot.sysdefaults.currency``), and
- * only without a boot does it fall back to the legacy rupee. Numbers use Latin
- * digits (``en``; Indian grouping only for INR). A mixed currency
+ * only without a boot does it fall back to the legacy rupee. Frappe number format
+ * and currency precision settings take precedence over the legacy ISO fallback. A mixed currency
  * (``code: null``) renders the bare number, never a guessed symbol.
  */
 export function formatCurrency(amount: number, currency?: CurrencyInfo | string | null): string {
   const info = resolveCurrency(currency) ?? fallbackCurrency();
 
   if (typeof amount !== 'number' || isNaN(amount)) {
-    return info.code ? joinMoney(currencyDisplaySymbol(info.code, info.symbol), String(amount)) : String(amount);
+    return info.code ? joinMoney(info, String(amount)) : String(amount);
   }
 
   if (!info.code) {
     return amount.toLocaleString('en', { maximumFractionDigits: 2 });
   }
 
-  const formattedVal = amount.toLocaleString(isIndianGrouping(info.code) ? 'en-IN' : 'en', {
-    maximumFractionDigits: currencyFractionDigits(info.code),
-  });
-  return joinMoney(currencyDisplaySymbol(info.code, info.symbol), formattedVal);
+  return joinMoney(info, formatMoneyNumber(amount, info));
 }
 
 /**
@@ -154,8 +212,7 @@ export function formatFixedAmount(amount: number): string {
  */
 export function formatCompactCurrency(amount: number, currency?: CurrencyInfo | string | null): string {
   const info = resolveCurrency(currency) ?? fallbackCurrency();
-  const symbol = info.code ? currencyDisplaySymbol(info.code, info.symbol) : '';
-  if (typeof amount !== 'number' || isNaN(amount)) return `${symbol} ${amount}`.trim();
+  if (typeof amount !== 'number' || isNaN(amount)) return joinMoney(info, String(amount));
 
   const sign = amount < 0 ? '-' : '';
   const abs = Math.abs(amount);
@@ -164,7 +221,7 @@ export function formatCompactCurrency(amount: number, currency?: CurrencyInfo | 
     const rounded = Math.round(value * 100) / 100;
     return rounded % 1 === 0 ? rounded.toString() : rounded.toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
   };
-  const out = (num: string) => `${sign}${joinMoney(symbol, num, '')}`;
+  const out = (num: string) => `${sign}${joinMoney(info, num, '')}`;
 
   if (isIndianGrouping(info.code)) {
     if (abs >= 1_00_00_000) return out(`${trim(abs / 1_00_00_000)}Cr`);
