@@ -1,0 +1,18 @@
+{
+ "actions": [],
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["enabled", "event", "control_type", "approver_role", "approver_user", "telegram_recipient"],
+ "fields": [
+  {"fieldname": "enabled", "fieldtype": "Check", "label": "Enabled", "default": "1"},
+  {"fieldname": "event", "fieldtype": "Select", "label": "Event", "options": "pending\napproved\nrejected\nprice_hike\nhigh_impact\nbackdated\npurchase_return\nreminder\nescalation\ndigest", "reqd": 1},
+  {"fieldname": "control_type", "fieldtype": "Select", "label": "Control Type", "options": "purchase_price\npurchase_total\npayment\nexpense\nbackdated\nmaster_data\nstock\ncancellation"},
+  {"fieldname": "approver_role", "fieldtype": "Link", "label": "Approver Role", "options": "Role"},
+  {"fieldname": "approver_user", "fieldtype": "Link", "label": "Approver User", "options": "User"},
+  {"fieldname": "telegram_recipient", "fieldtype": "Data", "label": "Telegram Recipient Name", "description": "Recipient name configured under Telegram Integration Settings recipients. Approver role or user is used when this is blank."}
+ ],
+ "istable": 1,
+ "module": "URY",
+ "name": "URY Approval Notification Rule",
+ "permissions": []
+}

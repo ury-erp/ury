@@ -18,6 +18,9 @@ def validate(doc, method=None):
 		return
 	amount = doc.get("advance_amount") if doc.doctype == "Employee Advance" else doc.get("base_paid_amount")
 	levels = get_approval_levels(branch, "payment", doc)
+	if not levels:
+		invalidate_requests(doc, "payment", remarks="No payment approval level applies", force=True)
+		return
 	details = doc.get("custom_ury_payment_exposure_snapshot") if doc.doctype == "Payment Entry" else None
 	request_approval(doc, "payment", branch, amount=amount, levels=levels, details=details)
 	doc.flags.ury_payment_approval_required = True

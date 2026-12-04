@@ -280,16 +280,20 @@ doc_events = {
         "before_validate": "ury.ury.approval.purchases.before_validate",
         "validate": ["ury.ury.approval.purchases.validate", "ury.ury.approval.purchase_totals.validate", "ury.ury.approval.periods.validate"],
         "before_submit": ["ury.ury.approval.purchases.before_submit", "ury.ury.approval.purchase_totals.before_submit", "ury.ury.approval.periods.before_submit"],
+        "on_submit": "ury.ury.approval.notifications.send_purchase_return_alert",
+        "before_cancel": "ury.ury.approval.cancellations.before_cancel",
         "on_cancel": ["ury.ury.approval.purchases.on_cancel", "ury.ury.approval.purchase_totals.on_cancel", "ury.ury.approval.periods.on_cancel"],
     },
     "Material Request": {
         "validate": "ury.ury.approval.periods.validate",
         "before_submit": "ury.ury.approval.periods.before_submit",
+        "before_cancel": "ury.ury.approval.cancellations.before_cancel",
         "on_cancel": "ury.ury.approval.periods.on_cancel",
     },
     "Journal Entry": {
-        "validate": "ury.ury.approval.periods.validate",
-        "before_submit": "ury.ury.approval.periods.before_submit",
+        "validate": ["ury.ury.approval.periods.validate", "ury.ury.approval.stock.validate"],
+        "before_submit": ["ury.ury.approval.periods.before_submit", "ury.ury.approval.stock.before_submit"],
+        "before_cancel": "ury.ury.approval.cancellations.before_cancel",
         "on_cancel": "ury.ury.approval.periods.on_cancel",
     },
     "POS Invoice": {
@@ -302,10 +306,16 @@ doc_events = {
             "ury.ury.api.ury_feature_flags.maybe_wire_fulfilment_on_submit",
         ],
         "on_update": "ury.ury.hooks.ury_pos_invoice.on_update",
+        "before_cancel": "ury.ury.approval.cancellations.before_cancel",
         "on_cancel": ["ury.ury.hooks.ury_pos_invoice.on_trash", "ury.ury.approval.periods.on_cancel"],
         "on_trash": "ury.ury.hooks.ury_pos_invoice.on_trash",
     },
-    "POS Profile": {"validate": "ury.ury.hooks.ury_pos_profile.validate"},
+    "POS Profile": {"validate": ["ury.ury.hooks.ury_pos_profile.validate", "ury.ury.approval.master_data.validate"]},
+    "Supplier": {"validate": "ury.ury.approval.master_data.validate"},
+    "Product Bundle": {"validate": "ury.ury.approval.master_data.validate"},
+    "Item Price": {"validate": "ury.ury.approval.master_data.validate"},
+    "URY Menu": {"validate": "ury.ury.approval.master_data.validate"},
+    "Employee": {"validate": "ury.ury.approval.master_data.validate"},
     "Sales Invoice": {
         "validate": ["ury.ury.hooks.ury_sales_invoice.validate", "ury.ury.approval.periods.validate"],
         "before_insert": "ury.ury.hooks.ury_sales_invoice.before_insert",
@@ -319,10 +329,11 @@ doc_events = {
             # is_consolidated; a no-op for ordinary (non-POS) Sales Invoices.
             "ury.ury.hooks.ury_sales_invoice.fulfil_reservations_on_consolidation",
         ],
+        "before_cancel": "ury.ury.approval.cancellations.before_cancel",
         "on_cancel": ["ury.ury.hooks.ury_sales_invoice.journal_entry_cancel", "ury.ury.approval.periods.on_cancel"],
         },
     "Item": {
-        "validate": ["ury.ury.hooks.ury_item.validate", "ury.ury.approval.purchases.validate_item"],
+        "validate": ["ury.ury.hooks.ury_item.validate", "ury.ury.approval.purchases.validate_item", "ury.ury.approval.master_data.validate"],
         "on_update": "ury.ury.hooks.ury_item.on_update"
     },
     "Branch": {
@@ -332,7 +343,8 @@ doc_events = {
         "before_validate": "ury.ury.approval.purchases.before_validate",
         "validate": ["ury.ury.approval.purchases.validate", "ury.ury.approval.purchase_totals.validate", "ury.ury.approval.budget.validate", "ury.ury.approval.periods.validate"],
         "before_submit": ["ury.ury.approval.purchases.before_submit", "ury.ury.approval.purchase_totals.before_submit", "ury.ury.approval.budget.before_submit", "ury.ury.approval.periods.before_submit"],
-        "on_submit": "ury.ury.approval.budget.on_submit",
+        "on_submit": ["ury.ury.approval.budget.on_submit", "ury.ury.approval.notifications.send_purchase_return_alert"],
+        "before_cancel": "ury.ury.approval.cancellations.before_cancel",
         "on_cancel": ["ury.ury.approval.purchases.on_cancel", "ury.ury.approval.purchase_totals.on_cancel", "ury.ury.approval.budget.on_cancel", "ury.ury.approval.periods.on_cancel"],
     },
     "Purchase Order": {
@@ -340,18 +352,21 @@ doc_events = {
         "validate": ["ury.ury.approval.purchases.validate", "ury.ury.approval.purchase_totals.validate", "ury.ury.approval.budget.validate", "ury.ury.approval.periods.validate"],
         "before_submit": ["ury.ury.approval.purchases.before_submit", "ury.ury.approval.purchase_totals.before_submit", "ury.ury.approval.budget.before_submit", "ury.ury.approval.periods.before_submit"],
         "on_submit": "ury.ury.approval.budget.on_submit",
+        "before_cancel": "ury.ury.approval.cancellations.before_cancel",
         "on_cancel": ["ury.ury.approval.purchases.on_cancel", "ury.ury.approval.purchase_totals.on_cancel", "ury.ury.approval.budget.on_cancel", "ury.ury.approval.periods.on_cancel"],
     },
     "Expense Claim": {
         "validate": ["ury.ury.approval.budget.validate", "ury.ury.approval.periods.validate"],
         "before_submit": ["ury.ury.approval.budget.before_submit", "ury.ury.approval.periods.before_submit"],
         "on_submit": "ury.ury.approval.budget.on_submit",
+        "before_cancel": "ury.ury.approval.cancellations.before_cancel",
         "on_cancel": ["ury.ury.approval.budget.on_cancel", "ury.ury.approval.periods.on_cancel"],
     },
     "Payment Entry": {
         "before_validate": "ury.ury.approval.payments.before_validate",
         "validate": ["ury.ury.approval.payments.validate", "ury.ury.approval.periods.validate"],
         "before_submit": ["ury.ury.approval.payments.before_submit", "ury.ury.approval.periods.before_submit"],
+        "before_cancel": "ury.ury.approval.cancellations.before_cancel",
         "on_cancel": ["ury.ury.approval.payments.on_cancel", "ury.ury.approval.periods.on_cancel"],
     },
     "Employee Advance": {
@@ -367,6 +382,7 @@ doc_events = {
             "ury.ury.approval.periods.before_submit",
         ],
         "on_submit": "ury.ury.approval.budget.on_submit",
+        "before_cancel": "ury.ury.approval.cancellations.before_cancel",
         "on_cancel": [
             "ury.ury.approval.payments.on_cancel",
             "ury.ury.approval.budget.on_cancel",
@@ -422,18 +438,25 @@ doc_events = {
     },
     "AI Provider": {"on_update": "ury.ury.ai_tools.agent_seeding.on_ai_provider_update"},
     "Stock Reconciliation": {
-        "validate": ["ury.ury.utils.stock_reconciliation_guards.validate", "ury.ury.approval.periods.validate"],
-        "before_submit": "ury.ury.approval.periods.before_submit",
+        "validate": ["ury.ury.utils.stock_reconciliation_guards.validate", "ury.ury.approval.periods.validate", "ury.ury.approval.stock.validate"],
+        "before_submit": ["ury.ury.approval.periods.before_submit", "ury.ury.approval.stock.before_submit"],
+        "before_cancel": "ury.ury.approval.cancellations.before_cancel",
         "on_cancel": "ury.ury.approval.periods.on_cancel",
     },
     "Customer": {"validate": "ury.ury.hooks.ury_customer.validate"},
-    "BOM": {"before_validate": "ury.ury.hooks.ury_bom.apply_yield_back_calculation"},
+    "BOM": {
+        "before_validate": "ury.ury.hooks.ury_bom.apply_yield_back_calculation",
+        "validate": "ury.ury.approval.master_data.validate",
+        "before_submit": "ury.ury.approval.master_data.before_submit",
+    },
     "Stock Entry": {
         "validate": [
             "ury.ury.api.ury_manufacture_enforcement.validate_manufacture_requires_work_order",
             "ury.ury.approval.periods.validate",
+            "ury.ury.approval.stock.validate",
         ],
-        "before_submit": "ury.ury.approval.periods.before_submit",
+        "before_submit": ["ury.ury.approval.periods.before_submit", "ury.ury.approval.stock.before_submit"],
+        "before_cancel": "ury.ury.approval.cancellations.before_cancel",
         "on_cancel": "ury.ury.approval.periods.on_cancel",
     },
     "Work Order": {
@@ -449,6 +472,9 @@ doc_events = {
 
 scheduler_events = {
     "cron":{
+		"0 9 * * *": [
+			"ury.ury.approval.notifications.send_pending_digests",
+		],
 		"* * * * *":[
 			"ury.ury.api.ury_kot_validation.kotValidationThread",
 			"ury.ury.api.ury_fulfilment_posting_service.recover_pending_posting_intents",
@@ -477,6 +503,8 @@ scheduler_events = {
 # 	],
 	"hourly": [
 		"ury.ury.printing.recovery.reconcile_active_print_jobs",
+		"ury.ury.approval.notifications.process_pending_escalations",
+		"ury.ury.approval.notifications.retry_failed_deliveries",
 	],
 # 	"weekly": [
 # 		"ury.tasks.weekly"

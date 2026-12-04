@@ -70,7 +70,14 @@ def validate(doc, method=None):
 		item = frappe.get_cached_doc("Item", row.item_code)
 		if not item.get("custom_ury_enable_price_control"):
 			continue
-		result = _evaluate_row(row, item, levels, snapshots.get(row.name) or {})
+		result = _evaluate_row(
+			row,
+			item,
+			levels,
+			snapshots.get(row.name) or {},
+			branch=branch,
+			company=doc.get("company"),
+		)
 		if result.get("warning"):
 			warnings.append(result["warning"])
 		if result.get("approval_level"):
@@ -102,7 +109,7 @@ def validate(doc, method=None):
 		or doc.get("grand_total")
 		or sum(flt(row.get("base_amount") or row.get("amount")) for row in doc.get("items") or [])
 	)
-	request_approval(
+	request_doc = request_approval(
 		doc,
 		"purchase_price",
 		branch,
@@ -110,6 +117,10 @@ def validate(doc, method=None):
 		amount=amount,
 		details=json.dumps(violations, sort_keys=True),
 	)
+	from ury.ury.approval.notifications import send_approval_event
+
+	event = "high_impact" if target_level == levels[-1]["level"] else "price_hike"
+	send_approval_event(request_doc, event)
 	doc.flags.ury_purchase_price_approval_required = True
 
 
@@ -138,7 +149,6 @@ def _capture_price_snapshot(doc, branch):
 		existing = json.loads(raw_snapshot)
 	except (TypeError, ValueError):
 		existing = {}
-	price_list = _branch_price_list(doc, branch)
 	posting_date = getdate(doc.get("posting_date") or doc.get("transaction_date") or nowdate())
 	snapshots = {}
 	for row in doc.get("items") or []:
@@ -147,6 +157,19 @@ def _capture_price_snapshot(doc, branch):
 		item = frappe.get_cached_doc("Item", row.item_code)
 		if not item.get("custom_ury_enable_price_control"):
 			continue
+		last_purchase_rate = flt(
+			item_last_purchase_rate(
+				doc.name, doc.get("conversion_rate"), row.item_code, row.get("conversion_factor")
+			)
+		)
+		price_list = None
+		price = None
+		price_list_reference_rate = 0
+		if last_purchase_rate <= 0:
+			price_list, price = _resolve_price_list_price(doc, row)
+			price_list_reference_rate = _document_currency_rate(doc, price) if price else 0
+			if price and price_list_reference_rate and price.uom != row.get("uom"):
+				price_list_reference_rate *= flt(row.get("conversion_factor")) or 1
 		identity = {
 			"branch": branch,
 			"item_code": row.item_code,
@@ -163,18 +186,6 @@ def _capture_price_snapshot(doc, branch):
 		if previous.get("identity") == identity:
 			snapshots[row.name] = previous
 			continue
-		last_purchase_rate = flt(
-			item_last_purchase_rate(
-				doc.name, doc.get("conversion_rate"), row.item_code, row.get("conversion_factor")
-			)
-		)
-		price = None
-		price_list_reference_rate = 0
-		if last_purchase_rate <= 0:
-			price = _price_list_price(doc, row, branch)
-			price_list_reference_rate = _document_currency_rate(doc, price) if price else 0
-			if price and price_list_reference_rate and price.uom != row.get("uom"):
-				price_list_reference_rate *= flt(row.get("conversion_factor")) or 1
 		snapshots[row.name] = {
 			"identity": identity,
 			"price_list": price_list,
@@ -182,19 +193,23 @@ def _capture_price_snapshot(doc, branch):
 			"price_list_reference_rate": price_list_reference_rate,
 			"last_purchase_rate": last_purchase_rate,
 			"reference_rate": last_purchase_rate or price_list_reference_rate,
-			"reference_source": "Last Purchase Rate" if last_purchase_rate > 0 else "Price List",
+			"reference_source": (
+				"Last Purchase Rate" if last_purchase_rate > 0 else ("Price List" if price else "None")
+			),
 		}
 	doc.custom_ury_price_control_snapshot = json.dumps(snapshots, sort_keys=True)
 	doc.flags.ury_purchase_price_snapshot = snapshots
 
 
-def _evaluate_row(row, item, levels, snapshot):
+def _evaluate_row(row, item, levels, snapshot, branch=None, company=None):
 	reference_rate = flt(snapshot.get("reference_rate"))
 	if reference_rate <= 0:
 		return {
+			"approval_level": levels[-1]["level"],
+			"missing_reference": True,
 			"warning": _(
-				"No Last Purchase Rate or Price List price exists for Item {0} in {1}; purchase price approval was not applied."
-			).format(row.item_code, snapshot.get("price_list") or _("the configured buying price list"))
+				"No Last Purchase Rate or Price List price exists for Item {0} in {1}; purchase price requires exception approval."
+			).format(row.item_code, snapshot.get("price_list") or _("the configured buying price list")),
 		}
 	rate = flt(row.get("rate"))
 	difference = max(rate - reference_rate, 0)
@@ -216,7 +231,7 @@ def _evaluate_row(row, item, levels, snapshot):
 		item.custom_ury_warning_price_limit,
 		item.custom_ury_warning_percentage_limit,
 	)
-	limits = {limit.level: limit for limit in item.custom_ury_price_approval_limits}
+	limits = _approval_limits_for_context(item, levels, branch, company)
 	first_level = levels[0]["level"]
 	if first_level not in limits:
 		frappe.throw(
@@ -267,6 +282,29 @@ def _evaluate_row(row, item, levels, snapshot):
 	}
 
 
+def _approval_limits_for_context(item, levels, branch, company):
+	limits = {}
+	for level in levels:
+		candidates = [row for row in item.custom_ury_price_approval_limits if row.level == level["level"]]
+		if not candidates:
+			continue
+
+		def scope_score(row):
+			if branch and row.get("branch") == branch:
+				return 3
+			if company and row.get("entity") == company:
+				return 2
+			if not row.get("branch") and not row.get("entity"):
+				return 1
+			return 0
+
+		scored = [(scope_score(row), row) for row in candidates]
+		scored = [(score, row) for score, row in scored if score]
+		if scored:
+			limits[level["level"]] = max(scored, key=lambda pair: pair[0])[1]
+	return limits
+
+
 def _crosses_limit(difference, percentage, limit):
 	return _crosses(difference, percentage, limit.approval_price_limit, limit.approval_percentage_limit)
 
@@ -275,22 +313,28 @@ def _crosses(difference, percentage, amount_limit, percentage_limit):
 	return difference > flt(amount_limit) or percentage > flt(percentage_limit)
 
 
-def _branch_price_list(doc, branch):
-	return frappe.db.get_value("Branch", branch, "custom_ury_buying_price_list") or doc.get(
-		"buying_price_list"
-	)
+def _resolve_price_list_price(doc, row):
+	for price_list in (doc.get("buying_price_list"), "Standard Buying"):
+		if not price_list:
+			continue
+		price = _price_list_price(doc, row, price_list)
+		if price:
+			return price_list, price
+	return None, None
 
 
-def _price_list_price(doc, row, branch):
-	price_list = _branch_price_list(doc, branch)
+def _price_list_price(doc, row, price_list):
 	if not price_list:
 		return None
 	posting_date = getdate(doc.get("posting_date") or doc.get("transaction_date") or nowdate())
 	stock_uom = frappe.db.get_value("Item", row.item_code, "stock_uom")
 	uoms = list(dict.fromkeys(uom for uom in (row.get("uom"), stock_uom) if uom))
+	filters = {"item_code": row.item_code, "price_list": price_list, "buying": 1, "uom": ["in", uoms]}
+	if doc.creation:
+		filters["creation"] = ["<=", doc.creation]
 	candidates = frappe.get_all(
 		"Item Price",
-		filters={"item_code": row.item_code, "price_list": price_list, "buying": 1, "uom": ["in", uoms]},
+		filters=filters,
 		fields=[
 			"name",
 			"price_list",

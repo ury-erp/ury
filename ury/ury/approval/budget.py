@@ -5,7 +5,7 @@ from frappe import _
 from frappe.query_builder.functions import Coalesce, Sum
 from frappe.utils import flt, getdate
 
-from ury.ury.approval.config import control_enabled, get_approval_levels
+from ury.ury.approval.config import control_enabled
 from ury.ury.approval.documents import approval_branch, validate_mixed_branch
 from ury.ury.approval.service import (
 	assert_approved,
@@ -26,7 +26,9 @@ def validate(doc, method=None):
 	rows = expense_rows(doc)
 	if not rows:
 		frappe.msgprint(
-			_("No budget was found for this expense; no expense approval was triggered."),
+			_(
+				"No budget account and cost center were found for this expense; no expense approval was triggered."
+			),
 			indicator="orange",
 		)
 	for row in rows:
@@ -36,7 +38,7 @@ def validate(doc, method=None):
 		if not match:
 			frappe.msgprint(
 				_(
-					"No budget was found for {0} against cost center {1}; no expense approval was triggered."
+					"No budget was found for {0} against cost center {1}; this expense will require above-budget approval."
 				).format(row.expense_account, row.cost_center),
 				indicator="orange",
 			)
@@ -45,11 +47,33 @@ def validate(doc, method=None):
 		key = (budget.name, distribution.name, row.expense_account, row.cost_center)
 		groups.setdefault(key, {"budget": budget, "distribution": distribution, "amount": 0})
 		groups[key]["amount"] += flt(row.amount)
+
+	config = frappe.get_doc("Branch", branch)
+	up_to_role = config.get("custom_ury_expense_up_to_budget_approval")
+	above_role = config.get("custom_ury_expense_above_budget_approval")
+
 	if not groups:
 		release_reservations(doc)
 		invalidate_requests(doc, "expense", remarks="No applicable budget remains")
+		total = sum(flt(row.get("amount")) for row in rows) or flt(
+			doc.get("advance_amount") or doc.get("base_grand_total") or doc.get("grand_total")
+		)
+		if total <= 0:
+			return
+		request_approval(
+			doc,
+			"expense",
+			branch,
+			levels=[{"level": 1, "approver_role": above_role, "approver_user": None}],
+			amount=total,
+			details=json.dumps(
+				[{"reason": "No applicable budget was found; above-budget approval required"}]
+			),
+		)
+		doc.flags.ury_expense_approval_required = True
 		return
-	requires_higher_approval = False
+
+	requires_above_budget = False
 	details = []
 	_release_stale_reservations(
 		doc, {(group["budget"].name, group["distribution"].name) for group in groups.values()}
@@ -61,7 +85,7 @@ def validate(doc, method=None):
 		_lock_budget(budget_name)
 		available = available_budget(budget, distribution, doc, account, cost_center)
 		if amount > available:
-			requires_higher_approval = True
+			requires_above_budget = True
 		details.append(
 			{
 				"budget": budget_name,
@@ -73,11 +97,8 @@ def validate(doc, method=None):
 			}
 		)
 		_upsert_reservation(doc, branch, budget, distribution, account, cost_center, amount)
-	levels = get_approval_levels(branch, "expense", doc)
-	if requires_higher_approval:
-		levels = levels[-1:]
-	else:
-		levels = levels[:1]
+
+	selected_role = above_role if requires_above_budget else up_to_role
 	total = sum(group["amount"] for group in groups.values())
 	if total <= 0:
 		release_reservations(doc)
@@ -87,7 +108,7 @@ def validate(doc, method=None):
 		doc,
 		"expense",
 		branch,
-		levels=levels,
+		levels=[{"level": 1, "approver_role": selected_role, "approver_user": None}],
 		amount=total,
 		details=json.dumps(details, sort_keys=True),
 	)

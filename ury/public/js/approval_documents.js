@@ -4,6 +4,9 @@
 		purchase_price: "Purchase Price Hike",
 		expense: "Expense / Budget",
 		backdated: "Backdated Entry",
+		master_data: "Master Data",
+		stock: "Stock / Adjustment",
+		cancellation: "Cancellation",
 		payment: "Payment",
 	};
 
@@ -20,6 +23,14 @@
 		"Sales Invoice",
 		"Stock Entry",
 		"Stock Reconciliation",
+		"Item",
+		"Supplier",
+		"BOM",
+		"Product Bundle",
+		"Item Price",
+		"URY Menu",
+		"Employee",
+		"POS Profile",
 	].forEach((doctype) => {
 		frappe.ui.form.on(doctype, {
 			refresh(frm) {
@@ -39,7 +50,7 @@
 		frappe.call({
 			method: "ury.ury.approval.service.get_document_approvals",
 			type: "GET",
-			args: { reference_doctype, reference_name, action: "submit" },
+			args: { reference_doctype, reference_name, action: frm.doc.docstatus === 1 ? "cancel" : "submit" },
 			callback(response) {
 				if (
 					frm.ury_approval_status_request_id !== request_id ||
@@ -55,6 +66,19 @@
 
 	function render_approval_status(frm, requests) {
 		update_primary_action(frm, requests);
+		if (frm.doc.docstatus === 1 && !frm.ury_cancellation_button_added) {
+			frm.ury_cancellation_button_added = true;
+			frm.add_custom_button(__("Request Cancellation"), () => {
+				frappe.call({
+					method: "ury.ury.approval.cancellations.request_cancellation",
+					args: { reference_doctype: frm.doc.doctype, reference_name: frm.doc.name },
+					freeze: true,
+					callback() {
+						frm.reload_doc();
+					},
+				});
+			}, __("Approval"));
+		}
 		if (!requests.length) return;
 
 		const messages = requests.map((request) => {

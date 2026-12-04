@@ -9,7 +9,7 @@ from ury.ury.approval.service import assert_approved, invalidate_requests, reque
 
 @frappe.whitelist(methods=["POST"])
 def finalize_period(branch, year, month):
-	_require_finance_head()
+	_require_period_admin(branch)
 	period_start = get_first_day(getdate(f"{int(year)}-{int(month):02d}-01"))
 	period_end = get_last_day(period_start)
 	name = frappe.db.exists("URY Period Lock", {"branch": branch, "period_end": period_end})
@@ -35,7 +35,7 @@ def finalize_period(branch, year, month):
 
 @frappe.whitelist(methods=["POST"])
 def reopen_period(branch, year, month, remarks=None):
-	_require_finance_head()
+	_require_period_admin(branch)
 	period_start = get_first_day(getdate(f"{int(year)}-{int(month):02d}-01"))
 	period_end = get_last_day(period_start)
 	name = frappe.db.exists("URY Period Lock", {"branch": branch, "period_end": period_end})
@@ -61,13 +61,16 @@ def validate(doc, method=None):
 	if not period:
 		invalidate_requests(doc, "backdated", remarks="Posting date is outside a locked period")
 		return
-	request_approval(
+	request_doc = request_approval(
 		doc,
 		"backdated",
 		branch,
 		amount=doc.get("base_grand_total") or doc.get("base_paid_amount") or doc.get("advance_amount"),
 		details=f"Locked period: {period['start']} to {period['end']}",
 	)
+	from ury.ury.approval.notifications import send_approval_event
+
+	send_approval_event(request_doc, "backdated")
 	doc.flags.ury_backdated_approval_required = True
 	frappe.msgprint(
 		_("This entry is in a locked period and requires backdated exception approval."),
@@ -121,6 +124,9 @@ def _locked_period(branch, posting_date):
 	return {"start": period_start, "end": period_end}
 
 
-def _require_finance_head():
-	if "Finance Head" not in frappe.get_roles():
-		frappe.throw(_("Only the Finance Head can finalize or reopen a period"), frappe.PermissionError)
+def _require_period_admin(branch):
+	role = frappe.db.get_value("Branch", branch, "custom_ury_period_admin_role")
+	if not role:
+		frappe.throw(_("Configure a Period Administration Role for this Branch"), frappe.PermissionError)
+	if role not in frappe.get_roles():
+		frappe.throw(_("Only the configured period administrator can finalize or reopen a period"), frappe.PermissionError)

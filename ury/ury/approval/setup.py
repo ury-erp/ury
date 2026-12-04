@@ -1,7 +1,7 @@
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
-ROLES = ("Restaurant Manager", "Finance Head")
+ROLES = ("Restaurant Manager", "Finance Head", "Operations Head", "Higher Management")
 WORKFLOW_STATES = ("Pending", "Approved", "Rejected", "Changes Requested", "Invalidated")
 WORKFLOW_ACTIONS = ("Approve", "Reject", "Request Changes", "Submit", "Cancel")
 
@@ -102,31 +102,19 @@ def get_approval_custom_fields():
 				"be enabled. Example: enable this and Enable Payment Approval to require payment approvals."
 			),
 		),
-		_check(
-			"custom_ury_allow_self_approval",
-			"Allow Requester Self Approval",
-			"custom_ury_master_approval_control",
-			description=(
-				"Allow requesters to approve their own requests when they are also the assigned approvers. "
-				"Exception while disabled: a URY Manager can approve their own Employee Advance at Level 1 "
-				"only when its amount does not exceed available budget."
-			),
-		),
 		{
-			"fieldname": "custom_ury_buying_price_list",
+			"fieldname": "custom_ury_period_admin_role",
 			"fieldtype": "Link",
-			"label": "Branch Buying Price List",
-			"options": "Price List",
-			"insert_after": "custom_ury_allow_self_approval",
-			"description": (
-				"Reference price list for purchase-price warnings and approvals. If empty, the purchase "
-				"document's Buying Price List is used. Example: Standard Buying."
-			),
+			"label": "Period Administration Role",
+			"options": "Role",
+			"default": "Finance Head",
+			"insert_after": "custom_ury_master_approval_control",
+			"description": "Role allowed to finalize and reopen P&L periods for this Branch.",
 		},
 		_section(
 			"custom_ury_purchase_approval_section",
 			"Purchase Approval",
-			"custom_ury_buying_price_list",
+			"custom_ury_period_admin_role",
 			"Configure transaction-total approval and shared purchase approvers. Item price hikes are controlled on each Item.",
 		),
 		_check(
@@ -148,7 +136,9 @@ def get_approval_custom_fields():
 			description=(
 				"Share approver levels between purchase-price and purchase-total controls. Item limits determine "
 				"price-hike routing. Payment Limit is independent and used only by total approval. "
-				"Example: Level 1 = Restaurant Manager and Level 2 = Finance Head."
+				"Every configured level requires a positive Payment Limit, and limits must increase strictly "
+				"with each level. The highest applicable threshold determines the required approver. "
+				"Example: Level 1 = Restaurant Manager at 5000 and Level 2 = Finance Head at 10000."
 			),
 		),
 		_section(
@@ -221,24 +211,31 @@ def get_approval_custom_fields():
 			"Enable Expense Approval",
 			"custom_ury_expense_approval_section",
 			description=(
-				"Check applicable budgets and require expense approval. Within-budget expenses use the "
-				"first level; over-budget expenses use all levels. Requires Master Approval Control."
+				"Check applicable ERPNext Budget availability and require expense approval. Expenses within "
+				"the available budget route to the Up to Budget role; expenses above the available budget route "
+				"to the Above Budget role. Requires Master Approval Control."
 			),
 		),
-		_table(
-			"custom_ury_expense_approval_levels",
-			"Expense Approval Levels",
-			"custom_ury_enable_expense_approval",
-			options="URY Expense Approval Level",
-			description=(
-				"Assign approvers for budgeted expenses in authority order. Example: Level 1 = Restaurant "
-				"Manager for normal approval and Level 2 = Finance Head for over-budget escalation."
-			),
-		),
+		{
+			"fieldname": "custom_ury_expense_up_to_budget_approval",
+			"fieldtype": "Link",
+			"label": "Expense Up to Budget Approval",
+			"options": "Role",
+			"insert_after": "custom_ury_enable_expense_approval",
+			"description": "Role required to approve an expense whose amount is within the available budget.",
+		},
+		{
+			"fieldname": "custom_ury_expense_above_budget_approval",
+			"fieldtype": "Link",
+			"label": "Expense Above Budget Approval",
+			"options": "Role",
+			"insert_after": "custom_ury_expense_up_to_budget_approval",
+			"description": "Role required to approve an expense whose amount exceeds the available budget or when no applicable budget exists.",
+		},
 		_section(
 			"custom_ury_backdated_section",
 			"Backdated Control",
-			"custom_ury_expense_approval_levels",
+			"custom_ury_expense_above_budget_approval",
 			"Control exception approvals for entries posted into locked periods.",
 		),
 		_check(
@@ -279,6 +276,16 @@ def get_approval_custom_fields():
 			description=(
 				"Assign approvers for locked-period exceptions in authority order. Example: Level 1 = "
 				"Restaurant Manager and Level 2 = Finance Head."
+			),
+		),
+		_table(
+			"custom_ury_notification_rules",
+			"Approval Alert Recipients",
+			"custom_ury_backdated_approval_levels",
+			options="URY Approval Notification Rule",
+			description=(
+				"Configure Telegram recipients for approval events. Recipient names must match recipients "
+				"in the active Telegram Integration Settings."
 			),
 		),
 	]

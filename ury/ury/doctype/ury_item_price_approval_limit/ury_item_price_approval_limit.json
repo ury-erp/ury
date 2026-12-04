@@ -2,9 +2,11 @@
  "actions": [],
  "doctype": "DocType",
  "engine": "InnoDB",
- "field_order": ["level", "approval_price_limit", "approval_percentage_limit"],
+ "field_order": ["level", "branch", "entity", "approval_price_limit", "approval_percentage_limit"],
  "fields": [
   {"fieldname": "level", "fieldtype": "Int", "label": "Authority Level", "reqd": 1},
+  {"fieldname": "branch", "fieldtype": "Link", "label": "Branch Override", "options": "Branch"},
+  {"fieldname": "entity", "fieldtype": "Link", "label": "Company Override", "options": "Company"},
   {
    "fieldname": "approval_price_limit",
    "fieldtype": "Currency",

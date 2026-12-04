@@ -57,3 +57,6 @@ ury.patches.v3_52.separate_purchase_approval_levels
 ury.patches.v3_53.move_item_price_control_to_pricing_tab
 ury.patches.v3_54.add_payment_classification_and_exposure_fields
 ury.patches.v3_55.separate_expense_approval_levels
+ury.patches.v3_56.align_approval_control_configuration
+ury.patches.v3_57.add_approval_notification_fields
+ury.patches.v3_58.cleanup_approval_general_settings

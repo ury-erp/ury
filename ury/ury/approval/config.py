@@ -8,7 +8,6 @@ from frappe.utils import flt
 CONTROL_FIELDS = {
 	"purchase_price": "custom_ury_purchase_approval_levels",
 	"purchase_total": "custom_ury_purchase_approval_levels",
-	"expense": "custom_ury_expense_approval_levels",
 	"backdated": "custom_ury_backdated_approval_levels",
 }
 
@@ -32,91 +31,113 @@ def control_enabled(branch, control_type):
 
 
 def validate_branch(doc, method=None):
-	for control_type, fieldname in CONTROL_FIELDS.items():
-		if control_type == "purchase_price":
-			continue
-		if doc.get(ENABLE_FIELDS[control_type]):
-			_validate_levels(doc.get(fieldname) or [], control_type)
 	purchase_levels = doc.get("custom_ury_purchase_approval_levels") or []
-	if purchase_levels and not doc.get(ENABLE_FIELDS["purchase_total"]):
-		_validate_levels(purchase_levels, "purchase_price")
 	if doc.get(ENABLE_FIELDS["purchase_total"]):
-		_validate_purchase_total_limits(purchase_levels)
-	if doc.get("custom_ury_enable_payment_approval"):
-		_validate_levels(doc.get("custom_ury_payment_approval_levels") or [], "payment")
+		_validate_ascending_limits(
+			sorted(purchase_levels, key=lambda row: row.level),
+			_("Purchase Approval"),
+		)
+	elif purchase_levels:
+		_validate_sequential_levels(
+			sorted(purchase_levels, key=lambda row: row.level),
+			_("Purchase Approval"),
+		)
+
+	if doc.get(ENABLE_FIELDS["payment"]):
+		_validate_payment_groups(doc.get("custom_ury_payment_approval_levels") or [])
+
+	if doc.get(ENABLE_FIELDS["backdated"]):
+		_validate_sequential_levels(
+			sorted(doc.get("custom_ury_backdated_approval_levels") or [], key=lambda row: row.level),
+			_("Backdated Exception Approval"),
+		)
+
+	if doc.get(ENABLE_FIELDS["expense"]):
+		if not doc.get("custom_ury_expense_up_to_budget_approval"):
+			frappe.throw(_("Expense Up to Budget Approval role is required when Expense Approval is enabled"))
+		if not doc.get("custom_ury_expense_above_budget_approval"):
+			frappe.throw(_("Expense Above Budget Approval role is required when Expense Approval is enabled"))
+
 	lock_day = doc.get("custom_ury_backdated_lock_day")
 	if lock_day and not 1 <= lock_day <= 31:
 		frappe.throw(_("Backdated Lock Day must be between 1 and 31"))
 
 
-def _validate_purchase_total_limits(rows):
-	rows = sorted(rows, key=lambda row: row.level)
-	if len(rows) > 1:
-		rows[-1].payment_limit = 0
-	limited_rows = rows if len(rows) == 1 else rows[:-1]
-	previous_limit = None
-	for row in limited_rows:
-		raw_limit = row.get("payment_limit")
-		if raw_limit not in (None, "") and flt(raw_limit) < 0:
-			frappe.throw(_("Payment Limit cannot be negative"))
-		if raw_limit in (None, "") or (len(rows) > 1 and not flt(raw_limit)):
-			if row.level == 1:
-				frappe.throw(
-					_("Payment Limit is mandatory at Level 1 when Purchase Total Approval is enabled")
-				)
-			frappe.throw(
-				_("Payment Limit is required at Level {0} before adding Level {1}").format(
-					row.level, row.level + 1
-				)
-			)
-		limit = flt(raw_limit)
-		if previous_limit is not None and limit <= previous_limit:
-			frappe.throw(_("Payment Limits must increase with each non-final approval level"))
-		previous_limit = limit
-
-
-def _validate_levels(rows, control_type):
-	if not rows:
-		frappe.throw(
-			_("At least one approver is required when {0} is enabled").format(
-				control_type.replace("_", " ").title()
-			)
-		)
-	seen = set()
+def _validate_payment_groups(rows):
 	groups = {}
 	for row in rows:
 		if not row.approver_role:
-			frappe.throw(_("Every approval level must have an Approver Role"))
+			frappe.throw(_("Every Payment Approval level must have an Approver Role"))
 		if not row.level or row.level < 1:
-			frappe.throw(_("Approval levels must be positive integers"))
-		if row.get("threshold") and row.get("threshold") < 0:
-			frappe.throw(_("Payment Limits cannot be negative"))
-		key = (row.get("payment_type") or "", row.get("mode_of_payment") or "", row.level)
-		if key in seen:
-			frappe.throw(
-				_("Duplicate approval level {0} for {1}").format(
-					row.level, row.get("payment_type") or control_type
-				)
-			)
-		seen.add(key)
-		group_key = key[:2] if control_type == "payment" else ("", "")
-		groups.setdefault(group_key, []).append(row.level)
+			frappe.throw(_("Payment Approval levels must be positive integers"))
+		key = (row.get("payment_type") or "", row.get("mode_of_payment") or "")
+		groups.setdefault(key, []).append(row)
+	for key, group_rows in groups.items():
+		label = " ".join(filter(None, key)) or _("Default Payment Approval")
+		sorted_rows = sorted(group_rows, key=lambda row: row.level)
+		_validate_sequential_levels(sorted_rows, label)
+		_validate_ascending_limits(sorted_rows, label)
 
-	for (payment_type, mode_of_payment), levels in groups.items():
-		expected = list(range(1, len(levels) + 1))
-		if sorted(levels) == expected:
-			continue
-		rule = control_type.replace("_", " ").title()
-		if control_type == "payment":
-			rule = payment_type or rule
-			if mode_of_payment:
-				rule = f"{rule} / {mode_of_payment}"
+
+def _validate_sequential_levels(rows, label):
+	if not rows:
+		frappe.throw(_("At least one approver is required when {0} is enabled").format(label))
+	seen = set()
+	for row in rows:
+		if not row.approver_role:
+			frappe.throw(_("Every {0} level must have an Approver Role").format(label))
+		if not row.level or row.level < 1:
+			frappe.throw(_("{0} levels must be positive integers").format(label))
+		if row.level in seen:
+			frappe.throw(_("Duplicate level {0} in {1}").format(row.level, label))
+		seen.add(row.level)
+	expected = list(range(1, len(rows) + 1))
+	if sorted(seen) != expected:
 		frappe.throw(
 			_(
-				"{0} approval levels must start at Level 1 and continue sequentially without gaps "
+				"{0} levels must start at Level 1 and continue sequentially without gaps "
 				"(1, 2, 3, ...). Found: {1}."
-			).format(rule, ", ".join(str(level) for level in sorted(levels)))
+			).format(label, ", ".join(str(level) for level in sorted(seen)))
 		)
+
+
+def _validate_ascending_limits(rows, label):
+	if not rows:
+		return
+	seen_levels = set()
+	previous_limit = None
+	for row in rows:
+		if not row.approver_role:
+			frappe.throw(_("Every {0} level must have an Approver Role").format(label))
+		if not row.level or row.level < 1:
+			frappe.throw(_("{0} levels must be positive integers").format(label))
+		if row.level in seen_levels:
+			frappe.throw(_("Duplicate level {0} in {1}").format(row.level, label))
+		seen_levels.add(row.level)
+		limit = flt(row.get("payment_limit") or row.get("threshold"))
+		if limit <= 0:
+			frappe.throw(_("{0} at Level {1} must have a positive Payment Limit").format(label, row.level))
+		if previous_limit is not None and limit <= previous_limit:
+			frappe.throw(_("{0} Payment Limits must increase strictly with each level").format(label))
+		previous_limit = limit
+
+
+def _level_value(level):
+	return level.level if hasattr(level, "level") else level["level"]
+
+
+def select_threshold_level(amount, levels, limits):
+	if not levels:
+		return None
+	first_level = _level_value(levels[0])
+	if amount < limits[first_level]:
+		return None
+	selected = first_level
+	for level in levels[1:]:
+		level_number = _level_value(level)
+		if amount >= limits[level_number]:
+			selected = level_number
+	return selected
 
 
 def get_approval_levels(branch, control_type, doc=None):
@@ -131,40 +152,67 @@ def get_payment_levels(config, doc):
 	payment_type = get_payment_type(doc)
 	exposures = _invoice_exposures(doc)
 	_set_payment_exposure_snapshot(doc, payment_type, exposures)
-	candidate_rows = [
-		row
-		for row in (config.get("custom_ury_payment_approval_levels") or [])
-		if row.payment_type == payment_type
-		and (not row.mode_of_payment or row.mode_of_payment == doc.get("mode_of_payment"))
-	]
-	specific_rows = [row for row in candidate_rows if row.mode_of_payment]
-	rows = specific_rows or candidate_rows
-	if not rows and payment_type in {"Cash", "Employee Advance", "Supplier Advance"}:
+	rows = config.get("custom_ury_payment_approval_levels") or []
+	candidate_rows = _matching_payment_rows(rows, payment_type, doc.get("mode_of_payment"))
+	if candidate_rows:
+		return _select_payment_levels(candidate_rows, config, doc, payment_type, exposures)
+	if payment_type in {"Cash", "Employee Advance", "Supplier Advance"}:
 		fieldname = (
 			"custom_ury_advance_approver_role"
 			if payment_type in {"Employee Advance", "Supplier Advance"}
 			else "custom_ury_cash_approver_role"
 		)
-		return [{"level": 1, "approver_role": config.get(fieldname), "approver_user": None}]
-	if not rows:
-		frappe.throw(
-			_("No {0} payment approval rule is configured for branch {1}").format(payment_type, config.name)
-		)
-	amount = _payment_amount(doc)
-	rows = sorted(rows, key=lambda row: row.level)
+		role = config.get(fieldname)
+		if role:
+			return [{"level": 1, "approver_role": role, "approver_user": None}]
+	return []
+
+
+def _matching_payment_rows(rows, payment_type, mode_of_payment):
+	exact_type_mode = []
+	exact_type_blank_mode = []
+	blank_type_exact_mode = []
+	blank_type_blank_mode = []
 	for row in rows:
-		threshold = row.threshold
-		if payment_type == "Bank" and threshold in (None, 0):
-			threshold = config.get("custom_ury_default_bank_threshold")
-		if threshold and (
-			all(exposure["cumulative_amount"] <= threshold for exposure in exposures)
-			if exposures
-			else amount <= threshold
-		):
-			return [_level_dict(row)]
-	if rows[-1].level != 1 or len(rows) == 1:
-		return [_level_dict(rows[-1])]
-	return [_level_dict(rows[-1])]
+		row_type = row.get("payment_type") or ""
+		row_mode = row.get("mode_of_payment") or ""
+		if row_type == payment_type and row_mode == mode_of_payment:
+			exact_type_mode.append(row)
+		elif row_type == payment_type and not row_mode:
+			exact_type_blank_mode.append(row)
+		elif not row_type and row_mode == mode_of_payment:
+			blank_type_exact_mode.append(row)
+		elif not row_type and not row_mode:
+			blank_type_blank_mode.append(row)
+	for group in (exact_type_mode, exact_type_blank_mode, blank_type_exact_mode, blank_type_blank_mode):
+		if group:
+			return group
+	return []
+
+
+def _select_payment_levels(rows, config, doc, payment_type, exposures):
+	rows = sorted(rows, key=lambda row: row.level)
+	limits = {row.level: flt(row.get("threshold") or _bank_fallback(config, payment_type)) for row in rows}
+	amount = _payment_amount(doc)
+	if exposures:
+		results = []
+		for exposure in exposures:
+			level = select_threshold_level(exposure["cumulative_amount"], rows, limits)
+			if level is not None:
+				results.append(level)
+		target_level = max(results) if results else None
+	else:
+		target_level = select_threshold_level(amount, rows, limits)
+	if target_level is None:
+		return []
+	selected = next(level for level in rows if _level_value(level) == target_level)
+	return _level_dicts([selected])
+
+
+def _bank_fallback(config, payment_type):
+	if payment_type == "Bank":
+		return flt(config.get("custom_ury_default_bank_threshold"))
+	return 0
 
 
 def get_payment_type(doc):
@@ -199,9 +247,14 @@ def _invoice_exposures(doc):
 		if row.reference_doctype not in {"Purchase Invoice", "Sales Invoice"} or not row.reference_name:
 			continue
 		key = (row.reference_doctype, row.reference_name)
-		exchange_rate = flt(
-			doc.get("source_exchange_rate") if doc.payment_type == "Receive" else doc.get("target_exchange_rate")
-		) or 1
+		exchange_rate = (
+			flt(
+				doc.get("source_exchange_rate")
+				if doc.payment_type == "Receive"
+				else doc.get("target_exchange_rate")
+			)
+			or 1
+		)
 		exposure = current.setdefault(
 			key,
 			{
@@ -278,9 +331,7 @@ def _submitted_invoice_payments(doc, references):
 	finally:
 		read_db.close()
 	exchange_rates = {
-		row.name: flt(
-			row.source_exchange_rate if row.payment_type == "Receive" else row.target_exchange_rate
-		)
+		row.name: flt(row.source_exchange_rate if row.payment_type == "Receive" else row.target_exchange_rate)
 		or 1
 		for row in payment_rows
 	}
@@ -294,9 +345,14 @@ def _submitted_invoice_payments(doc, references):
 def _set_payment_exposure_snapshot(doc, payment_type, exposures):
 	if doc.doctype != "Payment Entry" or not doc.meta.has_field("custom_ury_payment_exposure_snapshot"):
 		return
-	exchange_rate = flt(
-		doc.get("source_exchange_rate") if doc.payment_type == "Receive" else doc.get("target_exchange_rate")
-	) or 1
+	exchange_rate = (
+		flt(
+			doc.get("source_exchange_rate")
+			if doc.payment_type == "Receive"
+			else doc.get("target_exchange_rate")
+		)
+		or 1
+	)
 	payload = {
 		"payment_classification": payment_type,
 		"party_type": doc.get("party_type"),
@@ -318,6 +374,18 @@ def _payment_amount(doc):
 	return flt(
 		doc.get("advance_amount") if doc.doctype == "Employee Advance" else doc.get("base_paid_amount")
 	)
+
+
+def _level_dicts(rows):
+	levels = []
+	seen = set()
+	for row in rows:
+		level = _level_dict(row)
+		identity = (level["approver_role"], level["approver_user"])
+		if identity not in seen:
+			levels.append(level)
+			seen.add(identity)
+	return levels
 
 
 def _level_dict(row):

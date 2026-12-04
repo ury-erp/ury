@@ -3,6 +3,9 @@ const CONTROL_LABELS = {
 	purchase_price: "Purchase Price Hike",
 	expense: "Expense / Budget",
 	backdated: "Backdated Entry",
+	master_data: "Master Data",
+	stock: "Stock / Adjustment",
+	cancellation: "Cancellation",
 	payment: "Payment",
 };
 

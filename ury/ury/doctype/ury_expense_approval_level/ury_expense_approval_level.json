@@ -10,7 +10,7 @@
    "label": "Level",
    "reqd": 1,
    "in_list_view": 1,
-   "description": "Expense authority order. Within-budget expenses require Level 1 only; over-budget expenses require every configured level in sequence."
+   "description": "Retained for historical data only. Expense approval now uses the two role fields configured on the Branch: Expense Up to Budget Approval and Expense Above Budget Approval."
   },
   {
    "fieldname": "approver_role",

@@ -71,6 +71,28 @@ def _without_whole_number_suffixes(value):
 	return re.sub(r"(?<![\d.])(\d+)\.0+(?!\d)", r"\1", value or "")
 
 
+def _restore_native_purchase_rates(doc, data):
+	if (
+		doc.doctype not in {"Purchase Order", "Purchase Receipt", "Purchase Invoice"}
+		or not doc.name
+		or doc.get("__islocal")
+		or not frappe.db.exists(doc.doctype, doc.name)
+	):
+		return
+	child_doctype = f"{doc.doctype} Item"
+	if not frappe.get_meta(child_doctype).has_field("last_purchase_rate"):
+		return
+	stored_rows = frappe.get_all(
+		child_doctype,
+		filters={"parent": doc.name},
+		fields=["name", "last_purchase_rate"],
+	)
+	stored_rates = {row.name: row.last_purchase_rate for row in stored_rows}
+	for row in data.get("items") or []:
+		if row.get("name") in stored_rates and "last_purchase_rate" in row:
+			row["last_purchase_rate"] = stored_rates[row["name"]]
+
+
 def document_hash(doc, action="submit"):
 	data = doc.as_dict()
 	blank_word_fields = [
@@ -90,6 +112,7 @@ def document_hash(doc, action="submit"):
 	if doc.doctype == "Purchase Receipt":
 		for row in data.get("items") or []:
 			row["received_stock_qty"] = 0
+	_restore_native_purchase_rates(doc, data)
 	if (
 		doc.doctype == "Payment Entry"
 		and data.get("remarks")
@@ -249,7 +272,10 @@ def get_document_approvals(reference_doctype: str, reference_name: str, action: 
 			(item for item in levels if item["level"] > request_doc.current_level),
 			{},
 		)
-		can_decide = document.docstatus == 0 and request_doc.status in OPEN_STATUSES
+		action_allowed = (action == "submit" and document.docstatus == 0) or (
+			action == "cancel" and document.docstatus == 1
+		)
+		can_decide = action_allowed and request_doc.status in OPEN_STATUSES
 		if can_decide:
 			try:
 				_validate_approver(request_doc)
@@ -292,7 +318,11 @@ def _price_comparison_details(request_doc, document):
 		row = item_rows.get(comparison.get("item_row"))
 		if not row:
 			row = next(
-				(item for item in document.get("items") or [] if item.item_code == comparison.get("item_code")),
+				(
+					item
+					for item in document.get("items") or []
+					if item.item_code == comparison.get("item_code")
+				),
 				None,
 			)
 		comparison.setdefault("currency", document.get("currency"))
@@ -342,9 +372,15 @@ def decide_approval(request_name, action, remarks=None):
 			remarks=remarks,
 			level_changed=old_level != request_doc.current_level,
 		)
+	if action == "approve" and request_doc.status == "Approved":
+		from ury.ury.approval.master_data import apply_approved_change
+
+		apply_approved_change(request_doc)
 	if action == "reject":
 		from ury.ury.approval.budget import release_for_request
+		from ury.ury.approval.master_data import reject_change
 
+		reject_change(request_doc)
 		release_for_request(request_doc)
 	return request_doc
 
@@ -369,28 +405,19 @@ def _validate_approver(request_doc):
 	allowed = user == level.get("approver_user") or (
 		level.get("approver_role") and level["approver_role"] in frappe.get_roles(user)
 	)
+	if not allowed and request_doc.get("escalated_to_level"):
+		escalated = next(
+			(row for row in levels if row["level"] == request_doc.escalated_to_level),
+			None,
+		)
+		if escalated:
+			allowed = user == escalated.get("approver_user") or (
+				escalated.get("approver_role") and escalated["approver_role"] in frappe.get_roles(user)
+			)
 	if not allowed:
 		frappe.throw(_("You are not the configured approver for this level"), frappe.PermissionError)
 	if user == request_doc.requester:
-		allow_self = frappe.db.get_value("Branch", request_doc.branch, "custom_ury_allow_self_approval")
-		if not allow_self and not _is_within_budget_manager_self_approval(request_doc, levels, level):
-			frappe.throw(_("Requesters cannot approve their own requests"), frappe.PermissionError)
-
-
-def _is_within_budget_manager_self_approval(request_doc, levels, level):
-	if (
-		request_doc.control_type != "expense"
-		or request_doc.reference_doctype != "Employee Advance"
-		or request_doc.current_level != 1
-		or level.get("approver_role") != "URY Manager"
-		or len(levels) != 1
-	):
-		return False
-	try:
-		details = json.loads(request_doc.details or "[]")
-	except (TypeError, ValueError):
-		return False
-	return bool(details) and all(flt(row.get("amount")) <= flt(row.get("available")) for row in details)
+		frappe.throw(_("Requesters cannot approve their own requests"), frappe.PermissionError)
 
 
 def _set_status(request_doc, status, log_action, remarks=None, release=True):
@@ -457,6 +484,10 @@ def _notify_status_change(request_doc, old_status, new_status, remarks=None, lev
 				"subject": subject,
 			}
 		).insert(ignore_permissions=True)
+	from ury.ury.approval.notifications import send_approval_event
+
+	event = "pending" if new_status == "Pending" else new_status.lower()
+	send_approval_event(request_doc, event, remarks=remarks)
 
 
 def _latest_request(reference_doctype, reference_name, control_type, action):
