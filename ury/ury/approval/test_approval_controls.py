@@ -3344,3 +3344,46 @@ class TestApprovalControls(IntegrationTestCase):
 		frappe.set_user(self.requester.name)
 		with self.assertRaises(frappe.PermissionError):
 			get_expense_budget_summary(request.name)
+
+
+	def test_expense_budget_summary_for_non_expense_account(self):
+		self._configure("expense")
+		self.approver.add_roles("Finance Head")
+		stock_account = frappe.db.get_value(
+			"Account", {"company": self.company, "account_type": "Stock", "is_group": 0}, "name"
+		)
+		if not stock_account:
+			self.skipTest("No stock account available for non-expense scenario")
+		item = make_item(is_stock_item=0)
+		doc = frappe.get_doc(
+			{
+				"doctype": "Purchase Invoice",
+				"company": self.company,
+				"supplier": self._supplier().name,
+				"posting_date": nowdate(),
+				"bill_date": nowdate(),
+				"due_date": nowdate(),
+				"currency": frappe.get_cached_value("Company", self.company, "default_currency"),
+				"conversion_rate": 1,
+				"custom_ury_branch": self.branch.name,
+				"items": [
+					{
+						"item_code": item.name,
+						"qty": 1,
+						"uom": item.stock_uom,
+						"rate": 5000,
+						"expense_account": stock_account,
+						"cost_center": self.cost_center,
+					}
+				],
+			}
+		).insert(ignore_permissions=True)
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
+		)
+		frappe.set_user(self.approver.name)
+		summary = get_expense_budget_summary(request.name)
+		self.assertEqual(len(summary["budgets"]), 0)
+		self.assertEqual(len(summary["missing"]), 1)
+		self.assertEqual(summary["missing"][0]["account"], stock_account)
+		self.assertFalse(summary["missing"][0]["is_expense_account"])

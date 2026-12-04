@@ -390,8 +390,6 @@ def get_expense_budget_summary(request_name):
 	groups = {}
 	missing = []
 	for row in rows:
-		if frappe.db.get_value("Account", row.expense_account, "root_type") != "Expense":
-			continue
 		match = _find_budget(doc, row)
 		if not match:
 			missing.append(
@@ -399,6 +397,10 @@ def get_expense_budget_summary(request_name):
 					"account": row.expense_account,
 					"cost_center": row.cost_center,
 					"amount": flt(row.amount),
+					"is_expense_account": frappe.db.get_value(
+						"Account", row.expense_account, "root_type"
+					)
+					== "Expense",
 				}
 			)
 			continue

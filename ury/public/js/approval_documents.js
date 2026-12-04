@@ -275,16 +275,23 @@
 					)}</div>`;
 					html += `<table class="table table-bordered">
 						<thead>
-							<tr><th>${__("Account")}</th><th>${__("Cost Center")}</th><th class="text-right">${__(
-								"Amount"
-							)}</th></tr>
+							<tr>
+								<th>${__("Account")}</th>
+								<th>${__("Cost Center")}</th>
+								<th class="text-right">${__("Amount")}</th>
+								<th>${__("Note")}</th>
+							</tr>
 						</thead>
 						<tbody>`;
 					missing.forEach((row) => {
+						const note = row.is_expense_account
+							? __("No matching budget")
+							: __("Not an expense account; no budget lookup performed");
 						html += `<tr>
 							<td>${frappe.utils.escape_html(row.account)}</td>
 							<td>${frappe.utils.escape_html(row.cost_center)}</td>
 							<td class="text-right">${format_currency(row.amount, currency)}</td>
+							<td>${frappe.utils.escape_html(note)}</td>
 						</tr>`;
 					});
 					html += `</tbody></table>`;
