@@ -353,3 +353,21 @@ Current result:
 Branch: `feature/approval-control-system-v16`  
 Commit: `64b4a36be`  
 PR: https://github.com/ury-erp/ury/pull/668
+
+
+### 9.9 Expense / Budget approval confirmation dialog
+
+**Manual check:** Open a pending Expense/Budget approval as the configured approver and click **Approve Expense / Budget**.
+
+**Expected:** A dialog opens showing the transaction reference and a budget table with Allocated, Utilized, Available, Expense Amount and Excess. If the expense exceeds the available budget, a warning is shown. Cancel leaves the approval Pending; Approve executes the existing approval workflow.
+
+**Verification result:** PASS. Automated regression tests exercise the backend API and the four main scenarios:
+
+```bash
+bench --site uryv16.localhost run-tests --app ury --module ury.ury.approval.test_approval_controls --test test_expense_budget_summary_within_budget
+bench --site uryv16.localhost run-tests --app ury --module ury.ury.approval.test_approval_controls --test test_expense_budget_summary_exceeds_budget
+bench --site uryv16.localhost run-tests --app ury --module ury.ury.approval.test_approval_controls --test test_expense_budget_summary_no_budget
+bench --site uryv16.localhost run-tests --app ury --module ury.ury.approval.test_approval_controls --test test_expense_budget_summary_unauthorized_user
+```
+
+All pass. The API reuses the existing ERPNext budget availability logic (`available_budget`) so values are consistent with the routing decision.
