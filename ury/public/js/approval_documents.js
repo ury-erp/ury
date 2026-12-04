@@ -149,6 +149,7 @@
 				frappe.ury.price_hike_review.show({
 					request,
 					document_name: frm.doc.name,
+					branch: request.branch || frm.doc.custom_ury_branch || frm.doc.branch,
 					on_approve: () => decide(frm, request, "approve"),
 				});
 				return;

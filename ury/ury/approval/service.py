@@ -294,6 +294,7 @@ def get_document_approvals(reference_doctype: str, reference_name: str, action: 
 				"next_approver_role": next_level.get("approver_role"),
 				"next_approver_user": next_level.get("approver_user"),
 				"requested_amount": request_doc.requested_amount,
+				"branch": request_doc.branch,
 				"price_comparisons": _price_comparison_details(request_doc, document),
 				"is_open": request_doc.status in OPEN_STATUSES,
 				"can_decide": can_decide,

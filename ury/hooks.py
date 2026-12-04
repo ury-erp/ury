@@ -64,6 +64,7 @@ doctype_js = {
         "public/js/production_plan_cancel_guard.js",
         "public/js/production_plan_prepare.js",
     ],
+    "Item": "public/js/item_price_control.js",
     "Purchase Receipt": "public/js/approval_documents.js",
     "Purchase Invoice": "public/js/approval_documents.js",
     "Payment Entry": "public/js/approval_documents.js",
@@ -274,6 +275,13 @@ doc_events = {
             "ury.ury.analytics_access.on_user_update",
         ],
         "on_trash": "ury.ury.api.chairman_wa_identity.on_user_trash",
+    },
+    "Purchase Order": {
+        "before_validate": "ury.ury.approval.purchases.before_validate",
+        "validate": ["ury.ury.approval.purchases.validate", "ury.ury.approval.periods.validate"],
+        "before_submit": ["ury.ury.approval.purchases.before_submit", "ury.ury.approval.periods.before_submit"],
+        "before_cancel": "ury.ury.approval.cancellations.before_cancel",
+        "on_cancel": ["ury.ury.approval.purchases.on_cancel", "ury.ury.approval.periods.on_cancel"],
     },
     "Purchase Receipt": {
         "before_validate": "ury.ury.approval.purchases.before_validate",

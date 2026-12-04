@@ -1,0 +1,37 @@
+{
+ "actions": [],
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["branch", "warning_price_limit", "warning_percentage_limit", "enabled"],
+ "fields": [
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch",
+   "options": "Branch",
+   "reqd": 1
+  },
+  {
+   "fieldname": "warning_price_limit",
+   "fieldtype": "Currency",
+   "label": "Warning Price Limit",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "warning_percentage_limit",
+   "fieldtype": "Percent",
+   "label": "Warning Percentage Limit",
+   "non_negative": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled"
+  }
+ ],
+ "istable": 1,
+ "module": "URY",
+ "name": "URY Item Price Warning Limit",
+ "permissions": []
+}

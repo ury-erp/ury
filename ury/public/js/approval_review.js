@@ -83,22 +83,32 @@ frappe.provide("frappe.ury.price_hike_review");
 					row.reference_source === "Last Purchase Rate"
 						? __("Last Purchase Rate")
 						: `${__("Price List")}: ${row.price_list || ""}`;
+				const inherited = row.inherited_from
+					? `<span class="badge badge-info" title="${__("Approval inherited from source document")}">${__("Inherited from {0} {1}", [
+							escape(row.inherited_from.source_doctype || ""),
+							escape(row.inherited_from.source_document || ""),
+						])}</span>`
+					: "";
 				return `<div class="mb-4" data-item-code="${escape(row.item_code)}">
+					<div class="d-flex justify-content-between align-items-center mb-1">
+						<h6 class="mb-0">${item}</h6>
+						${inherited}
+					</div>
 					<div class="table-responsive">
 						<table class="table table-bordered table-sm ury-price-hike-comparison">
 							<thead><tr>
-								<th>${__("Item")}</th>
 								<th class="text-right">${__("Quantity")}</th>
 								<th class="text-right">${__("Reference Rate")}</th>
+								<th class="text-right">${__("Reference Source")}</th>
 								<th class="text-right">${__("Purchase Rate")}</th>
 								<th class="text-right">${__("Increase")}</th>
 								<th class="text-right">${__("Increase %")}</th>
 								<th>${__("Required Authority")}</th>
 							</tr></thead>
 							<tbody><tr>
-								<td>${item}</td>
 								<td class="text-right">${escape(format_number(row.quantity || 0))} ${escape(row.uom)}</td>
-								<td class="text-right">${money(row.reference_rate, currency)}<br><small class="text-muted">${escape(reference_source)}</small></td>
+								<td class="text-right">${money(row.reference_rate, currency)}</td>
+								<td class="text-right"><small class="text-muted">${escape(reference_source)}</small></td>
 								<td class="text-right"><strong>${money(row.rate, currency)}</strong></td>
 								<td class="text-right text-warning"><strong>+${money(row.difference, currency)}</strong></td>
 								<td class="text-right text-warning"><strong>+${percentage(row.percentage)}</strong></td>
@@ -112,7 +122,7 @@ frappe.provide("frappe.ury.price_hike_review");
 			.join("");
 	}
 
-	function show({ request, details, document_name, on_approve }) {
+	function show({ request, details, document_name, branch, on_approve }) {
 		const comparisons = parse_comparisons(details || request.price_comparisons);
 		const approver = request.approver_role || request.approver_user || __("Not configured");
 		const can_approve = typeof on_approve === "function";
@@ -126,8 +136,12 @@ frappe.provide("frappe.ury.price_hike_review");
 				on_approve();
 			},
 		});
+		const branch_tag = branch
+			? `<span class="badge badge-light ml-2">${__("Branch")}: ${escape(branch)}</span>`
+			: "";
 		const heading = `<div class="alert alert-warning">
 			<strong>${__("Level {0} approval: {1}", [escape(request.current_level), escape(approver)])}</strong>
+			${branch_tag}
 			<div>${escape(document_name || request.reference_name)}</div>
 		</div>
 		<p class="text-muted">${__(

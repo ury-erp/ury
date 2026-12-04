@@ -2,7 +2,7 @@ import json
 from collections import defaultdict
 
 import frappe
-from frappe.utils import get_url_to_form, now_datetime, nowdate
+from frappe.utils import flt, get_url_to_form, now_datetime, nowdate
 
 
 def send_approval_event(request_doc, event, remarks=None):
@@ -117,6 +117,8 @@ def _send_delivery(delivery, request_doc, remarks=None, message=None):
 
 
 def _message(request_doc, event, remarks=None):
+	if request_doc.control_type == "purchase_price":
+		return _purchase_price_message(request_doc, event, remarks)
 	link = get_url_to_form(request_doc.reference_doctype, request_doc.reference_name)
 	lines = [
 		f"URY approval {event}: {request_doc.reference_doctype} {request_doc.reference_name}",
@@ -127,6 +129,80 @@ def _message(request_doc, event, remarks=None):
 		lines.append(f"Amount: {request_doc.requested_amount}")
 	if remarks:
 		lines.append(f"Remarks: {remarks}")
+	lines.append(link)
+	return "\n".join(lines)
+
+
+def _purchase_price_message(request_doc, event, remarks=None):
+	link = get_url_to_form(request_doc.reference_doctype, request_doc.reference_name)
+	if event in {"approved"}:
+		header = "PURCHASE PRICE APPROVED"
+	elif event in {"rejected"}:
+		header = "PURCHASE PRICE REJECTED"
+	elif event in {"pending", "price_hike", "high_impact"}:
+		header = "PURCHASE PRICE APPROVAL REQUIRED"
+	else:
+		header = f"PURCHASE PRICE {event.upper()}"
+
+	lines = [
+		header,
+		f"Transaction: {request_doc.reference_doctype} {request_doc.reference_name}",
+		f"Branch: {request_doc.branch}",
+	]
+
+	details = []
+	if request_doc.details:
+		try:
+			parsed = json.loads(request_doc.details)
+			if isinstance(parsed, list):
+				details = parsed
+		except (TypeError, ValueError):
+			details = []
+
+	levels = []
+	if request_doc.approval_plan:
+		try:
+			parsed = json.loads(request_doc.approval_plan)
+			if isinstance(parsed, list):
+				levels = parsed
+		except (TypeError, ValueError):
+			levels = []
+	current_level = next(
+		(level for level in levels if level.get("level") == request_doc.current_level), {}
+	)
+
+	for row in details:
+		if not isinstance(row, dict):
+			continue
+		item = row.get("item_code") or "Item"
+		item_name = row.get("item_name")
+		if item_name and item_name != item:
+			item = f"{item} ({item_name})"
+		reference_rate = flt(row.get("reference_rate"))
+		rate = flt(row.get("rate"))
+		difference = flt(row.get("difference"))
+		percentage = flt(row.get("percentage"))
+		reference_source = row.get("reference_source") or "Price List"
+		lines.append("")
+		lines.append(f"Item: {item}")
+		lines.append(f"Reference Price: {reference_rate}")
+		lines.append(f"Reference Source: {reference_source}")
+		lines.append(f"Current Purchase Rate: {rate}")
+		lines.append(f"Price Increase: {difference} ({percentage:.2f}%)")
+		if row.get("inherited_from"):
+			inherited = row["inherited_from"]
+			lines.append(
+				f"Approval inherited from: {inherited.get('source_doctype')} {inherited.get('source_document')}"
+			)
+		else:
+			lines.append(f"Approval Level: Level {row.get('approval_level')}")
+			if current_level.get("approver_role"):
+				lines.append(f"Approver: {current_level['approver_role']}")
+
+	if remarks:
+		lines.append("")
+		lines.append(f"Remarks: {remarks}")
+	lines.append("")
 	lines.append(link)
 	return "\n".join(lines)
 

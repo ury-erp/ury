@@ -20,31 +20,61 @@ APPROVAL_LIMIT_FIELDS = ("approval_price_limit", "approval_percentage_limit")
 def validate_item(doc, method=None):
 	if not doc.get("custom_ury_enable_price_control"):
 		return
-	for fieldname in WARNING_FIELDS:
-		_require_limit(doc.get(fieldname), doc.meta.get_label(fieldname))
-	rows = doc.get("custom_ury_price_approval_limits") or []
-	if not rows:
-		frappe.throw(_("At least one Item price approval limit is required when Price Control is enabled"))
-	seen = set()
-	for row in rows:
-		if not row.level or row.level < 1:
-			frappe.throw(_("Item price approval levels must be positive integers"))
-		if row.level in seen:
-			frappe.throw(_("Duplicate Item price approval level {0}").format(row.level))
-		seen.add(row.level)
-		for fieldname in APPROVAL_LIMIT_FIELDS:
-			_require_limit(row.get(fieldname), row.meta.get_label(fieldname), row.level)
-
-
-def _require_limit(value, label, level=None):
-	if value in (None, ""):
+	if not _has_any_valid_threshold(doc):
 		frappe.throw(
-			_("{0} is mandatory when Item Price Control is enabled{1}").format(
-				label, _(" at level {0}").format(level) if level else ""
+			_(
+				"Please configure at least one Warning Price/Percentage or Approval Price/Percentage limit "
+				"before enabling Purchase Price Control."
 			)
 		)
-	if flt(value) < 0:
-		frappe.throw(_("{0} cannot be negative").format(label))
+	seen_branches = set()
+	for row in doc.get("custom_ury_price_warning_limits") or []:
+		if not row.branch:
+			frappe.throw(_("Branch is required for each branch-wise warning limit"))
+		if row.branch in seen_branches:
+			frappe.throw(_("Duplicate branch-wise warning limit for {0}").format(row.branch))
+		seen_branches.add(row.branch)
+		if not _is_valid_warning_row(row):
+			frappe.throw(
+				_(
+					"Branch-wise warning limit for {0} must have at least a Warning Price Limit or a Warning Percentage Limit."
+				).format(row.branch)
+			)
+	seen_levels = set()
+	for row in doc.get("custom_ury_price_approval_limits") or []:
+		if not row.level or row.level < 1:
+			frappe.throw(_("Item price approval levels must be positive integers"))
+		if row.level in seen_levels:
+			frappe.throw(_("Duplicate Item price approval level {0}").format(row.level))
+		seen_levels.add(row.level)
+		if not _is_valid_approval_row(row):
+			frappe.throw(
+				_(
+					"Approval level {0} must have at least an Approval Price Limit or an Approval Percentage Limit."
+				).format(row.level)
+			)
+
+
+def _has_any_valid_threshold(doc):
+	if flt(doc.get("custom_ury_warning_price_limit")) > 0:
+		return True
+	if flt(doc.get("custom_ury_warning_percentage_limit")) > 0:
+		return True
+	for row in doc.get("custom_ury_price_warning_limits") or []:
+		if row.enabled and _is_valid_warning_row(row):
+			return True
+	for row in doc.get("custom_ury_price_approval_limits") or []:
+		if _is_valid_approval_row(row):
+			return True
+	return False
+
+
+def _is_valid_warning_row(row):
+	return flt(row.get("warning_price_limit")) > 0 or flt(row.get("warning_percentage_limit")) > 0
+
+
+def _is_valid_approval_row(row):
+	return flt(row.get("approval_price_limit")) > 0 or flt(row.get("approval_percentage_limit")) > 0
 
 
 def before_validate(doc, method=None):
@@ -98,7 +128,35 @@ def validate(doc, method=None):
 			doc, "purchase_price", remarks="Purchase price no longer requires approval", force=True
 		)
 		return
-	target_level = max(row["approval_level"] for row in violations)
+
+	for result in violations:
+		inherited = _find_inherited_approval(result, doc)
+		if inherited:
+			result["inherited_from"] = inherited
+
+	new_violations = [row for row in violations if not row.get("inherited_from")]
+	inherited_violations = [row for row in violations if row.get("inherited_from")]
+
+	if inherited_violations:
+		_inherit_approved_snapshot(doc, snapshots, inherited_violations)
+
+	if not new_violations:
+		for warning in warnings:
+			frappe.msgprint(warning, indicator="orange")
+		if inherited_violations:
+			frappe.msgprint(
+				_(
+					"Purchase price hike is covered by approved source document(s); no new approval required."
+				),
+				indicator="green",
+			)
+		invalidate_requests(
+			doc, "purchase_price", remarks="Purchase price hike covered by inherited approval", force=True
+		)
+		return
+
+	# Only include non-inherited violations in the approval request
+	target_level = max(row["approval_level"] for row in new_violations)
 	selected_levels = [level for level in levels if level["level"] == target_level]
 	if not selected_levels:
 		frappe.throw(_("No approver is configured for purchase price level {0}").format(target_level))
@@ -115,7 +173,7 @@ def validate(doc, method=None):
 		branch,
 		levels=selected_levels,
 		amount=amount,
-		details=json.dumps(violations, sort_keys=True),
+		details=json.dumps(new_violations, sort_keys=True),
 	)
 	from ury.ury.approval.notifications import send_approval_event
 
@@ -139,6 +197,71 @@ def on_cancel(doc, method=None):
 	branch = approval_branch(doc)
 	if branch and control_enabled(branch, "purchase_price"):
 		invalidate_requests(doc, "purchase_price", remarks="Source document cancelled", force=True)
+
+
+def _find_inherited_approval(result, doc):
+	"""Return source approval details if the row's rate was already approved in a linked source document."""
+	item_code = result.get("item_code")
+	rate = flt(result.get("rate"))
+	uom = result.get("uom")
+	for source_doctype, source_name, source_item_name in _source_documents(doc):
+		if not source_name:
+			continue
+		request = frappe.get_all(
+			"URY Approval Request",
+			filters={
+				"reference_doctype": source_doctype,
+				"reference_name": source_name,
+				"control_type": "purchase_price",
+				"status": "Approved",
+			},
+			fields=["name", "details"],
+			order_by="creation desc",
+			limit=1,
+		)
+		if not request:
+			continue
+		try:
+			source_details = json.loads(request[0].details or "[]")
+		except (TypeError, ValueError):
+			continue
+		for source_row in source_details:
+			if not isinstance(source_row, dict):
+				continue
+			if source_row.get("item_code") != item_code:
+				continue
+			if flt(source_row.get("rate")) != rate:
+				continue
+			if uom and source_row.get("uom") and source_row.get("uom") != uom:
+				continue
+			return {
+				"source_doctype": source_doctype,
+				"source_document": source_name,
+				"source_item_row": source_item_name,
+				"source_approval_request": request[0].name,
+				"source_approved_rate": source_row.get("rate"),
+				"source_reference_rate": source_row.get("reference_rate"),
+			}
+	return None
+
+
+def _source_documents(doc):
+	"""Yield (doctype, name, item_row_name) for linked purchase source rows."""
+	for row in doc.get("items") or []:
+		po_detail = row.get("purchase_order_item") or row.get("po_detail")
+		if row.get("purchase_order") and po_detail:
+			yield ("Purchase Order", row.purchase_order, po_detail)
+		if row.get("purchase_receipt") and row.get("pr_detail"):
+			yield ("Purchase Receipt", row.purchase_receipt, row.pr_detail)
+
+
+def _inherit_approved_snapshot(doc, snapshots, inherited_violations):
+	"""Record inherited approval references in the price control snapshot."""
+	for violation in inherited_violations:
+		row_name = violation.get("item_row")
+		if row_name and row_name in snapshots:
+			snapshots[row_name]["inherited_from"] = violation.get("inherited_from")
+	doc.custom_ury_price_control_snapshot = json.dumps(snapshots, sort_keys=True)
 
 
 def _capture_price_snapshot(doc, branch):
@@ -225,11 +348,12 @@ def _evaluate_row(row, item, levels, snapshot, branch=None, company=None):
 		warning = _("Item {0}: rate {1} exceeds the {2} price {3} by {4} ({5:.2f}%).").format(
 			row.item_code, rate, snapshot.get("price_list"), reference_rate, difference, percentage
 		)
+	warning_limits = _warning_limits_for_context(item, branch)
 	warning_crossed = _crosses(
 		difference,
 		percentage,
-		item.custom_ury_warning_price_limit,
-		item.custom_ury_warning_percentage_limit,
+		warning_limits.get("warning_price_limit"),
+		warning_limits.get("warning_percentage_limit"),
 	)
 	limits = _approval_limits_for_context(item, levels, branch, company)
 	first_level = levels[0]["level"]
@@ -264,8 +388,8 @@ def _evaluate_row(row, item, levels, snapshot, branch=None, company=None):
 		"percentage": percentage,
 		"approval_level": approval_level,
 		"warning_limits": {
-			"price_limit": flt(item.custom_ury_warning_price_limit),
-			"percentage_limit": flt(item.custom_ury_warning_percentage_limit),
+			"price_limit": flt(warning_limits.get("warning_price_limit")),
+			"percentage_limit": flt(warning_limits.get("warning_percentage_limit")),
 		},
 		"approval_limits": [
 			{
@@ -305,12 +429,30 @@ def _approval_limits_for_context(item, levels, branch, company):
 	return limits
 
 
+def _warning_limits_for_context(item, branch):
+	candidates = [row for row in item.custom_ury_price_warning_limits if row.enabled and _is_valid_warning_row(row)]
+	for row in candidates:
+		if row.branch == branch:
+			return {
+				"warning_price_limit": row.warning_price_limit,
+				"warning_percentage_limit": row.warning_percentage_limit,
+			}
+	return {
+		"warning_price_limit": item.custom_ury_warning_price_limit,
+		"warning_percentage_limit": item.custom_ury_warning_percentage_limit,
+	}
+
+
 def _crosses_limit(difference, percentage, limit):
 	return _crosses(difference, percentage, limit.approval_price_limit, limit.approval_percentage_limit)
 
 
 def _crosses(difference, percentage, amount_limit, percentage_limit):
-	return difference > flt(amount_limit) or percentage > flt(percentage_limit)
+	amount_limit = flt(amount_limit)
+	percentage_limit = flt(percentage_limit)
+	amount_crossed = amount_limit > 0 and difference > amount_limit
+	percentage_crossed = percentage_limit > 0 and percentage > percentage_limit
+	return amount_crossed or percentage_crossed
 
 
 def _resolve_price_list_price(doc, row):
@@ -370,6 +512,27 @@ def _price_list_price(doc, row, price_list):
 		reverse=True,
 	)
 	return valid[0]
+
+
+@frappe.whitelist()
+def get_item_reference_price(item_code):
+	"""Return a reference purchase price for Item-master auto-calculation.
+
+	Priority: last purchase rate → Standard Buying price list.
+	Returns 0 if no reference is available.
+	"""
+	item = frappe.get_cached_doc("Item", item_code)
+	last_purchase_rate = flt(item.last_purchase_rate)
+	if last_purchase_rate > 0:
+		return last_purchase_rate
+	price = frappe.get_all(
+		"Item Price",
+		filters={"item_code": item_code, "price_list": "Standard Buying", "buying": 1},
+		fields=["price_list_rate"],
+		order_by="valid_from desc, creation desc",
+		limit=1,
+	)
+	return flt(price[0].price_list_rate) if price else 0
 
 
 def _document_currency_rate(doc, price):
