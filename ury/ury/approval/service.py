@@ -335,7 +335,7 @@ def _price_comparison_details(request_doc, document):
 
 @frappe.whitelist(methods=["POST"])
 def decide_approval(request_name, action, remarks=None):
-	if action not in {"approve", "reject", "request_changes"}:
+	if action not in {"approve", "reject"}:
 		frappe.throw(_("Unsupported approval action"))
 	request_doc = frappe.get_doc("URY Approval Request", request_name)
 	if request_doc.status not in OPEN_STATUSES:
@@ -356,11 +356,9 @@ def decide_approval(request_name, action, remarks=None):
 		else:
 			request_doc.status = "Approved"
 			request_doc.decided_at = now_datetime()
-	elif action == "reject":
+	else:
 		request_doc.status = "Rejected"
 		request_doc.decided_at = now_datetime()
-	else:
-		request_doc.status = "Changes Requested"
 	request_doc.flags.ury_approval_internal = True
 	request_doc.save(ignore_permissions=True)
 	_append_log(request_doc, action, remarks)
@@ -382,6 +380,7 @@ def decide_approval(request_name, action, remarks=None):
 
 		reject_change(request_doc)
 		release_for_request(request_doc)
+	_publish_status_change(request_doc)
 	return request_doc
 
 
@@ -430,6 +429,7 @@ def _set_status(request_doc, status, log_action, remarks=None, release=True):
 	request_doc.save(ignore_permissions=True)
 	_append_log(request_doc, log_action, remarks)
 	_notify_status_change(request_doc, old_status, status)
+	_publish_status_change(request_doc)
 	if release and status in {"Rejected", "Invalidated"}:
 		from ury.ury.approval.budget import release_for_request
 
@@ -477,8 +477,8 @@ def _notify_status_change(request_doc, old_status, new_status, remarks=None, lev
 			{
 				"doctype": "Notification Log",
 				"type": "Alert",
-				"document_type": "URY Approval Request",
-				"document_name": request_doc.name,
+				"document_type": request_doc.reference_doctype,
+				"document_name": request_doc.reference_name,
 				"for_user": user,
 				"from_user": frappe.session.user,
 				"subject": subject,
@@ -488,6 +488,20 @@ def _notify_status_change(request_doc, old_status, new_status, remarks=None, lev
 
 	event = "pending" if new_status == "Pending" else new_status.lower()
 	send_approval_event(request_doc, event, remarks=remarks)
+
+
+def _publish_status_change(request_doc):
+	frappe.publish_realtime(
+		"ury_approval_status_changed",
+		{
+			"reference_doctype": request_doc.reference_doctype,
+			"reference_name": request_doc.reference_name,
+			"control_type": request_doc.control_type,
+			"status": request_doc.status,
+			"current_level": request_doc.current_level,
+			"request_name": request_doc.name,
+		},
+	)
 
 
 def _latest_request(reference_doctype, reference_name, control_type, action):

@@ -156,14 +156,15 @@ def get_payment_levels(config, doc):
 	candidate_rows = _matching_payment_rows(rows, payment_type, doc.get("mode_of_payment"))
 	if candidate_rows:
 		return _select_payment_levels(candidate_rows, config, doc, payment_type, exposures)
-	if payment_type in {"Cash", "Employee Advance", "Supplier Advance"}:
-		fieldname = (
-			"custom_ury_advance_approver_role"
-			if payment_type in {"Employee Advance", "Supplier Advance"}
-			else "custom_ury_cash_approver_role"
-		)
-		role = config.get(fieldname)
-		if role:
+
+	threshold = _default_threshold(config, payment_type)
+	role = _default_payment_approver_role(config, payment_type)
+	if threshold > 0 and role:
+		amount = _payment_amount(doc)
+		if exposures:
+			if any(flt(e.get("cumulative_amount", 0)) >= threshold for e in exposures):
+				return [{"level": 1, "approver_role": role, "approver_user": None}]
+		elif flt(amount) >= threshold:
 			return [{"level": 1, "approver_role": role, "approver_user": None}]
 	return []
 
@@ -192,7 +193,9 @@ def _matching_payment_rows(rows, payment_type, mode_of_payment):
 
 def _select_payment_levels(rows, config, doc, payment_type, exposures):
 	rows = sorted(rows, key=lambda row: row.level)
-	limits = {row.level: flt(row.get("threshold") or _bank_fallback(config, payment_type)) for row in rows}
+	limits = {
+		row.level: flt(row.get("threshold") or _default_threshold(config, payment_type)) for row in rows
+	}
 	amount = _payment_amount(doc)
 	if exposures:
 		results = []
@@ -209,10 +212,16 @@ def _select_payment_levels(rows, config, doc, payment_type, exposures):
 	return _level_dicts([selected])
 
 
-def _bank_fallback(config, payment_type):
-	if payment_type == "Bank":
-		return flt(config.get("custom_ury_default_bank_threshold"))
-	return 0
+def _default_threshold(config, payment_type=None):
+	return flt(config.get("custom_ury_default_bank_threshold"))
+
+
+def _default_payment_approver_role(config, payment_type):
+	if payment_type == "Cash":
+		return config.get("custom_ury_cash_approver_role")
+	if payment_type in {"Employee Advance", "Supplier Advance"}:
+		return config.get("custom_ury_advance_approver_role")
+	return config.get("custom_ury_default_payment_approver_role")
 
 
 def get_payment_type(doc):

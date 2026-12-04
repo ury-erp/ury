@@ -8,19 +8,25 @@ from frappe.utils import get_url_to_form, now_datetime, nowdate
 def send_approval_event(request_doc, event, remarks=None):
 	recipients = _recipients_for_event(request_doc, event)
 	for recipient in recipients:
-		dedupe_key = f"{request_doc.name}:{event}:{request_doc.current_level}:{recipient['recipient_name'].lower()}"
+		dedupe_key = (
+			f"{request_doc.name}:{event}:{request_doc.current_level}:{recipient['recipient_name'].lower()}"
+		)
 		_deliver(request_doc, event, recipient, dedupe_key, remarks=remarks)
 
 
 def _recipients_for_event(request_doc, event):
 	levels = json.loads(request_doc.approval_plan)
-	current_level = request_doc.get("escalated_to_level") if event == "escalation" else request_doc.current_level
+	current_level = (
+		request_doc.get("escalated_to_level") if event == "escalation" else request_doc.current_level
+	)
 	current_level = current_level or request_doc.current_level
 	level = next((row for row in levels if row["level"] == current_level), {})
 	recipients = []
 	if event in {"pending", "approved", "rejected", "backdated", "reminder", "escalation", "digest"}:
 		if event in {"approved", "rejected"}:
-			recipients.append({"recipient_name": request_doc.requester, "recipient_user": request_doc.requester})
+			recipients.append(
+				{"recipient_name": request_doc.requester, "recipient_user": request_doc.requester}
+			)
 		else:
 			recipients.append(
 				{
@@ -111,7 +117,7 @@ def _send_delivery(delivery, request_doc, remarks=None, message=None):
 
 
 def _message(request_doc, event, remarks=None):
-	link = get_url_to_form("URY Approval Request", request_doc.name)
+	link = get_url_to_form(request_doc.reference_doctype, request_doc.reference_name)
 	lines = [
 		f"URY approval {event}: {request_doc.reference_doctype} {request_doc.reference_name}",
 		f"Control: {request_doc.control_type}; Branch: {request_doc.branch}",
@@ -206,7 +212,7 @@ def send_pending_digests():
 		recipient, first_request = entries[0]
 		lines = [f"URY pending approvals: {len(entries)} request(s)"]
 		lines.extend(
-			f"- {request_doc.reference_doctype} {request_doc.reference_name}: {get_url_to_form('URY Approval Request', request_doc.name)}"
+			f"- {request_doc.reference_doctype} {request_doc.reference_name}: {get_url_to_form(request_doc.reference_doctype, request_doc.reference_name)}"
 			for _, request_doc in entries[:10]
 		)
 		dedupe_key = f"digest:{nowdate()}:{key}"

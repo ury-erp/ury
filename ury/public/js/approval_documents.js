@@ -10,6 +10,19 @@
 		payment: "Payment",
 	};
 
+	frappe.realtime.on("ury_approval_status_changed", (payload) => {
+		const frm = cur_frm;
+		if (
+			!frm ||
+			frm.is_new() ||
+			frm.doc.doctype !== payload.reference_doctype ||
+			frm.doc.name !== payload.reference_name
+		) {
+			return;
+		}
+		load_approval_status(frm);
+	});
+
 	[
 		"Purchase Receipt",
 		"Purchase Invoice",
@@ -149,21 +162,15 @@
 
 		frm.add_custom_button(
 			__("Reject {0}", [control]),
-			() => prompt_remarks(frm, request, "reject"),
-			__("Approval")
-		);
-		frm.add_custom_button(
-			__("Request Changes: {0}", [control]),
-			() => prompt_remarks(frm, request, "request_changes"),
+			() => prompt_reject_remarks(frm, request),
 			__("Approval")
 		);
 	}
 
-	function prompt_remarks(frm, request, action) {
+	function prompt_reject_remarks(frm, request) {
 		const control = control_label(request);
-		const action_label = action === "reject" ? __("Reject") : __("Request Changes");
 		const dialog = new frappe.ui.Dialog({
-			title: `${action_label}: ${control}`,
+			title: `${__("Reject")}: ${control}`,
 			fields: [
 				{
 					fieldname: "remarks",
@@ -172,10 +179,10 @@
 					reqd: 1,
 				},
 			],
-			primary_action_label: action_label,
+			primary_action_label: __("Reject"),
 			primary_action(values) {
 				dialog.hide();
-				decide(frm, request, action, values.remarks);
+				decide(frm, request, "reject", values.remarks);
 			},
 		});
 		dialog.show();

@@ -1,9 +1,9 @@
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_fields
 
-ROLES = ("Restaurant Manager", "Finance Head", "Operations Head", "Higher Management")
+ROLES = ("Restaurant Manager", "Finance Head", "Operations Head", "Higher Management", "Area Manager")
 WORKFLOW_STATES = ("Pending", "Approved", "Rejected", "Changes Requested", "Invalidated")
-WORKFLOW_ACTIONS = ("Approve", "Reject", "Request Changes", "Submit", "Cancel")
+WORKFLOW_ACTIONS = ("Approve", "Reject", "Submit", "Cancel")
 
 
 def before_migrate():
@@ -13,6 +13,7 @@ def before_migrate():
 
 
 def after_migrate():
+	create_approval_custom_fields()
 	ensure_workflow()
 
 
@@ -46,13 +47,8 @@ def ensure_workflow():
 	transitions = [
 		{"state": "Pending", "action": "Approve", "next_state": "Approved"},
 		{"state": "Pending", "action": "Reject", "next_state": "Rejected"},
-		{"state": "Pending", "action": "Request Changes", "next_state": "Changes Requested"},
 		{"state": "Pending", "action": "Cancel", "next_state": "Invalidated"},
 		{"state": "Approved", "action": "Cancel", "next_state": "Invalidated"},
-		{"state": "Changes Requested", "action": "Submit", "next_state": "Pending"},
-		{"state": "Changes Requested", "action": "Approve", "next_state": "Approved"},
-		{"state": "Changes Requested", "action": "Reject", "next_state": "Rejected"},
-		{"state": "Changes Requested", "action": "Cancel", "next_state": "Invalidated"},
 	]
 	for transition in transitions:
 		transition.update({"allowed": "All", "allow_self_approval": 1})
@@ -159,12 +155,13 @@ def get_approval_custom_fields():
 		{
 			"fieldname": "custom_ury_default_bank_threshold",
 			"fieldtype": "Currency",
-			"label": "Default Bank Payment Limit",
+			"label": "Default Payment Limit",
 			"default": "100000",
 			"insert_after": "custom_ury_enable_payment_approval",
 			"description": (
-				"Fallback amount limit for a Bank rule whose Payment Limit is zero or empty. Example: "
-				"with 100000, a matching Level 1 rule handles bank payments up to 100000."
+				"Fallback amount limit used when a Payment Approval Rule has no threshold or when no rule "
+				"matches the payment. Applies to all payment types. Example: with 5000, any payment of "
+				"5000 or above requires approval when no specific rule applies."
 			),
 		},
 		{
@@ -191,10 +188,22 @@ def get_approval_custom_fields():
 				"Example: Finance Head."
 			),
 		},
+		{
+			"fieldname": "custom_ury_default_payment_approver_role",
+			"fieldtype": "Link",
+			"label": "Default Payment Approver Role",
+			"options": "Role",
+			"default": "Finance Head",
+			"insert_after": "custom_ury_advance_approver_role",
+			"description": (
+				"Fallback approver for Bank, UPI and other payments when no Payment Approval Rule matches. "
+				"Example: Finance Head."
+			),
+		},
 		_table(
 			"custom_ury_payment_approval_levels",
 			"Payment Approval Rules",
-			"custom_ury_advance_approver_role",
+			"custom_ury_default_payment_approver_role",
 			description=(
 				"Route payments by type, optional mode, amount threshold, and authority level. Example: "
 				"Bank Level 1 up to 100000 = Restaurant Manager; higher amounts = Finance Head."
