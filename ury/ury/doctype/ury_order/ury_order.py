@@ -2702,8 +2702,11 @@ def cancel_order(invoice_id, reason):
             )
 
     # Release the full merge cluster, not only the primary table and CSV partners.
+    # commit=False: the release must roll back with the rest of the cancellation
+    # if a later step (KOT cancel, submit, cancel) throws; otherwise the table
+    # shows free while the order is still open. The request commits on success.
     if pos_invoice.restaurant_table:
-        release_merge_cluster_tables(pos_invoice.restaurant_table)
+        release_merge_cluster_tables(pos_invoice.restaurant_table, commit=False)
 
     # KOT cancellation is part of the order-cancellation transaction. If it
     # fails, stop immediately so the invoice is not cancelled while the KOT
@@ -2750,9 +2753,13 @@ def cancel_order(invoice_id, reason):
     if pos_invoice.docstatus == 2:
         frappe.throw(_("Invoice {0} is already cancelled.").format(invoice_id))
 
-    # Draft invoice: submit first so it can follow standard document lifecycle cancellation
+    # Draft invoice: submit first so it can follow standard document lifecycle cancellation.
+    # The submit is only a step towards docstatus=2, not a settlement, so the
+    # print-before-submit rule (validate_invoice_print) must not apply: a table
+    # order is normally cancelled before its bill is printed.
     if pos_invoice.docstatus == 0:
         pos_invoice.flags.ignore_mandatory = True
+        pos_invoice.flags.ury_cancel_order = True
         pos_invoice.submit()
 
     # Cancel through standard document workflow so on_cancel hooks run and docstatus=2 is set
