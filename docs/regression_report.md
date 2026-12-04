@@ -11,14 +11,14 @@
 
 ## Focused automated tests
 
-Latest executed result: **104 tests passed**, including direct final-level expense routing and open-request re-routing.
+Latest focused results: **109 existing approval tests, 21 screenshot acceptance tests, and 5 Telegram notification tests passed**. Coverage includes Item/Branch-scoped price limits, sequential approval chains, staged master-data approval, stock/cancellation gates, configurable period administration, and Telegram delivery with deduplication, failure isolation, reminders, escalation, and digests.
 
 | Test | Expected result | Actual result | Result |
 |---|---|---|---|
 | `test_approval_log_cannot_be_edited_or_deleted` | Normal document writes and deletes are denied | `PermissionError` on edit and delete | PASS |
 | `test_approval_records_cannot_be_forged_through_document_api` | Direct creation of approved requests/logs is denied | Both forged creates raised `PermissionError` | PASS |
 | `test_branch_requires_approver_when_control_enabled` | Enabled control without an approver cannot be saved | Branch validation raised `ValidationError` | PASS |
-| `test_budget_reservations_change_routing_and_release` | Within-budget uses level 1; excess uses final level only; rejection releases reservation | Requests routed to levels 1 and 2; rejected reservation became `Released` | PASS |
+| `test_budget_reservations_change_routing_and_release` | Within-budget uses level 1; excess uses all configured levels in sequence; rejection releases reservation | Requests included levels 1 and 2; rejected reservation became `Released` | PASS |
 | `test_changed_amount_invalidates_approval` | Amount change invalidates old approval and opens a new request | Old `Invalidated`; new `Pending` | PASS |
 | `test_changed_purchase_rate_invalidates_price_approval` | Rate change invalidates a purchase-price approval | Old request invalidated; new pending request created | PASS |
 | `test_concurrent_expenses_do_not_share_available_budget` | Simultaneous expenses serialize against available budget | Committed requests started at levels 1 and 2 | PASS |
@@ -28,12 +28,17 @@ Latest executed result: **104 tests passed**, including direct final-level expen
 | `test_employee_advance_payment_fields_do_not_invalidate_draft_approval` | Native payment lifecycle fields do not invalidate draft approval | Approved request still matched | PASS |
 | `test_item_price_control_limits_are_mandatory` | Enabled Item control rejects missing warning/approval amount or percentage limits | Every incomplete variant raised `ValidationError`; complete Item saved | PASS |
 | `test_locked_period_requires_approval_and_alert` | Finalized month and earlier months require exception approval and alert; reopen clears lock | Request/alert created; reopen cleared both checks | PASS |
-| `test_missing_price_list_price_warns_without_purchase_approval` | Missing Item Price warns only and native submission remains allowed | Warning present; no request; Purchase Order submitted | PASS |
+| `test_missing_price_list_price_requires_exception_approval` | Missing Item Price requires exception approval before native submission | Exception request created; submission blocked until approved | PASS |
 | `test_mixed_branch_is_blocked_before_request` | Mixed-branch submit is blocked before request creation | Submit raised `ValidationError`; no request existed | PASS |
 | `test_multiple_controls_are_independent` | One approval type never satisfies another | Payment approved; expense stayed `Pending` | PASS |
 | `test_native_accounting_period_still_blocks` | Native closed Accounting Period still blocks | Native `ClosedAccountingPeriod` raised | PASS |
+| `test_native_last_purchase_rate_refresh_preserves_price_approval` | Native read-only Last Purchase Rate refresh does not invalidate approved purchase price | Approved hash remained valid and `assert_approved` passed | PASS |
+| `test_posting_before_first_finalization_does_not_require_exception` | No finalized current or later period means no URY backdated request | `_locked_period` returned `None` | PASS |
+| `test_backdated_lock_day_uses_each_branch_configuration` | Lock day 5 on one Branch and day 6 on another apply independently | Day 5 locked only the first Branch; day 6 activated the second | PASS |
+| `test_purchase_price_supports_three_levels_and_mixed_escalation` | Three configurable levels select correctly for amount-only, percentage-only, mixed and final crossings | All six subcases selected the expected level | PASS |
+| `test_rejected_backdated_journal_entry_cannot_submit` | Rejected native-Branch Journal Entry cannot submit | `PermissionError` on submit | PASS |
 | `test_native_budget_stop_still_blocks` | Native Budget Stop still blocks with URY enabled | Native `BudgetError` raised | PASS |
-| `test_no_budget_warns_without_request` | Missing budget warns only and creates no expense approval | Orange warning present; no request | PASS |
+| `test_no_budget_requires_exception_approval` | Missing budget requires exception approval | Orange warning present; final-level exception request created | PASS |
 | `test_payment_limit_boundaries` | ₹99,999 and ₹1,00,000 route to RM; ₹1,00,001 to Finance Head | All three routes matched | PASS |
 | `test_purchase_approval_survives_native_item_price_auto_update` | Native Item Price auto-update cannot erase the original comparison basis | Item Price changed to 125; request retained reference 100; block/approve/submit succeeded | PASS |
 | `test_purchase_price_amount_or_percentage_crossing_routes_higher` | Crossing either measure escalates to the higher authority | Amount-only and percentage-only cases both routed to level 2 | PASS |
@@ -58,7 +63,7 @@ Final purchase/branch-limit run:
 | Warning-only Purchase Order | Creation succeeds without approval | Zero `purchase_price` requests | PASS |
 | Approval-required Purchase Order | Unapproved submit blocked; Finance Head decision and requester submit succeed | Block HTTP 403; decision HTTP 200; submit HTTP 200; level 2 | PASS |
 | Branch bank limits | ₹1,00,000 routes to RM; ₹1,00,001 to Finance Head; approved boundary payment submits | Roles matched exactly; decision/submit HTTP 200 | PASS |
-| Branch expense budget limits | Within budget uses one level; excess uses two; payment approval remains independent | Plans 1 and 2; both advances had independent payment and expense requests | PASS |
+| Branch expense budget limits | Within budget uses Level 1; excess uses every configured level in sequence; payment approval remains independent | Requests started at Level 1 and advanced through Level 2; both advances had independent payment and expense requests | PASS |
 | Disabled purchase control | Native submit proceeds without auto-approving or changing pending request | Submit HTTP 200; request stayed `Pending` with original hash | PASS |
 
 The earlier REST permission suite also passed: unapproved payment HTTP 403, requester self-approval HTTP 403, configured approval/submission HTTP 200, disabled payment control preserving its request, and an uncontrolled branch submitting natively with zero requests.
@@ -71,9 +76,9 @@ Clean baseline run:
 - App-wide phase: 1,041 tests, 7 failures, 4 errors, 1 skipped.
 - Final test-record preload stopped on the existing overlapping Fiscal Year `2025-2026` fixture.
 
-Feature run after Item/purchase implementation:
+Latest feature run after the documentation-alignment changes:
 
-- DocType-oriented phase: 70 tests completed, 5 failures and 7 errors.
+- DocType-oriented phase: 171 tests, 5 failures and 7 errors, matching the established baseline failure profile.
 - App-wide phase: 1,041 tests, 7 failures, 4 errors, 1 skipped.
 - Final preload stopped on the same Fiscal Year fixture.
 - Parsed comparison against the clean baseline: **23 failing test names on each branch, zero new failures**.
@@ -103,3 +108,85 @@ Both normal full-suite commands remain red because of the existing baseline fail
 6. Captured purchase reference prices before native validation so ERPNext's automatic Item Price update cannot change the basis of an existing approval.
 7. Persisted server-owned price snapshots and ignored forged client snapshot values on both save and direct submit.
 8. Kept purchase-price, payment, and expense requests independent throughout REST and real-document flows.
+
+
+---
+
+## 2026-12-04 Approval Control Enhancement Update
+
+This update covers the URY v16 Approval Control enhancement requested in the approved plan: removal of obsolete Purchase Approval settings, correction of Purchase/Payment threshold logic, simplification of Expense Approval to two budget-based roles, and preservation of Budget Period Closing / backdated-entry controls.
+
+### Changes implemented
+
+1. **General settings cleanup** (`ury/ury/approval/setup.py`, patch `v3_58/cleanup_approval_general_settings.py`)
+   - Removed UI fields: `Allow Requester Self-Approval`, `Branch Buying Price List`, `Allow Within-Budget Self-Approval`.
+   - Removed backend dependencies on these fields.
+   - Self-approval is now always denied (`ury/ury/approval/service.py::_validate_approver`).
+
+2. **Purchase Approval threshold logic** (`ury/ury/approval/config.py`, `purchase_totals.py`, `purchases.py`)
+   - Limits must be positive and strictly increasing per level.
+   - Removed the old Level-2-forced-to-zero validation.
+   - Single highest applicable level is selected (no sequential chains).
+   - Price reference fallback order: Last Purchase Rate → document `buying_price_list` → `Standard Buying`.
+   - Added a creation-date guard in `_price_list_price` so ERPNext's auto-created Item Prices from the current Purchase Order cannot be used to bypass price-hike approval.
+
+3. **Payment Approval Rules** (`ury/ury/approval/config.py`, `payments.py`)
+   - Same ascending-threshold validation as Purchase Approval.
+   - Payment Type is optional; blank Payment Type acts as the default rule.
+   - Specific Payment Type/Mode of Payment rows take precedence over the blank default.
+   - Payment Approval levels are optional: if no configured level applies, the native workflow continues (`payments.validate` returns early).
+   - Single highest applicable level is selected.
+
+4. **Expense Approval** (`ury/ury/approval/budget.py`, `setup.py`)
+   - Removed the multi-level Expense Approval Levels UI and logic.
+   - Added two Branch role fields: `Expense Up to Budget Approval` and `Expense Above Budget Approval`.
+   - Routing uses actual ERPNext Budget availability (within budget → up-to-budget role; over budget → above-budget role).
+   - Old Expense Approval Levels child table data is preserved (field hidden but not deleted).
+
+5. **Tests updated**
+   - `ury/ury/approval/test_approval_controls.py`: 107 integration tests aligned with the new behavior.
+   - `ury/ury/approval/test_approval_screenshot_matrix.py`: 21 acceptance tests updated to expect single-level routing and the new expense role fields.
+   - `ury/ury/approval/test_approval_notifications.py`: 5 notification tests unchanged and passing.
+
+### Automated test results (2026-12-04)
+
+```bash
+bench --site g1v16.localhost run-tests --app ury --module ury.ury.approval.test_approval_controls
+# Ran 107 tests in ~60s — OK
+
+bench --site g1v16.localhost run-tests --app ury --module ury.ury.approval.test_approval_screenshot_matrix
+# Ran 21 tests in ~4s — OK
+
+bench --site g1v16.localhost run-tests --app ury --module ury.ury.approval.test_approval_notifications
+# Ran 5 tests in ~4s — OK
+```
+
+### Full-suite status
+
+The full `bench --site g1v16.localhost run-tests --app ury` command still cannot complete because ERPNext's test-record preload fails on the existing overlapping Fiscal Year `2025-2026` fixture in the long-lived test site. This is an environmental/data issue unrelated to the approval changes.
+
+### Remaining / deferred decisions
+
+- **Hard-coded Finance Head for period finalize/reopen**: `periods.py::_require_finance_head` still uses `Finance Head` for the period administration action. This is separate from entry approval and remains a known gap if the literal "no hard-coded roles" acceptance statement is applied.
+- **Missing Budget behavior**: Expense approval now routes missing-budget transactions to the configured `Expense Above Budget Approval` role (fail-closed for expense control). Payment approval remains independent.
+- **Manual/browser evidence**: The current verification is integration-test based. Real-time browser evidence for exact lock-day boundaries (4/5/6 December) was not captured because the work was performed on 4 December and system-clock changes were avoided.
+
+### Files changed in this update
+
+- `ury/ury/approval/config.py`
+- `ury/ury/approval/payments.py`
+- `ury/ury/approval/purchases.py`
+- `ury/ury/approval/purchase_totals.py`
+- `ury/ury/approval/budget.py`
+- `ury/ury/approval/service.py`
+- `ury/ury/approval/setup.py`
+- `ury/ury/approval/test_approval_controls.py`
+- `ury/ury/approval/test_approval_screenshot_matrix.py`
+- `ury/ury/doctype/ury_approval_level/ury_approval_level.json`
+- `ury/ury/doctype/ury_purchase_approval_level/ury_purchase_approval_level.json`
+- `ury/ury/doctype/ury_expense_approval_level/ury_expense_approval_level.json`
+- `ury/patches/v3_58/cleanup_approval_general_settings.py`
+- `ury/patches.txt`
+- `docs/regression_report.md`
+
+Unrelated changes in `ury/ury/api/ury_kot_order_number.py` and `ury/ury/class_overrides/pos_invoice_merge_log.py` were reverted to keep the PR focused on approval controls.
