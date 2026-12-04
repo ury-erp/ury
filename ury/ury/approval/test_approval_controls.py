@@ -659,6 +659,30 @@ class TestApprovalControls(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			get_document_approvals(doc.doctype, doc.name)
 
+	def test_draft_purchase_order_owner_can_edit_while_approval_pending(self):
+		self._configure_purchase_total()
+		self.requester.add_roles("Purchase User")
+		item = make_item(is_stock_item=0)
+		frappe.set_user(self.requester.name)
+		try:
+			doc = self._purchase_order(item, 200).insert()
+		finally:
+			frappe.set_user("Administrator")
+		request = self._purchase_total_request(doc)
+		self.assertEqual(request.status, "Pending")
+
+		frappe.set_user(self.requester.name)
+		try:
+			doc.items[0].qty = 2
+			doc.save()
+		finally:
+			frappe.set_user("Administrator")
+		doc.reload()
+		self.assertEqual(doc.docstatus, 0)
+		self.assertEqual(doc.items[0].qty, 2)
+		with self.assertRaises(frappe.PermissionError):
+			doc.submit()
+
 	def test_document_approval_status_returns_independent_latest_controls(self):
 		self._configure_purchase_total()
 		self.approver.add_roles("Finance Head", "Purchase User")

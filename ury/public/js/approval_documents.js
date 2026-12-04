@@ -65,7 +65,6 @@
 	}
 
 	function render_approval_status(frm, requests) {
-		update_primary_action(frm, requests);
 		if (frm.doc.docstatus === 1 && !frm.ury_cancellation_button_added) {
 			frm.ury_cancellation_button_added = true;
 			frm.add_custom_button(__("Request Cancellation"), () => {
@@ -110,7 +109,7 @@
 		) {
 			messages.push(
 				`<strong>${frappe.utils.escape_html(
-					__("Submit will appear after all required approvals are completed.")
+					__("Submit is disabled until all required approvals are completed.")
 				)}</strong>`
 			);
 		}
@@ -128,21 +127,6 @@
 		requests.filter((request) => request.can_decide).forEach((request) => {
 			add_decision_buttons(frm, request);
 		});
-	}
-
-	function update_primary_action(frm, requests) {
-		const primary = frm.page.btn_primary;
-		if (!primary) return;
-
-		const blocked = requests.some((request) => request.is_open || request.status === "Rejected");
-		const should_hide = blocked && frm.doc.docstatus === 0 && !frm.is_dirty();
-		if (should_hide && primary.is(":visible")) {
-			primary.hide();
-			frm.ury_approval_hid_primary = true;
-		} else if (!should_hide && frm.ury_approval_hid_primary) {
-			primary.show();
-			frm.ury_approval_hid_primary = false;
-		}
 	}
 
 	function add_decision_buttons(frm, request) {
