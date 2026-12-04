@@ -31,13 +31,88 @@ class TestSettleMissingIntent(FrappeTestCase):
 		self.assertIn("Production posting is missing", str(ctx.exception))
 		self.assertIn("no reservation for line", str(ctx.exception))
 
-	def test_fully_cancelled_kots_are_excluded(self):
+	def test_cancellation_kots_are_excluded(self):
 		doc = frappe._dict(name="INV-1")
 		with patch.object(flags.frappe, "get_all", return_value=[]) as get_all:
 			flags._verify_fulfilment_posted_for_invoice(doc)
 		filters = get_all.call_args.kwargs.get("filters") or get_all.call_args.args[1]
-		self.assertEqual(filters["type"], ["!=", "Cancelled"])
+		self.assertEqual(filters["type"], ["not in", ("Cancelled", "Partially cancelled")])
 		self.assertEqual(filters["docstatus"], ["!=", 2])
+
+	def _verified_kot_items(self, kots, rows, scope, removed):
+		"""Run the invoice gate over fake KOTs and return the kot_items that
+		reached `_verify_item_execution_intent`.
+
+		kots: [{"name", "type"}] in creation order; rows: {kot: [kot_item]};
+		scope: {kot_item: (item, qty)}; removed: [(item, qty)] on the
+		order's "Partially cancelled" KOT."""
+
+		def fake_get_all(doctype, filters=None, fields=None, **kwargs):
+			if doctype == "URY KOT":
+				if filters["type"] == "Partially cancelled":
+					return ["CNCL-KOT-1"] if removed else []
+				op, excluded = filters["type"]
+				self.assertEqual(op, "not in")
+				return [frappe._dict(k) for k in kots if k["type"] not in excluded]
+			if doctype == flags.KOT_ITEM_DOCTYPE:
+				return [frappe._dict(item=i, quantity=q) for i, q in removed]
+			return [{"name": f"EXE-{ki}", "kot_item": ki, "state": "QUEUED"} for ki in rows[filters["kot"]]]
+
+		doc = frappe._dict(name="INV-1")
+		with patch.object(flags.frappe, "get_all", side_effect=fake_get_all), patch.object(
+			flags, "_kot_item_scope", side_effect=lambda ki: scope[ki]
+		), patch(
+			"ury.ury.api.ury_production_settings.get_manufacture_trigger_time",
+			return_value="On KOT Create",
+		), patch.object(flags, "_verify_item_execution_intent") as verify:
+			flags._verify_fulfilment_posted_for_invoice(doc)
+		return [c.args[0]["kot_item"] for c in verify.call_args_list]
+
+	def test_removed_line_owes_no_posting(self):
+		"""Order edit removes ESPRESSO: the removed qty sits on a "Partially
+		cancelled" KOT and the original line stays on KOT-1. Neither is sold,
+		so only LATTE is verified."""
+		checked = self._verified_kot_items(
+			kots=[
+				{"name": "KOT-1", "type": "New Order"},
+				{"name": "CNCL-KOT-1", "type": "Partially cancelled"},
+				{"name": "CNCL-KOT-2", "type": "Cancelled"},
+			],
+			rows={"KOT-1": ["KI-LATTE", "KI-ESPRESSO"]},
+			scope={"KI-LATTE": ("LATTE", 1), "KI-ESPRESSO": ("ESPRESSO", 1)},
+			removed=[("ESPRESSO", 1)],
+		)
+		self.assertEqual(checked, ["KI-LATTE"])
+
+	def test_removed_then_added_again_checks_the_new_line(self):
+		"""LATTE removed from KOT-1 and ordered again on KOT-2: the removal
+		covers the older line, the newer one is sold and is verified."""
+		checked = self._verified_kot_items(
+			kots=[{"name": "KOT-1", "type": "New Order"}, {"name": "KOT-2", "type": "Order Modified"}],
+			rows={"KOT-1": ["KI-1"], "KOT-2": ["KI-2"]},
+			scope={"KI-1": ("LATTE", 1), "KI-2": ("LATTE", 1)},
+			removed=[("LATTE", 1)],
+		)
+		self.assertEqual(checked, ["KI-2"])
+
+	def test_partial_qty_reduction_stays_checked(self):
+		"""3 -> 1: the line is still partly sold, so it is verified as before."""
+		checked = self._verified_kot_items(
+			kots=[{"name": "KOT-1", "type": "New Order"}],
+			rows={"KOT-1": ["KI-1"]},
+			scope={"KI-1": ("LATTE", 3)},
+			removed=[("LATTE", 2)],
+		)
+		self.assertEqual(checked, ["KI-1"])
+
+	def test_no_removals_checks_every_line(self):
+		checked = self._verified_kot_items(
+			kots=[{"name": "KOT-1", "type": "New Order"}],
+			rows={"KOT-1": ["KI-1", "KI-2"]},
+			scope={"KI-1": ("LATTE", 1), "KI-2": ("ESPRESSO", 1)},
+			removed=[],
+		)
+		self.assertEqual(checked, ["KI-1", "KI-2"])
 
 
 class TestAlwaysAvailableOwesNoIntent(FrappeTestCase):
