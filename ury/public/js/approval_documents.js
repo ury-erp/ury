@@ -153,6 +153,10 @@
 				});
 				return;
 			}
+			if (request.control_type === "expense") {
+				confirm_expense_approval(frm, request, control);
+				return;
+			}
 			frappe.confirm(
 				__("Approve {0} approval for {1}?", [control, frm.doc.name]),
 				() => decide(frm, request, "approve")
@@ -208,5 +212,109 @@
 
 	function control_label(request) {
 		return __(CONTROL_LABELS[request.control_type] || request.control_type);
+	}
+
+	function confirm_expense_approval(frm, request, control) {
+		frappe.call({
+			method: "ury.ury.approval.budget.get_expense_budget_summary",
+			type: "GET",
+			args: { request_name: request.name },
+			freeze: true,
+			freeze_message: __("Loading budget information..."),
+			callback(response) {
+				const data = response.message || {};
+				const currency = frappe.defaults.get_default("currency");
+				const budgets = data.budgets || [];
+				const missing = data.missing || [];
+				const has_excess = budgets.some((row) => flt(row.excess) > 0);
+				const has_missing = missing.length > 0;
+
+				let html = `<p><strong>${__("Transaction")}:</strong> ${frappe.utils.escape_html(
+					data.transaction
+				)}</p>`;
+
+				if (budgets.length) {
+					html += `<table class="table table-bordered table-hover">
+						<thead>
+							<tr>
+								<th>${__("Budget")}</th>
+								<th>${__("Account")}</th>
+								<th>${__("Cost Center")}</th>
+								<th class="text-right">${__("Allocated")}</th>
+								<th class="text-right">${__("Utilized")}</th>
+								<th class="text-right">${__("Available")}</th>
+								<th class="text-right">${__("Expense Amount")}</th>
+								<th class="text-right">${__("Excess")}</th>
+							</tr>
+						</thead>
+						<tbody>`;
+					budgets.forEach((row) => {
+						html += `<tr>
+							<td>${frappe.utils.escape_html(row.budget)}</td>
+							<td>${frappe.utils.escape_html(row.account)}</td>
+							<td>${frappe.utils.escape_html(row.cost_center)}</td>
+							<td class="text-right">${format_currency(row.allocated, currency)}</td>
+							<td class="text-right">${format_currency(row.utilized, currency)}</td>
+							<td class="text-right"><strong>${format_currency(
+								row.available,
+								currency
+							)}</strong></td>
+							<td class="text-right">${format_currency(row.amount, currency)}</td>
+							<td class="text-right ${flt(row.excess) > 0 ? "text-danger" : ""}">${format_currency(
+								row.excess,
+								currency
+							)}</td>
+						</tr>`;
+					});
+					html += `</tbody></table>`;
+				}
+
+				if (has_missing) {
+					html += `<div class="alert alert-warning">${frappe.utils.escape_html(
+						data.no_budget_warning
+					)}</div>`;
+					html += `<table class="table table-bordered">
+						<thead>
+							<tr><th>${__("Account")}</th><th>${__("Cost Center")}</th><th class="text-right">${__(
+								"Amount"
+							)}</th></tr>
+						</thead>
+						<tbody>`;
+					missing.forEach((row) => {
+						html += `<tr>
+							<td>${frappe.utils.escape_html(row.account)}</td>
+							<td>${frappe.utils.escape_html(row.cost_center)}</td>
+							<td class="text-right">${format_currency(row.amount, currency)}</td>
+						</tr>`;
+					});
+					html += `</tbody></table>`;
+				}
+
+				if (has_excess) {
+					const total_excess = budgets.reduce((sum, row) => sum + flt(row.excess), 0);
+					html += `<div class="alert alert-danger">
+						<strong>${__("Warning")}:</strong> ${__(
+							"This expense exceeds the available budget by {0}.",
+							[format_currency(total_excess, currency)]
+						)}
+					</div>`;
+				}
+
+				const dialog = new frappe.ui.Dialog({
+					title: __("{0} Approval", [control]),
+					fields: [{ fieldname: "budget_html", fieldtype: "HTML", options: html }],
+					primary_action_label: __("Approve"),
+					primary_action() {
+						dialog.hide();
+						decide(frm, request, "approve");
+					},
+					secondary_action_label: __("Cancel"),
+					secondary_action() {
+						dialog.hide();
+					},
+				});
+				dialog.show();
+			},
+		});
 	}
 })();

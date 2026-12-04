@@ -8,6 +8,7 @@ from frappe.utils import flt, getdate
 from ury.ury.approval.config import control_enabled
 from ury.ury.approval.documents import approval_branch, validate_mixed_branch
 from ury.ury.approval.service import (
+	_validate_approver,
 	assert_approved,
 	document_hash,
 	invalidate_requests,
@@ -370,3 +371,85 @@ def _reservations(doc, status):
 
 def _lock_budget(budget_name):
 	frappe.qb.get_query("Budget", fields=["name"], filters={"name": budget_name}, for_update=True).run()
+
+
+
+@frappe.whitelist(methods=["GET"])
+def get_expense_budget_summary(request_name):
+	"""Return budget position for an open expense approval request confirmation dialog."""
+	request_doc = frappe.get_doc("URY Approval Request", request_name)
+	if request_doc.control_type != "expense":
+		frappe.throw(_("Request is not an expense/budget approval request"))
+	_validate_approver(request_doc)
+
+	doc = frappe.get_doc(request_doc.reference_doctype, request_doc.reference_name)
+	rows = expense_rows(doc)
+	if not rows:
+		return {"transaction": doc.name, "budgets": [], "no_budget_warning": _("No expense accounts found.")}
+
+	groups = {}
+	missing = []
+	for row in rows:
+		if frappe.db.get_value("Account", row.expense_account, "root_type") != "Expense":
+			continue
+		match = _find_budget(doc, row)
+		if not match:
+			missing.append(
+				{
+					"account": row.expense_account,
+					"cost_center": row.cost_center,
+					"amount": flt(row.amount),
+				}
+			)
+			continue
+		budget, distribution = match
+		key = (budget.name, distribution.name, row.expense_account, row.cost_center)
+		groups.setdefault(
+			key,
+			{
+				"budget": budget,
+				"distribution": distribution,
+				"amount": 0,
+				"account": row.expense_account,
+				"cost_center": row.cost_center,
+			},
+		)
+		groups[key]["amount"] += flt(row.amount)
+
+	budgets = []
+	for group in groups.values():
+		budget = group["budget"]
+		distribution = group["distribution"]
+		_lock_budget(budget.name)
+		allocated = flt(distribution.amount)
+		available = available_budget(
+			budget, distribution, doc, group["account"], group["cost_center"]
+		)
+		utilized = max(allocated - available, 0)
+		amount = flt(group["amount"])
+		excess = max(amount - available, 0)
+		budgets.append(
+			{
+				"budget": budget.name,
+				"account": group["account"],
+				"cost_center": group["cost_center"],
+				"period": f"{distribution.start_date} to {distribution.end_date}",
+				"allocated": allocated,
+				"utilized": utilized,
+				"available": available,
+				"amount": amount,
+				"excess": excess,
+			}
+		)
+
+	return {
+		"transaction": doc.name,
+		"doctype": doc.doctype,
+		"budgets": budgets,
+		"missing": missing,
+		"no_budget_warning": _(
+			"No applicable budget was found for some expense rows; above-budget approval is required."
+		)
+		if missing
+		else None,
+	}

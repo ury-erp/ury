@@ -23,9 +23,10 @@ from erpnext.stock.doctype.purchase_receipt.purchase_receipt import (
 )
 from frappe.client import submit as client_submit
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, add_months, get_first_day, get_last_day, getdate, nowdate, random_string
+from frappe.utils import add_days, add_months, flt, get_first_day, get_last_day, getdate, nowdate, random_string
 
 from ury.ury.approval import budget as budget_control
+from ury.ury.approval.budget import get_expense_budget_summary
 from ury.ury.approval import payments, periods, purchase_totals, purchases
 from ury.ury.approval.config import CONTROL_FIELDS, ENABLE_FIELDS, get_payment_levels, validate_branch
 from ury.ury.approval.service import (
@@ -3278,3 +3279,68 @@ class TestApprovalControls(IntegrationTestCase):
 		details = json.loads(request.details)
 		self.assertEqual(details["covered_by_purchase_receipts"], 600)
 		self.assertEqual(details["amount_requiring_approval"], 700)
+
+
+	def test_expense_budget_summary_within_budget(self):
+		self._configure("expense")
+		self.approver.add_roles("Restaurant Manager")
+		self._budget(budget_amount=10000, distribution_frequency="Yearly")
+		frappe.set_user(self.requester.name)
+		doc = self._persisted_advance(4000)
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
+		)
+		frappe.set_user(self.approver.name)
+		summary = get_expense_budget_summary(request.name)
+		self.assertEqual(summary["transaction"], doc.name)
+		self.assertEqual(len(summary["budgets"]), 1)
+		row = summary["budgets"][0]
+		self.assertEqual(flt(row["allocated"]), 10000)
+		self.assertEqual(flt(row["amount"]), 4000)
+		self.assertEqual(flt(row["excess"]), 0)
+		self.assertIsNone(summary["no_budget_warning"])
+
+	def test_expense_budget_summary_exceeds_budget(self):
+		self._configure("expense")
+		self.approver.add_roles("Finance Head")
+		self._budget(budget_amount=10000, distribution_frequency="Yearly")
+		frappe.set_user(self.requester.name)
+		doc = self._persisted_advance(15000)
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
+		)
+		frappe.set_user(self.approver.name)
+		summary = get_expense_budget_summary(request.name)
+		self.assertEqual(len(summary["budgets"]), 1)
+		row = summary["budgets"][0]
+		self.assertEqual(flt(row["allocated"]), 10000)
+		self.assertEqual(flt(row["amount"]), 15000)
+		self.assertEqual(flt(row["excess"]), 5000)
+		self.assertTrue(any(flt(r["excess"]) > 0 for r in summary["budgets"]))
+
+	def test_expense_budget_summary_no_budget(self):
+		self._configure("expense")
+		self.approver.add_roles("Finance Head")
+		frappe.set_user(self.requester.name)
+		doc = self._persisted_advance(5000)
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
+		)
+		frappe.set_user(self.approver.name)
+		summary = get_expense_budget_summary(request.name)
+		self.assertEqual(len(summary["budgets"]), 0)
+		self.assertEqual(len(summary["missing"]), 1)
+		self.assertEqual(flt(summary["missing"][0]["amount"]), 5000)
+		self.assertIsNotNone(summary["no_budget_warning"])
+
+	def test_expense_budget_summary_unauthorized_user(self):
+		self._configure("expense")
+		self._budget(budget_amount=10000, distribution_frequency="Yearly")
+		frappe.set_user(self.requester.name)
+		doc = self._persisted_advance(4000)
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
+		)
+		frappe.set_user(self.requester.name)
+		with self.assertRaises(frappe.PermissionError):
+			get_expense_budget_summary(request.name)
