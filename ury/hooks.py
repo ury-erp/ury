@@ -349,11 +349,11 @@ doc_events = {
     },
     "Purchase Order": {
         "before_validate": "ury.ury.approval.purchases.before_validate",
-        "validate": ["ury.ury.approval.purchases.validate", "ury.ury.approval.purchase_totals.validate", "ury.ury.approval.budget.validate", "ury.ury.approval.periods.validate"],
-        "before_submit": ["ury.ury.approval.purchases.before_submit", "ury.ury.approval.purchase_totals.before_submit", "ury.ury.approval.budget.before_submit", "ury.ury.approval.periods.before_submit"],
+        "validate": ["ury.ury.approval.purchases.validate", "ury.ury.approval.budget.validate", "ury.ury.approval.periods.validate"],
+        "before_submit": ["ury.ury.approval.purchases.before_submit", "ury.ury.approval.budget.before_submit", "ury.ury.approval.periods.before_submit"],
         "on_submit": "ury.ury.approval.budget.on_submit",
         "before_cancel": "ury.ury.approval.cancellations.before_cancel",
-        "on_cancel": ["ury.ury.approval.purchases.on_cancel", "ury.ury.approval.purchase_totals.on_cancel", "ury.ury.approval.budget.on_cancel", "ury.ury.approval.periods.on_cancel"],
+        "on_cancel": ["ury.ury.approval.purchases.on_cancel", "ury.ury.approval.budget.on_cancel", "ury.ury.approval.periods.on_cancel"],
     },
     "Expense Claim": {
         "validate": ["ury.ury.approval.budget.validate", "ury.ury.approval.periods.validate"],

@@ -157,12 +157,10 @@ class TestApprovalControls(IntegrationTestCase):
 			},
 		)
 
-	def _submitted_purchase_order_with_total_approval(self, rate=600, item=None, qty=1):
-		self.approver.add_roles("Finance Head")
+	def _submitted_purchase_order(self, rate=600, item=None, qty=1):
 		doc = self._purchase_order(item or make_item(is_stock_item=0), rate)
 		doc.items[0].qty = qty
 		doc.insert(ignore_permissions=True)
-		self._approve(self._purchase_total_request(doc))
 		doc.submit()
 		return doc
 
@@ -617,9 +615,9 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def test_document_approval_status_shows_actions_only_to_current_approver(self):
 		self._configure_purchase_total()
-		self.requester.add_roles("Purchase User")
-		self.approver.add_roles("Finance Head", "Purchase User")
-		doc = self._purchase_order(make_item(is_stock_item=0), 200).insert(ignore_permissions=True)
+		self.requester.add_roles("Accounts User")
+		self.approver.add_roles("Finance Head", "Accounts User")
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 200).insert(ignore_permissions=True)
 
 		frappe.set_user(self.requester.name)
 		requester_view = get_document_approvals(doc.doctype, doc.name)
@@ -640,10 +638,10 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def test_document_approval_status_respects_self_approval_setting(self):
 		self._configure_purchase_total()
-		self.approver.add_roles("Finance Head", "Purchase User")
+		self.approver.add_roles("Finance Head", "Accounts User")
 		item = make_item(is_stock_item=0)
 		frappe.set_user(self.approver.name)
-		doc = self._purchase_order(item, 125).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(item, 125).insert(ignore_permissions=True)
 		self.assertFalse(get_document_approvals(doc.doctype, doc.name)[0]["can_decide"])
 
 		frappe.set_user("Administrator")
@@ -653,19 +651,19 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def test_document_approval_status_requires_document_read_permission(self):
 		self._configure_purchase_total()
-		doc = self._purchase_order(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
 		plain_user = self._approval_user("ury-plain-requester-", [])
 		frappe.set_user(plain_user.name)
 		with self.assertRaises(frappe.PermissionError):
 			get_document_approvals(doc.doctype, doc.name)
 
-	def test_draft_purchase_order_owner_can_edit_while_approval_pending(self):
+	def test_draft_purchase_invoice_owner_can_edit_while_approval_pending(self):
 		self._configure_purchase_total()
-		self.requester.add_roles("Purchase User")
+		self.requester.add_roles("Accounts User")
 		item = make_item(is_stock_item=0)
 		frappe.set_user(self.requester.name)
 		try:
-			doc = self._purchase_order(item, 200).insert()
+			doc = self._purchase_invoice(item, 200).insert()
 		finally:
 			frappe.set_user("Administrator")
 		request = self._purchase_total_request(doc)
@@ -683,10 +681,36 @@ class TestApprovalControls(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			doc.submit()
 
+	def test_draft_purchase_receipt_owner_can_edit_while_approval_pending(self):
+		self._configure_purchase_total()
+		self.requester.add_roles("Purchase User")
+		po = self._submitted_purchase_order()
+		frappe.set_user(self.requester.name)
+		try:
+			doc = make_purchase_receipt_from_order(po.name)
+			doc.insert()
+		finally:
+			frappe.set_user("Administrator")
+		request = self._purchase_total_request(doc)
+		self.assertEqual(request.status, "Pending")
+
+		frappe.set_user(self.requester.name)
+		try:
+			doc.items[0].qty = 2
+			doc.items[0].received_qty = 2
+			doc.save()
+		finally:
+			frappe.set_user("Administrator")
+		doc.reload()
+		self.assertEqual(doc.docstatus, 0)
+		self.assertEqual(doc.items[0].qty, 2)
+		with self.assertRaises(frappe.PermissionError):
+			doc.submit()
+
 	def test_document_approval_status_returns_independent_latest_controls(self):
 		self._configure_purchase_total()
-		self.approver.add_roles("Finance Head", "Purchase User")
-		doc = self._purchase_order(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
+		self.approver.add_roles("Finance Head", "Accounts User")
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
 		request_approval(
 			doc,
 			"purchase_price",
@@ -2477,7 +2501,7 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def test_purchase_total_below_first_threshold_need_no_approval(self):
 		self._configure_purchase_total()
-		doc = self._purchase_order(make_item(is_stock_item=0), 99).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 99).insert(ignore_permissions=True)
 		self.assertFalse(
 			frappe.db.exists(
 				"URY Approval Request",
@@ -2489,7 +2513,7 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def test_purchase_total_at_first_threshold_requires_level_one_approval(self):
 		self._configure_purchase_total()
-		doc = self._purchase_order(make_item(is_stock_item=0), 100).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 100).insert(ignore_permissions=True)
 		request = self._purchase_total_request(doc)
 		self.assertEqual(request.current_level, 1)
 		self._approve(request)
@@ -2499,7 +2523,7 @@ class TestApprovalControls(IntegrationTestCase):
 	def test_purchase_total_above_threshold_blocks_until_highest_matching_approval(self):
 		self._configure_purchase_total((500, 600))
 		self.approver.add_roles("Finance Head")
-		doc = self._purchase_order(make_item(is_stock_item=0), 600).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 600).insert(ignore_permissions=True)
 		request = self._purchase_total_request(doc)
 		self.assertEqual(request.current_level, 2)
 		self.assertEqual(len(json.loads(request.approval_plan)), 1)
@@ -2519,14 +2543,14 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def test_purchase_total_above_highest_threshold_uses_highest_level_only(self):
 		self._configure_purchase_total()
-		doc = self._purchase_order(make_item(is_stock_item=0), 250).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 250).insert(ignore_permissions=True)
 		request = self._purchase_total_request(doc)
 		self.assertEqual(request.current_level, 2)
 		self.assertEqual(len(json.loads(request.approval_plan)), 1)
 
 	def test_purchase_total_uses_company_currency_grand_total(self):
 		self._configure_purchase_total()
-		doc = self._purchase_order(make_item(is_stock_item=0), 60)
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 60)
 		doc.grand_total = 60
 		doc.base_grand_total = 125
 		doc.conversion_rate = 2
@@ -2541,7 +2565,7 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def test_purchase_total_covers_confirmed_purchasing_doctypes(self):
 		self._configure_purchase_total()
-		for doctype in ("Purchase Order", "Purchase Invoice", "Purchase Receipt"):
+		for doctype in ("Purchase Invoice", "Purchase Receipt"):
 			with self.subTest(doctype=doctype):
 				doc = frappe.get_doc(
 					{
@@ -2562,10 +2586,28 @@ class TestApprovalControls(IntegrationTestCase):
 				with self.assertRaises(frappe.PermissionError):
 					purchase_totals.before_submit(doc)
 
+	def test_purchase_order_is_excluded_from_purchase_total_approval(self):
+		self._configure_purchase_total()
+		doc = self._purchase_order(make_item(is_stock_item=0), 200).insert(ignore_permissions=True)
+		self.assertFalse(
+			frappe.db.exists(
+				"URY Approval Request",
+				{"reference_name": doc.name, "control_type": "purchase_total"},
+			)
+		)
+		doc.submit()
+		self.assertEqual(doc.docstatus, 1)
+
 	def test_approved_po_pr_pi_have_independent_approvals_and_cancellation(self):
 		self._configure_purchase_total((500, 600))
-		po = self._submitted_purchase_order_with_total_approval()
-		po_request = self._purchase_total_request(po)
+		self.approver.add_roles("Finance Head")
+		po = self._submitted_purchase_order()
+		self.assertFalse(
+			frappe.db.exists(
+				"URY Approval Request",
+				{"reference_name": po.name, "control_type": "purchase_total"},
+			)
+		)
 
 		pr = make_purchase_receipt_from_order(po.name)
 		pr.posting_time = "01:35:00"
@@ -2574,11 +2616,9 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(pr.items[0].purchase_order, po.name)
 		self.assertEqual(pr.items[0].purchase_order_item, po.items[0].name)
 		pr_request = self._purchase_total_request(pr)
-		self.assertNotEqual(pr_request.name, po_request.name)
 		self.assertEqual(pr_request.current_level, 2)
 		pr.save(ignore_permissions=True)
 		self.assertEqual(self._purchase_total_request(pr).name, pr_request.name)
-		self.assertEqual(po_request.reload().status, "Approved")
 		self._approve(pr_request)
 		pr.submit()
 
@@ -2595,7 +2635,6 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(pi_request.current_level, 2)
 		self._approve(pi_request)
 		pi.submit()
-		self.assertEqual(po_request.reload().status, "Approved")
 		self.assertEqual(pr_request.reload().status, "Approved")
 
 		pi.reload().cancel()
@@ -2603,14 +2642,17 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(pr_request.reload().status, "Approved")
 		pr.reload().cancel()
 		self.assertEqual(pr_request.reload().status, "Invalidated")
-		self.assertEqual(po_request.reload().status, "Approved")
 		po.reload().cancel()
-		self.assertEqual(po_request.reload().status, "Invalidated")
 
 	def test_direct_po_to_purchase_invoice_requires_separate_total_approval(self):
 		self._configure_purchase_total((500, 600))
-		po = self._submitted_purchase_order_with_total_approval()
-		po_request = self._purchase_total_request(po)
+		po = self._submitted_purchase_order()
+		self.assertFalse(
+			frappe.db.exists(
+				"URY Approval Request",
+				{"reference_name": po.name, "control_type": "purchase_total"},
+			)
+		)
 		pi = make_purchase_invoice_from_order(po.name)
 		pi.posting_time = "01:55:00"
 		pi.insert(ignore_permissions=True)
@@ -2618,16 +2660,14 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(pi.items[0].purchase_order, po.name)
 		self.assertEqual(pi.items[0].po_detail, po.items[0].name)
 		pi_request = self._purchase_total_request(pi)
-		self.assertNotEqual(pi_request.name, po_request.name)
 		self.assertEqual(pi_request.current_level, 2)
-		self.assertEqual(po_request.reload().status, "Approved")
 		self._approve(pi_request)
 		pi.submit()
 		self.assertEqual(pi.docstatus, 1)
 
 	def test_purchase_invoice_changes_reevaluate_total_approval(self):
 		self._configure_purchase_total((500, 600))
-		po = self._submitted_purchase_order_with_total_approval(rate=300, qty=2)
+		po = self._submitted_purchase_order(rate=300, qty=2)
 		pi = make_purchase_invoice_from_order(po.name)
 		pi.insert(ignore_permissions=True)
 		original_request = self._purchase_total_request(pi)
@@ -2672,7 +2712,7 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def test_purchase_receipt_changes_reevaluate_total_approval(self):
 		self._configure_purchase_total((500, 600))
-		po = self._submitted_purchase_order_with_total_approval(rate=300, qty=2)
+		po = self._submitted_purchase_order(rate=300, qty=2)
 		pr = make_purchase_receipt_from_order(po.name)
 		pr.insert(ignore_permissions=True)
 		original_request = self._purchase_total_request(pr)
@@ -2707,7 +2747,7 @@ class TestApprovalControls(IntegrationTestCase):
 			{"level": 2, "approver_role": "Restaurant Manager", "payment_limit": 600},
 		)
 		self.branch2.save(ignore_permissions=True)
-		po = self._submitted_purchase_order_with_total_approval()
+		po = self._submitted_purchase_order()
 		pi = make_purchase_invoice_from_order(po.name)
 		pi.insert(ignore_permissions=True)
 		original_request = self._purchase_total_request(pi)
@@ -2763,8 +2803,13 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def test_partial_receipts_and_invoices_are_evaluated_per_document(self):
 		self._configure_purchase_total((500, 600))
-		po = self._submitted_purchase_order_with_total_approval()
-		po_request = self._purchase_total_request(po)
+		po = self._submitted_purchase_order()
+		self.assertFalse(
+			frappe.db.exists(
+				"URY Approval Request",
+				{"reference_name": po.name, "control_type": "purchase_total"},
+			)
+		)
 		for _ in range(2):
 			pr = make_purchase_receipt_from_order(po.name)
 			pr.items[0].qty = 0.5
@@ -2789,7 +2834,6 @@ class TestApprovalControls(IntegrationTestCase):
 				)
 			)
 			pi.submit()
-		self.assertEqual(po_request.reload().status, "Approved")
 
 	def test_price_hike_below_payment_limit_stays_independent(self):
 		item = self._price_control_item()
@@ -2809,7 +2853,7 @@ class TestApprovalControls(IntegrationTestCase):
 	def test_purchase_total_without_price_hike_stays_independent(self):
 		item = self._price_control_item()
 		self._configure_purchase_total((50, 200))
-		doc = self._purchase_order(item, 100)
+		doc = self._purchase_invoice(item, 100)
 		doc.items[0].qty = 2
 		doc.insert(ignore_permissions=True)
 		self.assertFalse(
@@ -2825,7 +2869,7 @@ class TestApprovalControls(IntegrationTestCase):
 		item = self._price_control_item()
 		self._configure_purchase_total((50, 100))
 		self.approver.add_roles("Finance Head")
-		doc = self._purchase_order(item, 125).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(item, 125).insert(ignore_permissions=True)
 		price_request = frappe.get_doc(
 			"URY Approval Request", {"reference_name": doc.name, "control_type": "purchase_price"}
 		)
@@ -2844,7 +2888,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self._configure("expense")
 		self._budget()
 		self.approver.add_roles("Finance Head")
-		doc = self._purchase_order(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
 		total_request = self._purchase_total_request(doc)
 		expense_request = frappe.get_doc(
 			"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
@@ -2911,7 +2955,7 @@ class TestApprovalControls(IntegrationTestCase):
 	def test_changed_purchase_total_invalidates_approval_and_blocks_submit(self):
 		self._configure_purchase_total()
 		self.approver.add_roles("Finance Head")
-		doc = self._purchase_order(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
 		old_request = self._purchase_total_request(doc)
 		self._approve(old_request)
 		doc.items[0].rate = 250
@@ -2925,14 +2969,14 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def test_purchase_total_direct_client_submit_is_blocked(self):
 		self._configure_purchase_total()
-		doc = self._purchase_order(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
 		with self.assertRaises(frappe.PermissionError):
 			client_submit(doc.as_dict())
-		self.assertEqual(frappe.db.get_value("Purchase Order", doc.name, "docstatus"), 0)
+		self.assertEqual(frappe.db.get_value("Purchase Invoice", doc.name, "docstatus"), 0)
 
 	def test_purchase_total_rejects_unauthorized_approver(self):
 		self._configure_purchase_total()
-		doc = self._purchase_order(make_item(is_stock_item=0), 200).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 200).insert(ignore_permissions=True)
 		request = self._purchase_total_request(doc)
 		frappe.set_user(self.requester.name)
 		with self.assertRaises(frappe.PermissionError):
@@ -2942,7 +2986,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self._configure_purchase_total((100,))
 		self.branch.custom_ury_enable_purchase_approval = 0
 		self.branch.save(ignore_permissions=True)
-		doc = self._purchase_order(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
 		self.branch.custom_ury_enable_purchase_approval = 1
 		self.branch.save(ignore_permissions=True)
 		frappe.set_user(self.requester.name)
@@ -2954,7 +2998,7 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def test_purchase_total_repeated_save_does_not_duplicate_request(self):
 		self._configure_purchase_total()
-		doc = self._purchase_order(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
 		request = self._purchase_total_request(doc)
 		doc.save(ignore_permissions=True)
 		self.assertEqual(self._purchase_total_request(doc).name, request.name)
@@ -2968,7 +3012,7 @@ class TestApprovalControls(IntegrationTestCase):
 	def test_rejected_purchase_total_cannot_authorize_submission(self):
 		self._configure_purchase_total()
 		self.approver.add_roles("Finance Head")
-		doc = self._purchase_order(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
 		request = self._purchase_total_request(doc)
 		frappe.set_user(self.approver.name)
 		decide_approval(request.name, "reject")
@@ -2996,7 +3040,9 @@ class TestApprovalControls(IntegrationTestCase):
 			(25000, 3),
 		):
 			with self.subTest(amount=amount):
-				doc = self._purchase_order(make_item(is_stock_item=0), amount).insert(ignore_permissions=True)
+				doc = self._purchase_invoice(make_item(is_stock_item=0), amount).insert(
+					ignore_permissions=True
+				)
 				if expected_level is None:
 					self.assertFalse(
 						frappe.db.exists(
@@ -3029,5 +3075,5 @@ class TestApprovalControls(IntegrationTestCase):
 			{"level": 1, "payment_type": "Bank", "threshold": 10000, "approver_role": "Finance Head"},
 		)
 		self.branch.save(ignore_permissions=True)
-		doc = self._purchase_order(make_item(is_stock_item=0), 200).insert(ignore_permissions=True)
+		doc = self._purchase_invoice(make_item(is_stock_item=0), 200).insert(ignore_permissions=True)
 		self.assertEqual(self._purchase_total_request(doc).current_level, 2)

@@ -122,8 +122,8 @@ def get_approval_custom_fields():
 			"Enable Purchase Approval",
 			"custom_ury_purchase_approval_section",
 			description=(
-				"Check company-currency grand total against Payment Limits in Purchase Orders, "
-				"Purchase Receipts, and Purchase Invoices. Requires Master Approval Control. Amounts up to "
+				"Check company-currency grand total against Payment Limits in Purchase Receipts and Purchase Invoices. "
+				"Requires Master Approval Control. Amounts up to "
 				"Level 1 need no total approval; higher amounts route to the highest matching level. Price-hike "
 				"approval is independently controlled by Enable Price Control and the limits on each Item."
 			),
