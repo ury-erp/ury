@@ -7,6 +7,9 @@ POS Profile had custom_enable_payment_without_printing. cancel_order() now
 marks the submit with doc.flags.ury_cancel_order and the hook skips the print
 check for it. The normal submit path (settlement) must still require printing.
 
+cancel_order() also releases the table without committing, so a cancellation
+that fails later leaves the table occupied instead of free with an open order.
+
 Mock-based, matching the other cancel_order tests in test_ury_order.py.
 """
 
@@ -44,7 +47,7 @@ class TestCancelOrderUnprinted(FrappeTestCase):
 	@patch(f"{ORDER}.frappe.get_doc")
 	@patch(f"{ORDER}.frappe.has_permission", return_value=True)
 	def test_cancel_unprinted_table_order_does_not_require_print(
-		self, _perm, mock_get_doc, _release_tables, _cancel_kot, _release_res, _get_value
+		self, _perm, mock_get_doc, mock_release_tables, _cancel_kot, _release_res, _get_value
 	):
 		doc = _unprinted_table_invoice()
 		mock_get_doc.return_value = doc
@@ -55,6 +58,26 @@ class TestCancelOrderUnprinted(FrappeTestCase):
 		doc.cancel.assert_called_once()
 		doc.db_set.assert_called_once_with("cancel_reason", "guest left")
 		self.assertTrue(doc.flags.ury_cancel_order)
+		mock_release_tables.assert_called_once_with("T1", commit=False)
+
+	@patch(f"{ORDER}.cancel_kot", side_effect=frappe.ValidationError("kot failed"))
+	@patch(f"{ORDER}.frappe.db.commit")
+	@patch(f"{ORDER}.publish_table_occupancy_updates")
+	@patch(f"{ORDER}.frappe.get_doc")
+	@patch(f"{ORDER}.frappe.has_permission", return_value=True)
+	def test_failed_cancel_does_not_commit_table_release(
+		self, _perm, mock_get_doc, _publish, mock_commit, _cancel_kot
+	):
+		"""A step after the table release throws: nothing may be committed,
+		so the request rollback restores the table as occupied."""
+		doc = _unprinted_table_invoice()
+		mock_get_doc.return_value = doc
+
+		with self.assertRaises(frappe.ValidationError):
+			cancel_order(doc.name, "guest left")
+
+		mock_commit.assert_not_called()
+		doc.submit.assert_not_called()
 
 	@patch(f"{HOOK}.frappe.db.get_value", return_value=0)
 	def test_print_still_required_for_normal_submit(self, _get_value):

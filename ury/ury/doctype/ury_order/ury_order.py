@@ -2702,8 +2702,11 @@ def cancel_order(invoice_id, reason):
             )
 
     # Release the full merge cluster, not only the primary table and CSV partners.
+    # commit=False: the release must roll back with the rest of the cancellation
+    # if a later step (KOT cancel, submit, cancel) throws; otherwise the table
+    # shows free while the order is still open. The request commits on success.
     if pos_invoice.restaurant_table:
-        release_merge_cluster_tables(pos_invoice.restaurant_table)
+        release_merge_cluster_tables(pos_invoice.restaurant_table, commit=False)
 
     # KOT cancellation is part of the order-cancellation transaction. If it
     # fails, stop immediately so the invoice is not cancelled while the KOT
