@@ -39,7 +39,7 @@ def execute():
 			("Territory", {"permlevel": 0, "select": 1, "read": 1}),
 			("UOM", {"permlevel": 0, "select": 1, "read": 1}),
 			("User", {"permlevel": 0, "select": 1, "read": 1}),
-			("User", {"permlevel": 1, "read": 1, "write": 1}),
+			("User", {"permlevel": 1, "read": 1}),
 			("Warehouse", {"permlevel": 0, "select": 1, "read": 1}),
 		],
 
@@ -79,7 +79,7 @@ def execute():
 			("Territory", {"permlevel": 0, "select": 1, "read": 1}),
 			("UOM", {"permlevel": 0, "select": 1, "read": 1}),
 			("User", {"permlevel": 0, "select": 1, "read": 1}),
-			("User", {"permlevel": 1, "read": 1, "write": 1}),
+			("User", {"permlevel": 1, "read": 1}),
 			("Warehouse", {"permlevel": 0, "select": 1, "read": 1}),
 		],
 
