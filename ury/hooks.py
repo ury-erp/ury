@@ -64,7 +64,6 @@ doctype_js = {
         "public/js/production_plan_cancel_guard.js",
         "public/js/production_plan_prepare.js",
     ],
-    "Purchase Order": "public/js/approval_documents.js",
     "Purchase Receipt": "public/js/approval_documents.js",
     "Purchase Invoice": "public/js/approval_documents.js",
     "Payment Entry": "public/js/approval_documents.js",
@@ -347,14 +346,7 @@ doc_events = {
         "before_cancel": "ury.ury.approval.cancellations.before_cancel",
         "on_cancel": ["ury.ury.approval.purchases.on_cancel", "ury.ury.approval.purchase_totals.on_cancel", "ury.ury.approval.budget.on_cancel", "ury.ury.approval.periods.on_cancel"],
     },
-    "Purchase Order": {
-        "before_validate": "ury.ury.approval.purchases.before_validate",
-        "validate": ["ury.ury.approval.purchases.validate", "ury.ury.approval.budget.validate", "ury.ury.approval.periods.validate"],
-        "before_submit": ["ury.ury.approval.purchases.before_submit", "ury.ury.approval.budget.before_submit", "ury.ury.approval.periods.before_submit"],
-        "on_submit": "ury.ury.approval.budget.on_submit",
-        "before_cancel": "ury.ury.approval.cancellations.before_cancel",
-        "on_cancel": ["ury.ury.approval.purchases.on_cancel", "ury.ury.approval.budget.on_cancel", "ury.ury.approval.periods.on_cancel"],
-    },
+
     "Expense Claim": {
         "validate": ["ury.ury.approval.budget.validate", "ury.ury.approval.periods.validate"],
         "before_submit": ["ury.ury.approval.budget.before_submit", "ury.ury.approval.periods.before_submit"],

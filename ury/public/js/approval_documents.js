@@ -11,7 +11,6 @@
 	};
 
 	[
-		"Purchase Order",
 		"Purchase Receipt",
 		"Purchase Invoice",
 		"Payment Entry",
