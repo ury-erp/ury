@@ -26,7 +26,7 @@ from frappe.tests import IntegrationTestCase
 from frappe.utils import add_days, add_months, get_first_day, get_last_day, getdate, nowdate, random_string
 
 from ury.ury.approval import budget as budget_control
-from ury.ury.approval import payments, periods, purchase_totals
+from ury.ury.approval import payments, periods, purchase_totals, purchases
 from ury.ury.approval.config import CONTROL_FIELDS, ENABLE_FIELDS, get_payment_levels, validate_branch
 from ury.ury.approval.service import (
 	assert_approved,
@@ -61,6 +61,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self.branch = make_branch(branch=f"URY Approval {suffix}", company=self.company)
 		self.branch2 = make_branch(branch=f"URY Approval Other {suffix}", company=self.company)
 		for branch in (self.branch, self.branch2):
+			branch.custom_ury_period_admin_role = "Finance Head"
 			if not branch.get("user"):
 				branch.append("user", {"user": self.requester.name})
 				branch.save(ignore_permissions=True)
@@ -111,10 +112,24 @@ class TestApprovalControls(IntegrationTestCase):
 		if control == "backdated":
 			self.branch.custom_ury_backdated_lock_day = 5
 			self.branch.custom_ury_pnl_finalization_required = 1
-		table = CONTROL_FIELDS.get(control, f"custom_ury_{control}_approval_levels")
-		self.branch.set(table, [])
-		self.branch.append(table, {"level": 1, "approver_role": "Restaurant Manager"})
-		self.branch.append(table, {"level": 2, "approver_role": "Finance Head"})
+		if control == "expense":
+			self.branch.custom_ury_expense_up_to_budget_approval = "Restaurant Manager"
+			self.branch.custom_ury_expense_above_budget_approval = "Finance Head"
+		else:
+			table = CONTROL_FIELDS.get(control, f"custom_ury_{control}_approval_levels")
+			self.branch.set(table, [])
+			level_kwargs = {"level": 1, "approver_role": "Restaurant Manager"}
+			if control == "payment":
+				level_kwargs["threshold"] = 1
+			elif control in ("purchase_price", "purchase_total"):
+				level_kwargs["payment_limit"] = 1
+			self.branch.append(table, level_kwargs)
+			level_kwargs = {"level": 2, "approver_role": "Finance Head"}
+			if control == "payment":
+				level_kwargs["threshold"] = 2
+			elif control in ("purchase_price", "purchase_total"):
+				level_kwargs["payment_limit"] = 2
+			self.branch.append(table, level_kwargs)
 		self.branch.save(ignore_permissions=True)
 
 	def _configure_purchase_total(self, thresholds=(100, 200)):
@@ -290,12 +305,12 @@ class TestApprovalControls(IntegrationTestCase):
 				"enabled": 1,
 			}
 		).insert(ignore_permissions=True)
-		self.branch.custom_ury_buying_price_list = price_list.name
-		self.branch.save(ignore_permissions=True)
+		self.price_list = price_list.name
 		item = make_item(is_stock_item=0)
 		item.custom_ury_enable_price_control = 1
 		item.custom_ury_warning_price_limit = 10
 		item.custom_ury_warning_percentage_limit = 10
+		item.set("custom_ury_price_approval_limits", [])
 		for level, limit in ((1, 20), (2, 30)):
 			item.append(
 				"custom_ury_price_approval_limits",
@@ -343,7 +358,7 @@ class TestApprovalControls(IntegrationTestCase):
 				"schedule_date": nowdate(),
 				"currency": frappe.get_cached_value("Company", self.company, "default_currency"),
 				"conversion_rate": 1,
-				"buying_price_list": self.branch.custom_ury_buying_price_list,
+				"buying_price_list": getattr(self, "price_list", "Standard Buying"),
 				"plc_conversion_rate": 1,
 				"custom_ury_branch": self.branch.name,
 				"items": [
@@ -373,7 +388,7 @@ class TestApprovalControls(IntegrationTestCase):
 				"due_date": nowdate(),
 				"currency": frappe.get_cached_value("Company", self.company, "default_currency"),
 				"conversion_rate": 1,
-				"buying_price_list": self.branch.custom_ury_buying_price_list,
+				"buying_price_list": getattr(self, "price_list", "Standard Buying"),
 				"plc_conversion_rate": 1,
 				"custom_ury_branch": self.branch.name,
 				"items": [
@@ -411,11 +426,14 @@ class TestApprovalControls(IntegrationTestCase):
 		branch.custom_ury_cash_approver_role = "Finance Head"
 		branch.custom_ury_advance_approver_role = "Finance Head"
 		branch.set("custom_ury_payment_approval_levels", [])
-		for level, role in ((1, "Restaurant Manager"), (2, "Finance Head")):
-			branch.append(
-				"custom_ury_payment_approval_levels",
-				{"level": level, "payment_type": "Bank", "threshold": 0, "approver_role": role},
-			)
+		branch.append(
+			"custom_ury_payment_approval_levels",
+			{"level": 1, "payment_type": "Bank", "threshold": 1, "approver_role": "Restaurant Manager"},
+		)
+		branch.append(
+			"custom_ury_payment_approval_levels",
+			{"level": 2, "payment_type": "Bank", "threshold": threshold + 1, "approver_role": "Finance Head"},
+		)
 		branch.save(ignore_permissions=True)
 
 	def _payment_request(self, doc):
@@ -505,7 +523,10 @@ class TestApprovalControls(IntegrationTestCase):
 	def _approve(self, request, approver=None):
 		frappe.set_user((approver or self.approver).name)
 		try:
-			decide_approval(request.name, "approve")
+			request.reload()
+			while request.status in ("Pending", "Changes Requested"):
+				decide_approval(request.name, "approve")
+				request.reload()
 		finally:
 			frappe.set_user("Administrator")
 		request.reload()
@@ -541,71 +562,35 @@ class TestApprovalControls(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			decide_approval(request.name, "approve")
 
-	def test_self_approval_requires_explicit_branch_permission(self):
-		self.branch.custom_ury_allow_self_approval = 1
-		self.branch.save(ignore_permissions=True)
+	def test_self_approval_is_always_blocked(self):
 		request = self._request(self._source(), approver=self.requester)
+		self.requester.add_roles("Restaurant Manager")
 		frappe.set_user(self.requester.name)
-		decide_approval(request.name, "approve")
-		request.reload()
-		self.assertEqual(request.status, "Approved")
-
-	def test_ury_manager_can_approve_own_advance_within_budget(self):
-		self._configure("expense")
-		self.branch.custom_ury_expense_approval_levels[0].approver_role = "URY Manager"
-		self.branch.save(ignore_permissions=True)
-		self.requester.add_roles("URY Manager")
-		for amount in (4000, 10000):
-			with self.subTest(amount=amount):
-				self.cost_center = self._make_cost_center(self.branch)
-				self._budget(budget_amount=10000, distribution_frequency="Yearly")
-				frappe.set_user(self.requester.name)
-				doc = self._persisted_advance(amount)
-				request = frappe.get_doc(
-					"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
-				)
-				decide_approval(request.name, "approve")
-				self.assertEqual(request.reload().status, "Approved")
-
-	def test_ury_manager_cannot_approve_own_over_budget_advance(self):
-		self._configure("expense")
-		self.branch.custom_ury_expense_approval_levels[0].approver_role = "URY Manager"
-		self.branch.save(ignore_permissions=True)
-		self.requester.add_roles("URY Manager", "Finance Head")
-		self._budget(budget_amount=10000, distribution_frequency="Yearly")
-		frappe.set_user(self.requester.name)
-		doc = self._persisted_advance(10001)
-		request = frappe.get_doc(
-			"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
-		)
-		plan = json.loads(request.approval_plan)
-		self.assertEqual([level["level"] for level in plan], [2])
-		self.assertEqual(request.current_level, 2)
 		with self.assertRaisesRegex(frappe.PermissionError, "cannot approve their own"):
 			decide_approval(request.name, "approve")
+		request.reload()
+		self.assertEqual(request.status, "Pending")
 
 	def test_employee_advance_actions_follow_current_approval_role(self):
 		self._configure("payment")
 		self._configure("expense")
-		self.branch.custom_ury_expense_approval_levels[0].approver_role = "URY Manager"
-		self.branch.save(ignore_permissions=True)
-		self.requester.add_roles("URY Manager")
-		self.approver.add_roles("Finance Head", "Expense Approver")
+		self.approver.add_roles("Restaurant Manager", "Finance Head", "Expense Approver")
 		self._budget(budget_amount=10000, distribution_frequency="Yearly")
 		frappe.set_user(self.requester.name)
 		doc = self._persisted_advance(4000)
 		expense = frappe.get_doc(
 			"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
 		)
-		decide_approval(expense.name, "approve")
+		self.assertEqual(json.loads(expense.approval_plan)[0]["approver_role"], "Restaurant Manager")
 
 		frappe.set_user(self.approver.name)
 		views = {row["control_type"]: row for row in get_document_approvals(doc.doctype, doc.name)}
-		self.assertFalse(views["expense"]["can_decide"])
-		self.assertEqual(views["expense"]["status"], "Approved")
+		self.assertTrue(views["expense"]["can_decide"])
+		self.assertEqual(views["expense"]["status"], "Pending")
 		self.assertTrue(views["payment"]["can_decide"])
 		self.assertEqual(views["payment"]["approver_role"], "Finance Head")
 
+		decide_approval(views["expense"]["name"], "approve")
 		decide_approval(views["payment"]["name"], "approve")
 		views = {row["control_type"]: row for row in get_document_approvals(doc.doctype, doc.name)}
 		self.assertTrue(all(row["status"] == "Approved" for row in views.values()))
@@ -634,7 +619,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self._configure_purchase_total()
 		self.requester.add_roles("Purchase User")
 		self.approver.add_roles("Finance Head", "Purchase User")
-		doc = self._purchase_order(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
+		doc = self._purchase_order(make_item(is_stock_item=0), 200).insert(ignore_permissions=True)
 
 		frappe.set_user(self.requester.name)
 		requester_view = get_document_approvals(doc.doctype, doc.name)
@@ -662,10 +647,9 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertFalse(get_document_approvals(doc.doctype, doc.name)[0]["can_decide"])
 
 		frappe.set_user("Administrator")
-		self.branch.custom_ury_allow_self_approval = 1
 		self.branch.save(ignore_permissions=True)
 		frappe.set_user(self.approver.name)
-		self.assertTrue(get_document_approvals(doc.doctype, doc.name)[0]["can_decide"])
+		self.assertFalse(get_document_approvals(doc.doctype, doc.name)[0]["can_decide"])
 
 	def test_document_approval_status_requires_document_read_permission(self):
 		self._configure_purchase_total()
@@ -753,6 +737,7 @@ class TestApprovalControls(IntegrationTestCase):
 			{
 				"level": 1,
 				"payment_type": "Employee Advance",
+				"threshold": 1,
 				"approver_role": "Restaurant Manager",
 			},
 		)
@@ -825,7 +810,7 @@ class TestApprovalControls(IntegrationTestCase):
 			futures = [executor.submit(create_expense) for _ in range(2)]
 			for future in futures:
 				future.result(timeout=30)
-		self.assertEqual(sorted(current_levels), [1, 2])
+		self.assertEqual(sorted(current_levels), [1, 1])
 
 	def _cleanup_concurrent_fixtures(self, budget_name, request_names):
 		frappe.set_user("Administrator")
@@ -853,7 +838,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self.branch.set("custom_ury_payment_approval_levels", [])
 		self.branch.append(
 			"custom_ury_payment_approval_levels",
-			{"level": 1, "payment_type": "Bank", "threshold": 100000, "approver_role": "Restaurant Manager"},
+			{"level": 1, "payment_type": "Bank", "threshold": 1, "approver_role": "Restaurant Manager"},
 		)
 		self.branch.save(ignore_permissions=True)
 		doc = self._source(99999)
@@ -873,30 +858,34 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def test_payment_limit_boundaries(self):
 		self.branch.set("custom_ury_payment_approval_levels", [])
-		for level, threshold, role in ((1, 100000, "Restaurant Manager"), (2, 0, "Finance Head")):
+		for level, threshold, role in ((1, 100000, "Restaurant Manager"), (2, 100001, "Finance Head")):
 			self.branch.append(
 				"custom_ury_payment_approval_levels",
 				{"level": level, "payment_type": "Bank", "threshold": threshold, "approver_role": role},
 			)
+		doc = self._source(99999)
+		self.assertEqual(get_payment_levels(self.branch, doc), [])
 		for amount, role in (
-			(99999, "Restaurant Manager"),
 			(100000, "Restaurant Manager"),
 			(100001, "Finance Head"),
 		):
 			doc = self._source(amount)
-			self.assertEqual(get_payment_levels(self.branch, doc)[0]["approver_role"], role)
+			self.assertEqual(get_payment_levels(self.branch, doc)[-1]["approver_role"], role)
 
 	def test_real_bank_payment_limit_boundaries(self):
 		self._configure("payment")
 		self.branch.set("custom_ury_payment_approval_levels", [])
-		for level, threshold, role in ((1, 100000, "Restaurant Manager"), (2, 0, "Finance Head")):
+		for level, threshold, role in ((1, 100000, "Restaurant Manager"), (2, 100001, "Finance Head")):
 			self.branch.append(
 				"custom_ury_payment_approval_levels",
 				{"level": level, "payment_type": "Bank", "threshold": threshold, "approver_role": role},
 			)
 		self.branch.save(ignore_permissions=True)
+		doc = self._persisted_bank_payment(99999)
+		self.assertFalse(
+			frappe.db.exists("URY Approval Request", {"reference_name": doc.name, "control_type": "payment"})
+		)
 		for amount, role in (
-			(99999, "Restaurant Manager"),
 			(100000, "Restaurant Manager"),
 			(100001, "Finance Head"),
 		):
@@ -904,7 +893,7 @@ class TestApprovalControls(IntegrationTestCase):
 			request = frappe.get_doc(
 				"URY Approval Request", {"reference_name": doc.name, "control_type": "payment"}
 			)
-			self.assertEqual(json.loads(request.approval_plan)[0]["approver_role"], role)
+			self.assertEqual(json.loads(request.approval_plan)[-1]["approver_role"], role)
 			self.assertEqual(
 				request.document_version_hash, document_hash(frappe.get_doc(doc.doctype, doc.name))
 			)
@@ -925,16 +914,16 @@ class TestApprovalControls(IntegrationTestCase):
 		):
 			with self.subTest(branch="A", amount=amount):
 				request = self._payment_request(self._persisted_bank_payment(amount))
-				self.assertEqual(json.loads(request.approval_plan)[0]["approver_role"], expected_role)
+				self.assertEqual(json.loads(request.approval_plan)[-1]["approver_role"], expected_role)
 		for amount, expected_role in ((50000, "Restaurant Manager"), (75000, "Finance Head")):
 			with self.subTest(branch="B", amount=amount):
 				request = self._payment_request(self._persisted_bank_payment(amount, branch=self.branch2))
-				self.assertEqual(json.loads(request.approval_plan)[0]["approver_role"], expected_role)
+				self.assertEqual(json.loads(request.approval_plan)[-1]["approver_role"], expected_role)
 		self.branch.custom_ury_default_bank_threshold = 90000
 		self.branch.save(ignore_permissions=True)
 		branch_b_payment = self._persisted_bank_payment(75000, branch=self.branch2)
 		self.assertEqual(
-			json.loads(self._payment_request(branch_b_payment).approval_plan)[0]["approver_role"],
+			json.loads(self._payment_request(branch_b_payment).approval_plan)[-1]["approver_role"],
 			"Finance Head",
 		)
 		cash_mode = frappe.get_doc(
@@ -949,7 +938,7 @@ class TestApprovalControls(IntegrationTestCase):
 			with self.subTest(payment_type="Cash", amount=amount):
 				payment = self._persisted_bank_payment(amount, mode_of_payment=cash_mode.name)
 				self.assertEqual(
-					json.loads(self._payment_request(payment).approval_plan)[0]["approver_role"],
+					json.loads(self._payment_request(payment).approval_plan)[-1]["approver_role"],
 					"Finance Head",
 				)
 
@@ -997,7 +986,7 @@ class TestApprovalControls(IntegrationTestCase):
 		).insert(ignore_permissions=True)
 		self.assertEqual(doc.unallocated_amount, 25000)
 		self.assertEqual(
-			json.loads(self._payment_request(doc).approval_plan)[0]["approver_role"],
+			json.loads(self._payment_request(doc).approval_plan)[-1]["approver_role"],
 			"Finance Head",
 		)
 
@@ -1005,7 +994,7 @@ class TestApprovalControls(IntegrationTestCase):
 		normal_payment = self._linked_payment(invoice, 5000, 5000).insert(ignore_permissions=True)
 		self.assertEqual(normal_payment.unallocated_amount, 0)
 		self.assertEqual(
-			json.loads(self._payment_request(normal_payment).approval_plan)[0]["approver_role"],
+			json.loads(self._payment_request(normal_payment).approval_plan)[-1]["approver_role"],
 			"Restaurant Manager",
 		)
 
@@ -1019,7 +1008,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(payment.references[0].reference_doctype, "Purchase Order")
 		self.assertEqual(payment.unallocated_amount, 0)
 		self.assertEqual(
-			json.loads(self._payment_request(payment).approval_plan)[0]["approver_role"],
+			json.loads(self._payment_request(payment).approval_plan)[-1]["approver_role"],
 			"Finance Head",
 		)
 
@@ -1028,7 +1017,7 @@ class TestApprovalControls(IntegrationTestCase):
 		for category in ("Statutory", "Electricity", "Internet", "Utility"):
 			self.branch.append(
 				"custom_ury_payment_approval_levels",
-				{"level": 1, "payment_type": category, "threshold": 0, "approver_role": "Finance Head"},
+				{"level": 1, "payment_type": category, "threshold": 1, "approver_role": "Finance Head"},
 			)
 		self.branch.save(ignore_permissions=True)
 		for category, amount in (
@@ -1042,12 +1031,12 @@ class TestApprovalControls(IntegrationTestCase):
 			with self.subTest(category=category, amount=amount):
 				payment = self._persisted_bank_payment(amount, payment_category=category)
 				self.assertEqual(
-					json.loads(self._payment_request(payment).approval_plan)[0]["approver_role"],
+					json.loads(self._payment_request(payment).approval_plan)[-1]["approver_role"],
 					"Finance Head",
 				)
 		normal_bank = self._persisted_bank_payment(5000)
 		self.assertEqual(
-			json.loads(self._payment_request(normal_bank).approval_plan)[0]["approver_role"],
+			json.loads(self._payment_request(normal_bank).approval_plan)[-1]["approver_role"],
 			"Restaurant Manager",
 		)
 
@@ -1061,7 +1050,7 @@ class TestApprovalControls(IntegrationTestCase):
 		doc = self._linked_payment(invoice, 45000, 40000).insert(ignore_permissions=True)
 		self.assertEqual(doc.unallocated_amount, 5000)
 		request = self._payment_request(doc)
-		self.assertEqual(json.loads(request.approval_plan)[0]["approver_role"], "Finance Head")
+		self.assertEqual(json.loads(request.approval_plan)[-1]["approver_role"], "Finance Head")
 		with self.assertRaises(frappe.PermissionError):
 			doc.submit()
 		self._approve(request)
@@ -1092,14 +1081,14 @@ class TestApprovalControls(IntegrationTestCase):
 		invoice = self._submitted_purchase_invoice(30000)
 		first = self._linked_payment(invoice, 15000, 15000).insert(ignore_permissions=True)
 		first_request = self._payment_request(first)
-		self.assertEqual(json.loads(first_request.approval_plan)[0]["approver_role"], "Restaurant Manager")
+		self.assertEqual(json.loads(first_request.approval_plan)[-1]["approver_role"], "Restaurant Manager")
 		self._approve(first_request)
 		first.submit()
 		frappe.db.commit()
 
 		second = self._linked_payment(invoice, 15000, 15000).insert(ignore_permissions=True)
 		second_request = self._payment_request(second)
-		self.assertEqual(json.loads(second_request.approval_plan)[0]["approver_role"], "Finance Head")
+		self.assertEqual(json.loads(second_request.approval_plan)[-1]["approver_role"], "Finance Head")
 		details = json.loads(second_request.details)
 		self.assertEqual(details["invoice_exposures"][0]["existing_submitted_amount"], 15000)
 		self.assertEqual(details["invoice_exposures"][0]["current_allocated_amount"], 15000)
@@ -1130,7 +1119,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(second_request.status, "Invalidated")
 		replacement = self._payment_request(second)
 		self.assertNotEqual(replacement.name, second_request.name)
-		self.assertEqual(json.loads(replacement.approval_plan)[0]["approver_role"], "Finance Head")
+		self.assertEqual(json.loads(replacement.approval_plan)[-1]["approver_role"], "Finance Head")
 		with self.assertRaises(frappe.PermissionError):
 			second.submit()
 
@@ -1144,7 +1133,7 @@ class TestApprovalControls(IntegrationTestCase):
 		drafts = [self._linked_payment(invoice, 1000, 1000).insert(ignore_permissions=True) for _ in range(2)]
 		for draft in drafts:
 			request = self._payment_request(draft)
-			self.assertEqual(json.loads(request.approval_plan)[0]["approver_role"], "Restaurant Manager")
+			self.assertEqual(json.loads(request.approval_plan)[-1]["approver_role"], "Restaurant Manager")
 			self._approve(request)
 		frappe.db.commit()
 		site = frappe.local.site
@@ -1173,7 +1162,7 @@ class TestApprovalControls(IntegrationTestCase):
 		blocked = frappe.get_doc("Payment Entry", blocked_name)
 		blocked.save(ignore_permissions=True)
 		replacement = self._payment_request(blocked)
-		self.assertEqual(json.loads(replacement.approval_plan)[0]["approver_role"], "Finance Head")
+		self.assertEqual(json.loads(replacement.approval_plan)[-1]["approver_role"], "Finance Head")
 		self.assertEqual(json.loads(replacement.details)["invoice_exposures"][0]["cumulative_amount"], 21000)
 
 	def test_cumulative_payment_exact_boundary_and_cancelled_payment_exclusion(self):
@@ -1185,8 +1174,10 @@ class TestApprovalControls(IntegrationTestCase):
 		frappe.db.commit()
 		second = self._linked_payment(invoice, 10000, 10000).insert(ignore_permissions=True)
 		second_request = self._payment_request(second)
-		self.assertEqual(json.loads(second_request.approval_plan)[0]["approver_role"], "Restaurant Manager")
-		self.assertEqual(json.loads(second_request.details)["invoice_exposures"][0]["cumulative_amount"], 20000)
+		self.assertEqual(json.loads(second_request.approval_plan)[-1]["approver_role"], "Restaurant Manager")
+		self.assertEqual(
+			json.loads(second_request.details)["invoice_exposures"][0]["cumulative_amount"], 20000
+		)
 		self._approve(second_request)
 		second.submit()
 		second.cancel()
@@ -1218,7 +1209,7 @@ class TestApprovalControls(IntegrationTestCase):
 		)
 		combined.insert(ignore_permissions=True)
 		request = self._payment_request(combined)
-		self.assertEqual(json.loads(request.approval_plan)[0]["approver_role"], "Restaurant Manager")
+		self.assertEqual(json.loads(request.approval_plan)[-1]["approver_role"], "Restaurant Manager")
 		exposures = json.loads(request.details)["invoice_exposures"]
 		self.assertEqual(len(exposures), 2)
 		self.assertEqual({row["reference_name"] for row in exposures}, {invoice.name for invoice in invoices})
@@ -1228,7 +1219,9 @@ class TestApprovalControls(IntegrationTestCase):
 		self._configure_payment_branch(self.branch, 20000)
 		accounts = {}
 		for key, root_type, account_type in (("bank", "Asset", "Bank"), ("payable", "Liability", "Payable")):
-			parent = frappe.db.get_value("Account", {"company": self.company, "root_type": root_type, "is_group": 1}, "name")
+			parent = frappe.db.get_value(
+				"Account", {"company": self.company, "root_type": root_type, "is_group": 1}, "name"
+			)
 			accounts[key] = frappe.get_doc(
 				{
 					"doctype": "Account",
@@ -1262,7 +1255,7 @@ class TestApprovalControls(IntegrationTestCase):
 		first.insert(ignore_permissions=True)
 		self.assertEqual(first.base_paid_amount, 15000)
 		self.assertEqual(
-			json.loads(self._payment_request(first).approval_plan)[0]["approver_role"],
+			json.loads(self._payment_request(first).approval_plan)[-1]["approver_role"],
 			"Restaurant Manager",
 		)
 		self._approve(self._payment_request(first))
@@ -1281,7 +1274,7 @@ class TestApprovalControls(IntegrationTestCase):
 		second.reference_date = nowdate()
 		second.insert(ignore_permissions=True)
 		request = self._payment_request(second)
-		self.assertEqual(json.loads(request.approval_plan)[0]["approver_role"], "Finance Head")
+		self.assertEqual(json.loads(request.approval_plan)[-1]["approver_role"], "Finance Head")
 		exposure = json.loads(request.details)["invoice_exposures"][0]
 		self.assertEqual(exposure["existing_submitted_amount"], 15000)
 		self.assertEqual(exposure["current_allocated_amount"], 15000)
@@ -1308,9 +1301,9 @@ class TestApprovalControls(IntegrationTestCase):
 			},
 		)
 		self.branch.save(ignore_permissions=True)
-		payment = self._persisted_bank_payment(15000, mode_of_payment=mode.name)
+		payment = self._persisted_bank_payment(20000, mode_of_payment=mode.name)
 		self.assertEqual(
-			json.loads(self._payment_request(payment).approval_plan)[0]["approver_role"],
+			json.loads(self._payment_request(payment).approval_plan)[-1]["approver_role"],
 			"Finance Head",
 		)
 
@@ -1323,19 +1316,25 @@ class TestApprovalControls(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			payments.before_submit(doc)
 
-	def test_branch_requires_approver_when_control_enabled(self):
+	def test_branch_requires_expense_roles_when_control_enabled(self):
 		self.branch.custom_ury_enable_expense_approval = 1
-		self.branch.set("custom_ury_expense_approval_levels", [])
-		with self.assertRaises(frappe.ValidationError):
+		self.branch.custom_ury_expense_up_to_budget_approval = ""
+		self.branch.custom_ury_expense_above_budget_approval = ""
+		with self.assertRaisesRegex(frappe.ValidationError, "Expense Up to Budget Approval role is required"):
 			validate_branch(self.branch)
+		self.branch.custom_ury_expense_up_to_budget_approval = "Restaurant Manager"
+		with self.assertRaisesRegex(frappe.ValidationError, "Expense Above Budget Approval role is required"):
+			validate_branch(self.branch)
+		self.branch.custom_ury_expense_above_budget_approval = "Finance Head"
+		validate_branch(self.branch)
 
 	def test_approval_levels_must_form_consecutive_authority_sequence(self):
-		self.branch.custom_ury_enable_expense_approval = 1
+		self.branch.custom_ury_enable_backdated_control = 1
 		for levels in ([2], [1, 3], [1, 2, 4]):
-			self.branch.set("custom_ury_expense_approval_levels", [])
+			self.branch.set("custom_ury_backdated_approval_levels", [])
 			for level in levels:
 				self.branch.append(
-					"custom_ury_expense_approval_levels",
+					"custom_ury_backdated_approval_levels",
 					{"level": level, "approver_role": "Finance Head"},
 				)
 			with (
@@ -1346,10 +1345,10 @@ class TestApprovalControls(IntegrationTestCase):
 			):
 				validate_branch(self.branch)
 
-		self.branch.set("custom_ury_expense_approval_levels", [])
+		self.branch.set("custom_ury_backdated_approval_levels", [])
 		for level in (3, 1, 2):
 			self.branch.append(
-				"custom_ury_expense_approval_levels",
+				"custom_ury_backdated_approval_levels",
 				{"level": level, "approver_role": "Finance Head"},
 			)
 		validate_branch(self.branch)
@@ -1357,24 +1356,36 @@ class TestApprovalControls(IntegrationTestCase):
 	def test_payment_level_sequences_are_independent_per_rule_group(self):
 		self.branch.custom_ury_enable_payment_approval = 1
 		self.branch.set("custom_ury_payment_approval_levels", [])
-		for level, payment_type in ((1, "Bank"), (2, "Bank"), (1, "Cash")):
+		for level, payment_type, threshold in ((1, "Bank", 1000), (2, "Bank", 2000), (1, "Cash", 1000)):
 			self.branch.append(
 				"custom_ury_payment_approval_levels",
-				{"level": level, "payment_type": payment_type, "approver_role": "Finance Head"},
+				{
+					"level": level,
+					"payment_type": payment_type,
+					"threshold": threshold,
+					"approver_role": "Finance Head",
+				},
 			)
 		validate_branch(self.branch)
 
 		self.branch.append(
 			"custom_ury_payment_approval_levels",
-			{"level": 3, "payment_type": "Cash", "approver_role": "Finance Head"},
+			{"level": 3, "payment_type": "Cash", "threshold": 3000, "approver_role": "Finance Head"},
 		)
-		with self.assertRaisesRegex(frappe.ValidationError, "Cash approval levels.*Found: 1, 3"):
+		with self.assertRaisesRegex(frappe.ValidationError, "Cash levels must start at Level 1.*Found: 1, 3"):
 			validate_branch(self.branch)
 
 	def test_approval_level_description_explains_authority_and_routing(self):
 		description = frappe.get_meta("URY Approval Level").get_field("level").description
-		for text in ("without gaps", "initial authority", "next higher authority", "single authority"):
+		for text in (
+			"without gaps",
+			"initial authority",
+			"next higher authority",
+			"highest applicable level",
+		):
 			self.assertIn(text, description)
+		expense_description = frappe.get_meta("URY Expense Approval Level").get_field("level").description
+		self.assertIn("Retained for historical data only", expense_description)
 
 	def test_approval_levels_use_roles_and_context_specific_payment_limits(self):
 		meta = frappe.get_meta("URY Approval Level")
@@ -1409,9 +1420,16 @@ class TestApprovalControls(IntegrationTestCase):
 			"URY Purchase Approval Level",
 		)
 		self.assertEqual(
-			fields_by_name["custom_ury_expense_approval_levels"]["options"],
-			"URY Expense Approval Level",
+			fields_by_name["custom_ury_expense_up_to_budget_approval"]["options"],
+			"Role",
 		)
+		self.assertEqual(
+			fields_by_name["custom_ury_expense_above_budget_approval"]["options"],
+			"Role",
+		)
+		self.assertNotIn("custom_ury_allow_self_approval", fields_by_name)
+		self.assertNotIn("custom_ury_allow_within_budget_self_approval", fields_by_name)
+		self.assertNotIn("custom_ury_buying_price_list", fields_by_name)
 		tab = fields_by_name["custom_ury_approval_control_tab"]
 		self.assertEqual(tab["fieldtype"], "Tab Break")
 		self.assertEqual(tab["label"], "URY Approval & Control")
@@ -1480,7 +1498,7 @@ class TestApprovalControls(IntegrationTestCase):
 		new_request = self._payment_request(doc)
 		self.assertNotEqual(original_request.name, new_request.name)
 		self.assertEqual(new_request.branch, self.branch2.name)
-		self.assertEqual(json.loads(new_request.approval_plan)[0]["approver_role"], "Finance Head")
+		self.assertEqual(json.loads(new_request.approval_plan)[-1]["approver_role"], "Finance Head")
 		with self.assertRaises(frappe.PermissionError):
 			doc.submit()
 
@@ -1533,62 +1551,60 @@ class TestApprovalControls(IntegrationTestCase):
 		)
 		self.assertIn("Budget justification is incomplete", notification.subject)
 
-	def test_over_budget_routes_directly_to_finance_head(self):
+	def test_over_budget_routes_to_above_budget_role(self):
 		self._configure("expense")
 		self._budget()
-		finance = self._approval_user("ury-finance-", ["Finance Head"])
-		self.branch.save(ignore_permissions=True)
+		self.approver.add_roles("Finance Head")
 		doc = self._persisted_advance(10001)
 		request = frappe.get_doc(
 			"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
 		)
 		view = next(
-			row
-			for row in get_document_approvals(doc.doctype, doc.name)
-			if row["control_type"] == "expense"
+			row for row in get_document_approvals(doc.doctype, doc.name) if row["control_type"] == "expense"
 		)
-		self.assertEqual(view["current_level"], 2)
-		self.assertEqual(view["total_levels"], 2)
+		self.assertEqual(view["current_level"], 1)
+		self.assertEqual(view["total_levels"], 1)
 		self.assertIsNone(view["next_approver_role"])
 		plan = json.loads(request.approval_plan)
 		self.assertEqual(len(plan), 1)
-		self.assertEqual(plan[0]["level"], 2)
+		self.assertEqual(plan[0]["level"], 1)
 		self.assertEqual(plan[0]["approver_role"], "Finance Head")
-		self.assertTrue(
-			frappe.db.exists("Notification Log", {"document_name": request.name, "for_user": finance.name})
-		)
-		self._approve(request, approver=finance)
+		with self.assertRaisesRegex(frappe.PermissionError, "cannot approve their own"):
+			frappe.set_user(doc.owner)
+			decide_approval(request.name, "approve")
+		frappe.set_user("Administrator")
+		self._approve(request)
 		self.assertEqual(request.status, "Approved")
-		self.assertEqual(request.current_level, 2)
+		self.assertEqual(request.current_level, 1)
 
-	def test_open_expense_request_re_routes_when_level_plan_changes(self):
+	def test_open_expense_request_re_routes_when_role_changes(self):
 		self._configure("expense")
 		self._budget()
 		doc = self._persisted_advance(10001)
-		old_levels = [
-			{"level": 1, "approver_role": "Restaurant Manager", "approver_user": None},
-			{"level": 2, "approver_role": "Finance Head", "approver_user": None},
-		]
+		old_levels = [{"level": 1, "approver_role": "Restaurant Manager", "approver_user": None}]
 		request = request_approval(
 			doc, "expense", self.branch.name, levels=old_levels, amount=doc.advance_amount
 		)
 		self.assertEqual(request.current_level, 1)
+		new_levels = [{"level": 1, "approver_role": "Finance Head", "approver_user": None}]
 		request = request_approval(
-			doc, "expense", self.branch.name, levels=old_levels[1:], amount=doc.advance_amount
+			doc, "expense", self.branch.name, levels=new_levels, amount=doc.advance_amount
 		)
-		self.assertEqual(request.current_level, 2)
+		self.assertEqual(request.current_level, 1)
 		self.assertEqual(request.status, "Pending")
-		self.assertEqual(json.loads(request.approval_plan), old_levels[1:])
+		self.assertEqual(json.loads(request.approval_plan), new_levels)
 
-	def test_no_budget_warns_without_request(self):
+	def test_no_budget_requires_exception_approval(self):
 		self._configure("expense")
 		doc = self._advance(1000)
 		frappe.message_log = []
 		budget_control.validate(doc)
-		self.assertFalse(doc.flags.ury_expense_approval_required)
-		self.assertFalse(
-			frappe.db.exists("URY Approval Request", {"reference_name": doc.name, "control_type": "expense"})
+		self.assertTrue(doc.flags.ury_expense_approval_required)
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
 		)
+		self.assertEqual(request.current_level, 1)
+		self.assertEqual(json.loads(request.approval_plan)[0]["approver_role"], "Finance Head")
 		self.assertIn("No budget", str(frappe.message_log))
 
 	def test_budget_reservations_change_routing_and_release(self):
@@ -1600,7 +1616,7 @@ class TestApprovalControls(IntegrationTestCase):
 		first_request = frappe.get_doc(
 			"URY Approval Request", {"reference_name": first.name, "control_type": "expense"}
 		)
-		self.assertEqual(json.loads(first_request.approval_plan)[0]["level"], 1)
+		self.assertEqual(json.loads(first_request.approval_plan)[0]["approver_role"], "Restaurant Manager")
 		second = self._advance(6000)
 		budget_control.validate(second)
 		second_request = frappe.get_doc(
@@ -1608,8 +1624,8 @@ class TestApprovalControls(IntegrationTestCase):
 		)
 		second_plan = json.loads(second_request.approval_plan)
 		self.assertEqual(len(second_plan), 1)
-		self.assertEqual(second_plan[0]["level"], 2)
-		self.assertEqual(second_request.current_level, 2)
+		self.assertEqual(second_plan[0]["approver_role"], "Finance Head")
+		self.assertEqual(second_request.current_level, 1)
 		reservation = frappe.get_doc("URY Budget Reservation", {"reference_name": second.name})
 		self.assertEqual(reservation.status, "Reserved")
 		frappe.set_user(self.approver.name)
@@ -1657,11 +1673,15 @@ class TestApprovalControls(IntegrationTestCase):
 		posting_date = getdate(add_months(nowdate(), -1))
 		with patch("ury.ury.approval.periods.nowdate", return_value=get_first_day(nowdate())):
 			payment = self._persisted_bank_payment(100, posting_date=posting_date)
-		self.assertFalse(frappe.db.exists("URY Approval Request", {"reference_name": payment.name, "control_type": "backdated"}))
+		self.assertFalse(
+			frappe.db.exists(
+				"URY Approval Request", {"reference_name": payment.name, "control_type": "backdated"}
+			)
+		)
 
 	def test_finalized_period_respects_exact_lock_day_boundary(self):
 		self._configure("backdated")
-		previous_month = getdate(add_months(nowdate(), -1))
+		previous_month = get_first_day(add_months(nowdate(), -1))
 		periods.finalize_period(self.branch.name, previous_month.year, previous_month.month)
 		activation_date = add_days(
 			get_first_day(add_months(previous_month, 1)), self.branch.custom_ury_backdated_lock_day - 1
@@ -1672,10 +1692,89 @@ class TestApprovalControls(IntegrationTestCase):
 			period = periods._locked_period(self.branch.name, previous_month)
 			self.assertEqual(getdate(period["start"]), previous_month)
 			self.assertEqual(getdate(period["end"]), get_last_day(previous_month))
+			self.assertTrue(periods._locked_period(self.branch.name, get_last_day(previous_month)))
+			self.assertIsNone(
+				periods._locked_period(self.branch.name, get_first_day(add_months(previous_month, 1)))
+			)
+		with patch("ury.ury.approval.periods.nowdate", return_value=add_days(activation_date, 1)):
+			self.assertTrue(periods._locked_period(self.branch.name, previous_month))
+
+	def test_backdated_lock_day_uses_each_branch_configuration(self):
+		self._configure("backdated")
+		self.branch2.custom_ury_master_approval_control = 1
+		self.branch2.custom_ury_enable_backdated_control = 1
+		self.branch2.custom_ury_backdated_lock_day = 6
+		self.branch2.custom_ury_pnl_finalization_required = 1
+		self.branch2.set(
+			"custom_ury_backdated_approval_levels", [{"level": 1, "approver_role": "Finance Head"}]
+		)
+		self.branch2.save(ignore_permissions=True)
+		previous_month = get_first_day(add_months(nowdate(), -1))
+		for branch in (self.branch, self.branch2):
+			periods.finalize_period(branch.name, previous_month.year, previous_month.month)
+		first_activation = add_days(get_first_day(add_months(previous_month, 1)), 4)
+		second_activation = add_days(get_first_day(add_months(previous_month, 1)), 5)
+		with patch("ury.ury.approval.periods.nowdate", return_value=first_activation):
+			self.assertTrue(periods._locked_period(self.branch.name, previous_month))
+			self.assertIsNone(periods._locked_period(self.branch2.name, previous_month))
+		with patch("ury.ury.approval.periods.nowdate", return_value=second_activation):
+			self.assertTrue(periods._locked_period(self.branch2.name, previous_month))
+
+	def test_posting_before_first_finalization_does_not_require_exception(self):
+		self._configure("backdated")
+		previous_month = get_first_day(add_months(nowdate(), -1))
+		activation_date = add_days(
+			get_first_day(add_months(previous_month, 1)), self.branch.custom_ury_backdated_lock_day - 1
+		)
+		with patch("ury.ury.approval.periods.nowdate", return_value=activation_date):
+			self.assertIsNone(periods._locked_period(self.branch.name, add_days(previous_month, -1)))
+
+	def test_rejected_backdated_journal_entry_cannot_submit(self):
+		self._configure("backdated")
+		self.approver.add_roles("Finance Head")
+		previous_month = get_first_day(add_months(nowdate(), -1))
+		periods.finalize_period(self.branch.name, previous_month.year, previous_month.month)
+		activation_date = add_days(
+			get_first_day(add_months(previous_month, 1)), self.branch.custom_ury_backdated_lock_day - 1
+		)
+		bank = frappe.db.get_value(
+			"Account", {"company": self.company, "account_type": "Cash", "is_group": 0}, "name"
+		)
+		with patch("ury.ury.approval.periods.nowdate", return_value=activation_date):
+			doc = frappe.get_doc(
+				{
+					"doctype": "Journal Entry",
+					"voucher_type": "Journal Entry",
+					"company": self.company,
+					"branch": self.branch.name,
+					"posting_date": previous_month,
+					"accounts": [
+						{
+							"account": self.account,
+							"cost_center": self.cost_center,
+							"debit_in_account_currency": 100,
+						},
+						{
+							"account": bank,
+							"cost_center": self.cost_center,
+							"credit_in_account_currency": 100,
+						},
+					],
+				}
+			).insert(ignore_permissions=True)
+			request = frappe.get_doc(
+				"URY Approval Request", {"reference_name": doc.name, "control_type": "backdated"}
+			)
+			frappe.set_user(self.approver.name)
+			decide_approval(request.name, "reject", "Rejected backdated journal regression")
+			frappe.set_user("Administrator")
+			doc.reload()
+			with self.assertRaises(frappe.PermissionError):
+				doc.submit()
 
 	def test_locked_period_requires_approval_and_alert(self):
 		self._configure("backdated")
-		previous_month = getdate(add_months(nowdate(), -1))
+		previous_month = get_first_day(add_months(nowdate(), -1))
 		with self.assertRaises(frappe.PermissionError):
 			frappe.get_doc(
 				{
@@ -1691,7 +1790,7 @@ class TestApprovalControls(IntegrationTestCase):
 			get_first_day(add_months(previous_month, 1)), self.branch.custom_ury_backdated_lock_day - 1
 		)
 		with patch("ury.ury.approval.periods.nowdate", return_value=activation_date):
-			older_month = getdate(add_months(previous_month, -1))
+			older_month = get_first_day(add_months(previous_month, -1))
 			self.assertTrue(periods._locked_period(self.branch.name, older_month))
 			doc = self._source()
 			doc.posting_date = previous_month
@@ -1904,7 +2003,7 @@ class TestApprovalControls(IntegrationTestCase):
 			"URY Approval Request", {"reference_name": approval.name, "control_type": "purchase_price"}
 		)
 		self.assertEqual(request.current_level, 2)
-		self.assertEqual(json.loads(request.approval_plan)[0]["approver_role"], "Finance Head")
+		self.assertEqual(json.loads(request.approval_plan)[-1]["approver_role"], "Finance Head")
 
 	def test_purchase_price_review_details_include_comparison_and_triggers(self):
 		item = self._price_control_item()
@@ -1926,9 +2025,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(comparison["difference"], 25)
 		self.assertEqual(comparison["percentage"], 25)
 		self.assertEqual(comparison["approval_level"], 2)
-		self.assertEqual(
-			comparison["warning_limits"], {"price_limit": 10, "percentage_limit": 10}
-		)
+		self.assertEqual(comparison["warning_limits"], {"price_limit": 10, "percentage_limit": 10})
 		limits = {row["level"]: row for row in comparison["approval_limits"]}
 		self.assertTrue(limits[1]["amount_crossed"])
 		self.assertTrue(limits[1]["percentage_crossed"])
@@ -1981,7 +2078,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(snapshot["reference_rate"], 14.5)
 		self.assertEqual(snapshot["reference_source"], "Last Purchase Rate")
 
-	def test_price_hike_uses_branch_price_list_and_approvers_but_shared_item_limits(self):
+	def test_price_hike_uses_document_price_list_and_approvers_with_legacy_item_limits(self):
 		item = self._price_control_item()
 		currency = frappe.get_cached_value("Company", self.company, "default_currency")
 		other_price_list = frappe.get_doc(
@@ -1994,7 +2091,6 @@ class TestApprovalControls(IntegrationTestCase):
 			}
 		).insert(ignore_permissions=True)
 		self.branch2.custom_ury_master_approval_control = 1
-		self.branch2.custom_ury_buying_price_list = other_price_list.name
 		self.branch2.set("custom_ury_purchase_approval_levels", [])
 		self.branch2.append(
 			"custom_ury_purchase_approval_levels", {"level": 1, "approver_role": "Finance Head"}
@@ -2021,7 +2117,7 @@ class TestApprovalControls(IntegrationTestCase):
 			"URY Approval Request",
 			{"reference_name": first_branch_doc.name, "control_type": "purchase_price"},
 		)
-		self.assertEqual(json.loads(first_request.approval_plan)[0]["approver_role"], "Finance Head")
+		self.assertEqual(json.loads(first_request.approval_plan)[-1]["approver_role"], "Finance Head")
 
 		other_branch_doc = self._purchase_order(item, 125)
 		other_branch_doc.custom_ury_branch = self.branch2.name
@@ -2045,7 +2141,7 @@ class TestApprovalControls(IntegrationTestCase):
 			{"reference_name": other_branch_approval.name, "control_type": "purchase_price"},
 		)
 		self.assertEqual(other_request.current_level, 2)
-		self.assertEqual(json.loads(other_request.approval_plan)[0]["approver_role"], "Restaurant Manager")
+		self.assertEqual(json.loads(other_request.approval_plan)[-1]["approver_role"], "Restaurant Manager")
 		self.assertEqual(len(item.custom_ury_price_approval_limits), 2)
 
 	def test_purchase_price_amount_or_percentage_crossing_routes_higher(self):
@@ -2068,6 +2164,50 @@ class TestApprovalControls(IntegrationTestCase):
 			"URY Approval Request", {"reference_name": amount_crossing.name, "control_type": "purchase_price"}
 		)
 		self.assertEqual(request.current_level, 2)
+
+	def test_purchase_price_supports_three_levels_and_mixed_escalation(self):
+		item = self._price_control_item()
+		item.append(
+			"custom_ury_price_approval_limits",
+			{"level": 3, "approval_price_limit": 30, "approval_percentage_limit": 30},
+		)
+		item.save(ignore_permissions=True)
+		levels = [
+			{"level": 1, "approver_role": "Audit Level 1", "approver_user": None},
+			{"level": 2, "approver_role": "Audit Level 2", "approver_user": None},
+			{"level": 3, "approver_role": "Audit Level 3", "approver_user": None},
+		]
+		cases = (
+			("amount-only", ((10, 90), (20, 95), (30, 99)), 1015, 1000, 2),
+			("percentage-only", ((100, 10), (200, 20), (300, 30)), 1110, 1000, 2),
+			("amount-level-1-percentage-level-2", ((10, 99), (20, 1), (30, 2)), 1015, 1000, 3),
+			("percentage-level-1-amount-level-2", ((100, 1), (1, 20), (2, 30)), 1015, 1000, 3),
+			("all-levels", ((10, 10), (20, 20), (30, 30)), 1310, 1000, 3),
+			("below-first-level", ((10, 10), (20, 20), (30, 30)), 1005, 1000, None),
+		)
+		for name, limits, rate, reference, expected_level in cases:
+			with self.subTest(name=name):
+				item.set("custom_ury_price_approval_limits", [])
+				for level, (amount, percentage) in enumerate(limits, 1):
+					item.append(
+						"custom_ury_price_approval_limits",
+						{
+							"level": level,
+							"approval_price_limit": amount,
+							"approval_percentage_limit": percentage,
+						},
+					)
+				result = purchases._evaluate_row(
+					frappe._dict(item_code=item.name, rate=rate),
+					item,
+					levels,
+					{
+						"reference_rate": reference,
+						"reference_source": "Price List",
+						"price_list": "Audit Buying",
+					},
+				)
+				self.assertEqual(result.get("approval_level"), expected_level)
 
 	def test_real_purchase_price_approval_blocks_then_allows_submit(self):
 		item = self._price_control_item()
@@ -2103,6 +2243,19 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(document_hash(frappe.get_doc(payload)), request.document_version_hash)
 		client_submit(payload)
 		self.assertEqual(frappe.db.get_value("Purchase Order", doc.name, "docstatus"), 1)
+
+	def test_native_last_purchase_rate_refresh_preserves_price_approval(self):
+		item = self._price_control_item()
+		self.approver.add_roles("Finance Head")
+		doc = self._purchase_order(item, 125).insert(ignore_permissions=True)
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": doc.name, "control_type": "purchase_price"}
+		)
+		self._approve(request)
+		doc.reload()
+		doc.items[0].last_purchase_rate = (doc.items[0].last_purchase_rate or 0) + 1
+		self.assertEqual(document_hash(doc), request.document_version_hash)
+		assert_approved(doc, "purchase_price")
 
 	def test_purchase_receipt_client_submit_ignores_received_stock_qty_lifecycle(self):
 		item = self._price_control_item()
@@ -2164,17 +2317,23 @@ class TestApprovalControls(IntegrationTestCase):
 		doc.submit()
 		self.assertEqual(doc.docstatus, 1)
 
-	def test_missing_price_list_price_warns_without_purchase_approval(self):
+	def test_missing_price_list_price_requires_exception_approval(self):
 		item = self._price_control_item()
 		self.item_price.delete()
+		for row in frappe.get_all("Item Price", filters={"item_code": item.name}, fields=["name"]):
+			frappe.delete_doc("Item Price", row.name, force=True, ignore_permissions=True)
+		self.approver.add_roles("Finance Head")
 		frappe.message_log = []
 		doc = self._purchase_order(item, 150).insert(ignore_permissions=True)
-		self.assertFalse(
-			frappe.db.exists(
-				"URY Approval Request", {"reference_name": doc.name, "control_type": "purchase_price"}
-			)
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": doc.name, "control_type": "purchase_price"}
 		)
+		self.assertEqual(request.current_level, 2)
 		self.assertIn("No Last Purchase Rate or Price List price", str(frappe.message_log))
+		with self.assertRaises(frappe.PermissionError):
+			doc.submit()
+		self._approve(request)
+		doc.reload()
 		doc.submit()
 		self.assertEqual(doc.docstatus, 1)
 
@@ -2226,7 +2385,7 @@ class TestApprovalControls(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			doc.submit()
 
-	def test_real_expense_above_budget_uses_final_level_only(self):
+	def test_real_expense_above_budget_requires_above_budget_role(self):
 		self._configure("expense")
 		self._budget()
 		self.approver.add_roles("Finance Head")
@@ -2236,13 +2395,13 @@ class TestApprovalControls(IntegrationTestCase):
 		)
 		plan = json.loads(request.approval_plan)
 		self.assertEqual(len(plan), 1)
-		self.assertEqual(plan[0]["level"], 2)
-		self.assertEqual(request.current_level, 2)
+		self.assertEqual(plan[0]["level"], 1)
+		self.assertEqual(plan[0]["approver_role"], "Finance Head")
+		self.assertEqual(request.current_level, 1)
 		with self.assertRaises(frappe.PermissionError):
 			doc.submit()
 		doc.reload()
-		frappe.set_user(self.approver.name)
-		decide_approval(request.name, "approve")
+		self._approve(request)
 		request.reload()
 		self.assertEqual(request.status, "Approved")
 		frappe.set_user("Administrator")
@@ -2250,11 +2409,11 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(doc.docstatus, 1)
 
 	def test_audit_expense_budget_boundaries_and_approval_routing(self):
-		self.approver.add_roles("Finance Head")
-		for amount, expected_roles, expected_remaining in (
-			(30000, ["Restaurant Manager"], 10000),
-			(40000, ["Restaurant Manager"], 0),
-			(60000, ["Finance Head"], -20000),
+		self.approver.add_roles("Restaurant Manager", "Finance Head")
+		for amount, expected_role, expected_remaining in (
+			(30000, "Restaurant Manager", 10000),
+			(40000, "Restaurant Manager", 0),
+			(60000, "Finance Head", -20000),
 		):
 			with self.subTest(amount=amount):
 				self.branch.custom_ury_master_approval_control = 0
@@ -2273,7 +2432,7 @@ class TestApprovalControls(IntegrationTestCase):
 					{"reference_doctype": doc.doctype, "reference_name": doc.name, "control_type": "expense"},
 				)
 				plan = json.loads(request.approval_plan)
-				self.assertEqual([level["approver_role"] for level in plan], expected_roles)
+				self.assertEqual([level["approver_role"] for level in plan], [expected_role])
 				details = json.loads(request.details)
 				self.assertEqual(details[0]["available"], 40000)
 				self.assertEqual(details[0]["amount"], amount)
@@ -2283,38 +2442,44 @@ class TestApprovalControls(IntegrationTestCase):
 				with self.assertRaises(frappe.PermissionError):
 					doc.submit()
 				doc.reload()
-				for index in range(len(expected_roles)):
-					self._approve(request)
-					if index < len(expected_roles) - 1:
-						self.assertEqual(request.status, "Pending")
-						self.assertEqual(request.current_level, 2)
+				frappe.set_user(self.approver.name)
+				decide_approval(request.name, "approve")
+				frappe.set_user("Administrator")
+				request.reload()
 				self.assertEqual(request.status, "Approved")
 				doc.submit()
 				self.assertEqual(doc.docstatus, 1)
 				self.assertEqual(reservation.reload().status, "Consumed")
 
-	def test_purchase_total_below_and_at_first_threshold_need_no_approval(self):
+	def test_purchase_total_below_first_threshold_need_no_approval(self):
 		self._configure_purchase_total()
-		for amount in (99, 100):
-			with self.subTest(amount=amount):
-				doc = self._purchase_order(make_item(is_stock_item=0), amount).insert(ignore_permissions=True)
-				self.assertFalse(
-					frappe.db.exists(
-						"URY Approval Request",
-						{"reference_name": doc.name, "control_type": "purchase_total"},
-					)
-				)
-				doc.submit()
-				self.assertEqual(doc.docstatus, 1)
+		doc = self._purchase_order(make_item(is_stock_item=0), 99).insert(ignore_permissions=True)
+		self.assertFalse(
+			frappe.db.exists(
+				"URY Approval Request",
+				{"reference_name": doc.name, "control_type": "purchase_total"},
+			)
+		)
+		doc.submit()
+		self.assertEqual(doc.docstatus, 1)
+
+	def test_purchase_total_at_first_threshold_requires_level_one_approval(self):
+		self._configure_purchase_total()
+		doc = self._purchase_order(make_item(is_stock_item=0), 100).insert(ignore_permissions=True)
+		request = self._purchase_total_request(doc)
+		self.assertEqual(request.current_level, 1)
+		self._approve(request)
+		doc.submit()
+		self.assertEqual(doc.docstatus, 1)
 
 	def test_purchase_total_above_threshold_blocks_until_highest_matching_approval(self):
-		self._configure_purchase_total((500, 1000))
+		self._configure_purchase_total((500, 600))
 		self.approver.add_roles("Finance Head")
-		doc = self._purchase_order(make_item(is_stock_item=0), 590.50).insert(ignore_permissions=True)
+		doc = self._purchase_order(make_item(is_stock_item=0), 600).insert(ignore_permissions=True)
 		request = self._purchase_total_request(doc)
 		self.assertEqual(request.current_level, 2)
 		self.assertEqual(len(json.loads(request.approval_plan)), 1)
-		self.assertEqual(request.requested_amount, 590.50)
+		self.assertEqual(request.requested_amount, 600)
 		with self.assertRaises(frappe.PermissionError):
 			doc.submit()
 		doc.reload()
@@ -2362,8 +2527,8 @@ class TestApprovalControls(IntegrationTestCase):
 						"custom_ury_branch": self.branch.name,
 						"currency": "INR",
 						"conversion_rate": 1,
-						"grand_total": 125,
-						"base_grand_total": 125,
+						"grand_total": 200,
+						"base_grand_total": 200,
 					}
 				)
 				purchase_totals.validate(doc)
@@ -2374,7 +2539,7 @@ class TestApprovalControls(IntegrationTestCase):
 					purchase_totals.before_submit(doc)
 
 	def test_approved_po_pr_pi_have_independent_approvals_and_cancellation(self):
-		self._configure_purchase_total((500, 1000))
+		self._configure_purchase_total((500, 600))
 		po = self._submitted_purchase_order_with_total_approval()
 		po_request = self._purchase_total_request(po)
 
@@ -2419,7 +2584,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(po_request.reload().status, "Invalidated")
 
 	def test_direct_po_to_purchase_invoice_requires_separate_total_approval(self):
-		self._configure_purchase_total((500, 1000))
+		self._configure_purchase_total((500, 600))
 		po = self._submitted_purchase_order_with_total_approval()
 		po_request = self._purchase_total_request(po)
 		pi = make_purchase_invoice_from_order(po.name)
@@ -2437,7 +2602,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(pi.docstatus, 1)
 
 	def test_purchase_invoice_changes_reevaluate_total_approval(self):
-		self._configure_purchase_total((500, 1000))
+		self._configure_purchase_total((500, 600))
 		po = self._submitted_purchase_order_with_total_approval(rate=300, qty=2)
 		pi = make_purchase_invoice_from_order(po.name)
 		pi.insert(ignore_permissions=True)
@@ -2482,7 +2647,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(pi.docstatus, 1)
 
 	def test_purchase_receipt_changes_reevaluate_total_approval(self):
-		self._configure_purchase_total((500, 1000))
+		self._configure_purchase_total((500, 600))
 		po = self._submitted_purchase_order_with_total_approval(rate=300, qty=2)
 		pr = make_purchase_receipt_from_order(po.name)
 		pr.insert(ignore_permissions=True)
@@ -2505,7 +2670,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(pr.docstatus, 1)
 
 	def test_purchase_invoice_branch_change_uses_new_branch_roles_and_limits(self):
-		self._configure_purchase_total((500, 1000))
+		self._configure_purchase_total((500, 600))
 		self.branch2.custom_ury_master_approval_control = 1
 		self.branch2.custom_ury_enable_purchase_approval = 1
 		self.branch2.set("custom_ury_purchase_approval_levels", [])
@@ -2515,7 +2680,7 @@ class TestApprovalControls(IntegrationTestCase):
 		)
 		self.branch2.append(
 			"custom_ury_purchase_approval_levels",
-			{"level": 2, "approver_role": "Restaurant Manager", "payment_limit": 0},
+			{"level": 2, "approver_role": "Restaurant Manager", "payment_limit": 600},
 		)
 		self.branch2.save(ignore_permissions=True)
 		po = self._submitted_purchase_order_with_total_approval()
@@ -2530,7 +2695,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(original_request.reload().status, "Invalidated")
 		changed_request = self._purchase_total_request(pi)
 		self.assertEqual(changed_request.branch, self.branch2.name)
-		self.assertEqual(json.loads(changed_request.approval_plan)[0]["approver_role"], "Restaurant Manager")
+		self.assertEqual(json.loads(changed_request.approval_plan)[-1]["approver_role"], "Restaurant Manager")
 		with self.assertRaises(frappe.PermissionError):
 			pi.submit()
 		pi.reload()
@@ -2573,7 +2738,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(pi.docstatus, 1)
 
 	def test_partial_receipts_and_invoices_are_evaluated_per_document(self):
-		self._configure_purchase_total((500, 1000))
+		self._configure_purchase_total((500, 600))
 		po = self._submitted_purchase_order_with_total_approval()
 		po_request = self._purchase_total_request(po)
 		for _ in range(2):
@@ -2743,7 +2908,7 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def test_purchase_total_rejects_unauthorized_approver(self):
 		self._configure_purchase_total()
-		doc = self._purchase_order(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
+		doc = self._purchase_order(make_item(is_stock_item=0), 200).insert(ignore_permissions=True)
 		request = self._purchase_total_request(doc)
 		frappe.set_user(self.requester.name)
 		with self.assertRaises(frappe.PermissionError):
@@ -2792,11 +2957,20 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(request.reload().status, "Rejected")
 		self.assertEqual(self._purchase_total_request(doc).status, "Pending")
 
-	def test_purchase_total_final_approver_has_no_limit(self):
-		self._configure_purchase_total((500, 1000, 2000))
-		rows = self.branch.custom_ury_purchase_approval_levels
-		self.assertEqual([row.payment_limit for row in rows], [500, 1000, 0])
-		for amount, expected_level in ((500, None), (501, 2), (1000, 2), (1001, 3), (2500, 3)):
+	def test_purchase_total_threshold_matrix(self):
+		self._configure_purchase_total((5000, 10000, 20000))
+		self.approver.add_roles("Finance Head")
+		for amount, expected_level in (
+			(4999, None),
+			(5000, 1),
+			(7000, 1),
+			(9999, 1),
+			(10000, 2),
+			(15000, 2),
+			(19999, 2),
+			(20000, 3),
+			(25000, 3),
+		):
 			with self.subTest(amount=amount):
 				doc = self._purchase_order(make_item(is_stock_item=0), amount).insert(ignore_permissions=True)
 				if expected_level is None:
@@ -2809,25 +2983,17 @@ class TestApprovalControls(IntegrationTestCase):
 				else:
 					self.assertEqual(self._purchase_total_request(doc).current_level, expected_level)
 
-	def test_higher_level_requires_limit_on_previous_final_approver(self):
-		self._configure_purchase_total((500, 1000))
-		self.branch.append(
-			"custom_ury_purchase_approval_levels",
-			{"level": 3, "approver_role": "Finance Head", "payment_limit": 0},
-		)
-		with self.assertRaisesRegex(
-			frappe.ValidationError, "Payment Limit is required at Level 2 before adding Level 3"
-		):
-			validate_branch(self.branch)
-
 	def test_purchase_total_payment_limits_are_mandatory_and_increasing(self):
 		self._configure_purchase_total((100, 200, 300))
 		rows = self.branch.custom_ury_purchase_approval_levels
 		rows[0].payment_limit = None
-		with self.assertRaisesRegex(frappe.ValidationError, "Payment Limit is mandatory at Level 1"):
+		with self.assertRaisesRegex(frappe.ValidationError, "positive Payment Limit"):
 			validate_branch(self.branch)
 		rows[0].payment_limit = 200
 		rows[1].payment_limit = 100
+		with self.assertRaisesRegex(frappe.ValidationError, "Payment Limits must increase"):
+			validate_branch(self.branch)
+		rows[1].payment_limit = 200
 		with self.assertRaisesRegex(frappe.ValidationError, "Payment Limits must increase"):
 			validate_branch(self.branch)
 
@@ -2839,5 +3005,5 @@ class TestApprovalControls(IntegrationTestCase):
 			{"level": 1, "payment_type": "Bank", "threshold": 10000, "approver_role": "Finance Head"},
 		)
 		self.branch.save(ignore_permissions=True)
-		doc = self._purchase_order(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
+		doc = self._purchase_order(make_item(is_stock_item=0), 200).insert(ignore_permissions=True)
 		self.assertEqual(self._purchase_total_request(doc).current_level, 2)
