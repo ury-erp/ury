@@ -37,12 +37,6 @@ def validate(doc, method=None):
 			continue
 		match = _find_budget(doc, row)
 		if not match:
-			frappe.msgprint(
-				_(
-					"No budget was found for {0} against cost center {1}; this expense will require above-budget approval."
-				).format(row.expense_account, row.cost_center),
-				indicator="orange",
-			)
 			continue
 		budget, distribution = match
 		key = (budget.name, distribution.name, row.expense_account, row.cost_center)
@@ -56,22 +50,6 @@ def validate(doc, method=None):
 	if not groups:
 		release_reservations(doc)
 		invalidate_requests(doc, "expense", remarks="No applicable budget remains")
-		total = sum(flt(row.get("amount")) for row in rows) or flt(
-			doc.get("advance_amount") or doc.get("base_grand_total") or doc.get("grand_total")
-		)
-		if total <= 0:
-			return
-		request_approval(
-			doc,
-			"expense",
-			branch,
-			levels=[{"level": 1, "approver_role": above_role, "approver_user": None}],
-			amount=total,
-			details=json.dumps(
-				[{"reason": "No applicable budget was found; above-budget approval required"}]
-			),
-		)
-		doc.flags.ury_expense_approval_required = True
 		return
 
 	requires_above_budget = False
@@ -450,7 +428,7 @@ def get_expense_budget_summary(request_name):
 		"budgets": budgets,
 		"missing": missing,
 		"no_budget_warning": _(
-			"No applicable budget was found for some expense rows; above-budget approval is required."
+			"No applicable budget was found for some expense rows."
 		)
 		if missing
 		else None,

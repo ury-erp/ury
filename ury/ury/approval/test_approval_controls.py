@@ -1677,18 +1677,23 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(request.status, "Pending")
 		self.assertEqual(json.loads(request.approval_plan), new_levels)
 
-	def test_no_budget_requires_exception_approval(self):
+	def test_no_budget_skips_expense_approval(self):
 		self._configure("expense")
-		doc = self._advance(1000)
-		frappe.message_log = []
+		doc = self._persisted_advance(1000)
 		budget_control.validate(doc)
-		self.assertTrue(doc.flags.ury_expense_approval_required)
-		request = frappe.get_doc(
-			"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
+		self.assertFalse(doc.flags.ury_expense_approval_required)
+		self.assertFalse(
+			frappe.db.exists(
+				"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
+			)
 		)
-		self.assertEqual(request.current_level, 1)
-		self.assertEqual(json.loads(request.approval_plan)[0]["approver_role"], "Finance Head")
-		self.assertIn("No budget", str(frappe.message_log))
+		# Document should be submittable without expense approval when no budget is configured
+		frappe.set_user(self.approver.name)
+		try:
+			doc.submit()
+			self.assertEqual(doc.docstatus, 1)
+		finally:
+			frappe.set_user("Administrator")
 
 	def test_budget_reservations_change_routing_and_release(self):
 		self._configure("expense")
@@ -3321,10 +3326,15 @@ class TestApprovalControls(IntegrationTestCase):
 	def test_expense_budget_summary_no_budget(self):
 		self._configure("expense")
 		self.approver.add_roles("Finance Head")
-		frappe.set_user(self.requester.name)
 		doc = self._persisted_advance(5000)
-		request = frappe.get_doc(
-			"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
+		# Manually create a legacy expense request to test the summary API for no-budget rows
+		request = request_approval(
+			doc,
+			"expense",
+			self.branch.name,
+			levels=[{"level": 1, "approver_role": "Finance Head", "approver_user": None}],
+			amount=doc.advance_amount,
+			details=json.dumps([{"reason": "No applicable budget was found; above-budget approval required"}]),
 		)
 		frappe.set_user(self.approver.name)
 		summary = get_expense_budget_summary(request.name)
@@ -3346,7 +3356,7 @@ class TestApprovalControls(IntegrationTestCase):
 			get_expense_budget_summary(request.name)
 
 
-	def test_expense_budget_summary_for_non_expense_account(self):
+	def test_non_expense_purchase_invoice_skips_expense_approval(self):
 		self._configure("expense")
 		self.approver.add_roles("Finance Head")
 		stock_account = frappe.db.get_value(
@@ -3378,12 +3388,10 @@ class TestApprovalControls(IntegrationTestCase):
 				],
 			}
 		).insert(ignore_permissions=True)
-		request = frappe.get_doc(
-			"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
+		budget_control.validate(doc)
+		self.assertFalse(doc.flags.ury_expense_approval_required)
+		self.assertFalse(
+			frappe.db.exists(
+				"URY Approval Request", {"reference_name": doc.name, "control_type": "expense"}
+			)
 		)
-		frappe.set_user(self.approver.name)
-		summary = get_expense_budget_summary(request.name)
-		self.assertEqual(len(summary["budgets"]), 0)
-		self.assertEqual(len(summary["missing"]), 1)
-		self.assertEqual(summary["missing"][0]["account"], stock_account)
-		self.assertFalse(summary["missing"][0]["is_expense_account"])
