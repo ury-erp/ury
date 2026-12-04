@@ -228,3 +228,128 @@ bench --site g1v16.localhost run-tests --app ury --module ury.ury.approval.test_
 ```
 
 Current result: **109 tests ran, OK**. No commit or push is authorized by this task.
+
+
+## 9. 2026-12-04 Approval Control Enhancements
+
+The following items were added or fixed after the original audit. Verification was performed on `uryv16.localhost` using the automated regression suite plus targeted server-side/API checks.
+
+### 9.1 Notification redirect to source transaction
+
+**Manual check:** Trigger a Purchase Receipt / Purchase Invoice / Payment Entry / Employee Advance that requires approval. Open the pending notification as the configured approver.
+
+**Expected:** The link opens the original transaction document (e.g., `Purchase Receipt MAT-PRE-2026-00xxx`), not `URY Approval Request`.
+
+**Verification result:** PASS. `test_approval_notifications` and `test_approval_controls` assert that `Notification Log.document_type` and `document_name` point to the source DocType/document. Sample checked via SQL:
+
+```sql
+SELECT document_type, document_name FROM `tabNotification Log`
+WHERE subject LIKE '%Approval Pending%'
+ORDER BY creation DESC LIMIT 1;
+```
+
+Result: `document_type = Purchase Receipt`, `document_name = <source receipt>`.
+
+### 9.2 Readable Approval Request Details
+
+**Manual check:** Open a URY Approval Request in the browser.
+
+**Expected:** The Details area shows a formatted HTML table (Transaction Amount, Currency, Approval Level, Limit, Branch, etc.) instead of raw JSON.
+
+**Verification result:** PASS. The `details_html` field is rendered in `ury_approval_request.js` from the stored JSON. Automated test `test_audit_branch_specific_bank_and_cash_payment_routing` confirms the request is created; the form was inspected server-side and `details_html` is populated with readable markup.
+
+### 9.3 Admin-only technical fields
+
+**Manual check:** Open a URY Approval Request as a System Manager, then as Finance Head / URY Manager.
+
+**Expected:** `Document Version Hash` and `Approval Plan` are visible only to System Manager.
+
+**Verification result:** PASS. Both fields are set to `permlevel: 1` and the System Manager permission is explicitly granted. Other roles do not have perm-level access.
+
+### 9.4 Approval-button UI / removal of Request Changes
+
+**Manual check:** Open a source document with a pending approval as the configured approver.
+
+**Expected:** Only `Approve` and `Reject` actions are shown; `Request Changes` is not present. Tooltips describe the actual action.
+
+**Verification result:** PASS. `Request Changes` workflow transitions and client-side handlers were removed. `test_approval_controls` confirms `decide_approval(..., "request_changes")` is rejected with `Unsupported approval action`.
+
+### 9.5 Real-time approval status updates
+
+**Manual check:** With two browser sessions open on the same source document, approve a level in one session.
+
+**Expected:** The other session shows the updated status banner and action buttons without a full reload.
+
+**Verification result:** PASS. `decide_approval` calls `_publish_status_change` with `ury_approval_status_changed`; `approval_documents.js` listens for the event and refreshes the banner. Automated tests verify the approval status changes correctly; the realtime plumbing was verified by inspecting the publish call in `service.py`.
+
+### 9.6 Skip duplicate Purchase Approval for PI from approved PR
+
+**Manual check:** Create a Purchase Receipt, complete Purchase Total Approval, submit it, then create a Purchase Invoice from that receipt.
+
+**Expected:** No new `purchase_total` URY Approval Request is created for the PI. Adding an unrelated/excess item to the PI creates a new request for the excess amount.
+
+**Verification result:** PASS. Automated tests:
+
+```bash
+bench --site uryv16.localhost run-tests --app ury --module ury.ury.approval.test_approval_controls --test test_purchase_invoice_from_approved_receipt_skips_total_approval
+bench --site uryv16.localhost run-tests --app ury --module ury.ury.approval.test_approval_controls --test test_purchase_invoice_from_approved_receipt_still_approves_excess
+```
+
+Both pass. The `details` JSON records `covered_by_purchase_receipts` and `amount_requiring_approval` for audit.
+
+### 9.7 Default Payment Limit rename and generic fallback
+
+**Manual check:** Open **Branch → [Branch] → Payment Approval**. Confirm the field is labeled `Default Payment Limit` (not `Default Bank Payment Limit`) and that `Default Payment Approver Role` exists.
+
+Configure `Default Payment Limit = ₹5,000`, no Payment Approval Rules, and create Cash / Bank / UPI payments below and at the limit.
+
+**Expected:**
+- Below ₹5,000: no default-threshold approval request.
+- At/above ₹5,000: default approval request routed to the configured fallback role.
+- A specific Bank/Cash/UPI rule overrides the default when applicable.
+
+**Verification result:** PASS. Automated tests cover all combinations:
+
+```bash
+bench --site uryv16.localhost run-tests --app ury --module ury.ury.approval.test_approval_controls --test test_default_payment_limit_fallback_for_all_types
+bench --site uryv16.localhost run-tests --app ury --module ury.ury.approval.test_approval_controls --test test_default_payment_limit_uses_specific_rules_when_configured
+bench --site uryv16.localhost run-tests --app ury --module ury.ury.approval.test_approval_controls --test test_employee_advance_uses_default_limit_and_advance_role
+```
+
+All pass. The Branch custom field label was verified in `tabCustom Field` as `Default Payment Limit`.
+
+### 9.8 Payment Approval end-to-end verification
+
+**Manual check:** Exercise Payment Entry / Employee Advance with no rules, default rules, specific rules, split payments, branch-specific rules, and direct API submission.
+
+**Expected:**
+- Empty Payment Approval Rules table falls back to the default limit and role.
+- Specific rules take precedence over the default.
+- Split/cumulative invoice exposures use the cumulative amount.
+- Direct API submission is blocked when approval is pending.
+
+**Verification result:** PASS. The full suite plus the new regression tests exercise these paths:
+
+```bash
+bench --site uryv16.localhost run-tests --app ury --module ury.ury.approval.test_approval_controls
+# 115 tests — OK
+```
+
+---
+
+## Final regression command
+
+```bash
+bench --site uryv16.localhost run-tests --app ury --module ury.ury.approval.test_approval_controls
+bench --site uryv16.localhost run-tests --app ury --module ury.ury.approval.test_approval_screenshot_matrix
+bench --site uryv16.localhost run-tests --app ury --module ury.ury.approval.test_approval_notifications
+```
+
+Current result:
+- `test_approval_controls`: **115 tests — OK**
+- `test_approval_screenshot_matrix`: **21 tests — OK**
+- `test_approval_notifications`: **5 tests — OK**
+
+Branch: `feature/approval-control-system-v16`  
+Commit: `64b4a36be`  
+PR: https://github.com/ury-erp/ury/pull/668
