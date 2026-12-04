@@ -50,4 +50,4 @@ ury.patches.v3_45.backfill_sales_plan_rates
 ury.patches.v3_47.add_department_head_role_permissions
 ury.patches.v3_46.create_auto_manufacture_entry_type
 ury.patches.v3_48.move_kot_reprint_to_printer_rows
-ury.patches.v3_50.revoke_user_permlevel_write
+ury.patches.v3_50.remove_user_permlevel1_access
