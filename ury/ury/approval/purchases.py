@@ -10,10 +10,6 @@ from ury.ury.approval.config import control_enabled, get_approval_levels
 from ury.ury.approval.documents import approval_branch, validate_mixed_branch
 from ury.ury.approval.service import assert_approved, invalidate_requests, request_approval
 
-WARNING_FIELDS = (
-	"custom_ury_warning_price_limit",
-	"custom_ury_warning_percentage_limit",
-)
 APPROVAL_LIMIT_FIELDS = ("approval_price_limit", "approval_percentage_limit")
 
 
@@ -23,7 +19,7 @@ def validate_item(doc, method=None):
 	if not _has_any_valid_threshold(doc):
 		frappe.throw(
 			_(
-				"Please configure at least one Warning Price/Percentage or Approval Price/Percentage limit "
+				"Please configure at least one valid Warning Limit or Approval Limit "
 				"before enabling Purchase Price Control."
 			)
 		)
@@ -56,10 +52,6 @@ def validate_item(doc, method=None):
 
 
 def _has_any_valid_threshold(doc):
-	if flt(doc.get("custom_ury_warning_price_limit")) > 0:
-		return True
-	if flt(doc.get("custom_ury_warning_percentage_limit")) > 0:
-		return True
 	for row in doc.get("custom_ury_price_warning_limits") or []:
 		if row.enabled and _is_valid_warning_row(row):
 			return True
@@ -396,8 +388,10 @@ def _evaluate_row(row, item, levels, snapshot, branch=None, company=None):
 				"level": level["level"],
 				"price_limit": flt(limits[level["level"]].approval_price_limit),
 				"percentage_limit": flt(limits[level["level"]].approval_percentage_limit),
-				"amount_crossed": difference > flt(limits[level["level"]].approval_price_limit),
-				"percentage_crossed": percentage > flt(limits[level["level"]].approval_percentage_limit),
+				"amount_crossed": flt(limits[level["level"]].approval_price_limit) > 0
+				and difference > flt(limits[level["level"]].approval_price_limit),
+				"percentage_crossed": flt(limits[level["level"]].approval_percentage_limit) > 0
+				and percentage > flt(limits[level["level"]].approval_percentage_limit),
 			}
 			for level in levels
 			if level["level"] in limits
@@ -437,10 +431,7 @@ def _warning_limits_for_context(item, branch):
 				"warning_price_limit": row.warning_price_limit,
 				"warning_percentage_limit": row.warning_percentage_limit,
 			}
-	return {
-		"warning_price_limit": item.custom_ury_warning_price_limit,
-		"warning_percentage_limit": item.custom_ury_warning_percentage_limit,
-	}
+	return {"warning_price_limit": 0, "warning_percentage_limit": 0}
 
 
 def _crosses_limit(difference, percentage, limit):

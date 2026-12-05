@@ -72,7 +72,19 @@ def ensure_workflow():
 
 def create_approval_custom_fields():
 	create_custom_fields(get_approval_custom_fields())
+	_remove_deprecated_custom_fields()
 	frappe.clear_cache()
+
+
+def _remove_deprecated_custom_fields():
+	for doctype, fieldname in (
+		("Item", "custom_ury_warning_price_limit"),
+		("Item", "custom_ury_warning_percentage_limit"),
+	):
+		name = frappe.db.get_value("Custom Field", {"dt": doctype, "fieldname": fieldname})
+		if name:
+			frappe.delete_doc("Custom Field", name, ignore_permissions=True)
+			frappe.db.updatedb(doctype)
 
 
 def get_approval_custom_fields():
@@ -304,38 +316,30 @@ def get_approval_custom_fields():
 			"custom_ury_price_control_section",
 			"URY Purchase Price Control",
 			"pricing_tab",
+			description="Configure branch-wise warning thresholds and authority levels for purchase price hike approval.",
 		),
 		_check(
 			"custom_ury_enable_price_control",
 			"Enable Price Control",
 			"custom_ury_price_control_section",
+			description=(
+				"Enable purchase price hike control for this item. When enabled, at least one valid Warning Limit "
+				"or Approval Limit must be configured. Price limits represent the increase amount above the reference "
+				"purchase price, not the final purchase rate."
+			),
 		),
-		{
-			"fieldname": "custom_ury_warning_price_limit",
-			"fieldtype": "Currency",
-			"label": "Warning Price Limit",
-			"non_negative": 1,
-			"insert_after": "custom_ury_enable_price_control",
-			"depends_on": "eval:doc.custom_ury_enable_price_control",
-			"description": "Absolute price above which a warning is shown. Leave blank to derive from Warning Percentage.",
-		},
-		{
-			"fieldname": "custom_ury_warning_percentage_limit",
-			"fieldtype": "Percent",
-			"label": "Warning Percentage Limit",
-			"non_negative": 1,
-			"insert_after": "custom_ury_warning_price_limit",
-			"depends_on": "eval:doc.custom_ury_enable_price_control",
-			"description": "Percentage increase above which a warning is shown. Leave blank to derive from Warning Price.",
-		},
 		{
 			"fieldname": "custom_ury_price_warning_limits",
 			"fieldtype": "Table",
 			"label": "Branch-wise Warning Limits",
 			"options": "URY Item Price Warning Limit",
-			"insert_after": "custom_ury_warning_percentage_limit",
+			"insert_after": "custom_ury_enable_price_control",
 			"depends_on": "eval:doc.custom_ury_enable_price_control",
-			"description": "Optional per-branch warning overrides. If a branch has a configured row, it takes precedence over the global Warning Price/Percentage fields.",
+			"description": (
+				"Configure per-branch warning thresholds. A valid row must have either a Warning Price Limit "
+				"or a Warning Percentage Limit. The limit represents the price increase above the reference "
+				"purchase price, not the final rate. If both are entered, only the last-edited field is used."
+			),
 		},
 		{
 			"fieldname": "custom_ury_price_approval_limits",
@@ -344,7 +348,11 @@ def get_approval_custom_fields():
 			"options": "URY Item Price Approval Limit",
 			"insert_after": "custom_ury_price_warning_limits",
 			"depends_on": "eval:doc.custom_ury_enable_price_control",
-			"description": "Authority levels and thresholds for purchase price hike approval. Each level must have at least an Approval Price Limit or an Approval Percentage Limit.",
+			"description": (
+				"Authority levels and thresholds for purchase price hike approval. A valid row must have either "
+				"an Approval Price Limit or an Approval Percentage Limit. The limit represents the price increase "
+				"above the reference purchase price, not the final rate."
+			),
 		},
 	]
 	for doctype in (

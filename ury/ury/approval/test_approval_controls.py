@@ -308,8 +308,15 @@ class TestApprovalControls(IntegrationTestCase):
 		self.price_list = price_list.name
 		item = make_item(is_stock_item=0)
 		item.custom_ury_enable_price_control = 1
-		item.custom_ury_warning_price_limit = 10
-		item.custom_ury_warning_percentage_limit = 10
+		item.set("custom_ury_price_warning_limits", [])
+		item.append(
+			"custom_ury_price_warning_limits",
+			{
+				"branch": self.branch.name,
+				"warning_price_limit": 10,
+				"enabled": 1,
+			},
+		)
 		item.set("custom_ury_price_approval_limits", [])
 		for level, limit in ((1, 20), (2, 30)):
 			item.append(
@@ -317,7 +324,6 @@ class TestApprovalControls(IntegrationTestCase):
 				{
 					"level": level,
 					"approval_price_limit": limit,
-					"approval_percentage_limit": limit,
 				},
 			)
 		item.save(ignore_permissions=True)
@@ -377,7 +383,7 @@ class TestApprovalControls(IntegrationTestCase):
 			}
 		)
 
-	def _purchase_invoice(self, item, rate):
+	def _purchase_invoice(self, item, rate, branch=None):
 		return frappe.get_doc(
 			{
 				"doctype": "Purchase Invoice",
@@ -390,7 +396,7 @@ class TestApprovalControls(IntegrationTestCase):
 				"conversion_rate": 1,
 				"buying_price_list": getattr(self, "price_list", "Standard Buying"),
 				"plc_conversion_rate": 1,
-				"custom_ury_branch": self.branch.name,
+				"custom_ury_branch": (branch or self.branch).name,
 				"items": [
 					{
 						"item_code": item.name,
@@ -2049,12 +2055,13 @@ class TestApprovalControls(IntegrationTestCase):
 		for fieldname in (
 			"custom_ury_price_control_section",
 			"custom_ury_enable_price_control",
-			"custom_ury_warning_price_limit",
-			"custom_ury_warning_percentage_limit",
+			"custom_ury_price_warning_limits",
 			"custom_ury_price_approval_limits",
 		):
 			self.assertGreater(fieldnames.index(fieldname), pricing_index)
 			self.assertLess(fieldnames.index(fieldname), next_tab_index)
+		for removed in ("custom_ury_warning_price_limit", "custom_ury_warning_percentage_limit"):
+			self.assertNotIn(removed, fieldnames)
 
 	def test_item_price_control_requires_at_least_one_threshold(self):
 		item = make_item(is_stock_item=0)
@@ -2063,20 +2070,25 @@ class TestApprovalControls(IntegrationTestCase):
 			item.save(ignore_permissions=True)
 		item.reload()
 		item.custom_ury_enable_price_control = 1
-		item.custom_ury_warning_price_limit = 10
+		item.append(
+			"custom_ury_price_warning_limits",
+			{"branch": self.branch.name, "warning_price_limit": 10, "enabled": 1},
+		)
 		item.save(ignore_permissions=True)
 		self.assertTrue(item.custom_ury_enable_price_control)
 		item.reload()
-		item.custom_ury_warning_price_limit = 0
-		item.custom_ury_warning_percentage_limit = 10
+		item.set("custom_ury_price_warning_limits", [])
+		item.append(
+			"custom_ury_price_warning_limits",
+			{"branch": self.branch.name, "warning_percentage_limit": 10, "enabled": 1},
+		)
 		item.save(ignore_permissions=True)
 		self.assertTrue(item.custom_ury_enable_price_control)
 		item.reload()
-		item.custom_ury_warning_price_limit = 0
-		item.custom_ury_warning_percentage_limit = 0
+		item.set("custom_ury_price_warning_limits", [])
 		item.append(
 			"custom_ury_price_approval_limits",
-			{"level": 1, "approval_price_limit": 20, "approval_percentage_limit": 0},
+			{"level": 1, "approval_price_limit": 20},
 		)
 		item.save(ignore_permissions=True)
 		self.assertTrue(item.custom_ury_enable_price_control)
@@ -2084,7 +2096,7 @@ class TestApprovalControls(IntegrationTestCase):
 		item.set("custom_ury_price_approval_limits", [])
 		item.append(
 			"custom_ury_price_approval_limits",
-			{"level": 1, "approval_price_limit": 0, "approval_percentage_limit": 20},
+			{"level": 1, "approval_percentage_limit": 20},
 		)
 		item.save(ignore_permissions=True)
 		self.assertTrue(item.custom_ury_enable_price_control)
@@ -2121,29 +2133,95 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(request.current_level, 2)
 		self.assertEqual(json.loads(request.approval_plan)[-1]["approver_role"], "Finance Head")
 
-	def test_branch_wise_warning_limits_override_global_limits(self):
+	def test_purchase_price_limit_is_hike_amount_not_final_rate(self):
 		item = self._price_control_item()
-		# Global warning: price 10, percentage 10 (rate 110 triggers warning)
-		# Branch warning: price 50, percentage 50 (rate 110 is below warning)
+		# With reference 100 and approval price limit 25, the threshold is rate 125.
+		# Rate 120 (hike 20) should not require approval; rate 130 (hike 30) should.
+		item.set("custom_ury_price_approval_limits", [])
+		item.append("custom_ury_price_approval_limits", {"level": 1, "approval_price_limit": 25})
+		item.append("custom_ury_price_approval_limits", {"level": 2, "approval_price_limit": 100})
+		item.save(ignore_permissions=True)
+
+		within = self._purchase_invoice(item, 120).insert(ignore_permissions=True)
+		self.assertFalse(
+			frappe.db.exists(
+				"URY Approval Request",
+				{"reference_name": within.name, "control_type": "purchase_price"},
+			)
+		)
+		over = self._purchase_invoice(item, 130).insert(ignore_permissions=True)
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": over.name, "control_type": "purchase_price"}
+		)
+		self.assertTrue(request)
+
+	def test_purchase_price_percentage_limit_represents_hike_amount(self):
+		item = self._price_control_item()
+		# With reference 100 and approval percentage 25%, the hike amount is 25 and threshold is rate 125.
+		item.set("custom_ury_price_approval_limits", [])
+		item.append("custom_ury_price_approval_limits", {"level": 1, "approval_percentage_limit": 25})
+		item.append("custom_ury_price_approval_limits", {"level": 2, "approval_percentage_limit": 100})
+		item.save(ignore_permissions=True)
+
+		within = self._purchase_invoice(item, 120).insert(ignore_permissions=True)
+		self.assertFalse(
+			frappe.db.exists(
+				"URY Approval Request",
+				{"reference_name": within.name, "control_type": "purchase_price"},
+			)
+		)
+		over = self._purchase_invoice(item, 130).insert(ignore_permissions=True)
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": over.name, "control_type": "purchase_price"}
+		)
+		self.assertTrue(request)
+
+	def test_purchase_price_warning_limit_is_hike_amount(self):
+		item = self._price_control_item()
+		# With reference 100 and warning price limit 15, warning starts at rate 115.
+		item.set("custom_ury_price_warning_limits", [])
+		item.append(
+			"custom_ury_price_warning_limits",
+			{"branch": self.branch.name, "warning_price_limit": 15, "enabled": 1},
+		)
+		item.save(ignore_permissions=True)
+
+		frappe.message_log = []
+		self._purchase_invoice(item, 110).insert(ignore_permissions=True)
+		self.assertNotIn("exceeds", str(frappe.message_log))
+
+		frappe.message_log = []
+		self._purchase_invoice(item, 120).insert(ignore_permissions=True)
+		self.assertIn("exceeds", str(frappe.message_log))
+
+	def test_branch_wise_warning_limits_are_used_per_branch(self):
+		item = self._price_control_item()
+		# Default branch row: warning price 10 (rate 115 triggers warning)
+		# Second branch row: warning price 50 (rate 115 is below warning)
 		item.append(
 			"custom_ury_price_warning_limits",
 			{
-				"branch": self.branch.name,
+				"branch": self.branch2.name,
 				"warning_price_limit": 50,
-				"warning_percentage_limit": 50,
 				"enabled": 1,
 			},
 		)
 		item.save(ignore_permissions=True)
 		frappe.message_log = []
-		branch_invoice = self._purchase_invoice(item, 110).insert(ignore_permissions=True)
+		branch_invoice = self._purchase_invoice(item, 115).insert(ignore_permissions=True)
 		self.assertFalse(
 			frappe.db.exists(
 				"URY Approval Request",
 				{"reference_name": branch_invoice.name, "control_type": "purchase_price"},
 			)
 		)
-		# Branch warning should suppress the global warning message for rate 110
+		# Default branch warning should still trigger for rate 115
+		self.assertIn("exceeds", str(frappe.message_log))
+
+		# Second branch invoice should not trigger warning because its limit is higher
+		frappe.message_log = []
+		other_invoice = self._purchase_invoice(item, 115, self.branch2)
+		other_invoice.insert(ignore_permissions=True)
 		self.assertNotIn("exceeds", str(frappe.message_log))
 
 	def test_purchase_price_review_details_include_comparison_and_triggers(self):
@@ -2166,10 +2244,10 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(comparison["difference"], 25)
 		self.assertEqual(comparison["percentage"], 25)
 		self.assertEqual(comparison["approval_level"], 2)
-		self.assertEqual(comparison["warning_limits"], {"price_limit": 10, "percentage_limit": 10})
+		self.assertEqual(comparison["warning_limits"], {"price_limit": 10, "percentage_limit": 0})
 		limits = {row["level"]: row for row in comparison["approval_limits"]}
 		self.assertTrue(limits[1]["amount_crossed"])
-		self.assertTrue(limits[1]["percentage_crossed"])
+		self.assertFalse(limits[1]["percentage_crossed"])
 		self.assertFalse(limits[2]["amount_crossed"])
 		self.assertFalse(limits[2]["percentage_crossed"])
 

@@ -54,10 +54,9 @@ class TestApprovalScreenshotMatrix(IntegrationTestCase):
 			name="SCREENSHOT-ITEM",
 			item_name="Screenshot Item",
 			custom_ury_enable_price_control=1,
-			custom_ury_warning_price_limit=0,
-			custom_ury_warning_percentage_limit=0,
+			custom_ury_price_warning_limits=[],
 			custom_ury_price_approval_limits=[
-				frappe._dict(level=level, approval_price_limit=limit, approval_percentage_limit=limit)
+				frappe._dict(level=level, approval_price_limit=limit, approval_percentage_limit=0)
 				for level, limit in ((1, 100), (2, 500), (3, 1000))
 			],
 		)
