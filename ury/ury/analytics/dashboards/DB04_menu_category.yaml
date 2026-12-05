@@ -47,13 +47,13 @@ charts:
 
 
   # ---- Latest day vs previous day: top dishes (not linked to Date)
-  - {id: db04_2day, title: "Top dishes: latest day vs previous day", query: fact_card_items, type: Bar, limit: 20, stack: false,
+  - {id: db04_2day, title: "Top dishes: latest day vs previous day", query: fact_card_items, type: Bar, show_data_labels: true, limit: 20, stack: false,
      filters: [{column: days_ago, op: "<=", value: 1}, {column: category_family, op: "!=", value: Non-menu}],
      x: item_name, y: [{expr: "sum(net_amount).round(0)", as: "Sales"}], split_by: {column: day_label, max: 2},
      order: [{by: "Sales", dir: desc}]}
 
   # ---- Categories (follow Date)
-  - {id: db04_cat_rev, title: "Sales by menu category", query: fact_items, type: Row, limit: 15,
+  - {id: db04_cat_rev, title: "Sales by menu category", query: fact_items, type: Row, show_data_labels: true, limit: 15,
      color: "#b5922a", stack: true,
      filters: [{column: menu_category, op: "!=", value: Non-menu}],
      x: menu_category, y: [{expr: "sum(net_amount).round(0)", as: "Sales"}], order: [{by: "Sales", dir: desc}]}
@@ -62,11 +62,11 @@ charts:
      x: category_family, y: [{expr: "sum(net_amount).round(0)", as: "Sales"}], order: [{by: "Sales", dir: desc}]}
 
   # ---- Dishes (follow Date). Bottom excludes Non-menu, Unassigned, Accompaniments (add-ons) and zero-sale lines.
-  - {id: db04_top, title: "Top 10 dishes by sales", query: fact_items, type: Row, limit: 10,
+  - {id: db04_top, title: "Top 10 dishes by sales", query: fact_items, type: Row, show_data_labels: true, limit: 10,
      color: "#ab1eb3", stack: true,
      filters: [{column: category_family, op: "!=", value: Non-menu}, {column: category_family, op: "!=", value: Unassigned}],
      x: item_name, y: [{expr: "sum(net_amount).round(0)", as: "Sales"}], order: [{by: "Sales", dir: desc}]}
-  - {id: db04_bottom, title: "Bottom 10 dishes by sales", query: fact_items, type: Row, limit: 10,
+  - {id: db04_bottom, title: "Bottom 10 dishes by sales", query: fact_items, type: Row, show_data_labels: true, limit: 10,
      color: "#e11d48", stack: true,
      filters: [{column: category_family, op: "!=", value: Non-menu}, {column: category_family, op: "!=", value: Unassigned},
                {column: menu_category, op: "!=", value: Accompaniments}, {column: net_amount, op: ">", value: 0}],
@@ -106,15 +106,16 @@ dashboards:
       - {chart: db04_dishes_kpi, x: 8, y: 5, w: 4, h: 4}
       - {chart: db04_avg_price_kpi, x: 12, y: 5, w: 4, h: 4}
       - {chart: db04_unassigned, x: 16, y: 5, w: 4, h: 4}
-      - {chart: db04_2day, x: 0, y: 9, w: 20, h: 10}
-      - {text: "<h3>Categories</h3><p>Follows the Date filter. Items that are not in a menu category show as Unassigned; move them to a menu Item Group to rank them.</p>", x: 0, y: 19, w: 20, h: 2}
-      - {chart: db04_cat_rev, x: 0, y: 21, w: 12, h: 10}
-      - {chart: db04_family, x: 12, y: 21, w: 8, h: 10}
-      - {text: "<h3>Dishes</h3><p>What sells best and worst.</p>", x: 0, y: 31, w: 20, h: 2}
-      - {chart: db04_top, x: 0, y: 33, w: 10, h: 9}
-      - {chart: db04_bottom, x: 10, y: 33, w: 10, h: 9}
-      - {chart: db04_item_table, x: 0, y: 42, w: 20, h: 10}
-      - {text: "<h3>Margin and items never sold</h3>", x: 0, y: 52, w: 20, h: 1}
-      - {chart: db04_menu_eng, x: 0, y: 53, w: 10, h: 9}
-      - {chart: db04_nonselling, x: 10, y: 53, w: 10, h: 9}
-      - {text: "<p><b>Estimate:</b> margin uses recipe (BOM) cost and covers only costed dishes, a small part of sales today. Dishes costing more than their price are left out. Items never sold are sellable, enabled items with no sale on any bill.</p>", x: 0, y: 62, w: 20, h: 2}
+      - {text: "<h3>Categories</h3><p>Follows the Date filter. Items that are not in a menu category show as Unassigned; move them to a menu Item Group to rank them.</p>", x: 0, y: 9, w: 20, h: 2}
+      - {chart: db04_cat_rev, x: 0, y: 11, w: 12, h: 10}
+      - {chart: db04_family, x: 12, y: 11, w: 8, h: 10}
+      - {text: "<h3>Dishes</h3><p>What sells best and worst.</p>", x: 0, y: 21, w: 20, h: 2}
+      - {chart: db04_top, x: 0, y: 23, w: 10, h: 9}
+      - {chart: db04_bottom, x: 10, y: 23, w: 10, h: 9}
+      - {chart: db04_item_table, x: 0, y: 32, w: 20, h: 10}
+      - {text: "<h3>Margin per dish</h3>", x: 0, y: 42, w: 20, h: 1}
+      - {chart: db04_menu_eng, x: 0, y: 43, w: 10, h: 9}
+      - {text: "<p><b>Estimate:</b> margin uses recipe (BOM) cost and covers only costed dishes, a small part of sales today. Dishes costing more than their price are left out.</p>", x: 0, y: 52, w: 20, h: 2}
+      - {text: "<h3>Not affected by Date</h3><p>Top dishes: latest day vs previous day compares the last two days with sales. Items never sold are sellable, enabled items with no sale on any bill.</p>", x: 0, y: 54, w: 20, h: 2}
+      - {chart: db04_2day, x: 0, y: 56, w: 20, h: 10}
+      - {chart: db04_nonselling, x: 0, y: 66, w: 10, h: 9}

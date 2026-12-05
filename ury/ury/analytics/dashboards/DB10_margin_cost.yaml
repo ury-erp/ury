@@ -43,8 +43,8 @@ queries:
     filters:
       - {column: is_cancelled, op: "=", value: 0}
     mutate:
-      - {as: cogs_debit, type: Decimal, expr: "if_else(starts_with(account, 'Cost of Goods Sold'), debit, 0)"}
-      - {as: sales_credit, type: Decimal, expr: "if_else(starts_with(account, 'Sales'), credit, 0)"}
+      - {as: cogs_debit, type: Decimal, expr: "if_else(contains(account, 'Cost of Goods Sold'), debit, 0)"}
+      - {as: sales_credit, type: Decimal, expr: "if_else(contains(account, 'Sales'), credit, 0)"}
     select: [name, posting_date, company, account, voucher_type, debit, credit, cogs_debit, sales_credit]
 
   # fact_gl_pnl_trend: same as fact_gl_pnl, not filtered by Date (week / month trend charts show the whole history).
@@ -54,8 +54,8 @@ queries:
     filters:
       - {column: is_cancelled, op: "=", value: 0}
     mutate:
-      - {as: cogs_debit, type: Decimal, expr: "if_else(starts_with(account, 'Cost of Goods Sold'), debit, 0)"}
-      - {as: sales_credit, type: Decimal, expr: "if_else(starts_with(account, 'Sales'), credit, 0)"}
+      - {as: cogs_debit, type: Decimal, expr: "if_else(contains(account, 'Cost of Goods Sold'), debit, 0)"}
+      - {as: sales_credit, type: Decimal, expr: "if_else(contains(account, 'Sales'), credit, 0)"}
     select: [name, posting_date, company, account, voucher_type, debit, credit, cogs_debit, sales_credit]
 
   # fact_stock_outflow (builder, T2). Grain: one non-cancelled Stock Ledger Entry that takes stock OUT (actual_qty < 0).
@@ -112,10 +112,10 @@ charts:
   # ---- S2 Recipe estimate (T2, costed items only; always read with Coverage)
   - {id: db10_coverage, title: "Recipe cost coverage (% of sales)", query: fact_sales_lines_enriched, type: Number, compare_previous: true,
      date: {column: posting_date},
-     y: [{expr: "sum(costed_net_amount) / sum(net_amount)", as: "Coverage", format: percent}]}
+     y: [{expr: "sum(cost_known * net_amount) / sum(net_amount)", as: "Coverage", format: percent}]}
   - {id: db10_costed_sales, title: "Costed sales", query: fact_sales_lines_enriched, type: Number, compare_previous: true,
      date: {column: posting_date},
-     y: [{column: costed_net_amount, agg: sum, as: "Costed sales"}]}
+     y: [{expr: "sum(cost_known * net_amount)", as: "Costed sales"}]}
   - {id: db10_est_margin, title: "Estimated margin, costed items", query: fact_sales_lines_enriched, type: Number, compare_previous: true,
      date: {column: posting_date},
      filters: [{column: cost_plausible, op: "=", value: 1}],
@@ -124,7 +124,7 @@ charts:
      date: {column: posting_date},
      filters: [{column: cost_plausible, op: "=", value: 1}],
      y: [{expr: "sum(est_margin) / sum(costed_net_amount)", as: "Estimated margin", format: percent}]}
-  - {id: db10_cat_cost, title: "Estimated margin by category (%) (estimate)", query: fact_sales_lines_enriched, type: Row, limit: 15, stack: true,
+  - {id: db10_cat_cost, title: "Estimated margin by category (%) (estimate)", query: fact_sales_lines_enriched, type: Row, show_data_labels: true, limit: 15, stack: true,
      filters: [{column: cost_plausible, op: "=", value: 1}, {column: menu_category, op: "!=", value: "Unassigned"}, {column: menu_category, op: "!=", value: "Non-menu"}],
      x: menu_category,
      y: [{expr: "(100 * sum(est_margin) / sum(costed_net_amount)).round(1)", as: "Estimated margin", color: "#10b981"}],
@@ -144,7 +144,7 @@ charts:
      order: [{by: "Cost per unit", dir: desc}]}
   # S3 Cost from accounts, stock usage and recipe variance (indicative)
   # MAR-010 Accounting food cost % (GL)
-  - {id: db10_gl_food, title: "Food cost from accounts by month (%)", query: fact_gl_pnl_trend, type: Bar, color: "#e11d48", limit: 60, stack: true,
+  - {id: db10_gl_food, title: "Food cost from accounts by month (%)", query: fact_gl_pnl_trend, type: Bar, show_data_labels: true, color: "#e11d48", limit: 60, stack: true,
      x: {column: posting_date, granularity: month},
      y: [{expr: "(sum(cogs_debit) / sum(sales_credit) * 100).round(2)", as: "Food cost (%)"}]}
   # MAR-011 Actual consumption cost (stock ledger)
@@ -172,21 +172,22 @@ dashboards:
       - {chart: db10_gross_margin, x: 5, y: 5, w: 5, h: 4}
       - {chart: db10_food_cost, x: 10, y: 5, w: 5, h: 4}
       - {chart: db10_labour, x: 15, y: 5, w: 5, h: 4}
-      - {chart: db10_pnl_trend, x: 0, y: 9, w: 20, h: 9}
-      - {chart: db10_profit_trend, x: 0, y: 18, w: 20, h: 9}
-      - {text: "<p>Typical food cost target: 28 to 35% of net sales.</p>", x: 0, y: 27, w: 20, h: 1}
-      - {text: "<p><b>Estimate:</b> recipe-based margin for costed items only; coverage is shown first. Under 60% coverage, treat as indicative.</p>", x: 0, y: 28, w: 20, h: 1}
-      - {chart: db10_coverage, x: 0, y: 29, w: 5, h: 4}
-      - {chart: db10_costed_sales, x: 5, y: 29, w: 5, h: 4}
-      - {chart: db10_est_margin, x: 10, y: 29, w: 5, h: 4}
-      - {chart: db10_est, x: 15, y: 29, w: 5, h: 4}
-      - {chart: db10_gl_food, x: 0, y: 33, w: 20, h: 8}
-      - {chart: db10_consumption, x: 0, y: 41, w: 20, h: 8}
-      - {chart: db10_cat_cost, x: 0, y: 49, w: 20, h: 8}
-      - {chart: db10_menu_eng, x: 0, y: 57, w: 10, h: 10}
-      - {chart: db10_recipe_check, x: 10, y: 57, w: 10, h: 10}
-      - {chart: db10_variance, x: 0, y: 67, w: 20, h: 8}
-      - {text: "<p><b>Fix in setup:</b> dishes without a menu category are left out; assign categories to include them.</p>", x: 0, y: 75, w: 20, h: 1}
-      - {text: "<p>These dishes cost more to make than they sell for, per their recipe. Usually a unit or quantity error in the BOM: fix the recipe, not the price.</p>", x: 0, y: 76, w: 20, h: 2}
-      - {text: "<p><b>Partial data:</b> food cost from accounts counts cost of goods posted from purchases only, and stock used is valued at the stock rate, so both are indicative. Bills do not post cost of goods; add ingredient purchase rates and recipes.</p>", x: 0, y: 78, w: 20, h: 3}
+      - {text: "<p><b>Estimate:</b> recipe-based margin for costed items only; coverage is shown first. Under 60% coverage, treat as indicative.</p>", x: 0, y: 9, w: 20, h: 1}
+      - {chart: db10_coverage, x: 0, y: 10, w: 5, h: 4}
+      - {chart: db10_costed_sales, x: 5, y: 10, w: 5, h: 4}
+      - {chart: db10_est_margin, x: 10, y: 10, w: 5, h: 4}
+      - {chart: db10_est, x: 15, y: 10, w: 5, h: 4}
+      - {chart: db10_cat_cost, x: 0, y: 14, w: 20, h: 8}
+      - {chart: db10_menu_eng, x: 0, y: 22, w: 10, h: 10}
+      - {chart: db10_recipe_check, x: 10, y: 22, w: 10, h: 10}
+      - {chart: db10_variance, x: 0, y: 32, w: 20, h: 8}
+      - {text: "<p><b>Fix in setup:</b> dishes without a menu category are left out; assign categories to include them.</p>", x: 0, y: 40, w: 20, h: 1}
+      - {text: "<p>These dishes cost more to make than they sell for, per their recipe. Usually a unit or quantity error in the BOM: fix the recipe, not the price.</p>", x: 0, y: 41, w: 20, h: 2}
+      - {text: "<h3>Not affected by Date</h3><p>Weekly and monthly trends show the whole history, not the Date picked.</p>", x: 0, y: 43, w: 20, h: 2}
+      - {chart: db10_pnl_trend, x: 0, y: 45, w: 20, h: 9}
+      - {chart: db10_profit_trend, x: 0, y: 54, w: 20, h: 9}
+      - {text: "<p>Typical food cost target: 28 to 35% of net sales.</p>", x: 0, y: 63, w: 20, h: 1}
+      - {chart: db10_gl_food, x: 0, y: 64, w: 20, h: 8}
+      - {chart: db10_consumption, x: 0, y: 72, w: 20, h: 8}
+      - {text: "<p><b>Partial data:</b> food cost from accounts counts cost of goods posted from purchases only, and stock used is valued at the stock rate, so both are indicative. Bills do not post cost of goods; add ingredient purchase rates and recipes.</p>", x: 0, y: 80, w: 20, h: 3}
 desk: {workspace: "URY", label: "Margin And Cost"}

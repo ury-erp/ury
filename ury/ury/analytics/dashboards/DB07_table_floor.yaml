@@ -1,6 +1,6 @@
 # DB07 Table & floor timing (audience: floor/FOH manager, branch manager). Levels: branch, waiter, table/room.
 # Queries are copied verbatim from semantic_layer.yaml: fact_table_sessions, dim_table, fact_invoices.
-# Population rules: covers (db07_covers) Paid only; dwell uses dwell_valid = 1 only (T2 proxy, see footnote and bottom caveat).
+# Population rules: covers (db07_covers) dine-in bills with pax > 0, paid and consolidated; dwell uses dwell_valid = 1 only (T2 proxy, see footnote and bottom caveat).
 # Redesign 2026-11-24 (pattern of DB01-DB06): ONE Date filter (`within`, default {span: current day, anchor: latest day with sales}; the importer fills the
 # __LATEST_DAY__ anchor and refresh_latest_day_defaults moves it nightly), cleared = all dates, or pick a range. Number cards use compare_previous: total for
 # the dates picked, % change vs the previous period for a `within` Date, trend line for week-or-longer periods; a `between` range or cleared Date shows the total only.
@@ -69,14 +69,14 @@ charts:
   - {id: db07_occupied, title: "Tables occupied now", query: dim_table, type: Number, sparkline: false,
      filters: [{column: is_take_away, op: "=", value: 0}],
      y: [{column: occupied, agg: sum, as: "Occupied"}]}
-  # S3 Covers (T2): Paid only, dine-in, pax > 0
+  # S3 Covers (T2): paid and consolidated bills, dine-in, pax > 0
   - {id: db07_covers, title: "Covers (count)", query: fact_invoices, type: Number, compare_previous: true,
      date: {column: posting_date},
-     filters: [{column: order_type, op: "=", value: "Dine In"}, {column: population, op: "=", value: "Paid"}, {column: pax, op: ">", value: 0}],
+     filters: [{column: order_type, op: "=", value: "Dine In"}, {column: pax, op: ">", value: 0}],
      y: [{column: pax, agg: sum, as: "Covers"}]}
   - {id: db07_spend_cover, title: "Spend per cover", query: fact_invoices, type: Number, compare_previous: true,
      date: {column: posting_date},
-     filters: [{column: order_type, op: "=", value: "Dine In"}, {column: population, op: "=", value: "Paid"}, {column: pax, op: ">", value: 0}],
+     filters: [{column: order_type, op: "=", value: "Dine In"}, {column: pax, op: ">", value: 0}],
      y: [{expr: "(sum(net_total) / sum(pax)).round(0)", as: "Spend per cover"}]}
   # S4 Dwell (T2 estimate): valid dwell only (dwell_valid = 1); db07_dq (Valid/All bills) dropped, footnote replaces it
   # TBL-010 Time at table (PROXY for seat-to-clear): bill created to bill paid, valid bills only
@@ -100,11 +100,11 @@ charts:
      filters: [{column: is_take_away, op: "=", value: 0}],
      x: room, y: [{expr: "sum(net_total).round(0)", as: "Net sales"}]}
   # waiting-list pseudo tables (names starting "waiting") excluded from the ranking
-  - {id: db07_table, title: "Net sales by table, top 15", query: fact_table_sessions, type: Row, limit: 15, stack: true,
+  - {id: db07_table, title: "Net sales by table, top 15", query: fact_table_sessions, type: Row, show_data_labels: true, limit: 15, stack: true,
      filters: [{column: is_take_away, op: "=", value: 0}, {column: restaurant_table, op: not_contains, value: "waiting"}],
      x: restaurant_table, y: [{expr: "sum(net_total).round(0)", as: "Net sales", color: "#6a39db"}], order: [{by: "Net sales", dir: desc}]}
   # Follows f_date
-  - {id: db07_turns, title: "Table turns per day (bills per table)", query: fact_table_sessions, type: Bar, color: "#f59e0b", limit: 18, stack: true,
+  - {id: db07_turns, title: "Table turns per day (bills per table)", query: fact_table_sessions, type: Bar, show_data_labels: true, color: "#f59e0b", limit: 18, stack: true,
      filters: [{column: is_take_away, op: "=", value: 0}],
      x: {column: posting_date, granularity: day},
      y: [{expr: "(count(name) / distinct_count(restaurant_table)).round(1)", as: "Turns per table"}]}
@@ -129,7 +129,7 @@ charts:
      x: {column: posting_date, granularity: day},
      y: [{expr: "(sum(net_sales) / sum(seat_hours)).round(0)", as: "Net sales per seat-hour"}]}
   # TBL-010 Time at table by room (PROXY), valid bills only
-  - {id: db07_dwell_room, title: "Avg time at table by room (min, estimate)", query: fact_table_sessions, type: Row, limit: 10, stack: true,
+  - {id: db07_dwell_room, title: "Avg time at table by room (min, estimate)", query: fact_table_sessions, type: Row, show_data_labels: true, limit: 10, stack: true,
      filters: [{column: dwell_valid, op: "=", value: 1}, {column: is_take_away, op: "=", value: 0}],
      x: room, y: [{expr: "avg(dwell_minutes).round(0)", as: "Avg time at table", color: "#e11d48"}], order: [{by: "Avg time at table", dir: desc}]}
 dashboards:
@@ -142,11 +142,10 @@ dashboards:
     items:
       - {text: "<h2>Tables and floor</h2><p>Which rooms and tables earn, how many covers you serve and how long guests stay. For the floor manager and branch manager. Opens on the latest day with sales. Use <b>Date</b> to pick another day or a range, or clear it for all dates. Branch and Waiter narrow the reports.</p>", x: 0, y: 0, w: 20, h: 2}
       - {text: "<h3>Key numbers</h3><p>Totals for the <b>Date</b> picked, with the % change against the period before. Also follows Branch and Waiter where they apply.</p>", x: 0, y: 3, w: 20, h: 2}
-      - {chart: db07_occupied, x: 0, y: 5, w: 4, h: 4}
-      - {chart: db07_bills, x: 4, y: 5, w: 4, h: 4}
-      - {chart: db07_kpi, x: 8, y: 5, w: 4, h: 4}
-      - {chart: db07_covers, x: 12, y: 5, w: 4, h: 4}
-      - {chart: db07_spend_cover, x: 16, y: 5, w: 4, h: 4}
+      - {chart: db07_bills, x: 0, y: 5, w: 4, h: 4}
+      - {chart: db07_kpi, x: 4, y: 5, w: 4, h: 4}
+      - {chart: db07_covers, x: 8, y: 5, w: 4, h: 4}
+      - {chart: db07_spend_cover, x: 12, y: 5, w: 4, h: 4}
       - {chart: db07_dwell, x: 0, y: 9, w: 5, h: 4}
       - {chart: db07_overcap, x: 5, y: 9, w: 5, h: 4}
       - {chart: db07_requests, x: 10, y: 9, w: 5, h: 4}
@@ -162,4 +161,6 @@ dashboards:
       - {chart: db07_room, x: 0, y: 37, w: 10, h: 10}
       - {chart: db07_table, x: 10, y: 37, w: 10, h: 10}
       - {chart: db07_dwell_room, x: 0, y: 47, w: 20, h: 8}
-      - {text: "<p><b>Estimate:</b> seat and table figures use tables x opening hours as the available capacity. Time at table runs from bill created to bill paid, not seated to cleared, so occupancy is a floor, not an exact figure. Bills without a time are left out. Covers count paid bills only.</p>", x: 0, y: 55, w: 20, h: 3}
+      - {text: "<p><b>Estimate:</b> seat and table figures use tables x opening hours as the available capacity. Time at table runs from bill created to bill paid, not seated to cleared, so occupancy is a floor, not an exact figure. Bills without a time are left out. Covers count dine-in bills with guests recorded.</p>", x: 0, y: 55, w: 20, h: 3}
+      - {text: "<h3>Not affected by Date</h3><p>Tables occupied now is a live count, not for a day.</p>", x: 0, y: 58, w: 20, h: 2}
+      - {chart: db07_occupied, x: 0, y: 60, w: 4, h: 4}

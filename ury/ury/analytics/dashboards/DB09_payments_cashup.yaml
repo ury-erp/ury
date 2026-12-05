@@ -102,7 +102,7 @@ charts:
      y: [{column: name, agg: count, as: "Bills not yet closed"}]}
   - {id: db09_mode, title: "Tendered by payment mode", query: fact_payments, type: Donut, limit: 5, max_slices: 5,
      x: mode_of_payment, y: [{expr: "sum(amount).round(0)", as: "Tendered"}], order: [{by: "Tendered", dir: desc}]}
-  - {id: db09_mode_ot, title: "Tendered by order type and mode", query: fact_payments, type: Bar, limit: 50, stack: true,
+  - {id: db09_mode_ot, title: "Tendered by order type and mode", query: fact_payments, type: Bar, show_data_labels: true, limit: 50, stack: true,
      x: order_type, split_by: {column: mode_of_payment, max: 4}, y: [{expr: "sum(amount).round(0)", as: "Tendered"}]}
   # Counted = closing_amount (counted cash at close); Expected = expected_amount.
   - {id: db09_exp_counted, title: "Expected vs counted by day", query: fact_closing_details, type: Line, limit: 100, smooth: true,
@@ -123,7 +123,7 @@ charts:
           {column: difference, agg: sum, as: "Difference"}],
      order: [{by: "Difference", dir: desc}]}
   # Full names from the shared-layer User join (cashier_name). Administrator excluded.
-  - {id: db09_cashier, title: "Net sales by cashier", query: fact_invoices_named, type: Row, limit: 15, stack: true,
+  - {id: db09_cashier, title: "Net sales by cashier", query: fact_invoices_named, type: Row, show_data_labels: true, limit: 15, stack: true,
      filters: [{column: cashier, op: "!=", value: "Administrator"}],
      x: cashier_name, y: [{expr: "sum(net_total).round(0)", as: "Net sales", color: "#10b981"}], order: [{by: "Net sales", dir: desc}]}
 dashboards:

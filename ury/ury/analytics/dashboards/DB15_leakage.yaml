@@ -143,19 +143,19 @@ charts:
   - {id: db15_disc, title: "Discounts given", query: fact_invoices, type: Number, compare_previous: true, negative_is_better: true, date: {column: posting_date},
      y: [{expr: "(sum(discount_amount)).round(0)", as: "Discounts given"}]}
   # S2 Why and where
-  - {id: db15_reason, title: "Cancelled value by reason", query: fact_cancellations, type: Row, stack: true, limit: 15,
+  - {id: db15_reason, title: "Cancelled value by reason", query: fact_cancellations, type: Row, show_data_labels: true, stack: true, limit: 15,
      x: cancel_reason, y: [{expr: "(sum(grand_total)).round(0)", as: "Cancelled value", color: "#6a39db"}],
      order: [{by: "Cancelled value", dir: desc}]}
-  - {id: db15_ot, title: "Cancelled bills by order type (count)", query: fact_cancellations, type: Row, stack: true, limit: 10,
+  - {id: db15_ot, title: "Cancelled bills by order type (count)", query: fact_cancellations, type: Row, show_data_labels: true, stack: true, limit: 10,
      x: order_type, y: [{column: name, agg: count, as: Cancelled bills, color: "#f59e0b"}], order: [{by: Cancelled bills, dir: desc}]}
-  - {id: db15_trend, title: "Cancelled bills per week (count)", query: fact_cancellations_trend, type: Bar, color: "#10b981", stack: true, limit: 366,
+  - {id: db15_trend, title: "Cancelled bills per week (count)", query: fact_cancellations_trend, type: Bar, show_data_labels: true, color: "#10b981", stack: true, limit: 366,
      x: {column: posting_date, granularity: week}, y: [{column: name, agg: count, as: Cancelled bills}]}
   # S3 Who
-  - {id: db15_waiter, title: "Cancelled value by order taker", query: fact_cancellations_named, type: Row, stack: true, limit: 15,
+  - {id: db15_waiter, title: "Cancelled value by order taker", query: fact_cancellations_named, type: Row, show_data_labels: true, stack: true, limit: 15,
      x: waiter_name, y: [{expr: "(sum(grand_total)).round(0)", as: "Cancelled value", color: "#e11d48"}],
      order: [{by: "Cancelled value", dir: desc}]}
   # S4 Kitchen side
-  - {id: db15_stage, title: "Kitchen cancellations by stage (count)", query: fact_kot_exec, type: Row, color: "#0ea5e9", stack: true, limit: 10,
+  - {id: db15_stage, title: "Kitchen cancellations by stage (count)", query: fact_kot_exec, type: Row, show_data_labels: true, color: "#0ea5e9", stack: true, limit: 10,
      filters: [{column: is_cancelled, op: "=", value: 1}],
      x: cancel_stage, y: [{column: name, agg: count, as: Cancelled tickets}]}
   - {id: db15_modified, title: "Modified KOTs", query: fact_kot_headers, type: Number, compare_previous: true, negative_is_better: true,
@@ -208,12 +208,13 @@ dashboards:
       - {chart: db15_rate, x: 8, y: 9, w: 4, h: 4}
       - {chart: db15_oos, x: 12, y: 9, w: 4, h: 4}
       - {chart: db15_returns, x: 16, y: 9, w: 4, h: 4}
-      - {chart: db15_trend, x: 0, y: 13, w: 20, h: 9}
-      - {chart: db15_reason, x: 0, y: 22, w: 10, h: 9}
-      - {chart: db15_ot, x: 10, y: 22, w: 10, h: 9}
-      - {chart: db15_waiter, x: 0, y: 31, w: 10, h: 9}
-      - {chart: db15_stage, x: 10, y: 31, w: 10, h: 9}
-      - {text: "<p>Discounts by cashier are on Staff performance.</p>", x: 0, y: 40, w: 20, h: 1}
-      - {text: "<p>The person shown took the order, not necessarily the one who cancelled. Cancelled value includes duplicates and re-billed orders, so it is not all lost revenue.</p>", x: 0, y: 41, w: 20, h: 2}
-      - {text: "<p>Cancelled share = cancelled value over submitted plus cancelled value. Returned value is credit notes; it is zero when no returns were billed.</p>", x: 0, y: 43, w: 20, h: 2}
+      - {chart: db15_reason, x: 0, y: 13, w: 10, h: 9}
+      - {chart: db15_ot, x: 10, y: 13, w: 10, h: 9}
+      - {chart: db15_waiter, x: 0, y: 22, w: 10, h: 9}
+      - {chart: db15_stage, x: 10, y: 22, w: 10, h: 9}
+      - {text: "<p>Discounts by cashier are on Staff performance.</p>", x: 0, y: 31, w: 20, h: 1}
+      - {text: "<p>The person shown took the order, not necessarily the one who cancelled. Cancelled value includes duplicates and re-billed orders, so it is not all lost revenue.</p>", x: 0, y: 32, w: 20, h: 2}
+      - {text: "<p>Cancelled share = cancelled value over submitted plus cancelled value. Returned value is credit notes; it is zero when no returns were billed.</p>", x: 0, y: 34, w: 20, h: 2}
+      - {text: "<h3>Not affected by Date</h3><p>The weekly trend shows the recent weeks, not the Date picked.</p>", x: 0, y: 36, w: 20, h: 2}
+      - {chart: db15_trend, x: 0, y: 38, w: 20, h: 9}
 desk: {workspace: "URY", label: "Leakage"}

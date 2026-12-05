@@ -84,22 +84,22 @@ charts:
      y: [{expr: "sum(net_amount).round(0)", as: "Sales with no department"}]}
 
   # ---- Latest day vs previous day (not linked to Date)
-  - {id: db05_dept_2day, title: "Sales by department: latest day vs previous day", query: fact_dept_days, type: Bar, limit: 30, stack: false,
+  - {id: db05_dept_2day, title: "Sales by department: latest day vs previous day", query: fact_dept_days, type: Bar, show_data_labels: true, limit: 30, stack: false,
      filters: [{column: days_ago, op: "<=", value: 1}],
      x: department, y: [{expr: "sum(net_amount).round(0)", as: "Sales"}], split_by: {column: day_label, max: 2},
      order: [{by: "Sales", dir: desc}]}
 
   # ---- Work done in the kitchen (follows Date): counted by the station that cooked it
-  - {id: db05_kots_unit, title: "KOTs by cooking station", query: fact_kot_headers, type: Row, limit: 15, stack: true, color: "#0ea5e9",
+  - {id: db05_kots_unit, title: "KOTs by cooking station", query: fact_kot_headers, type: Row, show_data_labels: true, limit: 15, stack: true, color: "#0ea5e9",
      filters: [{column: type, op: "!=", value: Duplicate}],
      x: production, y: [{column: name, agg: count, as: KOTs}], order: [{by: KOTs, dir: desc}]}
-  - {id: db05_top_dishes, title: "Top 15 dishes made", query: fact_kot_lines, type: Row, limit: 15, color: "#5d22b5", stack: true,
+  - {id: db05_top_dishes, title: "Top 15 dishes made", query: fact_kot_lines, type: Row, show_data_labels: true, limit: 15, color: "#5d22b5", stack: true,
      x: item_name, y: [{column: qty_num, agg: sum, as: Quantity}], order: [{by: Quantity, dir: desc}]}
 
   # ---- Plan and sales (follows Date): sales are credited to the department set on the item
-  - {id: db05_plan_dept, title: "Plan fulfilled by department (%)", query: fact_sales_plan_items, type: Row, limit: 15, color: "#f59e0b", stack: true,
+  - {id: db05_plan_dept, title: "Plan fulfilled by department (%)", query: fact_sales_plan_items, type: Row, show_data_labels: true, limit: 15, color: "#f59e0b", stack: true,
      x: department, y: [{expr: "(100 * sum(fulfilled_qty) / sum(qty)).round(1)", as: "Plan fulfilled"}], order: [{by: "Plan fulfilled", dir: desc}]}
-  - {id: db05_dept_rev, title: "Sales by department", query: fact_dept_sales, type: Row, limit: 15, color: "#43b597", stack: true,
+  - {id: db05_dept_rev, title: "Sales by department", query: fact_dept_sales, type: Row, show_data_labels: true, limit: 15, color: "#43b597", stack: true,
      x: department, y: [{expr: "sum(net_amount).round(0)", as: Sales}], order: [{by: Sales, dir: desc}]}
   - {id: db05_warehouse, title: "Sales by kitchen warehouse", query: fact_dept_sales, type: Donut, limit: 5, max_slices: 5,
      x: warehouse, y: [{expr: "sum(net_amount).round(0)", as: Sales}], order: [{by: Sales, dir: desc}]}
@@ -123,13 +123,14 @@ dashboards:
       - {chart: db05_kpi_dishes, x: 5, y: 5, w: 5, h: 4}
       - {chart: db05_kpi_plan, x: 10, y: 5, w: 5, h: 4}
       - {chart: db05_unmapped, x: 15, y: 5, w: 5, h: 4}
-      - {chart: db05_dept_2day, x: 0, y: 9, w: 20, h: 9}
-      - {text: "<h3>Work done in the kitchen</h3><p>Follows the Date filter. Counted by the station that cooked the order.</p>", x: 0, y: 18, w: 20, h: 2}
-      - {chart: db05_kots_unit, x: 0, y: 20, w: 10, h: 8}
-      - {chart: db05_top_dishes, x: 10, y: 20, w: 10, h: 8}
-      - {text: "<h3>Plan and sales</h3><p>Follows the Date filter. Sales are credited to the department set on the item; items with no department show as Unassigned.</p>", x: 0, y: 28, w: 20, h: 2}
-      - {chart: db05_plan_dept, x: 0, y: 30, w: 10, h: 8}
-      - {chart: db05_dept_rev, x: 10, y: 30, w: 10, h: 8}
-      - {chart: db05_warehouse, x: 0, y: 38, w: 10, h: 8}
-      - {chart: db05_policy, x: 10, y: 38, w: 10, h: 8}
-      - {text: "<p><b>Two views of the kitchen.</b> Work counts KOTs by the station that cooked them; sales are credited to the department set on the item. They differ on about 1 in 3 KOT lines; that is expected. Wastage by department is on Stock count and wastage, and yield by station on Yield and recipe checks.</p>", x: 0, y: 46, w: 20, h: 2}
+      - {text: "<h3>Work done in the kitchen</h3><p>Follows the Date filter. Counted by the station that cooked the order.</p>", x: 0, y: 9, w: 20, h: 2}
+      - {chart: db05_kots_unit, x: 0, y: 11, w: 10, h: 8}
+      - {chart: db05_top_dishes, x: 10, y: 11, w: 10, h: 8}
+      - {text: "<h3>Plan and sales</h3><p>Follows the Date filter. Sales are credited to the department set on the item; items with no department show as Unassigned.</p>", x: 0, y: 19, w: 20, h: 2}
+      - {chart: db05_plan_dept, x: 0, y: 21, w: 10, h: 8}
+      - {chart: db05_dept_rev, x: 10, y: 21, w: 10, h: 8}
+      - {chart: db05_warehouse, x: 0, y: 29, w: 10, h: 8}
+      - {chart: db05_policy, x: 10, y: 29, w: 10, h: 8}
+      - {text: "<p><b>Two views of the kitchen.</b> Work counts KOTs by the station that cooked them; sales are credited to the department set on the item. They differ on about 1 in 3 KOT lines; that is expected. Wastage by department is on Stock count and wastage, and yield by station on Yield and recipe checks.</p>", x: 0, y: 37, w: 20, h: 2}
+      - {text: "<h3>Not affected by Date</h3><p>Sales by department compares the last two days with sales.</p>", x: 0, y: 39, w: 20, h: 2}
+      - {chart: db05_dept_2day, x: 0, y: 41, w: 20, h: 9}

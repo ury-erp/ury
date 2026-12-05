@@ -150,7 +150,7 @@ charts:
   # ---- Where the data comes from (DQ-001, DQ-004, DQ-011)
   - {id: db14_population, title: "Bills by payment stage (count)", query: fact_invoices, type: Donut, limit: 5, max_slices: 5,
      x: population, y: [{column: name, agg: count, as: Bills}]}
-  - {id: db14_covers_share, title: "Dine-in bills with covers (%)", query: fact_invoices, type: Bar, color: "#6a39db", stack: true, limit: 5,
+  - {id: db14_covers_share, title: "Dine-in bills with covers (%)", query: fact_invoices, type: Bar, show_data_labels: true, color: "#6a39db", stack: true, limit: 5,
      filters: [{column: order_type, op: "=", value: "Dine In"}],
      x: population, y: [{expr: "(100 * count_if(pax > 0) / count(name)).round(1)", as: "Bills with covers (%)"}]}
   - {id: db14_branches, title: "Branches with data", query: fact_invoices, type: Number, compare_previous: true, date: {column: posting_date},
@@ -166,28 +166,28 @@ dashboards:
       - {id: f_branch, label: Branch, type: string, icon: store, layout: {x: 10, y: 2, w: 10, h: 1}, applies_to: {fact_invoices: branch, fact_sales_lines_enriched: branch, fact_table_sessions: branch, fact_kot_exec: branch, fact_yield_checks: branch, fact_wastage_lines: branch}}
     items:
       - {text: "<h2>Data readiness</h2><p>Which numbers you can trust today and what to start recording next; the order below is a suggestion. For the owner, monthly. Opens on the latest day with sales. Use <b>Date</b> to pick another day or a range, or clear it for all dates.</p>", x: 0, y: 0, w: 20, h: 2}
-      - {text: "<h3>Key numbers</h3><p>Totals for the <b>Date</b> picked, with the % change against the period before. Also follows Branch. Cards about dish set-up show the current menu and ignore Date.</p>", x: 0, y: 3, w: 20, h: 2}
-      - {chart: db14_recipe, x: 0, y: 5, w: 4, h: 4}
-      - {chart: db14_dwell, x: 4, y: 5, w: 4, h: 4}
-      - {chart: db14_station, x: 8, y: 5, w: 4, h: 4}
-      - {chart: db14_dept_share, x: 12, y: 5, w: 4, h: 4}
-      - {chart: db14_cat_share, x: 16, y: 5, w: 4, h: 4}
-      - {text: "<p>Dishes costed: sold dishes with a recipe cost. Bills with timing: dine-in bills with table time. Station mapped: dishes with a kitchen station. Sales with dept and Sales categorised: share of sales amount.</p>", x: 0, y: 9, w: 20, h: 3}
-      - {text: "<p><b>Start recording these</b> (a suggested order)</p><ul><li><b>Wastage:</b> keep logging spoiled and returned food daily. Unlocks true food cost.</li><li><b>Recipe costs:</b> add a costed recipe to each sold dish. Unlocks dish margin.</li><li><b>Staff link:</b> link each POS user to an Employee. Unlocks sales per person.</li><li><b>Cook on tickets:</b> record who cooks each ticket. Unlocks prep time per cook.</li><li><b>Station for every dish:</b> set one per dish. Unlocks station sales.</li></ul>", x: 0, y: 12, w: 20, h: 6}
-      - {text: "<p><b>Not recorded yet</b> - a zero here means not recorded, not that all is well</p>", x: 0, y: 18, w: 20, h: 1}
-      - {chart: db14_actor, x: 0, y: 19, w: 5, h: 4}
-      - {chart: db14_yield_dept, x: 5, y: 19, w: 5, h: 4}
-      - {chart: db14_waste, x: 10, y: 19, w: 5, h: 4}
-      - {chart: db14_emp_link, x: 15, y: 19, w: 5, h: 4}
-      - {text: "<p><b>Set-up gaps</b> - sales and dishes that are not mapped yet</p>", x: 0, y: 23, w: 20, h: 1}
-      - {chart: db14_unmapped, x: 0, y: 24, w: 5, h: 4}
-      - {chart: db14_unassigned, x: 5, y: 24, w: 5, h: 4}
-      - {chart: db14_items_nodept, x: 10, y: 24, w: 5, h: 4}
-      - {chart: db14_plan_ctrl, x: 15, y: 24, w: 5, h: 4}
-      - {text: "<p><b>Menu clean-up</b> - dishes on the POS that have never been sold</p>", x: 0, y: 28, w: 20, h: 1}
-      - {chart: db14_nonselling, x: 0, y: 29, w: 20, h: 9}
-      - {text: "<p><b>Where the data comes from</b> - bill mix, covers recorded and sites reporting</p>", x: 0, y: 38, w: 20, h: 1}
-      - {chart: db14_population, x: 0, y: 39, w: 10, h: 8}
-      - {chart: db14_covers_share, x: 10, y: 39, w: 10, h: 8}
-      - {chart: db14_branches, x: 0, y: 47, w: 10, h: 4}
-      - {chart: db14_companies, x: 10, y: 47, w: 10, h: 4}
+      - {text: "<h3>Key numbers</h3><p>Totals for the <b>Date</b> picked, with the % change against the period before. Also follows Branch.</p>", x: 0, y: 3, w: 20, h: 2}
+      - {chart: db14_dwell, x: 0, y: 5, w: 4, h: 4}
+      - {chart: db14_dept_share, x: 4, y: 5, w: 4, h: 4}
+      - {chart: db14_cat_share, x: 8, y: 5, w: 4, h: 4}
+      - {text: "<p>Bills with timing: dine-in bills with table time. Sales with dept and Sales categorised: share of sales amount.</p>", x: 0, y: 9, w: 20, h: 3}
+      - {text: "<p><b>Not recorded yet</b> - a zero here means not recorded, not that all is well</p>", x: 0, y: 12, w: 20, h: 1}
+      - {chart: db14_actor, x: 0, y: 13, w: 5, h: 4}
+      - {chart: db14_yield_dept, x: 5, y: 13, w: 5, h: 4}
+      - {chart: db14_waste, x: 10, y: 13, w: 5, h: 4}
+      - {chart: db14_emp_link, x: 15, y: 13, w: 5, h: 4}
+      - {text: "<p><b>Set-up gaps</b> - sales and dishes that are not mapped yet</p>", x: 0, y: 17, w: 20, h: 1}
+      - {chart: db14_unmapped, x: 0, y: 18, w: 5, h: 4}
+      - {chart: db14_unassigned, x: 5, y: 18, w: 5, h: 4}
+      - {text: "<p><b>Where the data comes from</b> - bill mix, covers recorded and sites reporting</p>", x: 0, y: 22, w: 20, h: 1}
+      - {chart: db14_population, x: 0, y: 23, w: 10, h: 8}
+      - {chart: db14_covers_share, x: 10, y: 23, w: 10, h: 8}
+      - {chart: db14_branches, x: 0, y: 31, w: 10, h: 4}
+      - {chart: db14_companies, x: 10, y: 31, w: 10, h: 4}
+      - {text: "<h3>Not affected by Date</h3><p>Cards about dish set-up show the current menu. Dishes costed: sold dishes with a recipe cost. Station mapped: dishes with a kitchen station.</p>", x: 0, y: 35, w: 20, h: 2}
+      - {chart: db14_recipe, x: 0, y: 37, w: 4, h: 4}
+      - {chart: db14_station, x: 4, y: 37, w: 4, h: 4}
+      - {chart: db14_items_nodept, x: 0, y: 41, w: 5, h: 4}
+      - {chart: db14_plan_ctrl, x: 5, y: 41, w: 5, h: 4}
+      - {text: "<p><b>Menu clean-up</b> - dishes on the POS that have never been sold</p>", x: 0, y: 45, w: 20, h: 1}
+      - {chart: db14_nonselling, x: 0, y: 46, w: 20, h: 9}

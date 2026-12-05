@@ -1,9 +1,11 @@
 # DB01 Owner overview, DAILY view (redesign 2026-11-23). Audience: the owner / chairman.
+# Layout (2026-12-01): every report that does NOT follow Date comes first (number cards, 14-day and 2-day trends, control panel); then the Date and Branch filters; then every report that follows Date and Branch.
 # Same pattern as DB03: ONE Date filter (`within`, default {span: current day, anchor: latest day with sales}; the importer fills the
 # __LATEST_DAY__ anchor and refresh_latest_day_defaults moves it nightly). Clear it for all dates (last 93 days), or pick a range.
 # Number cards (fact_card_days and the daily sources below) do NOT follow Date: each shows its latest day with data, the % change vs the
 # day before and a trend line, and follows Branch. Charts follow Date, Branch. The last-14-days trend and the
 # latest-vs-previous-day hourly line always show recent days. Every bill is one row per day/branch/service (no duplicates).
+# Sections 'People, tables and kitchen' and 'Customers' (added 2026-11-25) number cards show the latest day against the day before (fact_guests_cards, fact_kot_cards: Branch only); their charts follow Date and Branch.
 # No Bill type filter (removed 2026-11-24). No currency symbols anywhere. Insights runs these queries on DuckDB.
 workbook: {id: ury_db01_owner_overview, title: "Owner overview", module: "URY", required_apps: [ury]}
 queries:
@@ -44,6 +46,49 @@ queries:
     - {as: is_served, type: Integer, expr: 'if_else(order_status == ''Served'', 1, 0)'}
     - {as: sla_breach, type: Integer, expr: 'if_else(production_time.cast("float64") > custom_kot_warning_time, 1, 0)'}
     select: [name, date, hour_of_day, branch, production, type, order_status, is_served, invoice, restaurant_table, pos_profile, user, prod_minutes, custom_kot_warning_time, sla_breach]
+  # fact_kot_timing: same rows as fact_kot_headers, but Date filters it (fact_kot_headers feeds the latest-day card, so Date must not touch it).
+  - id: fact_kot_timing
+    title: fact_kot_timing
+    table: URY KOT
+    joins:
+    - table: POS Profile
+      type: left
+      true: [pos_profile, name]
+      columns: [custom_kot_warning_time, table_attention_time]
+    filters:
+    - {column: docstatus, op: '=', value: 1}
+    mutate:
+    - {as: prod_minutes, type: Decimal, expr: production_time.cast("float64")}
+    - {as: hour_of_day, type: Integer, expr: hour(time)}
+    - {as: is_served, type: Integer, expr: 'if_else(order_status == ''Served'', 1, 0)'}
+    - {as: sla_breach, type: Integer, expr: 'if_else(production_time.cast("float64") > custom_kot_warning_time, 1, 0)'}
+    select: [name, date, hour_of_day, branch, production, type, order_status, is_served, invoice, restaurant_table, pos_profile, user, prod_minutes, custom_kot_warning_time, sla_breach]
+  # fact_kot_cards: same rows as fact_kot_timing, not linked to Date (latest-day number card).
+  - id: fact_kot_cards
+    title: fact_kot_cards
+    table: URY KOT
+    joins:
+    - table: POS Profile
+      type: left
+      true: [pos_profile, name]
+      columns: [custom_kot_warning_time, table_attention_time]
+    filters:
+    - {column: docstatus, op: '=', value: 1}
+    mutate:
+    - {as: prod_minutes, type: Decimal, expr: production_time.cast("float64")}
+    - {as: hour_of_day, type: Integer, expr: hour(time)}
+    - {as: is_served, type: Integer, expr: 'if_else(order_status == ''Served'', 1, 0)'}
+    - {as: sla_breach, type: Integer, expr: 'if_else(production_time.cast("float64") > custom_kot_warning_time, 1, 0)'}
+    select: [name, date, hour_of_day, branch, production, type, order_status, is_served, invoice, restaurant_table, pos_profile, user, prod_minutes, custom_kot_warning_time, sla_breach]
+  # fact_guests (sql): one row per submitted, non-return bill with the employee (full name), guests, time at table and customer facts.
+  # Dine-in covers and table time are filtered on the charts (order_type = Dine In, pax > 0, dwell_valid = 1). New / repeat = first / later bill of a customer in all history.
+  - id: fact_guests
+    title: "fact_guests"
+    sql: "SELECT pi.name AS invoice, pi.posting_date, pi.branch, pi.order_type, pi.waiter, COALESCE(NULLIF(uw.full_name, ''), pi.waiter) AS waiter_name, pi.customer, COALESCE(NULLIF(pi.customer_name, ''), pi.customer, 'Walk-in Guest') AS customer_name, CASE WHEN pi.mobile_number IS NOT NULL AND pi.mobile_number != '' AND LENGTH(pi.mobile_number) >= 8 THEN 1 ELSE 0 END AS has_mobile, CASE WHEN ROW_NUMBER() OVER (PARTITION BY pi.customer ORDER BY pi.posting_date, pi.posting_time, pi.name) = 1 THEN 1 ELSE 0 END AS is_new_customer, CASE WHEN ROW_NUMBER() OVER (PARTITION BY pi.customer ORDER BY pi.posting_date, pi.posting_time, pi.name) > 1 THEN 1 ELSE 0 END AS is_repeat_customer, CASE WHEN ROW_NUMBER() OVER (PARTITION BY pi.customer ORDER BY pi.posting_date, pi.posting_time, pi.name) = 1 THEN 'New customer' ELSE 'Repeat customer' END AS customer_type, pi.net_total, CAST(COALESCE(NULLIF(pi.no_of_pax, ''), '0') AS UNSIGNED) AS pax, ROUND(TIME_TO_SEC(pi.total_spend_time) / 60, 1) AS dwell_minutes, CASE WHEN TIME_TO_SEC(pi.total_spend_time) > 0 AND TIME_TO_SEC(pi.total_spend_time) <= 28800 THEN 1 ELSE 0 END AS dwell_valid FROM `tabPOS Invoice` pi LEFT JOIN `tabUser` uw ON uw.name = pi.waiter WHERE pi.docstatus = 1 AND pi.is_return = 0"
+  # fact_guests_cards: same rows as fact_guests, but not linked to Date, so the number cards can show the latest day against the day before.
+  - id: fact_guests_cards
+    title: "fact_guests_cards"
+    sql: "SELECT pi.name AS invoice, pi.posting_date, pi.branch, pi.order_type, pi.waiter, COALESCE(NULLIF(uw.full_name, ''), pi.waiter) AS waiter_name, pi.customer, COALESCE(NULLIF(pi.customer_name, ''), pi.customer, 'Walk-in Guest') AS customer_name, CASE WHEN pi.mobile_number IS NOT NULL AND pi.mobile_number != '' AND LENGTH(pi.mobile_number) >= 8 THEN 1 ELSE 0 END AS has_mobile, CASE WHEN ROW_NUMBER() OVER (PARTITION BY pi.customer ORDER BY pi.posting_date, pi.posting_time, pi.name) = 1 THEN 1 ELSE 0 END AS is_new_customer, CASE WHEN ROW_NUMBER() OVER (PARTITION BY pi.customer ORDER BY pi.posting_date, pi.posting_time, pi.name) > 1 THEN 1 ELSE 0 END AS is_repeat_customer, CASE WHEN ROW_NUMBER() OVER (PARTITION BY pi.customer ORDER BY pi.posting_date, pi.posting_time, pi.name) = 1 THEN 'New customer' ELSE 'Repeat customer' END AS customer_type, pi.net_total, CAST(COALESCE(NULLIF(pi.no_of_pax, ''), '0') AS UNSIGNED) AS pax, ROUND(TIME_TO_SEC(pi.total_spend_time) / 60, 1) AS dwell_minutes, CASE WHEN TIME_TO_SEC(pi.total_spend_time) > 0 AND TIME_TO_SEC(pi.total_spend_time) <= 28800 THEN 1 ELSE 0 END AS dwell_valid FROM `tabPOS Invoice` pi LEFT JOIN `tabUser` uw ON uw.name = pi.waiter WHERE pi.docstatus = 1 AND pi.is_return = 0"
   - id: fact_sales_plan_items
     title: fact_sales_plan_items
     table: URY Sales Plan Item
@@ -126,19 +171,59 @@ charts:
   # ---- Where sales come from (follow Date)
   - {id: db01_channel, title: "Sales by service", query: fact_sales, type: Donut, limit: 5,
      x: order_type, y: [{expr: "sum(net_sales).round(0)", as: "Sales"}], order: [{by: "Sales", dir: desc}]}
-  - {id: db01_branch, title: "Sales by branch", query: fact_sales, type: Row, limit: 10,
+  - {id: db01_branch, title: "Sales by branch", query: fact_sales, type: Row, show_data_labels: true, limit: 10,
      color: "#1aa3b8", stack: true,
      x: branch, y: [{expr: "sum(net_sales).round(0)", as: "Sales"}], order: [{by: "Sales", dir: desc}]}
-  - {id: db01_category, title: "Sales by menu category", query: fact_sales_lines_enriched, type: Row, limit: 12,
+  - {id: db01_category, title: "Sales by menu category", query: fact_sales_lines_enriched, type: Row, show_data_labels: true, limit: 12,
      color: "#b81ab5", stack: true,
      x: menu_category, y: [{expr: "(sum(net_amount)).round(0)", as: "Sales"}], order: [{by: "Sales", dir: desc}],
      filters: [{column: category_family, op: "!=", value: "Non-menu"}]}
-  - {id: db01_department, title: "Sales by kitchen department", query: fact_sales_lines_enriched, type: Row, limit: 12,
+  - {id: db01_department, title: "Sales by kitchen department", query: fact_sales_lines_enriched, type: Row, show_data_labels: true, limit: 12,
      color: "#923fab", stack: true,
      x: department, y: [{expr: "(sum(net_amount)).round(0)", as: "Sales"}], order: [{by: "Sales", dir: desc}]}
-  - {id: db01_top_items, title: "Top 10 items by sales", query: fact_sales_lines_enriched, type: Row, limit: 10,
+  - {id: db01_top_items, title: "Top 10 items by sales", query: fact_sales_lines_enriched, type: Row, show_data_labels: true, limit: 10,
      color: "#131aa1", stack: true,
      x: item_name, y: [{expr: "(sum(net_amount)).round(0)", as: "Sales"}], order: [{by: "Sales", dir: desc}]}
+
+  # ---- People, tables and kitchen (number cards: latest day, Branch only; charts: Date and Branch)
+  - {id: db01_emp_sales, title: "Average sales per employee", query: fact_guests_cards, type: Number, comparison: true, sparkline: true,
+     date: {column: posting_date, granularity: day}, filters: [{column: waiter, op: "!=", value: "Administrator"}],
+     y: [{expr: "(sum(net_total) / distinct_count(waiter)).round(0)", as: "Average sales per employee"}]}
+  - {id: db01_avg_covers, title: "Average guests per dine-in bill", query: fact_guests_cards, type: Number, comparison: true, sparkline: true,
+     date: {column: posting_date, granularity: day}, filters: [{column: order_type, op: "=", value: "Dine In"}, {column: pax, op: ">", value: 0}],
+     y: [{expr: "(sum(pax) / count(invoice)).round(1)", as: "Average guests per dine-in bill"}]}
+  - {id: db01_table_time, title: "Average time at table (min)", query: fact_guests_cards, type: Number, comparison: true, sparkline: true,
+     date: {column: posting_date, granularity: day}, filters: [{column: order_type, op: "=", value: "Dine In"}, {column: dwell_valid, op: "=", value: 1}],
+     y: [{expr: "avg(dwell_minutes).round(0)", as: "Average time at table (min)"}]}
+  - {id: db01_prod_time, title: "Average production time (min)", query: fact_kot_cards, type: Number, comparison: true, sparkline: true, negative_is_better: true,
+     date: {column: date, granularity: day}, filters: [{column: order_status, op: "=", value: "Served"}],
+     y: [{expr: "avg(prod_minutes).round(1)", as: "Average production time (min)"}]}
+  - {id: db01_emp_bar, title: "Sales by employee, top 10", query: fact_guests, type: Row, limit: 10, stack: true, color: "#6a39db", show_data_labels: true,
+     filters: [{column: waiter, op: "!=", value: "Administrator"}],
+     x: waiter_name, y: [{expr: "sum(net_total).round(0)", as: "Sales"}], order: [{by: "Sales", dir: desc}]}
+  - {id: db01_covers_branch, title: "Average guests per dine-in bill, by branch", query: fact_guests, type: Bar, limit: 10, stack: true, color: "#f59e0b", show_data_labels: true,
+     filters: [{column: order_type, op: "=", value: "Dine In"}, {column: pax, op: ">", value: 0}],
+     x: branch, y: [{expr: "(sum(pax) / count(invoice)).round(1)", as: "Guests per bill"}], order: [{by: "Guests per bill", dir: desc}]}
+  - {id: db01_table_branch, title: "Average time at table, by branch (min)", query: fact_guests, type: Bar, limit: 10, stack: true, color: "#10b981", show_data_labels: true,
+     filters: [{column: order_type, op: "=", value: "Dine In"}, {column: dwell_valid, op: "=", value: 1}],
+     x: branch, y: [{expr: "avg(dwell_minutes).round(0)", as: "Minutes at table"}], order: [{by: "Minutes at table", dir: desc}]}
+  - {id: db01_prod_station, title: "Average production time by station (min)", query: fact_kot_timing, type: Row, limit: 10, stack: true, color: "#e11d48", show_data_labels: true,
+     filters: [{column: order_status, op: "=", value: "Served"}],
+     x: production, y: [{expr: "avg(prod_minutes).round(1)", as: "Minutes"}], order: [{by: "Minutes", dir: desc}]}
+
+  # ---- Customers (number cards: latest day, Branch only; charts: Date and Branch)
+  - {id: db01_cust_active, title: "Active customers", query: fact_guests_cards, type: Number, comparison: true, sparkline: true,
+     date: {column: posting_date, granularity: day}, y: [{column: customer, agg: count_distinct, as: "Active customers"}]}
+  - {id: db01_cust_new, title: "New customers", query: fact_guests_cards, type: Number, comparison: true, sparkline: true,
+     date: {column: posting_date, granularity: day}, y: [{column: is_new_customer, agg: sum, as: "New customers"}]}
+  - {id: db01_cust_repeat, title: "Repeat visit rate (%)", query: fact_guests_cards, type: Number, comparison: true, sparkline: true,
+     date: {column: posting_date, granularity: day}, y: [{expr: "sum(is_repeat_customer) / count(invoice)", as: "Repeat visit rate (%)", format: percent}]}
+  - {id: db01_cust_phone, title: "Bills with a phone number (%)", query: fact_guests_cards, type: Number, comparison: true, sparkline: true,
+     date: {column: posting_date, granularity: day}, y: [{expr: "sum(has_mobile) / count(invoice)", as: "Bills with a phone number (%)", format: percent}]}
+  - {id: db01_cust_type, title: "Visits by customer type", query: fact_guests, type: Donut, limit: 5,
+     x: customer_type, y: [{column: invoice, agg: count, as: "Visits"}]}
+  - {id: db01_cust_top, title: "Top 10 customers by spend", query: fact_guests, type: Row, limit: 10, stack: true, color: "#0ea5e9", show_data_labels: true,
+     x: customer_name, y: [{expr: "sum(net_total).round(0)", as: "Spend"}], order: [{by: "Spend", dir: desc}]}
 
   # ---- Control panel: latest day each source has, vs the day before (not linked to Date)
   - {id: db01_cancels, title: "Cancelled bills value", query: fact_cancellations, type: Number, comparison: true, sparkline: true, negative_is_better: true,
@@ -158,37 +243,55 @@ dashboards:
   - id: owner_overview
     title: "Owner overview"
     filters:
-      - {id: f_date, label: Date, type: date, icon: calendar, default: {op: within, value: {span: "current day", anchor: "__LATEST_DAY__"}}, layout: {x: 0, y: 2, w: 8, h: 1},
-         applies_to: {fact_sales: posting_date, fact_sales_lines_enriched: posting_date}}
-      - {id: f_branch, label: Branch, type: string, icon: store, layout: {x: 8, y: 2, w: 12, h: 1},
-         applies_to: {fact_card_days: branch, fact_sales: branch, fact_hourly_2day: branch, fact_sales_lines_enriched: branch, fact_cancellations: branch, fact_kot_headers: branch, fact_sales_plan_items: branch, fact_stock_correction: branch, fact_yield_checks: branch, fact_daily_pnl: branch}}
+      - {id: f_date, label: Date, type: date, icon: calendar, default: {op: within, value: {span: "current day", anchor: "__LATEST_DAY__"}}, layout: {x: 0, y: 53, w: 10, h: 1},
+         applies_to: {fact_sales: posting_date, fact_sales_lines_enriched: posting_date, fact_guests: posting_date, fact_kot_timing: date}}
+      - {id: f_branch, label: Branch, type: string, icon: store, layout: {x: 10, y: 53, w: 10, h: 1},
+         applies_to: {fact_card_days: branch, fact_sales: branch, fact_hourly_2day: branch, fact_sales_lines_enriched: branch, fact_cancellations: branch, fact_kot_headers: branch, fact_sales_plan_items: branch, fact_stock_correction: branch, fact_yield_checks: branch, fact_daily_pnl: branch, fact_guests: branch, fact_kot_timing: branch, fact_guests_cards: branch, fact_kot_cards: branch}}
     items:
-      - {text: "<h2>Owner overview</h2><p>Is revenue growing, where does it come from, and is anything leaking? Opens on the latest day with sales. Use <b>Date</b> to pick another day or a range, or clear it for all dates. Branch applies to every report.</p>", x: 0, y: 0, w: 20, h: 2}
-      - {text: "<h3>Key numbers</h3><p>Latest day with records, with the % change against the day before. Follows Branch, not Date.</p>", x: 0, y: 3, w: 20, h: 2}
-      - {chart: db01_net_sales, x: 0, y: 5, w: 5, h: 4}
-      - {chart: db01_bills, x: 5, y: 5, w: 5, h: 4}
-      - {chart: db01_avg_bill, x: 10, y: 5, w: 5, h: 4}
-      - {chart: db01_avg_cover, x: 15, y: 5, w: 5, h: 4}
-      - {chart: db01_guests, x: 0, y: 9, w: 5, h: 4}
-      - {chart: db01_gross_profit, x: 5, y: 9, w: 5, h: 4}
-      - {chart: db01_gross_margin, x: 10, y: 9, w: 5, h: 4}
-      - {chart: db01_discounts, x: 15, y: 9, w: 5, h: 4}
-      - {text: "<p><b>Estimate:</b> gross profit and margin come from the daily profit and loss, which can be a day or more behind sales; recipe costs cover only part of sales, so treat margin as indicative.</p>", x: 0, y: 13, w: 20, h: 2}
-      - {chart: db01_2day_line, x: 0, y: 15, w: 20, h: 9}
-      - {text: "<h3>Is sales growing?</h3><p>The last 14 days. Follows Branch, not Date.</p>", x: 0, y: 24, w: 20, h: 2}
-      - {chart: db01_last14, x: 0, y: 26, w: 20, h: 9}
-      - {text: "<h3>Where sales come from</h3><p>Follows the Date filter.</p>", x: 0, y: 35, w: 20, h: 2}
-      - {chart: db01_channel, x: 0, y: 37, w: 8, h: 9}
-      - {chart: db01_branch, x: 8, y: 37, w: 12, h: 9}
-      - {chart: db01_category, x: 0, y: 46, w: 10, h: 9}
-      - {chart: db01_department, x: 10, y: 46, w: 10, h: 9}
-      - {chart: db01_top_items, x: 0, y: 55, w: 20, h: 9}
-      - {text: "<p>Sales of items with no kitchen department set show as <b>Unassigned</b>. A department can be set in Item Production Configuration.</p>", x: 0, y: 64, w: 20, h: 2}
-      - {text: "<h3>Control panel</h3><p>Leakage, kitchen, plan and stock. Each card shows the latest day that area has records for, against the day before.</p>", x: 0, y: 66, w: 20, h: 2}
-      - {chart: db01_cancels, x: 0, y: 68, w: 4, h: 4}
-      - {chart: db01_sla, x: 4, y: 68, w: 4, h: 4}
-      - {chart: db01_plan, x: 8, y: 68, w: 4, h: 4}
-      - {chart: db01_yield, x: 12, y: 68, w: 4, h: 4}
-      - {chart: db01_shrink, x: 16, y: 68, w: 4, h: 4}
-      - {text: "<p>Sales against the monthly branch target is on Sales deep-dive. Only branches with a target set appear there.</p>", x: 0, y: 72, w: 20, h: 1}
+      - {text: "<h2>Owner overview</h2><p>Is revenue growing, where does it come from, and is anything leaking? The cards and trends first show the latest day with records and follow Branch only. The Date and Branch filters come after them; the charts below the filters follow Date and Branch.</p>", x: 0, y: 0, w: 20, h: 2}
+      - {text: "<h3>Key numbers</h3><p>Latest day with records, with the % change against the day before. Follows Branch, not Date.</p>", x: 0, y: 2, w: 20, h: 2}
+      - {chart: db01_net_sales, x: 0, y: 4, w: 5, h: 4}
+      - {chart: db01_bills, x: 5, y: 4, w: 5, h: 4}
+      - {chart: db01_avg_bill, x: 10, y: 4, w: 5, h: 4}
+      - {chart: db01_avg_cover, x: 15, y: 4, w: 5, h: 4}
+      - {chart: db01_guests, x: 0, y: 8, w: 5, h: 4}
+      - {chart: db01_gross_profit, x: 5, y: 8, w: 5, h: 4}
+      - {chart: db01_gross_margin, x: 10, y: 8, w: 5, h: 4}
+      - {chart: db01_discounts, x: 15, y: 8, w: 5, h: 4}
+      - {text: "<p><b>Estimate:</b> gross profit and margin come from the daily profit and loss, which can be a day or more behind sales; recipe costs cover only part of sales, so treat margin as indicative.</p>", x: 0, y: 12, w: 20, h: 2}
+      - {chart: db01_2day_line, x: 0, y: 14, w: 20, h: 9}
+      - {text: "<h3>Is sales growing?</h3><p>The last 14 days. Follows Branch, not Date.</p>", x: 0, y: 23, w: 20, h: 2}
+      - {chart: db01_last14, x: 0, y: 25, w: 20, h: 9}
+      - {text: "<h3>People, tables and kitchen</h3><p>Latest day against the day before. Follows Branch, not Date.</p>", x: 0, y: 34, w: 20, h: 2}
+      - {chart: db01_emp_sales, x: 0, y: 36, w: 5, h: 4}
+      - {chart: db01_avg_covers, x: 5, y: 36, w: 5, h: 4}
+      - {chart: db01_table_time, x: 10, y: 36, w: 5, h: 4}
+      - {chart: db01_prod_time, x: 15, y: 36, w: 5, h: 4}
+      - {text: "<h3>Customers</h3><p>Latest day against the day before. Follows Branch, not Date. New and repeat count a customer's first and later bills across all history.</p>", x: 0, y: 40, w: 20, h: 2}
+      - {chart: db01_cust_active, x: 0, y: 42, w: 5, h: 4}
+      - {chart: db01_cust_new, x: 5, y: 42, w: 5, h: 4}
+      - {chart: db01_cust_repeat, x: 10, y: 42, w: 5, h: 4}
+      - {chart: db01_cust_phone, x: 15, y: 42, w: 5, h: 4}
+      - {text: "<h3>Control panel</h3><p>Leakage, kitchen, plan and stock. Each card shows the latest day that area has records for, against the day before.</p>", x: 0, y: 46, w: 20, h: 2}
+      - {chart: db01_cancels, x: 0, y: 48, w: 4, h: 4}
+      - {chart: db01_sla, x: 4, y: 48, w: 4, h: 4}
+      - {chart: db01_plan, x: 8, y: 48, w: 4, h: 4}
+      - {chart: db01_yield, x: 12, y: 48, w: 4, h: 4}
+      - {chart: db01_shrink, x: 16, y: 48, w: 4, h: 4}
+      - {text: "<p>Sales against the monthly branch target is on Owner brief check. Only branches with a target set appear there.</p>", x: 0, y: 52, w: 20, h: 1}
+      - {text: "<h3>Where sales come from</h3><p>Everything from here down follows the Date and Branch filters above.</p>", x: 0, y: 54, w: 20, h: 2}
+      - {chart: db01_channel, x: 0, y: 56, w: 8, h: 9}
+      - {chart: db01_branch, x: 8, y: 56, w: 12, h: 9}
+      - {chart: db01_category, x: 0, y: 65, w: 10, h: 9}
+      - {chart: db01_department, x: 10, y: 65, w: 10, h: 9}
+      - {chart: db01_top_items, x: 0, y: 74, w: 20, h: 9}
+      - {text: "<p>Sales of items with no kitchen department set show as <b>Unassigned</b>. A department can be set in Item Production Configuration.</p>", x: 0, y: 83, w: 20, h: 2}
+      - {text: "<h3>People, tables and kitchen: charts</h3><p>How much each employee sells, how many guests share a bill, how long they stay and how long the kitchen takes.</p>", x: 0, y: 85, w: 20, h: 2}
+      - {chart: db01_emp_bar, x: 0, y: 87, w: 10, h: 9}
+      - {chart: db01_prod_station, x: 10, y: 87, w: 10, h: 9}
+      - {chart: db01_covers_branch, x: 0, y: 96, w: 10, h: 9}
+      - {chart: db01_table_branch, x: 10, y: 96, w: 10, h: 9}
+      - {text: "<h3>Customers: charts</h3><p>Who comes and who returns, and who spends the most.</p>", x: 0, y: 105, w: 20, h: 2}
+      - {chart: db01_cust_type, x: 0, y: 107, w: 8, h: 9}
+      - {chart: db01_cust_top, x: 8, y: 107, w: 12, h: 9}
 desk: {workspace: "URY", label: "Owner Overview"}

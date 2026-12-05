@@ -73,18 +73,18 @@ charts:
      date: {column: checked_on, data_type: Datetime},
      y: [{expr: "sum(out_of_tolerance) / count(name)", as: "Outside tolerance (%)", format: percent}]}
   # YLD-003 Yield gap vs standard (points)
-  - {id: db12_gap, title: "Yield gap vs standard (points, negative = under-yield)", query: fact_yield_checks, type: Row, stack: true, limit: 30, x: item_name, y: [{expr: "sum(output_qty - expected_output) / sum(input_qty) * 100", as: Gap Pts, color: "#6a39db"}], order: [{by: Gap Pts, dir: asc}]}
+  - {id: db12_gap, title: "Yield gap vs standard (points, negative = under-yield)", query: fact_yield_checks, type: Row, show_data_labels: true, stack: true, limit: 30, x: item_name, y: [{expr: "sum(output_qty - expected_output) / sum(input_qty) * 100", as: Gap Pts, color: "#6a39db"}], order: [{by: Gap Pts, dir: asc}]}
   # YLD-004 Yield loss quantity
-  - {id: db12_loss, title: "Yield Loss Quantity by Item", query: fact_yield_checks, type: Row, stack: true, limit: 15, x: item_name, y: [{column: yield_loss_qty, agg: sum, as: Yield Loss Qty, color: "#f59e0b"}], order: [{by: Yield Loss Qty, dir: desc}]}
+  - {id: db12_loss, title: "Yield Loss Quantity by Item", query: fact_yield_checks, type: Row, show_data_labels: true, stack: true, limit: 15, x: item_name, y: [{column: yield_loss_qty, agg: sum, as: Yield Loss Qty, color: "#f59e0b"}], order: [{by: Yield Loss Qty, dir: desc}]}
   # YLD-007 Yield trend (weekly gap to standard by item)
   - {id: db12_trend, title: "Weekly yield gap by item (points)", query: fact_yield_checks_trend, type: Line, limit: 366, x: {column: checked_on, granularity: week}, split_by: {column: item_name, max: 4}, y: [{expr: "sum(output_qty - expected_output) / sum(input_qty) * 100", as: Gap Pts}]}
-  - {id: db12_count_var, title: "Stock count difference by item (negative = shortage)", query: fact_stock_correction, type: Row, stack: true, limit: 30, x: item_name, y: [{column: amount_difference, agg: sum, as: Count Variance, color: "#10b981"}], order: [{by: Count Variance, dir: asc}]}
+  - {id: db12_count_var, title: "Stock count difference by item (negative = shortage)", query: fact_stock_correction, type: Row, show_data_labels: true, stack: true, limit: 30, x: item_name, y: [{column: amount_difference, agg: sum, as: Count Variance, color: "#10b981"}], order: [{by: Count Variance, dir: asc}]}
   # YLD-008 Yield by department (checks without a department are left out)
-  - {id: db12_dept, title: "Yield by station (%)", query: fact_yield_checks, type: Row, stack: true, limit: 10,
+  - {id: db12_dept, title: "Yield by station (%)", query: fact_yield_checks, type: Row, show_data_labels: true, stack: true, limit: 10,
      filters: [{column: department, op: is_set}],
      x: department, y: [{expr: "(100 * sum(output_qty) / sum(input_qty)).round(1)", as: "Yield (%)", color: "#e11d48"}], order: [{by: "Yield (%)", dir: desc}]}
   # Yield by the person who ran the check (checks without a checker are left out)
-  - {id: db12_checker, title: "Yield by checker (%)", query: fact_yield_checks, type: Row, stack: true, limit: 10,
+  - {id: db12_checker, title: "Yield by checker (%)", query: fact_yield_checks, type: Row, show_data_labels: true, stack: true, limit: 10,
      filters: [{column: checked_by, op: is_set}],
      x: checked_by, y: [{expr: "(100 * sum(output_qty) / sum(input_qty)).round(1)", as: "Yield (%)", color: "#0ea5e9"}], order: [{by: "Yield (%)", dir: desc}]}
   # YLD-009 Yield loss cost
@@ -122,11 +122,12 @@ dashboards:
       - {chart: db12_loss_cost, x: 16, y: 5, w: 4, h: 4}
       - {chart: db12_gap, x: 0, y: 9, w: 10, h: 9}
       - {chart: db12_loss, x: 10, y: 9, w: 10, h: 9}
-      - {chart: db12_trend, x: 0, y: 18, w: 10, h: 8}
-      - {chart: db12_count_var, x: 10, y: 18, w: 10, h: 8}
+      - {chart: db12_count_var, x: 0, y: 18, w: 10, h: 8}
       - {chart: db12_dept, x: 0, y: 26, w: 10, h: 8}
       - {chart: db12_checker, x: 10, y: 26, w: 10, h: 8}
       - {chart: db12_checks, x: 0, y: 34, w: 20, h: 9}
       - {text: "<p><b>Estimate:</b> yield loss value uses the item stock rate and the net shortfall against standard.</p>", x: 0, y: 43, w: 20, h: 1}
       - {text: "<p>Checks without a station or a checker are left out of the two yield charts above.</p>", x: 0, y: 44, w: 20, h: 1}
       - {text: "<p><b>Partial data:</b> checks done counts what was recorded; the expected check schedule per item is not modelled, so this cannot say who is overdue.</p>", x: 0, y: 45, w: 20, h: 1}
+      - {text: "<h3>Not affected by Date</h3><p>The weekly trend shows the whole history, not the Date picked.</p>", x: 0, y: 46, w: 20, h: 2}
+      - {chart: db12_trend, x: 0, y: 48, w: 10, h: 8}

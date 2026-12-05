@@ -535,6 +535,120 @@ def build_chart_config(c):
         config = {"limit": 100, "filters": chart_filters}
     return config
 
+def as_insights_3_drew_it(config, chart_type, title):
+    """The chart config with what Insights 3.15 assumed written out, on an Insights that no longer assumes it.
+
+    The YAML specs were authored and checked on Insights 3.15. Insights develop (3.50+) reads some of those
+    defaults differently (a Bar that states no `stack` is no longer stacked, a Donut counts Others among
+    `max_slices`, a Number's units and period moved) and its `normalize_chart_configs` patch writes the 3.15
+    reading into every stored chart. The same is applied here to a freshly built config, so an import draws the
+    same as the charts that patch converted. On Insights 3.15 the config is returned unchanged.
+    """
+    try:
+        from insights.insights.doctype.insights_chart_v3.chart_query import normalize_chart_config
+        from insights.patches.normalize_chart_configs import draw_as_insights_3
+    except ImportError:
+        return config
+    written = normalize_chart_config(config, chart_type)
+    draw_as_insights_3(written, chart_type, title)
+    return written
+
+
+def to_current_grid(items, workbook):
+    """Convert dashboard layouts written in the YAML's row units to the unit this Insights uses.
+
+    The YAML layouts are in Insights 3.15 rows (52 px). Insights develop (3.50+) moved the grid to 22 px rows and
+    ships `resize_dashboard_cells`, which converts stored boxes: a box keeps the pixels it covered, a filter is 2 rows,
+    a Number card is as tall as what it shows. The same conversion is applied here to a freshly built dashboard, so an
+    import looks the same on both versions. On an Insights without that patch the items are returned unchanged.
+    """
+    try:
+        from insights.patches.resize_dashboard_cells import number_chart_configs, rescale_items
+    except ImportError:
+        return items
+    rescaled = rescale_items(items, number_chart_configs(workbook))
+    return rescaled if rescaled is not None else items
+
+
+# Phone layout. Insights stacks a dashboard on a narrow screen (600 px or less) by itself: every cell full width in reading
+# order, two Number cards to a row, filters one to a row, each cell keeping its stored height. A chart keeps its height
+# at any width, but a text cell does not: its text wraps onto more lines on a phone and a cell sized for the wide grid
+# would scroll inside itself. So a text cell that needs more rows on a phone gets a taller phone box (`layouts.sm`).
+PHONE_ROW_PX = 22  # one grid row
+PHONE_CHARS_PER_LINE = 36  # conservative: about 300 px of text at the 15 px prose size
+PHONE_LINE_PX = 25.5  # 15 px x 1.7 line height of the dashboard's text style
+PHONE_BREATHING_PX = 12
+
+
+def phone_text_rows(html):
+    """Rows a text cell needs on a phone, from its HTML (frappe-ui `prose-v3` metrics: no paragraph margins,
+    headings 26 / 24 px lines with an 8 px bottom margin and a 32 / 24 px top margin unless first)."""
+    px = 0.0
+    first = True
+    blocks = re.findall(r'<(h[1-6]|p|li)\b[^>]*>(.*?)</\1>', html or '', re.S) or [('p', html or '')]
+    for tag, inner in blocks:
+        plain = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', '', inner)).strip()
+        if tag in ('h1', 'h2'):
+            line_px, top, bottom, per_line = 26, 32, 8, int(PHONE_CHARS_PER_LINE * 15 / 19)
+        elif tag.startswith('h'):
+            line_px, top, bottom, per_line = 24, 24, 8, int(PHONE_CHARS_PER_LINE * 15 / 17)
+        elif tag == 'li':
+            line_px, top, bottom, per_line = PHONE_LINE_PX, 0, 4, PHONE_CHARS_PER_LINE - 4
+        else:
+            line_px, top, bottom, per_line = PHONE_LINE_PX, 0, 0, PHONE_CHARS_PER_LINE
+        lines = max(1, -(-len(plain) // per_line))
+        px += (0 if first else top) + lines * line_px + bottom
+        first = False
+    return int(-(-(px + PHONE_BREATHING_PX) // PHONE_ROW_PX))
+
+
+def add_phone_layouts(items, workbook):
+    """Give a text cell a taller phone box when its text needs more rows on a phone than the wide grid gave it.
+
+    Runs after `to_current_grid`, so every height is in the current 22 px rows and a Number card or filter already has
+    the height the grid will give it. It walks the cells the way the grid's phone stacking does (reading order, two
+    Number cards to a row, everything else full width) to find the row a text cell starts on. Cells under it are not
+    touched: the grid pushes whatever a taller cell lands on down. On an Insights without the patch, or one without
+    `layouts`, the items are returned unchanged.
+    """
+    try:
+        from insights.patches.resize_dashboard_cells import number_chart_configs
+    except ImportError:
+        return items
+    numbers = set(number_chart_configs(workbook))
+    cells = [i for i in items if isinstance(i, dict) and isinstance(i.get('layout'), dict)]
+
+    def is_number(cell):
+        return cell.get('type') == 'chart' and cell.get('chart') in numbers
+
+    # a row of Number cards ends level: each is as tall as the tallest in its row
+    row_height = {}
+    for c in cells:
+        if is_number(c):
+            row_height[c['layout']['y']] = max(row_height.get(c['layout']['y'], 0), c['layout']['h'])
+
+    def height(c):
+        return row_height[c['layout']['y']] if is_number(c) else c['layout']['h']
+
+    order = sorted(cells, key=lambda c: (c['layout']['y'], c['layout']['x']))
+    y = 0
+    k = 0
+    while k < len(order):
+        c = order[k]
+        beside = order[k + 1] if k + 1 < len(order) else None
+        if is_number(c) and beside is not None and is_number(beside):
+            y += max(height(c), height(beside))
+            k += 2
+            continue
+        if c.get('type') == 'text':
+            need = phone_text_rows(c.get('text'))
+            if need > c['layout']['h']:
+                c['layouts'] = {**(c.get('layouts') or {}), 'sm': {'x': 0, 'y': y, 'w': 20, 'h': need}}
+        y += height(c)
+        k += 1
+    return items
+
+
 def import_all(only=None):
     """Import the URY YAML dashboards into Frappe Insights.
 
@@ -619,9 +733,9 @@ def import_all(only=None):
             if not q_docname:
                 continue
 
-            config = build_chart_config(c)
+            config = as_insights_3_drew_it(build_chart_config(c), ctype, ctitle)
             if c.get('compare_previous'):
-                # a card with a `window` ignores the Period a dashboard `within` filter lends it
+                # the normalizer pins the card to a day grain; a card with a `window` ignores the Period a dashboard `within` filter lends it
                 config.pop('window', None)
 
             chart_doc = frappe.new_doc('Insights Chart v3')
@@ -633,10 +747,12 @@ def import_all(only=None):
             chart_doc.insert()
             chart_id_map[cid] = chart_doc.name
 
-            # Pre-populate data_query operations
-            if chart_doc.data_query:
+            # Pre-populate the chart's cached data query (Insights 3.15). Insights develop (3.50+) retired the
+            # per-chart data_query: charts build their query from the config at run time, so there is nothing to fill.
+            data_query = getattr(chart_doc, 'data_query', None)
+            if data_query:
                 dq_ops = build_chart_operations(q_docname, ctype, config)
-                frappe.db.set_value('Insights Query v3', chart_doc.data_query, 'operations', json.dumps(dq_ops))
+                frappe.db.set_value('Insights Query v3', data_query, 'operations', json.dumps(dq_ops))
 
         # 5. Dashboard Items
         dashboard_items = []
@@ -709,6 +825,7 @@ def import_all(only=None):
                 })
 
         dashboard_items = to_current_grid(dashboard_items, wb_name)
+        dashboard_items = add_phone_layouts(dashboard_items, wb_name)
 
         dash_doc = frappe.new_doc('Insights Dashboard v3')
         dash_doc.title = dash_title

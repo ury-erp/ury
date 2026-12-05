@@ -52,15 +52,15 @@ charts:
      x: order_type, y: [{column: invoice, agg: count, as: "Visits"}]}
 
   # S4 Branch Breakdown
-  - {id: db17_branch_collection, title: "Customer contacts collected by branch", query: fact_customer_visits, type: Bar, color: "#10b981", limit: 20, stack: true,
+  - {id: db17_branch_collection, title: "Customer contacts collected by branch", query: fact_customer_visits, type: Bar, show_data_labels: true, color: "#10b981", limit: 20, stack: true,
      x: branch, y: [{column: has_mobile, agg: sum, as: "Contacts collected"}]}
-  - {id: db17_branch_repeat, title: "Repeat customer visits by branch", query: fact_customer_visits, type: Bar, color: "#e11d48", limit: 20, stack: true,
+  - {id: db17_branch_repeat, title: "Repeat customer visits by branch", query: fact_customer_visits, type: Bar, show_data_labels: true, color: "#e11d48", limit: 20, stack: true,
      x: branch, y: [{column: is_repeat_customer, agg: sum, as: "Repeat visits"}]}
 
   # S5 Top Guests
-  - {id: db17_top_revenue, title: "Top 10 customers by net spend", query: fact_customer_visits, type: Row, color: "#0ea5e9", limit: 10, stack: true,
+  - {id: db17_top_revenue, title: "Top 10 customers by net spend", query: fact_customer_visits, type: Row, show_data_labels: true, color: "#0ea5e9", limit: 10, stack: true,
      order: [{by: "Net sales", dir: desc}], x: customer_name, y: [{column: net_total, agg: sum, as: "Net sales"}]}
-  - {id: db17_top_visits, title: "Top 10 most frequent guests (visits)", query: fact_customer_visits, type: Row, color: "#ec4899", limit: 10, stack: true,
+  - {id: db17_top_visits, title: "Top 10 most frequent guests (visits)", query: fact_customer_visits, type: Row, show_data_labels: true, color: "#ec4899", limit: 10, stack: true,
      order: [{by: "Visits", dir: desc}], x: customer_name, y: [{column: invoice, agg: count, as: "Visits"}]}
 
   # S6 Customer Directory Table

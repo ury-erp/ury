@@ -85,11 +85,11 @@ charts:
 
 
   # ---- Shape of the day (follow Date)
-  - {id: db02_by_hour, title: "Sales by hour", query: fact_sales, type: Bar, limit: 30, color: "#594dd6", stack: true,
+  - {id: db02_by_hour, title: "Sales by hour", query: fact_sales, type: Bar, show_data_labels: true, limit: 30, color: "#594dd6", stack: true,
      x: hour_label, y: [{expr: "sum(net_sales).round(0)", as: "Sales"}], order: [{by: hour_label, dir: asc}]}
   - {id: db02_service, title: "Sales by service", query: fact_sales, type: Donut, limit: 5,
      x: order_type, y: [{expr: "sum(net_sales).round(0)", as: "Sales"}], order: [{by: "Sales", dir: desc}]}
-  - {id: db02_prep_hour, title: "Kitchen prep time by hour (min)", query: fact_kot_headers, type: Bar, limit: 30, color: "#f59e0b",
+  - {id: db02_prep_hour, title: "Kitchen prep time by hour (min)", query: fact_kot_headers, type: Bar, show_data_labels: true, limit: 30, color: "#f59e0b",
      filters: [{column: order_status, op: "=", value: "Served"}],
      x: hour_of_day, y: [{column: prod_minutes, agg: avg, as: "Average prep time (min)"}], order: [{by: hour_of_day, dir: asc}]}
   # ---- Floor and leakage
@@ -143,11 +143,12 @@ dashboards:
       - {chart: db02_service, x: 12, y: 16, w: 8, h: 9}
       - {chart: db02_prep_hour, x: 0, y: 25, w: 20, h: 9}
       - {text: "<h3>Floor and leakage</h3>", x: 0, y: 34, w: 20, h: 1}
-      - {chart: db02_occupied, x: 0, y: 35, w: 5, h: 4}
-      - {chart: db02_tables, x: 5, y: 35, w: 5, h: 4}
-      - {chart: db02_cancel_count, x: 10, y: 35, w: 5, h: 4}
-      - {chart: db02_cancel, x: 15, y: 35, w: 5, h: 4}
+      - {chart: db02_cancel_count, x: 0, y: 35, w: 5, h: 4}
+      - {chart: db02_cancel, x: 5, y: 35, w: 5, h: 4}
       - {chart: db02_yield_checks, x: 0, y: 39, w: 5, h: 4}
       - {chart: db02_yield_alert, x: 5, y: 39, w: 5, h: 4}
       - {chart: db02_oos_cancel, x: 10, y: 39, w: 5, h: 4}
-      - {text: "<p>Yield checks failed = checks more than 5 points under the recipe standard. Tables occupied is live, not for a day.</p>", x: 0, y: 43, w: 20, h: 1}
+      - {text: "<p>Yield checks failed = checks more than 5 points under the recipe standard.</p>", x: 0, y: 43, w: 20, h: 1}
+      - {text: "<h3>Not affected by Date</h3><p>Tables occupied now and Tables in total are live counts, not for a day.</p>", x: 0, y: 44, w: 20, h: 2}
+      - {chart: db02_occupied, x: 0, y: 46, w: 5, h: 4}
+      - {chart: db02_tables, x: 5, y: 46, w: 5, h: 4}

@@ -63,25 +63,25 @@ charts:
 
   # S2 Misses (T1). under_qty / over_qty are split per line before aggregation.
   # PLN-004 Under-production
-  - {id: db13_under, title: "Made less than planned, by dish (qty)", query: fact_sales_plan_items, type: Row, limit: 15, x: item_code, y: [{column: under_qty, agg: sum, as: "Short by (qty)", color: "#6a39db"}], order: [{by: "Short by (qty)", dir: desc}]}
+  - {id: db13_under, title: "Made less than planned, by dish (qty)", query: fact_sales_plan_items, type: Row, show_data_labels: true, limit: 15, x: item_code, y: [{column: under_qty, agg: sum, as: "Short by (qty)", color: "#6a39db"}], order: [{by: "Short by (qty)", dir: desc}]}
   # PLN-005 Over-production
-  - {id: db13_over, title: "Made more than planned, by dish (qty)", query: fact_sales_plan_items, type: Row, limit: 15, filters: [{column: over_qty, op: ">", value: 0}], x: item_code, y: [{column: over_qty, agg: sum, as: "Extra (qty)", color: "#f59e0b"}], order: [{by: "Extra (qty)", dir: desc}]}
+  - {id: db13_over, title: "Made more than planned, by dish (qty)", query: fact_sales_plan_items, type: Row, show_data_labels: true, limit: 15, filters: [{column: over_qty, op: ">", value: 0}], x: item_code, y: [{column: over_qty, agg: sum, as: "Extra (qty)", color: "#f59e0b"}], order: [{by: "Extra (qty)", dir: desc}]}
 
   # S3 Shape (T1). Ratio of sums, never average of ratios.
-  - {id: db13_dept, title: "Plan fulfilled by department (%)", query: fact_sales_plan_items, type: Row, x: department, y: [{expr: "(100 * sum(fulfilled_qty) / sum(qty)).round(1)", as: "Plan fulfilled (%)", color: "#10b981"}], order: [{by: "Plan fulfilled (%)", dir: desc}]}
+  - {id: db13_dept, title: "Plan fulfilled by department (%)", query: fact_sales_plan_items, type: Row, show_data_labels: true, x: department, y: [{expr: "(100 * sum(fulfilled_qty) / sum(qty)).round(1)", as: "Plan fulfilled (%)", color: "#10b981"}], order: [{by: "Plan fulfilled (%)", dir: desc}]}
   # PLN-008 Attainment by service period and enforcement
-  - {id: db13_period, title: "Plan fulfilled by service period and enforcement (%)", query: fact_sales_plan_items, type: Bar, stack: false, x: service_period, split_by: {column: enforcement_mode}, y: [{expr: "(100 * sum(fulfilled_qty) / sum(qty)).round(1)", as: "Plan fulfilled (%)"}]}
+  - {id: db13_period, title: "Plan fulfilled by service period and enforcement (%)", query: fact_sales_plan_items, type: Bar, show_data_labels: true, stack: false, x: service_period, split_by: {column: enforcement_mode}, y: [{expr: "(100 * sum(fulfilled_qty) / sum(qty)).round(1)", as: "Plan fulfilled (%)"}]}
   - {id: db13_trend, title: "Plan fulfilled by day (%)", query: fact_sales_plan_items, type: Line, color: "#e11d48", limit: 366, x: {column: plan_date, granularity: day}, y: [{expr: "(100 * sum(fulfilled_qty) / sum(qty)).round(1)", as: "Plan fulfilled (%)"}]}
 
   # S4 lowest-fulfilled dishes (replaces planned/sold unit charts). Ratio of sums.
-  - {id: db13_dish_low, title: "Plan fulfilled by dish, lowest 15 (%)", query: fact_sales_plan_items, type: Row, limit: 15, filters: [{column: qty, op: ">", value: 0}], x: item_code, y: [{expr: "(100 * sum(fulfilled_qty) / sum(qty)).round(1)", as: "Plan fulfilled (%)", color: "#0ea5e9"}], order: [{by: "Plan fulfilled (%)", dir: asc}]}
+  - {id: db13_dish_low, title: "Plan fulfilled by dish, lowest 15 (%)", query: fact_sales_plan_items, type: Row, show_data_labels: true, limit: 15, filters: [{column: qty, op: ">", value: 0}], x: item_code, y: [{expr: "(100 * sum(fulfilled_qty) / sum(qty)).round(1)", as: "Plan fulfilled (%)", color: "#0ea5e9"}], order: [{by: "Plan fulfilled (%)", dir: asc}]}
   # PLN-009 Committed vs fulfilled (committed quantity stays empty until reservations are used)
-  - {id: db13_committed, title: "Committed vs made by service period (qty)", query: fact_sales_plan_items, type: Bar, limit: 10,
+  - {id: db13_committed, title: "Committed vs made by service period (qty)", query: fact_sales_plan_items, type: Bar, show_data_labels: true, limit: 10,
      x: service_period, y: [{column: committed_qty, agg: sum, as: "Committed (qty)", color: "#ec4899"}, {column: fulfilled_qty, agg: sum, as: "Made (qty)", color: "#84cc16"}]}
   # PLN-010 Plan vs POS units sold (two charts side by side on the same date filter; never row-joined)
-  - {id: db13_planned_dish, title: "Planned by dish, top 10 (qty)", query: fact_sales_plan_items, type: Row, limit: 10,
+  - {id: db13_planned_dish, title: "Planned by dish, top 10 (qty)", query: fact_sales_plan_items, type: Row, show_data_labels: true, limit: 10,
      x: item_code, y: [{column: qty, agg: sum, as: "Planned (qty)", color: "#f97316"}], order: [{by: "Planned (qty)", dir: desc}]}
-  - {id: db13_sold_dish, title: "Sold by dish, top 10 (qty)", query: fact_sales_lines, type: Row, limit: 10,
+  - {id: db13_sold_dish, title: "Sold by dish, top 10 (qty)", query: fact_sales_lines, type: Row, show_data_labels: true, limit: 10,
      x: item_code, y: [{column: qty, agg: sum, as: "Sold (qty)", color: "#14b8a6"}], order: [{by: "Sold (qty)", dir: desc}]}
   # PRD-008 Bulk production cost
   - {id: db13_bulk_cost, title: "Bulk production cost", query: fact_bulk_production, type: Number, compare_previous: true, date: {column: posting_date},

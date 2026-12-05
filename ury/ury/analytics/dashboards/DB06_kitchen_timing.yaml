@@ -68,7 +68,7 @@ charts:
      filters: [{column: type, op: "=", value: "Order Modified"}],
      y: [{column: name, agg: count, as: "Modified KOTs"}]}
   # S2 Load (T1). db06_unit dropped: duplicate of DB05 KOTs by cooking station (same workspace).
-  - {id: db06_by_hour, title: "KOTs by hour and station (count)", query: fact_kot_headers, type: Bar, limit: 100, stack: true, normalize: false,
+  - {id: db06_by_hour, title: "KOTs by hour and station (count)", query: fact_kot_headers, type: Bar, show_data_labels: true, limit: 100, stack: true, normalize: false,
      x: hour_of_day, split_by: {column: production, max: 4}, y: [{column: name, agg: count, as: KOTs}],
      order: [{by: hour_of_day, dir: asc}]}
   # S3 Targets and flow
@@ -78,18 +78,18 @@ charts:
      y: [{column: custom_kot_warning_time, agg: max, as: "Target"}, {expr: "avg(prod_minutes).round(1)", as: "Actual"}]}
   - {id: db06_funnel, title: "KOT stages reached (count)", query: fact_kot_stages, type: Funnel, limit: 10,
      x: stage, y: [{column: kot, agg: count, as: KOTs}]}
-  - {id: db06_cancel_stage, title: "Cancelled KOTs by stage (count)", query: fact_kot_exec, type: Row, limit: 10, stack: true, color: "#e11d48",
+  - {id: db06_cancel_stage, title: "Cancelled KOTs by stage (count)", query: fact_kot_exec, type: Row, show_data_labels: true, limit: 10, stack: true, color: "#e11d48",
      filters: [{column: is_cancelled, op: "=", value: 1}],
      x: cancel_stage, y: [{column: name, agg: count, as: Cancelled}]}
   # S4 Time per stage and slow dishes
   # KIT-006 Prep time (start to ready), KIT-009 Queue wait (fired to started), KIT-010 Order-to-serve (guest wait)
-  - {id: db06_stage_time, title: "Avg time per stage by station (min)", query: fact_kot_exec, type: Bar, limit: 12,
+  - {id: db06_stage_time, title: "Avg time per stage by station (min)", query: fact_kot_exec, type: Bar, show_data_labels: true, limit: 12,
      x: department,
      y: [{expr: "(avg(prep_seconds) / 60).round(1)", as: "Prep (min)", color: "#6a39db"},
          {expr: "(avg(queue_seconds) / 60).round(1)", as: "Queue wait (min)", color: "#f59e0b"},
          {expr: "(avg(order_to_serve_seconds) / 60).round(1)", as: "Order to serve (min)", color: "#10b981"}]}
   # KIT-018 Item prep speed
-  - {id: db06_item_speed, title: "Slowest dishes, avg prep time (min)", query: fact_kot_item_exec, type: Row, limit: 10, stack: true, color: "#ec4899",
+  - {id: db06_item_speed, title: "Slowest dishes, avg prep time (min)", query: fact_kot_item_exec, type: Row, show_data_labels: true, limit: 10, stack: true, color: "#ec4899",
      x: item_name, y: [{expr: "avg(prep_minutes).round(1)", as: "Prep time (min)"}], order: [{by: "Prep time (min)", dir: desc}]}
   # db06_voids (Voided Kitchen Qty, always 0) dropped per UX change list.
 dashboards:

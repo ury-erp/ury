@@ -86,10 +86,10 @@ charts:
   # Net difference / counted value (0-1 fraction, format: percent). Was the gross variance % tile.
   - {id: db11_pct, title: "Net difference (% of stock value)", query: fact_stock_correction, type: Number, compare_previous: true, date: {column: posting_date},
      y: [{expr: "sum(amount_difference) / sum(current_amount)", as: "Net Difference Pct", format: percent}]}
-  - {id: db11_by_item, title: "Shortage and excess by item (top 15)", query: fact_stock_correction, type: Row, limit: 15, stack: true,
+  - {id: db11_by_item, title: "Shortage and excess by item (top 15)", query: fact_stock_correction, type: Row, show_data_labels: true, limit: 15, stack: true,
      x: item_name, y: [{expr: "(-sum(shrink_value)).round(0)", as: Shortage, color: "#6a39db"}, {expr: "(sum(overage_value)).round(0)", as: Excess, color: "#f59e0b"}],
      order: [{by: Shortage, dir: desc}]}
-  - {id: db11_by_reason, title: "Count differences by reason", query: fact_stock_correction, type: Row, limit: 8, stack: true,
+  - {id: db11_by_reason, title: "Count differences by reason", query: fact_stock_correction, type: Row, show_data_labels: true, limit: 8, stack: true,
      x: reason, y: [{expr: "(-sum(shrink_value)).round(0)", as: Shortage, color: "#10b981"}, {expr: "(sum(overage_value)).round(0)", as: Excess, color: "#e11d48"}],
      order: [{by: Shortage, dir: desc}]}
   - {id: db11_wasted_prep, title: "KOT items cooked then cancelled (count)", query: fact_kot_exec, type: Number, compare_previous: true, negative_is_better: true,
@@ -107,11 +107,11 @@ charts:
   - {id: db11_waste_pct, title: "Wastage of sales (%)", query: fact_waste_vs_sales, type: Number, compare_previous: true, date: {column: posting_date},
      y: [{expr: "sum(waste_value) / sum(sales_value)", as: "Wastage of sales (%)", format: percent}]}
   # WST-002 Wastage quantity by item
-  - {id: db11_waste_item, title: "Wastage by item (qty)", query: fact_wastage_lines, type: Row, limit: 10, stack: true,
+  - {id: db11_waste_item, title: "Wastage by item (qty)", query: fact_wastage_lines, type: Row, show_data_labels: true, limit: 10, stack: true,
      filters: [{column: status, op: "=", value: "Authorized"}],
      x: item_name, y: [{column: qty, agg: sum, as: "Wasted qty", align: Left, series_type: Bar, color: "#0ea5e9"}], order: [{by: "Wasted qty", dir: desc}]}
   # WST-004 Wastage by department
-  - {id: db11_waste_dept, title: "Wastage by department", query: fact_wastage_lines, type: Row, limit: 10, stack: true,
+  - {id: db11_waste_dept, title: "Wastage by department", query: fact_wastage_lines, type: Row, show_data_labels: true, limit: 10, stack: true,
      filters: [{column: status, op: "=", value: "Authorized"}],
      x: department, y: [{expr: "(sum(amount)).round(0)", as: "Wastage", color: "#ec4899"}], order: [{by: "Wastage", dir: desc}]}
   # WST-003 Wastage by reason
@@ -156,6 +156,7 @@ dashboards:
       - {chart: db11_waste_reason, x: 0, y: 35, w: 10, h: 8}
       - {chart: db11_void_disp, x: 10, y: 35, w: 10, h: 8}
       - {text: "<p>Wastage % = authorised wastage value over net sales for the same period and branch.</p>", x: 0, y: 43, w: 20, h: 1}
-      - {text: "<p><b>Stock cover</b> - how many days each item lasts at its recent use</p>", x: 0, y: 44, w: 20, h: 1}
-      - {chart: db11_cover, x: 0, y: 45, w: 20, h: 11}
-      - {text: "<p>Days left = stock on hand divided by average daily use over the last 30 days. It ignores the Date filter.</p>", x: 0, y: 56, w: 20, h: 1}
+      - {text: "<h3>Not affected by Date</h3><p>Stock cover is the current stock position and ignores the Date filter.</p>", x: 0, y: 44, w: 20, h: 2}
+      - {text: "<p><b>Stock cover</b> - how many days each item lasts at its recent use</p>", x: 0, y: 46, w: 20, h: 1}
+      - {chart: db11_cover, x: 0, y: 47, w: 20, h: 11}
+      - {text: "<p>Days left = stock on hand divided by average daily use over the last 30 days. It ignores the Date filter.</p>", x: 0, y: 58, w: 20, h: 1}
