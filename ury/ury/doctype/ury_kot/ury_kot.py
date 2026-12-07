@@ -5,6 +5,7 @@ import frappe
 import requests
 import json
 from frappe.model.document import Document
+from rq.timeouts import BaseTimeoutException
 
 
 class URYKOT(Document):
@@ -55,6 +56,9 @@ class URYKOT(Document):
                     "job_owner": self.owner or getattr(frappe.session, "user", "Administrator"),
                 },
             )
+        except BaseTimeoutException:
+            # The job timeout must end the job, not be logged as a failed print.
+            raise
         except Exception:
             frappe.logger("printing").warning(
                 {"event": "kot_print_submission_failed", "kot": self.name, "printer": printer},
