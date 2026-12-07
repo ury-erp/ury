@@ -152,7 +152,7 @@ class TestGeneratePurchaseMaterialRequest(FrappeTestCase):
 		self.plan_docs = {}
 
 	def _run(self, departments, plan_by_department, outstanding_by_item=None, store_warehouse="Store WH - U",
-			 mode="Store", store_first=True, outstanding_by_plan_item=None, bin_qty=None):
+			 mode="Store", store_first=True, outstanding_by_plan_item=None, bin_qty=None, uom_config=None):
 		outstanding_by_item = outstanding_by_item or {}
 		outstanding_by_plan_item = outstanding_by_plan_item or {}
 		# Store mode by default, so existing tests never read the site setting.
@@ -194,6 +194,7 @@ class TestGeneratePurchaseMaterialRequest(FrappeTestCase):
 				patch(f"{MOD}.use_store_stock_before_purchase", return_value=store_first), \
 				patch(f"{MOD}._existing_purchase_qty_by_item", return_value=outstanding_by_item), \
 				patch(f"{MOD}._existing_purchase_qty_by_plan_item", return_value=outstanding_by_plan_item), \
+				patch(f"{MOD}._purchase_uom_config", return_value=uom_config or STOCK_CONFIG), \
 				bin_patch:
 			return generate_purchase_material_request_for_sales_plan("SP-0001")
 
@@ -461,9 +462,8 @@ class TestGeneratePurchaseMaterialRequest(FrappeTestCase):
 			}
 		}
 		plan_by_department = {"Main Kitchen": {"name": "MFG-PP-0001"}}
-		with patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", return_value=0.0), \
-				patch(f"{MOD}._purchase_uom_config", return_value=_packet_config(5.0)):
-			result = self._run(departments, plan_by_department)
+		with patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", return_value=0.0):
+			result = self._run(departments, plan_by_department, uom_config=_packet_config(5.0))
 
 		row = result["rows"][0]
 		self.assertEqual((row["qty"], row["purchase_qty"], row["purchase_uom"], row["conversion_factor"]), (25.0, 5.0, "Packet", 5.0))
