@@ -8,11 +8,13 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import frappe
+from rq.timeouts import JobTimeoutException
 
 from ury.ury.doctype.ury_kot import ury_kot
 from ury.ury.printing import kot_print_jobs as jobs
 
 J = "ury.ury.printing.kot_print_jobs"
+S = "ury.ury.printing.service"
 
 
 class _FakeCallbacks:
@@ -252,6 +254,130 @@ class TestMultiPrintKotWithPrefetch(unittest.TestCase):
 		get_value.assert_not_called()
 		# Dine-in with unit and room printers: unit then room, never POS.
 		self.assertEqual(printed, ["P-K", "P-R"])
+
+
+class TestJobTimeout(_TransactionCase):
+	"""A job timeout must end the job. Swallowing it (as `except Exception` does, since
+	JobTimeoutException is an Exception) leaves later prints with no alarm, and RQ then
+	kills the horse: "Work-horse terminated unexpectedly; waitpid returned None"."""
+
+	def test_jobs_get_a_timeout_per_print(self):
+		jobs.queue_kot_print("KOT-1")
+		jobs.queue_kot_print("KOT-2")
+		jobs.queue_waiter_slip("INV-1", ["KOT-1", "KOT-2"], "T1")
+		routes = {"P-KITCHEN": [["KOT-1", "K"], ["KOT-2", "K"]], "P-BAR": [["KOT-1", "B"]]}
+		with patch(f"{J}.frappe.enqueue") as enqueue, patch(f"{J}.get_print_queue", return_value="pos"), patch(
+			f"{J}._prints_by_printer", return_value=routes
+		):
+			self.after_commit.run()
+		timeouts = {(c.args[0], c.kwargs.get("printer")): c.kwargs["timeout"] for c in enqueue.call_args_list}
+		per_print = jobs.PRINT_TIMEOUT_SECONDS
+		self.assertEqual(timeouts[(jobs.WAITER_SLIP_JOB, None)], per_print)
+		self.assertEqual(timeouts[(jobs.PRINTER_JOB, "P-KITCHEN")], 2 * per_print)
+		self.assertEqual(timeouts[(jobs.PRINTER_JOB, "P-BAR")], per_print)
+
+	def test_fallback_job_timeout_covers_kots_and_slips(self):
+		jobs.queue_kot_print("KOT-1")
+		jobs.queue_waiter_slip("INV-1", ["KOT-1"], "T1")
+		with patch(f"{J}.frappe.enqueue") as enqueue, patch(f"{J}.get_print_queue", return_value="pos"), patch(
+			f"{J}._prints_by_printer", side_effect=Exception("routing")
+		), patch(f"{J}.frappe.log_error"):
+			self.after_commit.run()
+		enqueue.assert_called_once()
+		self.assertEqual(enqueue.call_args.kwargs["timeout"], 2 * jobs.PRINT_TIMEOUT_SECONDS)
+
+	def test_inline_fallback_does_not_pass_timeout_to_the_print_function(self):
+		jobs.queue_kot_print("KOT-1")
+		with patch(f"{J}.frappe.enqueue", side_effect=Exception("redis down")), patch(f"{J}.frappe.log_error"), patch(
+			f"{J}._prints_by_printer", return_value={"P-1": [["KOT-1", "F"]]}
+		), patch(f"{J}.print_on_printer") as on_printer:
+			self.after_commit.run()
+		on_printer.assert_called_once_with(printer="P-1", prints=[["KOT-1", "F"]])
+
+	def test_print_on_printer_stops_at_the_timeout(self):
+		kot = MagicMock()
+		kot.print_kot_on_printer.side_effect = JobTimeoutException("Task exceeded maximum timeout value")
+		with patch(f"{J}.frappe.get_doc", return_value=kot), patch(f"{J}.frappe.log_error") as log_error:
+			with self.assertRaises(JobTimeoutException):
+				jobs.print_on_printer("P-1", [["KOT-1", "A"], ["KOT-2", "A"]])
+		self.assertEqual(kot.print_kot_on_printer.call_count, 1)
+		log_error.assert_not_called()
+
+	def test_print_waiter_slips_stops_at_the_timeout(self):
+		slips = [
+			{"invoice_id": "INV-1", "kot_names": ["K1"], "restaurant_table": "T1"},
+			{"invoice_id": "INV-2", "kot_names": ["K2"], "restaurant_table": "T1"},
+		]
+		with patch(
+			"ury.ury.api.ury_waiter_print.print_combined_waiter_order_slip",
+			side_effect=JobTimeoutException("timeout"),
+		) as slip, patch(f"{J}.frappe.log_error") as log_error:
+			with self.assertRaises(JobTimeoutException):
+				jobs.print_waiter_slips(slips)
+		self.assertEqual(slip.call_count, 1)
+		log_error.assert_not_called()
+
+	def test_print_pending_stops_at_the_timeout(self):
+		kot_1, kot_2 = MagicMock(), MagicMock()
+		kot_1.multi_print_kot.side_effect = JobTimeoutException("timeout")
+		with patch(f"{J}.frappe.get_doc", side_effect=[kot_1, kot_2]), patch(
+			f"{J}._prefetch_kot_printer_rows", return_value=None
+		), patch(f"{J}.frappe.log_error") as log_error, patch(f"{J}.print_waiter_slips") as slips:
+			with self.assertRaises(JobTimeoutException):
+				jobs.print_pending(["KOT-1", "KOT-2"], [{"invoice_id": "INV-1"}])
+		kot_2.multi_print_kot.assert_not_called()
+		slips.assert_not_called()
+		log_error.assert_not_called()
+
+	def test_print_pending_still_isolates_ordinary_failures(self):
+		kot_1, kot_2 = MagicMock(), MagicMock()
+		kot_1.multi_print_kot.side_effect = RuntimeError("printer offline")
+		with patch(f"{J}.frappe.get_doc", side_effect=[kot_1, kot_2]), patch(
+			f"{J}._prefetch_kot_printer_rows", return_value=None
+		), patch(f"{J}.frappe.log_error"), patch(f"{J}.print_waiter_slips"):
+			jobs.print_pending(["KOT-1", "KOT-2"], [])
+		kot_2.multi_print_kot.assert_called_once()
+
+
+class TestTimeoutPropagatesThroughPrintLayers(unittest.TestCase):
+	def test_print_kot_on_printer_reraises_the_timeout_and_logs_other_errors(self):
+		kot = MagicMock()
+		kot.name = "KOT-1"
+		printer = MagicMock()
+		with patch("ury.ury.doctype.ury_kot.ury_kot.frappe.get_doc", return_value=printer):
+			printer.print_doc.side_effect = JobTimeoutException("timeout")
+			with self.assertRaises(JobTimeoutException):
+				ury_kot.URYKOT.print_kot_on_printer(kot, "P-1", "Fmt")
+			printer.print_doc.side_effect = RuntimeError("boom")
+			ury_kot.URYKOT.print_kot_on_printer(kot, "P-1", "Fmt")  # logged, not raised
+
+	def _service_call(self, cups, get_print):
+		from ury.ury.printing import service
+
+		printer = frappe._dict(name="P", server_ip="localhost", port=631, printer_name="Tr")
+		target = frappe._dict(name="KOT-1", doctype="URY KOT")
+		with patch.dict("sys.modules", {"cups": cups}), patch(
+			f"{S}.frappe.get_doc", side_effect=[printer, target]
+		), patch(f"{S}.validate_print_permission"), patch(
+			f"{S}._build_print_job_metadata", return_value={}
+		), patch(f"{S}.frappe.get_print", get_print), patch(f"{S}._fail_print_job", return_value={"status": "Failure"}) as fail:
+			result = service.submit_and_monitor_print_job("URY KOT", "KOT-1", "P", "Fmt")
+		return result, fail
+
+	def test_pdf_render_timeout_ends_the_job_instead_of_failing_the_print(self):
+		with self.assertRaises(JobTimeoutException):
+			self._service_call(MagicMock(), MagicMock(side_effect=JobTimeoutException("timeout")))
+
+	def test_cups_connect_timeout_ends_the_job(self):
+		cups = MagicMock()
+		cups.Connection.side_effect = JobTimeoutException("timeout")
+		with self.assertRaises(JobTimeoutException):
+			self._service_call(cups, MagicMock())
+
+	def test_ordinary_render_error_is_still_recorded_as_a_failed_print(self):
+		result, fail = self._service_call(MagicMock(), MagicMock(side_effect=RuntimeError("chromium")))
+		self.assertEqual(result["status"], "Failure")
+		self.assertEqual(fail.call_args.args[1], "PDF_RENDER")
 
 
 if __name__ == "__main__":
