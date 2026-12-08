@@ -6,12 +6,39 @@ import yaml
 import frappe
 
 LATEST_DAY = "__LATEST_DAY__"
+SITE_DB = "Site DB"
 
 
-def latest_sales_day():
-    """The last day with a submitted, non-return POS Invoice (the day the dashboards open on), as YYYY-MM-DD."""
-    d = frappe.db.sql("select max(posting_date) from `tabPOS Invoice` where docstatus = 1 and is_return = 0")[0][0]
-    return str(d) if d else None
+def analytics_data_source():
+    """The Insights data source the URY dashboards' queries run on.
+
+    Set per site in site_config.json as `ury_analytics_data_source` (the Insights Data Source v3 name),
+    e.g. bench --site <site> set-config ury_analytics_data_source grillax_lulu. Defaults to the site's own database."""
+    ds = frappe.conf.get("ury_analytics_data_source") or SITE_DB
+    if ds != SITE_DB and not frappe.db.exists("Insights Data Source v3", ds):
+        frappe.throw(f"ury_analytics_data_source names Insights data source {ds!r}, which does not exist")
+    return ds
+
+
+def latest_sales_day(data_source=None):
+    """The last day with a submitted, non-return POS Invoice (the day the dashboards open on), as YYYY-MM-DD.
+
+    Read from the data source the dashboards run on. For another data source that is its copy in the Insights
+    data store, which is what the dashboards query, so the default day always has data on the dashboards."""
+    ds = data_source or analytics_data_source()
+    if ds == SITE_DB:
+        d = frappe.db.sql("select max(posting_date) from `tabPOS Invoice` where docstatus = 1 and is_return = 0")[0][0]
+        return str(d) if d else None
+
+    import insights
+
+    try:
+        pi = insights.warehouse.get_table(ds, "tabPOS Invoice").get_ibis_table(import_if_not_exists=False)
+        d = pi.filter((pi.docstatus == 1) & (pi.is_return == 0)).posting_date.max().execute()
+    except Exception:
+        frappe.log_error(title=f"URY analytics: latest sales day of {ds} not readable")
+        return None
+    return str(frappe.utils.getdate(d)) if d is not None and str(d) not in ("NaT", "None") else None
 
 
 def resolve_latest_day(value):
@@ -28,7 +55,8 @@ def resolve_latest_day(value):
 
 def refresh_latest_day_defaults():
     """Point every dashboard Date filter that defaults to the latest day (YAML default value [__LATEST_DAY__, __LATEST_DAY__])
-    at the current last day with sales. Scheduled daily (hooks) so the dashboards keep opening on the latest day.
+    at the current last day with sales on the dashboards' data source (analytics_data_source()).
+    Scheduled daily (hooks) so the dashboards keep opening on the latest day.
     bench --site <site> execute ury.ury.analytics.tools.import_dashboards.refresh_latest_day_defaults"""
     day = latest_sales_day()
     if not day:
@@ -654,7 +682,10 @@ def import_all(only=None):
 
     only: optional filename prefix(es), e.g. "DB01" or "DB01,DB03", to import just those dashboards.
     bench --site <site> execute ury.ury.analytics.tools.import_dashboards.import_all --kwargs "{'only': 'DB01'}"
+
+    Queries run on the data source analytics_data_source() names (site config `ury_analytics_data_source`).
     """
+    data_source = analytics_data_source()
     analytics_dir = _get_app_path()
     sem_path = os.path.join(analytics_dir, "semantic_layer.yaml")
     dashboards_glob = os.path.join(analytics_dir, "dashboards", "DB*.yaml")
@@ -669,7 +700,7 @@ def import_all(only=None):
         yaml_files = [f for f in yaml_files if any(os.path.basename(f).startswith(p) for p in prefixes)]
         if not yaml_files:
             frappe.throw(f"No dashboard YAML matches {only!r}")
-    print(f"Starting import of {len(yaml_files)} URY Dashboards into Insights...")
+    print(f"Starting import of {len(yaml_files)} URY Dashboards into Insights (data source: {data_source})...")
 
     for fpath in yaml_files:
         fname = os.path.basename(fpath)
@@ -710,14 +741,14 @@ def import_all(only=None):
                 q_docname = existing_q[0]
                 frappe.db.set_value('Insights Query v3', q_docname, {
                     'is_native_query': 1,
-                    'operations': json.dumps([{'type': 'sql', 'raw_sql': sql, 'data_source': 'Site DB'}])
+                    'operations': json.dumps([{'type': 'sql', 'raw_sql': sql, 'data_source': data_source}])
                 })
             else:
                 q_doc = frappe.new_doc('Insights Query v3')
                 q_doc.title = qid
                 q_doc.workbook = wb_name
                 q_doc.is_native_query = 1
-                q_doc.operations = json.dumps([{'type': 'sql', 'raw_sql': sql, 'data_source': 'Site DB'}])
+                q_doc.operations = json.dumps([{'type': 'sql', 'raw_sql': sql, 'data_source': data_source}])
                 q_doc.insert()
                 q_docname = q_doc.name
             query_id_map[qid] = q_docname
