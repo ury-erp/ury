@@ -60,6 +60,22 @@ class TestApprovalNotifications(IntegrationTestCase):
 	def _success(self, **kwargs):
 		return json.dumps({"success": True, "results": {"message_id": 42}})
 
+	def test_notification_path_does_not_depend_on_huf_integration_settings(self):
+		original_get_doc = frappe.get_doc
+
+		def guard_against_huf(*args, **kwargs):
+			if args and args[0] == "Integration Settings":
+				raise AssertionError(
+					"Approval notification path should not read HUF Integration Settings"
+				)
+			return original_get_doc(*args, **kwargs)
+
+		with patch("ury.ury.approval.notifications.send_telegram_message", side_effect=self._success):
+			with patch.object(frappe, "get_doc", side_effect=guard_against_huf):
+				request = self._request()
+		delivery = frappe.get_doc("URY Approval Delivery", {"approval_request": request.name})
+		self.assertEqual(delivery.status, "Sent")
+
 	def test_pending_alert_uses_existing_telegram_recipient_and_deduplicates(self):
 		with patch("ury.ury.approval.notifications.send_telegram_message", side_effect=self._success) as send:
 			request = self._request()
