@@ -77,7 +77,6 @@ const buildCapabilityProfileShim = (
     warehouse: '',
     campaign: null,
     company_address: null,
-    restaurant: '',
     branch: ctx.branch ?? '',
     currency: '',
     role_allowed_for_billing: asRows(Boolean(profile?.role_allowed_for_billing)),
