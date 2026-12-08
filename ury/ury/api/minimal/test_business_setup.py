@@ -4,6 +4,9 @@ from unittest.mock import patch, MagicMock
 import frappe
 
 from ury.ury.api.minimal.business_setup import (
+    _ensure_mode_of_payment,
+    _get_default_payment_account,
+    _get_mode_of_payment_type,
     _get_or_create_production_department,
     _prepare_and_insert_item,
     _run_configure_data,
@@ -266,6 +269,138 @@ class TestRunConfigureDataProductionUnit(unittest.TestCase):
         self.assertEqual(results.get("production_unit_error"), "dept boom")
         self.assertNotIn("production_unit", results)
         self.assertNotEqual(results.get("pos_profile_error"), "dept boom")
+
+
+class TestModeOfPaymentDefaults(unittest.TestCase):
+    """Unit tests for the Mode of Payment type and default account resolution."""
+
+    def test_mode_type_is_cash_only_for_cash(self):
+        self.assertEqual(_get_mode_of_payment_type("Cash"), "Cash")
+        self.assertEqual(_get_mode_of_payment_type(" cash "), "Cash")
+        self.assertEqual(_get_mode_of_payment_type("UPI"), "Bank")
+        self.assertEqual(_get_mode_of_payment_type("Card"), "Bank")
+
+    @patch(f"{MODULE}.frappe.db.get_value")
+    def test_bank_mode_prefers_default_bank_account(self, mock_get_value):
+        mock_get_value.return_value = frappe._dict(
+            default_cash_account="Cash - CA", default_bank_account="Bank - CA"
+        )
+        self.assertEqual(_get_default_payment_account("Company A", "Bank"), "Bank - CA")
+        self.assertEqual(_get_default_payment_account("Company A", "Cash"), "Cash - CA")
+
+    @patch(f"{MODULE}.frappe.db.get_value")
+    def test_bank_mode_falls_back_to_cash_account(self, mock_get_value):
+        mock_get_value.return_value = frappe._dict(default_cash_account="Cash - CA", default_bank_account=None)
+        self.assertEqual(_get_default_payment_account("Company A", "Bank"), "Cash - CA")
+
+    @patch(f"{MODULE}.frappe.db.get_value")
+    def test_falls_back_to_first_ledger_of_matching_type(self, mock_get_value):
+        # Company defaults empty; no Bank ledger; first Cash ledger found.
+        mock_get_value.side_effect = [frappe._dict(), None, "Petty Cash - CA"]
+        self.assertEqual(_get_default_payment_account("Company A", "Bank"), "Petty Cash - CA")
+        bank_filters = mock_get_value.call_args_list[1].args[1]
+        self.assertEqual(bank_filters["account_type"], "Bank")
+        self.assertEqual(bank_filters["is_group"], 0)
+
+
+class TestEnsureModeOfPayment(unittest.TestCase):
+    """Integration: _ensure_mode_of_payment against the site. Rolled back in tearDown."""
+
+    MODE = "ZZ Onboarding Test Wallet"
+
+    def setUp(self):
+        frappe.set_user("Administrator")
+        self.company = frappe.defaults.get_user_default("Company") or frappe.db.get_value("Company", {}, "name")
+        if not self.company:
+            self.skipTest("No Company on site")
+        if frappe.db.exists("Mode of Payment", self.MODE):
+            self.skipTest(f"Mode of Payment {self.MODE} already exists on site")
+        self.expected_account = _get_default_payment_account(self.company, "Bank")
+        if not self.expected_account:
+            self.skipTest("Company has no Cash or Bank ledger")
+
+    def tearDown(self):
+        frappe.db.rollback()
+
+    def _company_accounts(self, mode):
+        return frappe.get_all(
+            "Mode of Payment Account",
+            filters={"parent": mode, "parenttype": "Mode of Payment", "company": self.company},
+            pluck="default_account",
+        )
+
+    def test_new_mode_created_as_bank_with_company_account(self):
+        name = _ensure_mode_of_payment(self.MODE, self.company)
+
+        self.assertEqual(name, self.MODE)
+        self.assertEqual(frappe.db.get_value("Mode of Payment", self.MODE, "type"), "Bank")
+        self.assertEqual(self._company_accounts(self.MODE), [self.expected_account])
+
+    def test_existing_mode_without_account_gets_one_and_keeps_type(self):
+        frappe.get_doc({"doctype": "Mode of Payment", "mode_of_payment": self.MODE, "type": "General"}).insert(
+            ignore_permissions=True
+        )
+
+        _ensure_mode_of_payment(self.MODE, self.company)
+        _ensure_mode_of_payment(self.MODE, self.company)
+
+        self.assertEqual(frappe.db.get_value("Mode of Payment", self.MODE, "type"), "General")
+        self.assertEqual(len(self._company_accounts(self.MODE)), 1)
+
+
+class TestRunConfigureDataPaymentMethods(unittest.TestCase):
+    """Integration: onboarding with Cash plus UPI creates the POS Profile.
+
+    Regression for "Please set default Cash or Bank account in Mode of Payments UPI".
+    Writes are rolled back in tearDown; frappe.db.commit is patched out.
+    """
+
+    BRANCH = "ZZ Onboarding Payment Branch"
+
+    def setUp(self):
+        frappe.set_user("Administrator")
+        self.company = frappe.defaults.get_user_default("Company") or frappe.db.get_value("Company", {}, "name")
+        if not self.company:
+            self.skipTest("No Company on site")
+        if frappe.db.exists("POS Profile", self.BRANCH):
+            self.skipTest(f"POS Profile {self.BRANCH} already exists on site")
+
+    def tearDown(self):
+        frappe.db.rollback()
+
+    def test_cash_and_upi_create_pos_profile(self):
+        data = {
+            "branch": {"branchName": self.BRANCH},
+            "paymentMethods": [{"id": "pm-1", "name": "Cash"}, {"id": "pm-2", "name": "UPI"}],
+        }
+        results = {}
+        with patch.object(frappe.db, "commit"), patch.object(frappe, "publish_realtime"), patch.object(
+            frappe.db, "set_single_value"
+        ):
+            response = _run_configure_data(data, results, "Administrator")
+        results = response["results"]
+
+        self.assertNotIn("pos_profile_error", results, results.get("pos_profile_error"))
+        self.assertEqual(results.get("pos_profile"), self.BRANCH)
+        self.assertEqual(results.get("payment_methods"), ["Cash", "UPI"])
+
+        for mode in ("Cash", "UPI"):
+            self.assertTrue(
+                frappe.db.get_value(
+                    "Mode of Payment Account",
+                    {"parent": mode, "parenttype": "Mode of Payment", "company": self.company},
+                    "default_account",
+                ),
+                f"{mode} has no account for {self.company}",
+            )
+
+        payments = frappe.get_all(
+            "POS Payment Method",
+            filters={"parent": self.BRANCH, "parenttype": "POS Profile"},
+            fields=["mode_of_payment", "default"],
+            order_by="idx asc",
+        )
+        self.assertEqual([(p.mode_of_payment, p.default) for p in payments], [("Cash", 1), ("UPI", 0)])
 
 
 if __name__ == "__main__":

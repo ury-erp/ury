@@ -292,6 +292,69 @@ def _get_or_create_production_department(branch_name, company, warehouse):
     }).insert(ignore_permissions=True).name
 
 
+def _get_mode_of_payment_type(mode_of_payment):
+    """Cash for the cash mode, Bank for card/UPI/other electronic modes."""
+    return "Cash" if (mode_of_payment or "").strip().lower() == "cash" else "Bank"
+
+
+def _get_default_payment_account(company, mode_type):
+    """Default ledger for a Mode of Payment Account row.
+
+    Prefers the Company default matching the mode type (cash for Cash, bank otherwise), then the
+    other default, then the first enabled ledger of the matching account type.
+    """
+    defaults = frappe.db.get_value(
+        "Company", company, ["default_cash_account", "default_bank_account"], as_dict=True
+    ) or frappe._dict()
+    account_types = ("Cash", "Bank") if mode_type == "Cash" else ("Bank", "Cash")
+    field_for = {"Cash": "default_cash_account", "Bank": "default_bank_account"}
+
+    for account_type in account_types:
+        if defaults.get(field_for[account_type]):
+            return defaults.get(field_for[account_type])
+
+    for account_type in account_types:
+        account = frappe.db.get_value(
+            "Account",
+            {"company": company, "account_type": account_type, "is_group": 0, "disabled": 0},
+            "name",
+        )
+        if account:
+            return account
+    return None
+
+
+def _ensure_mode_of_payment(mode_of_payment, company):
+    """Create the Mode of Payment if missing and make sure it has an account for `company`.
+
+    POS Profile validation requires a Mode of Payment Account row for the profile's company on
+    every payment method, so a mode without one blocks POS Profile creation.
+    """
+    if frappe.db.exists("Mode of Payment", mode_of_payment):
+        mop_doc = frappe.get_doc("Mode of Payment", mode_of_payment)
+    else:
+        mop_doc = frappe.get_doc({
+            "doctype": "Mode of Payment",
+            "mode_of_payment": mode_of_payment,
+            "type": _get_mode_of_payment_type(mode_of_payment),
+        })
+
+    account_added = False
+    if not any(row.company == company and row.default_account for row in mop_doc.accounts):
+        account = _get_default_payment_account(company, mop_doc.type)
+        if account:
+            # Replace a blank row for this company instead of adding a duplicate company row.
+            mop_doc.accounts = [row for row in mop_doc.accounts if row.company != company]
+            mop_doc.append("accounts", {"company": company, "default_account": account})
+            account_added = True
+
+    if mop_doc.is_new():
+        mop_doc.insert(ignore_permissions=True)
+    elif account_added:
+        mop_doc.save(ignore_permissions=True)
+    return mop_doc.name
+
+
 def _run_configure_data(data, results, user):
     # Step 0: Preparing setup
     frappe.publish_realtime("ury_configure_progress", {"step": 0, "status": "loading"}, user=user)
@@ -501,16 +564,7 @@ def _run_configure_data(data, results, user):
         p_name = p.get("name")
         if not p_name:
             continue
-        if not frappe.db.exists("Mode of Payment", p_name):
-            pm_doc = frappe.get_doc({
-                "doctype": "Mode of Payment",
-                "mode_of_payment": p_name,
-                "type": "General"
-            })
-            pm_doc.insert(ignore_permissions=True)
-            results["payment_methods"].append(pm_doc.name)
-        else:
-            results["payment_methods"].append(p_name)
+        results["payment_methods"].append(_ensure_mode_of_payment(p_name, default_company))
 
     # 7. System Users
     results["users"] = []
