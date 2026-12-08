@@ -261,6 +261,17 @@ export async function updatePrintStatus(orderId: string) {
   await call.post('ury.ury.api.ury_print.qz_print_update', { invoice: orderId });
 }
 
+export async function getBillPrintCopies(orderId: string): Promise<number> {
+  try {
+    const res = await call.post('ury.ury.api.ury_print.get_bill_print_copies', { invoice: orderId });
+    const copies = Number(res?.message);
+    return Number.isFinite(copies) && copies > 0 ? Math.floor(copies) : 1;
+  } catch (error) {
+    console.error('Error fetching bill print copies:', error);
+    return 1;
+  }
+}
+
 export const MERGED_POS_INVOICE_PRINT_FORMAT = 'Merged POS Invoice Format';
 
 export interface MergeBillCandidate {

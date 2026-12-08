@@ -168,11 +168,46 @@ export async function captainTransfer(
  * (`ury/ury/api/ury_kot_reprint.py`), which already enforces branch and
  * Captain-ownership/elevated-access authorization server-side — this is a
  * thin wrapper only, no reprint logic lives on the frontend.
+ *
+ * Routing is per printer row (production unit, room or POS Profile). The
+ * endpoint returns "Success", or a "Failure: ..." string when no printer is
+ * configured or every print failed; both that and a server error reject with
+ * a readable `Error`, so callers only need try/catch.
  */
 export async function reprintKot(invoiceNumber: string): Promise<void> {
-  await call.post('ury.ury.api.ury_kot_reprint.reprint_kot', {
-    invoice_number: invoiceNumber,
-  });
+  let response: unknown;
+  try {
+    response = await call.post('ury.ury.api.ury_kot_reprint.reprint_kot', {
+      invoice_number: invoiceNumber,
+    });
+  } catch (error) {
+    throw new Error(reprintErrorMessage(error));
+  }
+
+  const message =
+    typeof response === 'string' ? response : (response as { message?: unknown } | null)?.message;
+  if (typeof message === 'string' && message.startsWith('Failure')) {
+    throw new Error(message.replace(/^Failure:\s*/, ''));
+  }
+}
+
+function reprintErrorMessage(error: unknown): string {
+  const fallback = 'Failed to reprint KOT.';
+  if (error && typeof error === 'object') {
+    const serverMessages = (error as { _server_messages?: unknown })._server_messages;
+    if (typeof serverMessages === 'string') {
+      try {
+        const messages = JSON.parse(serverMessages);
+        const first = typeof messages[0] === 'string' ? JSON.parse(messages[0]) : messages[0];
+        if (first?.message) return String(first.message).replace(/<[^>]*>?/gm, '').trim();
+      } catch {
+        // fall through to the generic message
+      }
+    }
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string' && message) return message;
+  }
+  return fallback;
 }
 
 export async function cancelOrder(

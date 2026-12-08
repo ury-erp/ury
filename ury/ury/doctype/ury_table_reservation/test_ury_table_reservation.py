@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Tridz Technologies Pvt. Ltd and Contributors
 # See license.txt
 
+import unittest
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 from frappe.utils import now_datetime, add_to_date, get_datetime
@@ -11,6 +13,7 @@ from ury.ury.api.table_reservation import (
     update_reservation_status,
     check_table_reservation,
     get_branch_reservation_settings,
+    get_available_tables_for_reservation,
 )
 from ury.ury.api.reservation_scheduler import process_reservation_no_shows
 from ury.ury.report.average_table_time.average_table_time import (
@@ -383,3 +386,124 @@ class TestURYTableReservation(FrappeTestCase):
         with self.assertRaises(frappe.ValidationError):
             update_reservation_status(res_id, "Completed")
 
+    @unittest.skipUnless(
+        frappe.db.has_column("URY Table", "disabled")
+        and frappe.db.has_column("URY Room", "disabled"),
+        "requires bench migrate to add `disabled` to URY Table and URY Room",
+    )
+    def test_disabled_table_excluded_from_availability(self):
+        # disabled=1 must prevent NEW reservation selection: the disabled
+        # table disappears from availability while a regular table stays.
+        if not frappe.db.exists("URY Table", "_Test Reservation Table 2"):
+            disabled_table = frappe.get_doc({
+                "doctype": "URY Table",
+                "name": "_Test Reservation Table 2",
+                "table_name": "_Test Reservation Table 2",
+                "restaurant": "KFC",
+                "restaurant_room": "_Test Reservation Room",
+                "branch": self.branch,
+                "no_of_seats": 4,
+                "occupied": 0,
+                "disabled": 1,
+            })
+            disabled_table.insert(ignore_permissions=True)
+
+        res_time = (now_datetime() + timedelta(days=1)).strftime("%Y-%m-%d 19:00:00")
+        available = get_available_tables_for_reservation(
+            branch=self.branch,
+            reserved_at=res_time,
+        )
+        available_names = [t.name for t in available]
+
+        self.assertIn("_Test Reservation Table 1", available_names)
+        self.assertNotIn("_Test Reservation Table 2", available_names)
+
+        frappe.db.set_value("URY Room", "_Test Reservation Room", "disabled", 1)
+        room_disabled = get_available_tables_for_reservation(
+            branch=self.branch,
+            reserved_at=res_time,
+        )
+        self.assertNotIn(
+            "_Test Reservation Table 1",
+            [table.name for table in room_disabled],
+        )
+
+
+    # check_table_reservation: read-only, branch-gated, memoized
+    # (tracks/sa-sync-order-performance) -----------------------------------
+
+    def _insert_confirmed(self, reserved_at):
+        doc = frappe.get_doc({
+            "doctype": "URY Table Reservation",
+            "branch": self.branch,
+            "reserved_table": "_Test Reservation Table 1",
+            "customer": "_Test Reservation Customer",
+            "customer_name": "Check Customer",
+            "customer_phone": "9876543210",
+            "no_of_pax": 2,
+            "reserved_at": reserved_at.strftime("%Y-%m-%d %H:%M:%S"),
+            "status": "Confirmed",
+        })
+        doc.flags.ignore_validate = True
+        doc.insert(ignore_permissions=True, ignore_links=True)
+        return doc
+
+    def test_check_locks_table_inside_buffer(self):
+        # Buffer is 30 minutes: a reservation 10 minutes away locks the table.
+        doc = self._insert_confirmed(now_datetime() + timedelta(minutes=10))
+        res = check_table_reservation("_Test Reservation Table 1")
+        self.assertEqual(res.name, doc.name)
+        self.assertTrue(res.is_lock_window_active)
+
+    def test_check_skipped_when_branch_reservation_disabled(self):
+        self._insert_confirmed(now_datetime() + timedelta(minutes=10))
+        frappe.db.set_value("Branch", self.branch, "custom_enable_reservation", 0)
+        self.addCleanup(frappe.db.set_value, "Branch", self.branch, "custom_enable_reservation", 1)
+        self.assertIsNone(check_table_reservation("_Test Reservation Table 1"))
+
+    def test_check_within_grace_still_locks(self):
+        # Grace is 15 minutes: a guest 5 minutes late still holds the table.
+        self._insert_confirmed(now_datetime() - timedelta(minutes=5))
+        res = check_table_reservation("_Test Reservation Table 1")
+        self.assertTrue(res.is_lock_window_active)
+
+    def test_check_ignores_overdue_without_writing(self):
+        doc = self._insert_confirmed(now_datetime() - timedelta(minutes=20))
+        self.assertIsNone(check_table_reservation("_Test Reservation Table 1"))
+        doc.reload()
+        self.assertEqual(doc.status, "Confirmed")
+
+    def test_check_memo_reads_once_and_returns_copies(self):
+        from unittest.mock import patch
+
+        from ury.ury.api import table_reservation
+
+        self._insert_confirmed(now_datetime() + timedelta(minutes=10))
+        real = table_reservation._check_table_reservation
+        with patch.object(table_reservation, "_check_table_reservation", wraps=real) as spy:
+            with table_reservation.table_reservation_memo():
+                first = check_table_reservation("_Test Reservation Table 1")
+                first["status"] = "changed by caller"
+                with table_reservation.table_reservation_memo():
+                    second = check_table_reservation("_Test Reservation Table 1")
+            self.assertEqual(spy.call_count, 1)
+            self.assertEqual(second.status, "Confirmed")
+
+            # Outside the memo every call reads again.
+            check_table_reservation("_Test Reservation Table 1")
+            check_table_reservation("_Test Reservation Table 1")
+            self.assertEqual(spy.call_count, 3)
+        self.assertIsNone(getattr(frappe.local, table_reservation._TABLE_RESERVATION_MEMO, None))
+
+    def test_sync_order_runs_with_table_reservation_memo(self):
+        from ury.ury.api import table_reservation
+        from ury.ury.doctype.ury_order.ury_order import _with_request_memos
+
+        seen = {}
+
+        @_with_request_memos
+        def probe():
+            seen["memo"] = getattr(frappe.local, table_reservation._TABLE_RESERVATION_MEMO, None)
+
+        probe()
+        self.assertEqual(seen["memo"], {})

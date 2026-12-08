@@ -14,6 +14,7 @@ from ury.ury.api.ury_print import (
 	QZ_SIGNING_ROLES,
 	_get_qz_private_key,
 	_mark_invoice_printed,
+	get_bill_print_copies as get_bill_print_copies_api,
 )
 
 
@@ -486,3 +487,62 @@ class TestMarkInvoicePrinted(FrappeTestCase):
 			{"invoice_printed": 1, "custom_printing_time": "2026-11-03 10:15:00"},
 			update_modified=False,
 		)
+
+
+BILL_PROFILE_ON = {"custom_enable_multiple_prints": 1, "custom_print_count": 3}
+
+
+def _bill_copies_get_value(order_type):
+	def _get_value(doctype, name=None, fields=None, *args, **kwargs):
+		if doctype == "POS Invoice" and isinstance(fields, list):
+			return {"order_type": order_type, "pos_profile": "Main"}
+		if doctype == "POS Profile":
+			return BILL_PROFILE_ON
+		return None
+
+	return _get_value
+
+
+class TestBillCopiesPrinting(FrappeTestCase):
+	@patch("ury.ury.api.ury_print.validate_print_permission")
+	@patch("ury.ury.api.ury_print.frappe.get_doc")
+	@patch("frappe.db.get_value")
+	def test_network_printing_passes_copies(self, mock_get_value, mock_get_doc, _mock_validate):
+		"""Take Away bills pass the configured copy count and record it in metadata."""
+		mock_get_value.side_effect = _bill_copies_get_value("Take Away")
+		mock_printer_doc = MagicMock()
+		mock_printer_doc.print_doc.return_value = {"status": "Failure"}
+		mock_get_doc.side_effect = [MagicMock(), mock_printer_doc]
+
+		network_printing("POS Invoice", "INV-001", "Printer-1", "POS Invoice")
+
+		kwargs = mock_printer_doc.print_doc.call_args[1]
+		self.assertEqual(kwargs["copies"], 3)
+		self.assertEqual(kwargs["extra_metadata"]["copies"], 3)
+
+	@patch("ury.ury.api.ury_print.validate_print_permission")
+	@patch("ury.ury.api.ury_print.frappe.get_doc")
+	@patch("frappe.db.get_value")
+	def test_network_printing_dine_in_one_copy(self, mock_get_value, mock_get_doc, _mock_validate):
+		"""Dine In bills always print a single copy."""
+		mock_get_value.side_effect = _bill_copies_get_value("Dine In")
+		mock_printer_doc = MagicMock()
+		mock_printer_doc.print_doc.return_value = {"status": "Failure"}
+		mock_get_doc.side_effect = [MagicMock(), mock_printer_doc]
+
+		network_printing("POS Invoice", "INV-001", "Printer-1", "POS Invoice")
+
+		kwargs = mock_printer_doc.print_doc.call_args[1]
+		self.assertEqual(kwargs["copies"], 1)
+		self.assertEqual(kwargs["extra_metadata"]["copies"], 1)
+
+	@patch("ury.ury.api.ury_print.frappe.get_doc")
+	@patch("frappe.db.get_value")
+	def test_whitelisted_copies_checks_read_permission(self, mock_get_value, mock_get_doc):
+		"""The QZ copies endpoint checks read permission and returns the helper value."""
+		mock_get_value.side_effect = _bill_copies_get_value("Delivery")
+		invoice_doc = MagicMock()
+		mock_get_doc.return_value = invoice_doc
+
+		self.assertEqual(get_bill_print_copies_api("INV-001"), 3)
+		invoice_doc.check_permission.assert_called_once_with("read")

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DINE_IN, TAKEAWAY } from '../data/order-types'
@@ -19,6 +19,8 @@ const {
   getBranchCaptains,
   showToastError,
   showToastSuccess,
+  getServerTime,
+  subscribeTableOccupancy,
 } = vi.hoisted(() => ({
   getRooms: vi.fn(),
   getTables: vi.fn(),
@@ -32,6 +34,8 @@ const {
   getBranchCaptains: vi.fn(),
   showToastError: vi.fn(),
   showToastSuccess: vi.fn(),
+  getServerTime: vi.fn(),
+  subscribeTableOccupancy: vi.fn(),
 }))
 
 vi.mock('react-router-dom', () => ({
@@ -71,6 +75,10 @@ vi.mock('@ury/core', async () => {
   return {
     ...actual,
     formatCurrency: (n: number) => `₹${n}`,
+    subscribeTableOccupancy: (...args: unknown[]) => subscribeTableOccupancy(...args),
+    call: {
+      get: (...args: unknown[]) => getServerTime(...args),
+    },
   }
 })
 
@@ -110,11 +118,16 @@ import { useCaptainContext } from '../hooks/useCaptainContext'
 
 const mockedUseCaptainContext = vi.mocked(useCaptainContext)
 
+beforeEach(() => {
+  subscribeTableOccupancy.mockReturnValue(vi.fn())
+})
+
 type StubOpts = {
   rooms?: Array<{ name: string | null; branch: string }>
   multipleCashier?: boolean
   canAccessOther?: boolean
   canSettlePayment?: boolean
+  canTakeawayOrder?: boolean
   canTransferCaptain?: boolean
   contextError?: string | null
 }
@@ -134,6 +147,7 @@ function stubContext(opts: StubOpts = {}) {
         transfer_role_permissions: false,
         role_allowed_for_billing: false,
         role_restricted_for_table_order: false,
+        serve_takeaway_allowed: false,
         remove_items: false,
         show_image: false,
         custom_enable_kot_reprint: false,
@@ -151,6 +165,7 @@ function stubContext(opts: StubOpts = {}) {
       canTakeTableOrders: true,
       canAccessOtherCaptainsTables: opts.canAccessOther ?? false,
       canSettlePayment: opts.canSettlePayment ?? false,
+      canTakeawayOrder: opts.canTakeawayOrder ?? false,
       canApplyDiscount: false,
       canCancelOrder: false,
       canTransferCaptain: opts.canTransferCaptain ?? false,
@@ -405,21 +420,55 @@ describe('TablesPage room selection + ownership', () => {
     expect(showToastError).toHaveBeenCalled()
   })
 
-  it('shows takeaway only when canSettlePayment is true', async () => {
-    stubContext({ canSettlePayment: true })
+  it('shows takeaway when canTakeawayOrder is true', async () => {
+    stubContext({ canTakeawayOrder: true })
     render(<TablesPage />)
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Takeaway order' })).toBeInTheDocument()
     })
   })
 
-  it('hides takeaway when billing capability is absent', async () => {
-    stubContext({ canSettlePayment: false })
+  it('hides takeaway when takeaway capability is absent, even with billing', async () => {
+    stubContext({ canSettlePayment: true, canTakeawayOrder: false })
     render(<TablesPage />)
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Hall A' })).toBeInTheDocument()
     })
     expect(screen.queryByRole('button', { name: 'Takeaway order' })).not.toBeInTheDocument()
+  })
+
+  it('updates occupancy from realtime and reconciles after socket recovery', async () => {
+    const unsubscribe = vi.fn()
+    subscribeTableOccupancy.mockReturnValue(unsubscribe)
+    stubContext()
+    const { unmount } = render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /T1/i })).toBeInTheDocument()
+    })
+    const [handleUpdate, reconcile] = subscribeTableOccupancy.mock.calls[0]
+    const initialOrderLoads = getActiveTableOrders.mock.calls.length
+    act(() => {
+      handleUpdate({
+        name: 'T1',
+        occupied: 1,
+        latest_invoice_time: '2026-12-02 11:32:10',
+        restaurant: 'Main',
+        restaurant_room: 'Hall A',
+        branch: 'Main',
+        disabled: 0,
+      })
+    })
+
+    expect(within(screen.getByRole('button', { name: /T1/i })).getByText('Occupied')).toBeInTheDocument()
+    expect(within(screen.getByRole('button', { name: /T2/i })).getByText('Free')).toBeInTheDocument()
+    expect(getActiveTableOrders.mock.calls.length).toBeGreaterThan(initialOrderLoads)
+
+    const initialTableLoads = getTables.mock.calls.length
+    act(() => reconcile())
+    await waitFor(() => expect(getTables.mock.calls.length).toBeGreaterThan(initialTableLoads))
+    unmount()
+    expect(unsubscribe).toHaveBeenCalledOnce()
   })
 })
 
@@ -457,7 +506,7 @@ describe('TablesPage draft confirmation', () => {
     ])
     getActiveTableOrders.mockResolvedValue(new Map())
     getUserFullNames.mockResolvedValue(new Map())
-    stubContext({ canSettlePayment: true })
+    stubContext({ canSettlePayment: true, canTakeawayOrder: true })
   })
 
   it('asks to discard table draft before opening takeaway, then starts clean takeaway', async () => {
@@ -826,5 +875,289 @@ describe('TablesPage actions menu', () => {
     await user.click(logoutBtn)
     expect(screen.getByText('Are you sure you want to logout?')).toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: 'Confirm' }))
+  })
+})
+
+describe('TablesPage attention badge', () => {
+  const ATTENTION_BADGE = /Needs attention/i
+
+  const occupiedTable = (name: string, latestInvoiceTime: string) => ({
+    name,
+    occupied: 1,
+    latest_invoice_time: latestInvoiceTime,
+    is_take_away: 0,
+    restaurant_room: 'Hall A',
+    table_shape: 'Square',
+  })
+
+  /** "N minutes ago" as a bare HH:MM:SS table time, under the ambient clock. */
+  const timeMinutesAgo = (minutes: number): string => {
+    const d = new Date(Date.now() - minutes * 60_000)
+    const pad = (n: number) => String(n).padStart(2, '0')
+    return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+  }
+
+  const setVisibilityState = (state: 'visible' | 'hidden') => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => state })
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useServeStore.getState().discardDraft()
+    useServeStore.setState({
+      selectedTable: null,
+      selectedRoom: null,
+      draftTable: null,
+      activeOrders: [],
+      needsReconcile: false,
+      selectedOrderType: TAKEAWAY,
+      posProfile: null,
+    })
+    getRooms.mockResolvedValue([{ name: 'Hall A', branch: 'Main' }])
+    getActiveTableOrders.mockResolvedValue(new Map())
+    getUserFullNames.mockResolvedValue(new Map())
+    getServerTime.mockResolvedValue({ message: new Date().toISOString() })
+    stubContext()
+  })
+
+  it('flags occupied tables past the serve-store profile threshold', async () => {
+    useServeStore.setState({ posProfile: { tableAttention: 15 } as never })
+    getTables.mockResolvedValue([
+      {
+        name: 'T1',
+        occupied: 0,
+        latest_invoice_time: null,
+        is_take_away: 0,
+        restaurant_room: 'Hall A',
+        table_shape: 'Square',
+      },
+      occupiedTable('T9', timeMinutesAgo(20)),
+    ])
+
+    render(<TablesPage />)
+
+    const t9Card = await screen.findByRole('button', { name: /T9/i })
+    expect(within(t9Card).getByRole('img', { name: ATTENTION_BADGE })).toBeInTheDocument()
+    const t1Card = screen.getByRole('button', { name: /T1/i })
+    expect(within(t1Card).queryByRole('img', { name: ATTENTION_BADGE })).toBeNull()
+  })
+
+  it('stays off without a positive profile threshold, then reacts when the store gains one', async () => {
+    getTables.mockResolvedValue([occupiedTable('T9', timeMinutesAgo(20))])
+
+    render(<TablesPage />)
+
+    const t9Card = await screen.findByRole('button', { name: /T9/i })
+    expect(within(t9Card).queryByRole('img', { name: ATTENTION_BADGE })).toBeNull()
+
+    act(() => {
+      useServeStore.setState({ posProfile: { tableAttention: 15 } as never })
+    })
+    await waitFor(() => {
+      expect(within(t9Card).getByRole('img', { name: ATTENTION_BADGE })).toBeInTheDocument()
+    })
+
+    act(() => {
+      useServeStore.setState({ posProfile: { tableAttention: 0 } as never })
+    })
+    await waitFor(() => {
+      expect(within(t9Card).queryByRole('img', { name: ATTENTION_BADGE })).toBeNull()
+    })
+  })
+
+  it('updates on the 30-second clock without requiring a table refetch', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 1, 12, 0, 0))
+    try {
+      useServeStore.setState({ posProfile: { tableAttention: 15 } as never })
+      // 14m elapsed: under the threshold at mount and after the 15s poll,
+      // over it only once the 30s attention clock has ticked.
+      getTables.mockResolvedValue([occupiedTable('T9', '11:46:00')])
+      getServerTime.mockRejectedValue(new Error('offline'))
+
+      render(<TablesPage />)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+
+      const t9Card = screen.getByRole('button', { name: /T9/i })
+      expect(within(t9Card).queryByRole('img', { name: ATTENTION_BADGE })).toBeNull()
+
+      // No occupancy event arrives — badge must stay off.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000)
+      })
+      const afterPoll = screen.getByRole('button', { name: /T9/i })
+      expect(within(afterPoll).queryByRole('img', { name: ATTENTION_BADGE })).toBeNull()
+
+      // 30s attention clock tick crosses the threshold with no new data.
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(15_000)
+      })
+      const afterTick = screen.getByRole('button', { name: /T9/i })
+      expect(within(afterTick).getByRole('img', { name: 'Needs attention — open 15m' })).toBeInTheDocument()
+      expect(getServerTime).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('refreshes immediately on visibility resume, ignores resumes while hidden, and cleans up on unmount', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date(2026, 11, 1, 12, 0, 0))
+    try {
+      useServeStore.setState({ posProfile: { tableAttention: 15 } as never })
+      getTables.mockResolvedValue([occupiedTable('T9', '11:46:00')])
+      getServerTime.mockRejectedValue(new Error('offline'))
+
+      const { unmount } = render(<TablesPage />)
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      const t9Card = screen.getByRole('button', { name: /T9/i })
+      expect(within(t9Card).queryByRole('img', { name: ATTENTION_BADGE })).toBeNull()
+
+      // Time jumps while hidden; neither interval nor poll has fired, and a
+      // hidden-tab visibilitychange must not tick.
+      setVisibilityState('hidden')
+      vi.setSystemTime(new Date(2026, 11, 1, 12, 2, 0))
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(within(screen.getByRole('button', { name: /T9/i })).queryByRole('img', { name: ATTENTION_BADGE })).toBeNull()
+
+      // Becoming visible ticks immediately — 16m elapsed, no timer advance.
+      setVisibilityState('visible')
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(
+        within(screen.getByRole('button', { name: /T9/i })).getByRole('img', {
+          name: 'Needs attention — open 16m',
+        })
+      ).toBeInTheDocument()
+
+      const removeListenerSpy = vi.spyOn(document, 'removeEventListener')
+      const clearIntervalSpy = vi.spyOn(window, 'clearInterval')
+      unmount()
+      expect(removeListenerSpy).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+      expect(clearIntervalSpy).toHaveBeenCalled()
+      removeListenerSpy.mockRestore()
+      clearIntervalSpy.mockRestore()
+
+      // Post-unmount events and timer advances are inert (no crash, no work).
+      await act(async () => {
+        document.dispatchEvent(new Event('visibilitychange'))
+        await vi.advanceTimersByTimeAsync(60_000)
+      })
+    } finally {
+      vi.useRealTimers()
+      Reflect.deleteProperty(document, 'visibilityState')
+    }
+  })
+
+  it('applies the server-time offset from the existing endpoint (single call per screen load)', async () => {
+    // 14m elapsed on the device clock: under the 15m threshold, but the
+    // server clock runs 2m ahead, so the site-time elapsed is 16m.
+    useServeStore.setState({ posProfile: { tableAttention: 15 } as never })
+    getTables.mockResolvedValue([occupiedTable('T9', timeMinutesAgo(14))])
+    getServerTime.mockResolvedValue({ message: new Date(Date.now() + 2 * 60_000).toISOString() })
+
+    render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('img', { name: 'Needs attention — open 16m' })).toBeInTheDocument()
+    })
+    expect(getServerTime).toHaveBeenCalledTimes(1)
+    expect(getServerTime).toHaveBeenCalledWith('ury.ury.api.ury_server_time.get_server_time')
+  })
+})
+
+describe('TablesPage disabled tables', () => {
+  const tableRow = (name: string, extra?: Record<string, unknown>) => ({
+    name,
+    occupied: 0,
+    latest_invoice_time: null,
+    is_take_away: 0,
+    restaurant_room: 'Hall A',
+    table_shape: 'Square',
+    ...extra,
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useServeStore.getState().discardDraft()
+    useServeStore.setState({
+      selectedTable: null,
+      selectedRoom: null,
+      draftTable: null,
+      activeOrders: [],
+      needsReconcile: false,
+      selectedOrderType: TAKEAWAY,
+      posProfile: null,
+    })
+    getRooms.mockResolvedValue([{ name: 'Hall A', branch: 'Main' }])
+    getActiveTableOrders.mockResolvedValue(new Map())
+    getUserFullNames.mockResolvedValue(new Map())
+    stubContext()
+  })
+
+  it('hides free disabled tables but keeps occupied disabled tables reachable for their active order', async () => {
+    const user = userEvent.setup()
+    getTables.mockResolvedValue([
+      tableRow('T1'),
+      tableRow('T-OFF', { disabled: 1 }),
+      tableRow('T9', {
+        disabled: 1,
+        occupied: 1,
+        latest_invoice_time: '2026-11-30 10:00:00',
+      }),
+    ])
+    getActiveTableOrders.mockResolvedValue(
+      new Map([
+        [
+          'T9',
+          {
+            invoiceName: 'INV-9',
+            waiter: 'captain1',
+            grandTotal: 40,
+            invoicePrinted: false,
+          },
+        ],
+      ])
+    )
+
+    render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /T1/i })).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('button', { name: /T-OFF/i })).not.toBeInTheDocument()
+
+    // Occupied + disabled stays visible and opens the order (settle access).
+    await user.click(screen.getByRole('button', { name: /T9/i }))
+    expect(navigate).toHaveBeenCalledWith('/table/T9')
+  })
+
+  it('shows a disabled free table again once re-enabled (refresh reloads the floor)', async () => {
+    const user = userEvent.setup()
+    getTables
+      .mockResolvedValueOnce([tableRow('T7', { disabled: 1 }), tableRow('T1')])
+      .mockResolvedValue([tableRow('T7'), tableRow('T1')])
+
+    render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /T1/i })).toBeInTheDocument()
+    })
+    expect(screen.queryByRole('button', { name: /T7/i })).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Refresh' }))
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /T7/i })).toBeInTheDocument()
+    })
   })
 })

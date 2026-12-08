@@ -74,6 +74,15 @@ department; if the picture changed (a concurrent department consumed the
 Store stock this one was counting on), the function aborts with blockers
 having created nothing at all -- no Stock Entry, no write of any kind.
 
+## Department Purchase warehouse modes (Part B)
+
+In both Department modes (see ``ury_production_plan_material_request``), the
+requirement nets off the qty already purchased into this plan's department
+warehouse (``department_purchase_qty_by_item``) in addition to the existing
+Transfer qty. Store therefore transfers only what is not being purchased into
+the department. In bypass mode the Purchase rows cover the whole
+``department_shortage``, so no Transfer MR is created. Store mode is unchanged.
+
 ## Reuse / skip already-transferred quantity
 
 Deliberately **not** hand-tracked. ``erpnext...material_request.make_stock_entry``
@@ -107,9 +116,15 @@ from frappe.utils import flt, nowdate
 from erpnext.stock.doctype.material_request.material_request import (
 	make_stock_entry as erpnext_make_stock_entry,
 )
+from frappe.query_builder.functions import Sum
 
 from ury.ury.api.ury_production_readiness import compute_readiness, store_shortage_blocker
-from ury.ury.api.ury_production_settings import get_store_warehouse
+from ury.ury.api.ury_production_settings import (
+	PURCHASE_WAREHOUSE_DEPARTMENT,
+	get_store_warehouse,
+	purchase_request_warehouse_mode,
+)
+from ury.ury.api.ury_production_plan_quantities import apply_production_plan_quantities
 from ury.ury.api.ury_production_target_compiler import compile_production_targets
 from ury.ury.api.ury_sales_plan_production_plan import (
 	PP_DEPARTMENT_FIELD,
@@ -144,7 +159,9 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 		    "blockers": [...],
 		}
 
-	Safe to call repeatedly (see module docstring, "D15").
+	Safe to call repeatedly (see module docstring, "D15"). In Department
+	purchase modes, qty already purchased into this plan's department warehouse
+	is netted off too, so no Transfer is requested for it.
 	"""
 	frappe.has_permission(PRODUCTION_PLAN_DOCTYPE, "read", production_plan, throw=True)
 	frappe.has_permission(MATERIAL_REQUEST_DOCTYPE, "create", throw=True)
@@ -160,7 +177,7 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 	department_warehouse = plan_doc.get(PP_DEPARTMENT_WAREHOUSE_FIELD)
 
 	sales_plan_doc = frappe.get_doc(SALES_PLAN_DOCTYPE, sales_plan)
-	bucket, blockers = _compile_department_bucket(sales_plan_doc, department)
+	bucket, blockers = _compile_department_bucket(sales_plan_doc, department, production_plan)
 	blockers = list(blockers)
 
 	store_warehouse = get_store_warehouse(plan_doc.get("company"))
@@ -168,6 +185,16 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 	blockers.extend(readiness["blockers"])
 
 	outstanding_by_item = _existing_transfer_qty_by_item([production_plan])
+	if purchase_request_warehouse_mode() == PURCHASE_WAREHOUSE_DEPARTMENT:
+		# Imported here, not at module top: the Purchase MR module imports
+		# readiness/settings and must not form an import cycle with this one.
+		from ury.ury.api.ury_production_plan_material_request import department_purchase_qty_by_item
+
+		purchase_by_item = department_purchase_qty_by_item(production_plan, department_warehouse)
+		outstanding_by_item = {
+			item_code: flt(outstanding_by_item.get(item_code, 0.0)) + flt(purchase_by_item.get(item_code, 0.0))
+			for item_code in set(outstanding_by_item) | set(purchase_by_item)
+		}
 
 	allocations = []
 	for row in readiness["rows"]:
@@ -203,7 +230,7 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 	return {"production_plan": production_plan, "material_request": mr_name, "rows": rows, "blockers": blockers}
 
 
-def _compile_department_bucket(sales_plan_doc, department):
+def _compile_department_bucket(sales_plan_doc, department, production_plan=None):
 	"""One department's compiled bucket, in the one-entry-dict shape both
 	``compute_readiness`` and this module's callers need (see that module's
 	docstring). Recompiled fresh on every call -- cheap, read-only, and the
@@ -225,12 +252,16 @@ def _compile_department_bucket(sales_plan_doc, department):
 		"targets": [],
 		"external_receipt_targets": [],
 	}
+	if production_plan:
+		# Act on the Production Plan's own quantities (a Draft plan may have
+		# been edited), never the recompiled ones.
+		bucket = apply_production_plan_quantities(bucket, production_plan)
 	return bucket, blockers
 
 
 def _existing_transfer_qty_by_item(production_plan_names):
-	"""Sum of ``qty`` already sitting on non-cancelled Material Transfer
-	Material Request rows linked (via ``production_plan``) to any of
+	"""Sum of ``qty`` already sitting on submitted Material Transfer Material
+	Request rows linked (via ``production_plan``) to any of
 	``production_plan_names``, grouped by ``item_code``.
 
 	Restricted to ``material_request_type = 'Material Transfer'`` -- the same
@@ -240,19 +271,21 @@ def _existing_transfer_qty_by_item(production_plan_names):
 	if not production_plan_names:
 		return {}
 
-	rows = frappe.db.sql(
-		"""
-		select mri.item_code as item_code, sum(mri.qty) as qty
-		from `tabMaterial Request Item` mri
-		inner join `tabMaterial Request` mr on mr.name = mri.parent
-		where mri.production_plan in %(plans)s
-		  and mr.material_request_type = %(material_request_type)s
-		  and mr.docstatus = 1
-		group by mri.item_code
-		""",
-		{"plans": tuple(production_plan_names), "material_request_type": MATERIAL_REQUEST_TYPE_TRANSFER},
-		as_dict=True,
-	)
+	MaterialRequest = frappe.qb.DocType(MATERIAL_REQUEST_DOCTYPE)
+	MaterialRequestItem = frappe.qb.DocType("Material Request Item")
+	rows = (
+		frappe.qb.from_(MaterialRequestItem)
+		.inner_join(MaterialRequest)
+		.on(
+			(MaterialRequest.name == MaterialRequestItem.parent)
+			& (MaterialRequestItem.parenttype == MATERIAL_REQUEST_DOCTYPE)
+		)
+		.select(MaterialRequestItem.item_code, Sum(MaterialRequestItem.qty).as_("qty"))
+		.where(MaterialRequestItem.production_plan.isin(production_plan_names))
+		.where(MaterialRequest.material_request_type == MATERIAL_REQUEST_TYPE_TRANSFER)
+		.where(MaterialRequest.docstatus == 1)
+		.groupby(MaterialRequestItem.item_code)
+	).run(as_dict=True)
 	return {row["item_code"]: flt(row["qty"]) for row in rows}
 
 
@@ -396,7 +429,7 @@ def execute_store_to_department_transfer(production_plan):
 	# 1. Preflight -- advisory, no lock, no write (D17: never sufficient on
 	# its own, but still worth doing first so an already-known shortage never
 	# pays for a lock it will not use).
-	blockers, rows = _run_readiness(sales_plan_doc, department, store_warehouse)
+	blockers, rows = _run_readiness(sales_plan_doc, department, store_warehouse, production_plan)
 	shortage_rows = [row for row in rows if row["store_shortage"] > 0]
 	if shortage_rows:
 		return {
@@ -415,7 +448,7 @@ def execute_store_to_department_transfer(production_plan):
 
 	# 3. Revalidate under the locks (D17). A picture that changed since step 1
 	# aborts here, still before any write.
-	blockers, rows = _run_readiness(sales_plan_doc, department, store_warehouse)
+	blockers, rows = _run_readiness(sales_plan_doc, department, store_warehouse, production_plan)
 	shortage_rows = [row for row in rows if row["store_shortage"] > 0]
 	if shortage_rows:
 		return {
@@ -449,7 +482,7 @@ def execute_store_to_department_transfer(production_plan):
 	}
 
 
-def _run_readiness(sales_plan_doc, department, store_warehouse):
+def _run_readiness(sales_plan_doc, department, store_warehouse, production_plan=None):
 	"""Compile + compute readiness for one department, right now. Returns
 	``(blockers, rows)`` -- ``blockers`` is everything the compiler and
 	readiness layers reported; ``rows`` is the readiness engine's per-item
@@ -458,7 +491,7 @@ def _run_readiness(sales_plan_doc, department, store_warehouse):
 	Called twice by the executor -- once before locking, once under the
 	locks (D17) -- so nothing about this helper may cache anything across
 	calls; each call recompiles and re-reads Bin stock fresh."""
-	bucket, blockers = _compile_department_bucket(sales_plan_doc, department)
+	bucket, blockers = _compile_department_bucket(sales_plan_doc, department, production_plan)
 	blockers = list(blockers)
 	readiness = compute_readiness({department: bucket}, store_warehouse=store_warehouse)
 	blockers.extend(readiness["blockers"])

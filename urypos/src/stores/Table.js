@@ -61,10 +61,23 @@ export const useTableStore = defineStore("table", {
   }),
   getters: {
     filteredTables(state) {
-      return state.tables.filter((table) => table.is_take_away === 0);
+      return state.tables.filter(
+        (table) =>
+          table.is_take_away === 0 &&
+          (table.disabled !== 1 || table.occupied === 1)
+      );
     },
     takeAway(state) {
-      return state.tables.filter((table) => table.is_take_away === 1);
+      return state.tables.filter(
+        (table) =>
+          table.is_take_away === 1 &&
+          (table.disabled !== 1 || table.occupied === 1)
+      );
+    },
+    visibleTables(state) {
+      return state.tables.filter(
+        (table) => table.disabled !== 1 || table.occupied === 1
+      );
     },
     searchTable() {
       return this.transferTable.filter((table) => {
@@ -93,14 +106,18 @@ export const useTableStore = defineStore("table", {
       this.selectedOption = "Table";
       if (this.invoiceData.multipleCashier) {
         this.call.get("ury.ury_pos.api.getRoom").then((result) => {
-          this.rooms = result.message;
+          this.rooms = result.message.filter((room) => Number(room.disabled) !== 1);
           const selectedRoom = localStorage.getItem("selectedRoom");
           if (
             selectedRoom !== null &&
             selectedRoom !== "" &&
-            selectedRoom !== "null"
+            selectedRoom !== "null" &&
+            this.rooms.some((room) => room.name === selectedRoom)
           ) {
             this.selectedRoom = selectedRoom;
+            this.handleRoomChange();
+          } else {
+            this.selectedRoom = this.rooms.find((room) => room.name)?.name ?? null;
             this.handleRoomChange();
           }
 
@@ -108,8 +125,8 @@ export const useTableStore = defineStore("table", {
       } else {
         this.db
           .getDocList("URY Room", {
-            fields: ["name", "branch"],
-            filters: [["branch", "like", this.invoiceData.branch]],
+            fields: ["name", "branch", "disabled"],
+            filters: [["branch", "like", this.invoiceData.branch], ["disabled", "=", 0]],
             limit: 0,
           })
           .then((docs) => {
@@ -118,7 +135,8 @@ export const useTableStore = defineStore("table", {
             if (
               selectedRoom !== null &&
               selectedRoom !== "" &&
-              selectedRoom !== "null"
+              selectedRoom !== "null" &&
+              this.rooms.some((room) => room.name === selectedRoom)
             ) {
               this.selectedRoom = selectedRoom;
               this.handleRoomChange();
@@ -129,8 +147,12 @@ export const useTableStore = defineStore("table", {
                   filters: [["branch", "like", this.invoiceData.branch]],
                 })
                 .then((docs) => {
-                  let room = docs.find((room) => room.default_room);
-                  this.selectedRoom = room ? room.default_room : null;
+                  let room = docs.find((room) =>
+                    room.default_room && this.rooms.some((enabled) => enabled.name === room.default_room)
+                  );
+                  this.selectedRoom = room
+                    ? room.default_room
+                    : (this.rooms.find((enabled) => enabled.name)?.name ?? null);
 
                   this.handleRoomChange();
                 });
@@ -162,6 +184,7 @@ export const useTableStore = defineStore("table", {
           fields: [
             "name",
             "occupied",
+            "disabled",
             "latest_invoice_time",
             "is_take_away",
             "restaurant_room",
@@ -212,7 +235,7 @@ export const useTableStore = defineStore("table", {
     tableSearch() {
       this.db
         .getDocList("URY Table", {
-          filters: [["occupied", "like", "0%"]],
+          filters: [["occupied", "like", "0%"], ["disabled", "=", 0]],
           limit: 0,
         })
         .then((table) => {
@@ -231,7 +254,7 @@ export const useTableStore = defineStore("table", {
       this.showModalMergeFree = true;
       this.db
         .getDocList("URY Table", {
-          filters: [["occupied", "like", "0%"], ["name", "!=", this.mergeSourceTable], ["restaurant_room", "=", this.selectedRoom]],
+          filters: [["occupied", "like", "0%"], ["disabled", "=", 0], ["name", "!=", this.mergeSourceTable], ["restaurant_room", "=", this.selectedRoom]],
           limit: 0,
         })
         .then((tableList) => {
@@ -342,6 +365,9 @@ export const useTableStore = defineStore("table", {
       }
     },
     async addToSelectedTables(table) {
+      if (table.disabled === 1 && table.occupied !== 1) {
+        return;
+      }
       this.selectedTable = table.name;
       this.takeAwayTable = 0;
 

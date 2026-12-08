@@ -155,6 +155,8 @@ class TestFulfilmentVerificationGate(FrappeTestCase):
         from ury.ury.api.ury_feature_flags import _verify_fulfilment_posted_for_invoice
 
         def get_all(doctype, **kwargs):
+            if (kwargs.get("filters") or {}).get("type") == "Partially cancelled":
+                return []  # no items were removed from this order
             if doctype == "URY KOT":
                 return [frappe._dict({"name": "KOT-001"})]
             if doctype == "URY KOT Item Execution":
@@ -280,6 +282,8 @@ class TestFulfilmentVerificationGate(FrappeTestCase):
         posted = dict(unposted, status="POSTED")
 
         def get_all(doctype, **kwargs):
+            if (kwargs.get("filters") or {}).get("type") == "Partially cancelled":
+                return []  # no items were removed from this order
             if doctype == "URY KOT":
                 return [frappe._dict({"name": "KOT-001"})]
             if doctype == "URY KOT Item Execution":
@@ -377,6 +381,8 @@ class TestFulfilmentVerificationGate(FrappeTestCase):
         from ury.ury.api.ury_feature_flags import _verify_fulfilment_posted_for_invoice
 
         def get_all(doctype, **kwargs):
+            if (kwargs.get("filters") or {}).get("type") == "Partially cancelled":
+                return []  # no items were removed from this order
             if doctype == "URY KOT":
                 return [frappe._dict({"name": "KOT-001"})]
             if doctype == "URY KOT Item Execution":

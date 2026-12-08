@@ -444,6 +444,14 @@ def get_custom_fields():
 				"insert_after": "qz_host",
 				"label": "Disable Print & Printer Status Tracking",
 				"description": "When enabled, hides the printer status indicator in POS.",
+			},
+			{
+				"fieldname": "custom_disable_cart_kot_status",
+				"fieldtype": "Check",
+				"insert_after": "custom_disable_print_status_tracking",
+				"label": "Hide KOT Status in POS Cart",
+				"description": "When enabled, hides the kitchen status badge (Sent, Preparing, Ready, Served) on items in the POS order cart.",
+				"default": 0,
 			}
 		],
   

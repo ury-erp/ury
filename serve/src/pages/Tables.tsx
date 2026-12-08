@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, Square, LogOut } from 'lucide-react'
+import { applyTableOccupancyUpdate, subscribeTableOccupancy, type TableOccupancyUpdate } from '@ury/core'
 import {
   Button,
   MultiSelectTableDialog,
@@ -26,6 +27,7 @@ import {
 import {
   getMergeGroupMembers,
   getTableMergeActions,
+  filterFloorTables,
   sortTablesByMergeGroups,
 } from '../lib/table-utils'
 import {
@@ -35,11 +37,14 @@ import {
   type ActiveTableOrder,
   type BranchCaptain,
 } from '../lib/captain-table-api'
+import {
+  ATTENTION_CLOCK_MS,
+  fetchServerTimeOffsetMs,
+  resolveAttentionThresholdMinutes,
+} from '../lib/table-attention'
 import { captainTransfer, tableTransfer } from '../lib/order-api'
 import CaptainTableCard, { type CaptainTableOwnership } from '../components/CaptainTableCard'
 import { OperationalTools } from '../operations'
-
-const POLL_MS = 15000
 
 export default function TablesPage() {
   const navigate = useNavigate()
@@ -52,7 +57,7 @@ export default function TablesPage() {
     error: contextError,
     refetch,
   } = useCaptainContext()
-  const { hasUnsentDraft, draftTable, discardDraft, startTakeaway, getDraftDestination, needsReconcile } =
+  const { hasUnsentDraft, draftTable, discardDraft, startTakeaway, startDelivery, getDraftDestination, needsReconcile, posProfile } =
     useServeStore()
   const logoutUser = useRootStore((s) => s.logoutUser)
 
@@ -60,6 +65,12 @@ export default function TablesPage() {
   const canAccessOther = Boolean(capabilities?.canAccessOtherCaptainsTables)
   const canTransferCaptain = Boolean(capabilities?.canTransferCaptain)
   const multipleCashier = Boolean(context?.pos_profile?.custom_enable_multiple_cashier)
+
+  // Attention badge threshold comes from the REAL cached POS Profile in the
+  // serve store (`getCombinedPosProfile()` → `tableAttention`), NOT from
+  // `useCaptainContext`'s capability shim, whose `tableAttention: 0` is a
+  // placeholder. Positive minutes only — otherwise the feature stays off.
+  const attentionThresholdMinutes = resolveAttentionThresholdMinutes(posProfile?.tableAttention)
 
   const [selectedRoom, setSelectedRoom] = useState<string | null>(null)
   const [branchRooms, setBranchRooms] = useState<Room[]>([])
@@ -156,7 +167,9 @@ export default function TablesPage() {
     try {
       const fetched = await getTables(roomName)
       if (requestId !== tablesRequestIdRef.current) return
-      setTables(sortTablesByMergeGroups(fetched))
+      // `disabled=1` blocks NEW selection: free disabled tables leave the grid
+      // while occupied disabled tables stay reachable for active-order access.
+      setTables(sortTablesByMergeGroups(filterFloorTables(fetched)))
     } catch {
       if (requestId !== tablesRequestIdRef.current) return
       setTablesError('Failed to load tables')
@@ -191,19 +204,86 @@ export default function TablesPage() {
 
   useEffect(() => {
     if (selectedRoom) void loadTables(selectedRoom)
-  }, [selectedRoom, loadTables])
-
-  useEffect(() => {
     if (branch) void loadActiveOrders(branch)
-  }, [branch, loadActiveOrders])
+  }, [selectedRoom, branch, loadTables, loadActiveOrders])
+
+  const tablesRef = useRef<Table[]>([])
+  const loadTablesRef = useRef(loadTables)
+  const loadActiveOrdersRef = useRef(loadActiveOrders)
+  const refreshSelectedRoomRef = useRef(refreshSelectedRoom)
 
   useEffect(() => {
-    const id = window.setInterval(() => {
-      if (selectedRoom) void loadTables(selectedRoom)
-      if (branch) void loadActiveOrders(branch)
-    }, POLL_MS)
-    return () => window.clearInterval(id)
-  }, [selectedRoom, branch, loadTables, loadActiveOrders])
+    tablesRef.current = tables
+    loadTablesRef.current = loadTables
+    loadActiveOrdersRef.current = loadActiveOrders
+    refreshSelectedRoomRef.current = refreshSelectedRoom
+  }, [tables, loadTables, loadActiveOrders, refreshSelectedRoom])
+
+  useEffect(() => {
+    if (!selectedRoom) return
+
+    const handleOccupancyUpdate = (payload: TableOccupancyUpdate) => {
+      if (payload.restaurant_room !== selectedRoom) return
+      const result = applyTableOccupancyUpdate(tablesRef.current, payload)
+      if (!result.found) {
+        void loadTablesRef.current(selectedRoom)
+        if (branch) void loadActiveOrdersRef.current(branch)
+        return
+      }
+      if (!result.changed) return
+
+      const nextTables = sortTablesByMergeGroups(filterFloorTables(result.tables))
+      tablesRef.current = nextTables
+      setTables(nextTables)
+      if (branch) void loadActiveOrdersRef.current(branch)
+    }
+
+    const reconcile = () => refreshSelectedRoomRef.current()
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') reconcile()
+    }
+    const unsubscribe = subscribeTableOccupancy(handleOccupancyUpdate, reconcile)
+    window.addEventListener('online', reconcile)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    return () => {
+      unsubscribe()
+      window.removeEventListener('online', reconcile)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [selectedRoom, branch])
+
+  // Attention/elapsed clock, independent of occupancy synchronization: this
+  // clock ticks "now" at least every 30 s and immediately when the tab becomes
+  // visible again, so elapsed minutes and the attention badge keep moving even
+  // when no new data arrived. No API calls — one fixed offset against the
+  // device clock, fetched once per screen load from the existing server-time
+  // endpoint (safe fallback: 0, i.e. trust the device clock).
+  const [serverTimeOffsetMs, setServerTimeOffsetMs] = useState(0)
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    let cancelled = false
+    void fetchServerTimeOffsetMs().then((offset) => {
+      if (!cancelled) setServerTimeOffsetMs(offset)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  useEffect(() => {
+    const tick = () => setNowMs(Date.now())
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') tick()
+    }
+    const intervalId = window.setInterval(tick, ATTENTION_CLOCK_MS)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      window.clearInterval(intervalId)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+    }
+  }, [])
 
   useEffect(() => {
     if (!captainTransferSource || !branch) return
@@ -243,6 +323,11 @@ export default function TablesPage() {
       navigate('/takeaway')
       return
     }
+    if (destination === 'delivery') {
+      startDelivery()
+      navigate('/delivery')
+      return
+    }
     navigate(`/table/${destination}`)
   }
 
@@ -275,6 +360,10 @@ export default function TablesPage() {
 
   const openTakeaway = () => {
     openDestination('takeaway')
+  }
+
+  const openDelivery = () => {
+    openDestination('delivery')
   }
 
   const handleTableTap = (table: Table, order: ActiveTableOrder | undefined) => {
@@ -427,8 +516,8 @@ export default function TablesPage() {
           </div>
         </div>
 
-        {capabilities?.canSettlePayment && (
-          <div className="mt-2">
+        {capabilities?.canTakeawayOrder && (
+          <div className="mt-2 flex gap-2">
             <Button
               variant="outline"
               size="sm"
@@ -436,6 +525,14 @@ export default function TablesPage() {
               onClick={openTakeaway}
             >
               Takeaway order
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              className="min-h-11"
+              onClick={openDelivery}
+            >
+              Delivery order
             </Button>
           </div>
         )}
@@ -499,6 +596,8 @@ export default function TablesPage() {
                   ownership={ownership}
                   ownerName={ownership === 'mine' ? undefined : ownerNames.get(order?.waiter ?? '')}
                   mergePartners={mergePartners}
+                  attentionThresholdMinutes={attentionThresholdMinutes}
+                  serverNowMs={nowMs + serverTimeOffsetMs}
                   onTap={() => handleTableTap(table, order)}
                   menuOpen={menuOpenForTable === table.name}
                   onMenuOpenChange={(open) => setMenuOpenForTable(open ? table.name : null)}
@@ -697,5 +796,6 @@ export default function TablesPage() {
 function draftLabel(destination: string | null | undefined): string {
   if (!destination) return 'another order'
   if (destination === 'takeaway') return 'Takeaway'
+  if (destination === 'delivery') return 'Delivery'
   return destination
 }

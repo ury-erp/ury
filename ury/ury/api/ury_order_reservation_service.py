@@ -19,11 +19,18 @@ from frappe.utils import flt
 from ury.ury.api.ury_availability import _resolve_production_config, get_item_availability
 from ury.ury.api.ury_kot_notification import create_system_notification, get_users_with_role
 from ury.ury.api.ury_reservation_service import (
+	ALWAYS_AVAILABLE,
 	FULFILLED,
+	POLICY_BUNDLE,
+	POLICY_MADE_TO_ORDER,
 	RESERVED,
 	create_reservation,
 	release_reservation,
+	reservation_batch,
+	resolve_components_for_reservation,
 )
+from ury.ury.api.ury_production_context import production_context_memo
+from ury.ury.api.ury_recipe_cache import get_bom_vectors
 from ury.ury.api.ury_sales_plan_commit import resolve_plan_enforcement_mode
 
 
@@ -275,11 +282,21 @@ def _check_line_availability(item_code, branch, company, context):
 	}
 
 
-def _reconcile_line(order_ref, line_key, line, previous_qty, branch, company, actor):
+def _reconcile_line(
+	order_ref, line_key, line, previous_qty, branch, company, actor, context=None, preflighted=False
+):
+	"""Release and re-create the reservation for one changed order line.
+
+	`context` and `preflighted=True` come from `reconcile_order_reservations`,
+	which already resolved the line's production context and ran the
+	availability check for every increased line; the check is not repeated
+	here. Other callers leave both unset and get the full check.
+	"""
 	item_code = line["item_code"]
 	requested_qty = flt(line["qty"])
 	previous_qty = flt(previous_qty)
-	context = resolve_production_context(item_code, branch, company=company)
+	if context is None:
+		context = resolve_production_context(item_code, branch, company=company)
 	if not context:
 		frappe.throw(
 			_("Active production context is required for Item {0} in Branch {1}").format(item_code, branch),
@@ -306,7 +323,7 @@ def _reconcile_line(order_ref, line_key, line, previous_qty, branch, company, ac
 	# existing reservation groups. This folds DEPARTMENT_DISABLED and
 	# NO_ACTIVE_PLAN/PLAN_EXHAUSTED gating -- which this reconciliation
 	# path previously skipped entirely -- into order acceptance itself.
-	if requested_qty > previous_qty:
+	if requested_qty > previous_qty and not preflighted:
 		rejection = _check_line_availability(item_code, branch, company, context)
 		if rejection:
 			frappe.throw(
@@ -319,6 +336,19 @@ def _reconcile_line(order_ref, line_key, line, previous_qty, branch, company, ac
 	for group in _active_groups(order_ref, item_code, reservation_line_key=line_key):
 		release_reservation(group, reason="Order acceptance line quantity reconciliation")
 
+	# An "Always Available" item is never stock-gated, so it holds no
+	# reservation (and therefore no Sales Plan commit): reserving it would
+	# fail on component shortfalls the availability layer deliberately
+	# waives, or consume capacity that strictly-gated items sharing the same
+	# components depend on. Any group left over from before the item was
+	# switched to this mode was released just above. A BUNDLE is exempt: its
+	# children each follow their own mode inside `create_reservation`.
+	if (
+		context.get("availability_mode") == ALWAYS_AVAILABLE
+		and context.production_policy != POLICY_BUNDLE
+	):
+		return None
+
 	frozen_context = {
 		"item_code": item_code,
 		"branch": branch,
@@ -329,6 +359,9 @@ def _reconcile_line(order_ref, line_key, line, previous_qty, branch, company, ac
 		"department": context.get("department"),
 		"availability_mode": context.get("availability_mode"),
 		"production_configuration": context.get("name"),
+		# The configuration's BOM: reservation explodes the same recipe the
+		# availability check and the Work Order use.
+		"bom": context.get("bom"),
 		"reservation_line_key": line_key,
 		"source_line_ref": line.get("source_line_ref"),
 		"source_context": line.get("source_context") or {},
@@ -444,6 +477,20 @@ def reconcile_order_reservations(order_ref, previous_items, accepted_items, bran
 		line["qty"] = accepted_qty
 		changed_lines.append((line_key, line, previous_qty))
 
+	with production_context_memo():
+		_reconcile_changed_lines(order_ref, changed_lines, branch, company, actor)
+
+
+def _reconcile_changed_lines(order_ref, changed_lines, branch, company, actor):
+	contexts = {
+		line_key: resolve_production_context(line["item_code"], branch, company=company)
+		for line_key, line, _previous_qty in changed_lines
+	}
+
+	# Load every made-to-order line's recipe in one batch (Redis, then one set
+	# of BOM queries for misses) before the per-line checks read them.
+	_warm_recipe_cache(contexts.values())
+
 	# Pre-flight: only a net INCREASE in a line's qty needs an availability
 	# check (see _reconcile_line for why absolute qty is not the right
 	# gate). Collect every rejection before mutating any reservation state.
@@ -453,7 +500,7 @@ def reconcile_order_reservations(order_ref, previous_items, accepted_items, bran
 		if accepted_qty <= previous_qty:
 			continue
 		item_code = line["item_code"]
-		context = resolve_production_context(item_code, branch, company=company)
+		context = contexts.get(line_key)
 		if not context:
 			# Let _reconcile_line raise the proper "context required" error
 			# below, in original line order, rather than duplicating it here.
@@ -474,5 +521,75 @@ def reconcile_order_reservations(order_ref, previous_items, accepted_items, bran
 			)
 		frappe.throw(message, frappe.ValidationError)
 
-	for line_key, line, previous_qty in changed_lines:
-		_reconcile_line(order_ref, line_key, line, previous_qty, branch, company, actor)
+	with reservation_batch(lambda: _reservation_targets(changed_lines, contexts, branch, company)):
+		for line_key, line, previous_qty in changed_lines:
+			_reconcile_line(
+				order_ref,
+				line_key,
+				line,
+				previous_qty,
+				branch,
+				company,
+				actor,
+				context=contexts.get(line_key),
+				preflighted=True,
+			)
+
+
+def _reservation_targets(changed_lines, contexts, branch, company):
+	"""(component_item, warehouse) of every line `_reconcile_line` will reserve.
+
+	Mirrors `_reconcile_line` and `create_reservation`: lines with a positive
+	qty, a context and a warehouse, except ALWAYS_AVAILABLE non-bundle lines.
+	Runs inside the batch, so `create_reservation` reuses the components
+	resolved here (same arguments). A line whose components cannot be
+	resolved here is left out; it then reserves unbatched and raises its own
+	error there, so any message queued here is dropped.
+	"""
+	targets = []
+	for line_key, line, _previous_qty in changed_lines:
+		context = contexts.get(line_key)
+		if not context or flt(line["qty"]) <= 0:
+			continue
+		if (
+			context.get("availability_mode") == ALWAYS_AVAILABLE
+			and context.production_policy != POLICY_BUNDLE
+		):
+			continue
+		warehouse = _warehouse_for_context(context)
+		if not warehouse:
+			continue
+		message_count = len(frappe.local.message_log or [])
+		try:
+			components = resolve_components_for_reservation(
+				line["item_code"],
+				flt(line["qty"]),
+				company,
+				production_policy=context.production_policy,
+				branch=branch,
+				warehouse=warehouse,
+				bom=context.get("bom"),
+			)
+		except Exception:
+			del frappe.local.message_log[message_count:]
+			continue
+		targets.extend(
+			(component["component_item"], component.get("warehouse") or warehouse)
+			for component in components or []
+		)
+	return targets
+
+
+def _warm_recipe_cache(contexts):
+	boms = [
+		context.get("bom")
+		for context in contexts
+		if context and context.get("production_policy") == POLICY_MADE_TO_ORDER and context.get("bom")
+	]
+	if not boms:
+		return
+	try:
+		get_bom_vectors(boms)
+	except Exception:
+		# Warming is an optimisation; each line still reads its own recipe.
+		frappe.logger("ury_order_reservation_service").exception("Failed to warm the recipe cache")

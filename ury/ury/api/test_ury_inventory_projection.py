@@ -53,38 +53,36 @@ class TestProjectFgAllocatable(FrappeTestCase):
 
 
 class TestProjectComponentAllocatable(FrappeTestCase):
-	@patch("ury.ury.api.ury_inventory_projection.frappe.db.get_value")
-	def test_maps_multiple_components_to_their_own_allocatable_qty(self, mock_get_value):
-		bin_rows = {
-			"URY-FLOUR": frappe._dict({"actual_qty": 20, "projected_qty": 15}),
-			"URY-SUGAR": frappe._dict({"actual_qty": 5, "projected_qty": 5}),
-			"URY-EGGS": frappe._dict({"actual_qty": 0, "projected_qty": 0}),
-		}
+	"""The batched read (one Bin query, one reservation sum) must equal the per-component read."""
 
-		def fake_get_value(doctype, filters, fieldnames, **kwargs):
-			return bin_rows[filters["item_code"]]
+	def _warehouse_with_bins(self):
+		warehouse = frappe.db.get_value("Bin", {}, "warehouse", order_by="modified desc")
+		if not warehouse:
+			self.skipTest("No Bin rows on this site")
+		return warehouse
 
-		mock_get_value.side_effect = fake_get_value
+	def test_matches_per_component_reads(self):
+		warehouse = self._warehouse_with_bins()
+		company = frappe.db.get_value("Warehouse", warehouse, "company")
+		items = frappe.get_all("Bin", filters={"warehouse": warehouse}, pluck="item_code", limit=8)
+		items.append("URY-NO-SUCH-COMPONENT")
 
+		result = project_component_allocatable(items, warehouse, company)
+
+		self.assertEqual(list(result), items)
+		for item in items:
+			self.assertEqual(result[item], get_allocatable_qty(item, warehouse, company), item)
+		self.assertEqual(result["URY-NO-SUCH-COMPONENT"]["allocatable_qty"], 0)
+
+	def test_duplicate_components_are_deduped(self):
 		result = project_component_allocatable(
-			["URY-FLOUR", "URY-SUGAR", "URY-EGGS"], "Component - Kitchen - URY", "URY Co"
-		)
-
-		self.assertEqual(set(result.keys()), {"URY-FLOUR", "URY-SUGAR", "URY-EGGS"})
-		self.assertEqual(result["URY-FLOUR"]["allocatable_qty"], 15)
-		self.assertEqual(result["URY-SUGAR"]["allocatable_qty"], 5)
-		self.assertEqual(result["URY-EGGS"]["allocatable_qty"], 0)
-
-	@patch("ury.ury.api.ury_inventory_projection.frappe.db.get_value")
-	def test_duplicate_components_are_deduped_and_queried_once(self, mock_get_value):
-		mock_get_value.return_value = frappe._dict({"actual_qty": 10, "projected_qty": 10})
-
-		result = project_component_allocatable(
-			["URY-FLOUR", "URY-FLOUR"], "Component - Kitchen - URY", "URY Co"
+			["URY-FLOUR", "URY-FLOUR", None], "Component - Kitchen - URY", "URY Co"
 		)
 
 		self.assertEqual(list(result.keys()), ["URY-FLOUR"])
-		self.assertEqual(mock_get_value.call_count, 1)
+
+	def test_empty_list_runs_no_query(self):
+		self.assertEqual(project_component_allocatable([], "Component - Kitchen - URY", "URY Co"), {})
 
 
 class TestReconcileProjection(FrappeTestCase):

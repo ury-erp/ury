@@ -172,9 +172,10 @@ def getBranchRoom():
 def getRoom():
     user = frappe.session.user
     sql_query = """
-        SELECT b.branch, a.room
+        SELECT b.branch, a.room, r.disabled
         FROM `tabURY User` AS a
         INNER JOIN `tabBranch` AS b ON a.parent = b.name
+        LEFT JOIN `tabURY Room` AS r ON r.name = a.room
         WHERE a.user = %s
     """
     branch_array = frappe.db.sql(sql_query, user, as_dict=True)
@@ -185,8 +186,9 @@ def getRoom():
     room_details = [
         {
             "name": row.get("room"),
-            "branch": row.get("branch")
-        } 
+            "branch": row.get("branch"),
+            "disabled": row.get("disabled"),
+        }
         for row in branch_array
     ]
 
@@ -416,6 +418,23 @@ def get_split_group(invoice):
     return {"invoices": invoices, "current": invoice, "group": group}
 
 
+def _trim_to_requested_limit(rows, fetched_limit, status):
+    """Drop the look-ahead row fetched with `limit + 1` and return `has_next`.
+
+    "Recently Paid" is a single capped list (POS Profile `paid_limit`), so it is
+    trimmed to the requested size and never reports a next page. Previously the
+    look-ahead row was left in, so it returned `paid_limit + 1` invoices.
+    """
+    requested = fetched_limit - 1
+    if status == "Recently Paid":
+        del rows[requested:]
+        return False
+    if len(rows) == fetched_limit:
+        rows.pop()
+        return True
+    return False
+
+
 @frappe.whitelist()
 def getInvoiceForCashier(status, cashier, limit, limit_start):
     # U27: `cashier` was previously accepted as-is from the caller, so any
@@ -505,11 +524,7 @@ def getInvoiceForCashier(status, cashier, limit, limit_start):
         )
 
         updatedlist.extend(invoices)
-    if len(updatedlist) == limit and status != "Recently Paid":
-            next = True
-            updatedlist.pop()
-    else:
-            next = False   
+    next = _trim_to_requested_limit(updatedlist, limit, status)
     return  { "data":updatedlist,"next":next}
 
 
@@ -605,11 +620,7 @@ def getPosInvoice(status, limit, limit_start):
         )
 
         updatedlist.extend(invoices)
-    if len(updatedlist) == limit and status != "Recently Paid":
-            next = True
-            updatedlist.pop()
-    else:
-            next = False
+    next = _trim_to_requested_limit(updatedlist, limit, status)
     updatedlist = _enrich_split_group_meta(updatedlist)
     return  { "data":updatedlist,"next":next}
 
@@ -774,6 +785,7 @@ def getPosProfile():
         invoice_warning_time = pos_profiles.custom_invoice_warning_time or 0
         enable_payment_without_printing = pos_profiles.get("custom_enable_payment_without_printing") or 0
         disable_print_status_tracking = getattr(pos_profiles, "custom_disable_print_status_tracking", 0)
+        disable_cart_kot_status = getattr(pos_profiles, "custom_disable_cart_kot_status", 0)
         if multiple_cashier:
             details = getBranchRoom()
             room = details[0].get('name') 
@@ -856,6 +868,7 @@ def getPosProfile():
         "custom_invoice_warning_time":invoice_warning_time,
         "enable_payment_without_printing":enable_payment_without_printing,
         "custom_disable_print_status_tracking":disable_print_status_tracking,
+        "custom_disable_cart_kot_status":disable_cart_kot_status,
         **get_default_customer_config(pos_profiles),
     }
 

@@ -99,6 +99,7 @@ from frappe.utils import getdate, now_datetime
 
 from ury.ury.api.ury_bom_compiler import compile_bom_vector
 from ury.ury.api.ury_production_context import resolve_production_context
+from ury.ury.api.ury_recipe_cache import get_bundle_children
 from ury.ury.api.ury_inventory_projection import (
 	get_allocatable_qty,
 	project_component_allocatable,
@@ -121,6 +122,10 @@ POLICY_PRE_PRODUCED = "PRE_PRODUCED"
 POLICY_MADE_TO_ORDER = "MADE_TO_ORDER"
 POLICY_DIRECT_RETAIL = "DIRECT_RETAIL"
 POLICY_BUNDLE = "BUNDLE"
+
+# `URY Item Production Configuration.availability_mode` value that waives
+# stock/plan gating for the item (see `get_item_availability`).
+ALWAYS_AVAILABLE = "Always Available"
 
 
 def _verify_branch_scope(user, branch, company):
@@ -188,6 +193,8 @@ def _resolve_production_config(item_code, branch, company, department=None):
 			"allow_over_plan_sale": row.get("allow_over_plan_sale"),
 			"availability_mode": row.get("availability_mode"),
 			"product_bundle": row.get("product_bundle"),
+			"bom": row.get("bom"),
+			"name": row.get("name"),
 			"production_unit_disabled": row.get("production_unit_disabled", 0),
 			"department_disabled": row.get("department_disabled", 0),
 		}
@@ -379,8 +386,18 @@ def get_item_availability(item_code, branch, company, department=None):
 		"PRODUCTION_UNIT_DISABLED",
 		"MISSING_PRODUCTION_UNIT",
 	}
+	#
+	# A BUNDLE is exempt from this parent-level override: its sellability is
+	# decided by its children, each by its own `availability_mode` (see
+	# `_fill_bundle`). Overriding here would let an "Always Available" parent
+	# mask a short "Stock Available"/"Plan Available" child, which order
+	# reservation would then (correctly) reject.
 	availability_mode = config.get("availability_mode") if config else None
-	if availability_mode == "Always Available" and response.get("reason_code") not in _STRUCTURAL_ERROR_CODES:
+	if (
+		availability_mode == ALWAYS_AVAILABLE
+		and production_policy != POLICY_BUNDLE
+		and response.get("reason_code") not in _STRUCTURAL_ERROR_CODES
+	):
 		response["reason_code"] = "AVAILABLE"
 		response["sellable"] = True
 		# The override makes the item unconditionally sellable, so its computed
@@ -490,8 +507,14 @@ def _fill_made_to_order(response, item_code, branch, company, department, wareho
 	`allow_over_plan_sale` is True, PLAN_EXHAUSTED can be
 	overridden by available recipe capacity.
 	"""
+	# The recipe is the BOM on the production configuration (required for
+	# MADE_TO_ORDER), the same BOM reservation and Work Orders use. No BOM, or
+	# one that is no longer submitted and active, is MISSING_BOM.
+	configured_bom = config.get("bom") if config else None
 	try:
-		bom_vector = compile_bom_vector(item_code, 1, company)
+		if not configured_bom:
+			raise frappe.ValidationError
+		bom_vector = compile_bom_vector(item_code, 1, company, bom=configured_bom)
 	except frappe.ValidationError:
 		response["reason_code"] = "MISSING_BOM"
 		response["sellable"] = False
@@ -644,12 +667,7 @@ def _fetch_bundle_children(item_code, branch, company):
 	if not product_bundle:
 		return None
 
-	children = frappe.get_all(
-		"Product Bundle Item",
-		filters={"parent": product_bundle},
-		fields=["item_code", "qty"],
-		order_by="idx asc",
-	)
+	children = get_bundle_children(product_bundle)
 	if not children:
 		return None
 
@@ -676,6 +694,10 @@ def _fill_bundle(response, item_code, branch, company):
 	  - DIRECT_RETAIL child: ``get_allocatable_qty`` on its warehouse.
 
 	A child without a resolvable config fails the whole bundle (fail closed).
+	A child whose own ``availability_mode`` is "Always Available" places no
+	constraint and is skipped; if every child is skipped the bundle is
+	unconstrained (``available_qty`` None, same shape as the parent-level
+	"Always Available" override in ``get_item_availability``).
 	The ``blocking_component`` field identifies the tightest child.
 	"""
 	children = _fetch_bundle_children(item_code, branch, company)
@@ -701,6 +723,9 @@ def _fill_bundle(response, item_code, branch, company):
 			response["available_qty"] = 0
 			return
 
+		if child_config.get("availability_mode") == ALWAYS_AVAILABLE:
+			continue
+
 		child_policy = child_config.get("production_policy")
 		child_warehouse = child_config.get("warehouse") or child_config.get("direct_retail_warehouse")
 
@@ -720,7 +745,9 @@ def _fill_bundle(response, item_code, branch, company):
 
 		elif child_policy == POLICY_MADE_TO_ORDER:
 			try:
-				bom_vector = compile_bom_vector(child_item, qty_of, company)
+				if not child_config.get("bom"):
+					raise frappe.ValidationError
+				bom_vector = compile_bom_vector(child_item, qty_of, company, bom=child_config.get("bom"))
 			except frappe.ValidationError:
 				response["reason_code"] = "MISSING_BOM"
 				response["blocking_component"] = child_item
@@ -761,7 +788,16 @@ def _fill_bundle(response, item_code, branch, company):
 			min_capacity = capacity
 			blocking = child_item
 
-	available = min_capacity if min_capacity is not None else 0
+	if min_capacity is None:
+		# Every child is "Always Available": nothing constrains the bundle.
+		response["reason_code"] = "AVAILABLE"
+		response["sellable"] = True
+		response["available_qty"] = None
+		response["max_producible"] = None
+		response["blocking_component"] = None
+		return
+
+	available = min_capacity
 	response["available_qty"] = available
 	response["max_producible"] = available
 	response["blocking_component"] = blocking if available <= 0 else None

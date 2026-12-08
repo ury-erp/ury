@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { naturalCompare } from '@ury/core'
 import { Button } from './button'
 import {
   Dialog,
@@ -72,7 +73,7 @@ export function TablePickerDialog({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
     const sorted = [...options].sort(
-      (a, b) => a.room.localeCompare(b.room) || a.name.localeCompare(b.name)
+      (a, b) => naturalCompare(a.room, b.room) || naturalCompare(a.name, b.name)
     )
     if (!q) return sorted
     return sorted.filter(

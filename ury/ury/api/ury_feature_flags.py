@@ -80,6 +80,8 @@ ITEM_EXECUTION_DOCTYPE = "URY KOT Item Execution"
 KOT_ITEM_DOCTYPE = "URY KOT Items"
 POSTED = "POSTED"
 PRODUCED_STATES = ("READY", "SERVED")
+# KOT types that only record removed quantity; they are never produced.
+CANCELLATION_KOT_TYPES = ("Cancelled", "Partially cancelled")
 MADE_TO_ORDER = "MADE_TO_ORDER"
 
 
@@ -185,9 +187,25 @@ def _verify_fulfilment_posted_for_invoice(doc, strict=False):
 	"""
 	from ury.ury.api.ury_fulfilment_posting_service import process_posting_intent
 
-	kots = frappe.get_all("URY KOT", filters={"invoice": doc.name}, fields=["name"])
+	# Cancellation KOTs produce nothing, so they can never owe a posting.
+	# That includes "Partially cancelled": an order edit or qty reduction puts
+	# only the removed quantity on it, and its items cannot be served.
+	kots = frappe.get_all(
+		"URY KOT",
+		filters={
+			"invoice": doc.name,
+			"docstatus": ["!=", 2],
+			"type": ["not in", CANCELLATION_KOT_TYPES],
+		},
+		fields=["name"],
+		order_by="creation asc",
+	)
 	if not kots:
 		return
+
+	# The removed quantity still sits on the item's original KOT line, which
+	# stays live. Net it off so a line that was fully removed owes no posting.
+	removed_qty = _removed_qty_by_item(doc.name)
 
 	from ury.ury.api.ury_production_settings import get_manufacture_trigger_time
 
@@ -197,8 +215,11 @@ def _verify_fulfilment_posted_for_invoice(doc, strict=False):
 			ITEM_EXECUTION_DOCTYPE,
 			filters={"kot": kot.name},
 			fields=["name", "kot_item", "state", "idempotency_key", "revision_key", "branch", "company"],
+			order_by="creation asc",
 		)
 		for row in rows:
+			if removed_qty and _consume_removed_line(row, removed_qty):
+				continue
 			if trigger_time == "On KOT Serve" and row.get("state") not in PRODUCED_STATES:
 				# Not produced yet, so there is nothing to have posted. An
 				# unproduced item is a kitchen-workflow question, not a stock
@@ -207,6 +228,34 @@ def _verify_fulfilment_posted_for_invoice(doc, strict=False):
 			if trigger_time == "On Bill Print" and row.get("state") not in PRODUCED_STATES and not _latest_intent(row.get("kot_item")):
 				continue
 			_verify_item_execution_intent(row, kot.name, doc, process_posting_intent, strict=strict)
+
+
+def _removed_qty_by_item(invoice):
+	"""Quantity removed per item by the invoice's "Partially cancelled" KOTs."""
+	partial_kots = frappe.get_all(
+		"URY KOT",
+		filters={"invoice": invoice, "docstatus": ["!=", 2], "type": "Partially cancelled"},
+		pluck="name",
+	)
+	removed = {}
+	if not partial_kots:
+		return removed
+	for row in frappe.get_all(
+		KOT_ITEM_DOCTYPE, filters={"parent": ["in", partial_kots]}, fields=["item", "quantity"]
+	):
+		removed[row.item] = flt(removed.get(row.item)) + flt(row.quantity)
+	return removed
+
+
+def _consume_removed_line(row, removed_qty):
+	"""True when the removed quantity covers this whole KOT line, which is then
+	not being sold. Consumes oldest lines first (callers iterate in creation
+	order). A line only partly covered stays checked as before."""
+	item_code, qty = _kot_item_scope(row.get("kot_item"))
+	if not item_code or qty <= 0 or flt(removed_qty.get(item_code)) < qty:
+		return False
+	removed_qty[item_code] = flt(removed_qty[item_code]) - qty
+	return True
 
 
 def _verify_item_execution_intent(row, kot_name, doc, process_posting_intent, strict=False):
@@ -218,13 +267,23 @@ def _verify_item_execution_intent(row, kot_name, doc, process_posting_intent, st
 		return
 
 	intent = _latest_intent(row.get("kot_item"))
+	heal_error = None
 	if not intent:
+		# The intent is normally created at READY (or at KOT submit under
+		# "On KOT Create"), but that step logs and swallows its own failures,
+		# so a lost intent would otherwise block the till permanently. Try
+		# once to create it now; report the real reason if that fails too.
+		heal_error = _heal_missing_intent(row)
+		intent = _latest_intent(row.get("kot_item"))
+	if not intent:
+		reason = _(" Reason: {0}").format(heal_error) if heal_error else ""
 		frappe.throw(
 			_(
 				"Production posting is missing for item {0} on KOT {1}. "
 				"The kitchen marked it ready but no stock posting was recorded, "
 				"so this invoice cannot be submitted."
-			).format(item_code, kot_name),
+			).format(item_code, kot_name)
+			+ reason,
 			frappe.ValidationError,
 		)
 
@@ -335,6 +394,31 @@ def _kot_item_scope(kot_item):
 	return row.get("item"), flt(row.get("quantity"))
 
 
+def _heal_missing_intent(row):
+	"""Create the missing posting intent for one item execution row.
+
+	Returns None on success (or when nothing was needed), else the failure
+	text, which is also written to the Error Log so it is visible to ops.
+	"""
+	try:
+		from ury.ury.api.ury_fulfilment_posting_service import (
+			create_or_get_posting_intent_for_ready,
+			enqueue_posting_intent,
+		)
+
+		execution = frappe.get_doc(ITEM_EXECUTION_DOCTYPE, row.get("name"))
+		intent = create_or_get_posting_intent_for_ready(execution)
+		if intent.get("name"):
+			enqueue_posting_intent(intent["name"])
+		return None
+	except Exception as exc:
+		frappe.log_error(
+			title="URY missing fulfilment posting intent could not be created",
+			message=frappe.get_traceback(),
+		)
+		return str(exc)
+
+
 def _is_made_to_order(item_code, branch, company):
 	"""True only for a resolvable MADE_TO_ORDER production configuration.
 
@@ -357,7 +441,15 @@ def _is_made_to_order(item_code, branch, company):
 		return False
 	if not context:
 		return False
-	return context.get("production_policy") == MADE_TO_ORDER
+	if context.get("production_policy") != MADE_TO_ORDER:
+		return False
+	# An Always Available item is never reserved (the order flow returns
+	# before creating a reservation, see `ury_order_reservation_service`),
+	# and the posting service builds its payload from the reservation, so it
+	# can never have an intent. Demanding one blocks every such sale.
+	from ury.ury.api.ury_availability import ALWAYS_AVAILABLE
+
+	return context.get("availability_mode") != ALWAYS_AVAILABLE
 
 
 def _closing_reconciliation_will_catch_this(row, doc):

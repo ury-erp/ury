@@ -1,6 +1,6 @@
 import { apiErrorMessage } from '../lib/api-error'
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useParams } from 'react-router-dom'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { ChevronLeft, ClipboardList, Loader2, MessageSquare, UtensilsCrossed } from 'lucide-react'
 import {
   Button,
@@ -63,12 +63,13 @@ export default function OrderPage() {
   const { table } = useParams<{ table: string }>()
   const navigate = useNavigate()
   const user = useRootStore((s: RootState) => s.user)
-  const isTakeaway = !table || table === 'takeaway'
+  const isDelivery = useLocation().pathname === '/delivery'
+  const isTakeaway = !table || table === 'takeaway' || isDelivery
   const {
     capabilities,
     context: captainContext,
   } = useCaptainContext()
-  const canTakeawayBilling = Boolean(capabilities?.canSettlePayment)
+  const canTakeawayOrder = Boolean(capabilities?.canTakeawayOrder)
 
   const {
     context,
@@ -108,6 +109,7 @@ export default function OrderPage() {
     setSubmitting,
     selectedOrderType,
     startTakeaway,
+    startDelivery,
     hasUnsentDraft,
   } = useServeStore()
 
@@ -138,10 +140,11 @@ export default function OrderPage() {
 
   useEffect(() => {
     if (isTakeaway) {
-      startTakeaway()
+      if (isDelivery) startDelivery()
+      else startTakeaway()
       setMode('menu')
     }
-  }, [isTakeaway, startTakeaway])
+  }, [isTakeaway, isDelivery, startTakeaway, startDelivery])
 
   useEffect(() => {
     if (!table || !isOrderReady || isContextLoading || context?.table?.name !== table) return
@@ -214,8 +217,8 @@ export default function OrderPage() {
 
   const total = activeOrders.reduce((sum, item) => sum + item.price * item.quantity, 0)
   const isInteractionDisabled = isOrderInteractionDisabled() || submitting || needsReconcile
-  const canView = isTakeaway ? canTakeawayBilling : (permissions?.view ?? false)
-  const canModify = isTakeaway ? canTakeawayBilling : (permissions?.modify ?? false)
+  const canView = isTakeaway ? canTakeawayOrder : (permissions?.view ?? false)
+  const canModify = isTakeaway ? canTakeawayOrder : (permissions?.modify ?? false)
   const profileAllowsRemove = Boolean(captainContext?.pos_profile?.remove_items)
   const canReduce = isTakeaway ? profileAllowsRemove : (permissions?.reduce_items ?? false)
   const canRemove = isTakeaway ? profileAllowsRemove : (permissions?.remove_items ?? false)
@@ -286,8 +289,8 @@ export default function OrderPage() {
         showToast.error('Session or POS profile missing.')
         return
       }
-      if (isTakeaway && !canTakeawayBilling) {
-        showToast.error('Takeaway requires billing permission.')
+      if (isTakeaway && !canTakeawayOrder) {
+        showToast.error('Takeaway and delivery are not enabled for your role.')
         return
       }
       if (!canModify) {
@@ -418,8 +421,10 @@ export default function OrderPage() {
     return match?.image ?? null
   }
 
-  const renderOrderList = () => (
-    <div className="space-y-4 p-3">
+  // Plain helpers, not nested components: a nested component type remounts on every
+  // render and wipes CustomerPicker search state (customer-picker-remount.test.tsx).
+  const renderCustomerSection = () => (
+    <>
       {canModify && (
         <CustomerPicker
           value={selectedCustomer}
@@ -495,7 +500,11 @@ export default function OrderPage() {
           </div>
         </div>
       )}
+    </>
+  )
 
+  const renderOrderItems = () => (
+    <>
       {activeOrders.length === 0 && alreadyOrderedLines.length === 0 ? (
         <div className="flex flex-col items-center py-16 text-center">
           <ClipboardList className="mb-3 h-10 w-10 text-gray-300" />
@@ -544,7 +553,7 @@ export default function OrderPage() {
           ))}
         </>
       )}
-    </div>
+    </>
   )
 
   if (!isTakeaway && (isContextLoading || !isOrderReady)) {
@@ -569,13 +578,13 @@ export default function OrderPage() {
     )
   }
 
-  if (isTakeaway && !canTakeawayBilling) {
+  if (isTakeaway && !canTakeawayOrder) {
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
         <div className="max-w-sm text-center">
-          <p className="mb-2 text-lg font-semibold">Takeaway not permitted</p>
+          <p className="mb-2 text-lg font-semibold">Takeaway and delivery not permitted</p>
           <p className="text-sm text-gray-600">
-            Takeaway orders require a billing role on this POS profile.
+            Takeaway and delivery orders are enabled per role on this POS profile.
           </p>
           <Button onClick={() => navigate('/')} variant="outline" className="mt-4">
             Back
@@ -606,15 +615,18 @@ export default function OrderPage() {
   )
 
   return (
-    <div className="flex h-screen flex-col overflow-hidden bg-gray-50">
-      <div className="z-20 flex shrink-0 items-center justify-between border-b border-border bg-white px-3 py-3">
+    // Mobile (below lg): 100vh is taller than the visible area while the browser toolbar
+    // shows, which made the document scroll and pushed the header and footer out of view.
+    // dvh tracks the visible height; desktop keeps h-screen.
+    <div className="flex h-screen flex-col overflow-hidden bg-gray-50 max-lg:h-dvh">
+      <div className="z-20 flex shrink-0 items-center justify-between border-b border-border bg-white px-3 py-3 max-lg:pt-[calc(0.75rem+env(safe-area-inset-top))]">
         <div className="flex items-center gap-2">
           <Button onClick={() => navigate('/')} variant="ghost" size="icon" aria-label="Back">
             <ChevronLeft className="h-5 w-5" />
           </Button>
           <div>
             <h1 className="font-semibold leading-tight text-gray-900">
-              {isTakeaway ? 'Takeaway' : `Table ${table}`}
+              {isDelivery ? 'Delivery' : isTakeaway ? 'Takeaway' : `Table ${table}`}
             </h1>
             <p className="text-xs text-gray-500">{isUpdatingOrder ? 'Updating order' : 'New order'}</p>
           </div>
@@ -721,8 +733,33 @@ export default function OrderPage() {
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:hidden">
-        {canModify && mode === 'menu' ? <ServeMenu canAddItems={canModify && !isInteractionDisabled} canReduce={canReduce} canRemove={canRemove} /> : renderOrderList()}
+      {/* Mobile: this region does not scroll itself. The menu grid (inside ServeMenu) or
+          the cart list is the only scroll container, so the header, the customer band
+          and the footer stay pinned. No overflow-hidden here: it would clip the customer
+          search dropdown at the footer edge. */}
+      <div className="flex min-h-0 flex-1 flex-col lg:hidden">
+        {canModify && mode === 'menu' ? (
+          <ServeMenu canAddItems={canModify && !isInteractionDisabled} canReduce={canReduce} canRemove={canRemove} />
+        ) : (
+          <>
+            {canModify && (
+              // z-30 sits above the footer (z-20) so the customer search dropdown can
+              // overlay it instead of being clipped by the cart scroll area.
+              <div
+                className="relative z-30 shrink-0 space-y-3 border-b border-border bg-gray-50 p-3"
+                data-testid="order-customer-section"
+              >
+                {renderCustomerSection()}
+              </div>
+            )}
+            <div
+              className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-3"
+              data-testid="order-items-scroll"
+            >
+              {renderOrderItems()}
+            </div>
+          </>
+        )}
       </div>
 
       <div className="hidden min-h-0 flex-1 overflow-hidden lg:flex">
@@ -733,13 +770,19 @@ export default function OrderPage() {
             </div>
           )}
           <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border bg-white">
-            {renderOrderList()}
+            <div className="space-y-4 p-3">
+              {renderCustomerSection()}
+              {renderOrderItems()}
+            </div>
           </div>
         </div>
       </div>
 
       {canModify && (
-        <div className="z-20 shrink-0 space-y-2 border-t border-border bg-white p-3">
+        <div
+          className="z-20 shrink-0 space-y-2 border-t border-border bg-white p-3 max-lg:pb-[calc(0.75rem+env(safe-area-inset-bottom))]"
+          data-testid="order-footer"
+        >
           {needsReconcile && (() => {
             const copy = reconcileBannerCopy({ isTakeaway, reason: reconcileReason })
             return (

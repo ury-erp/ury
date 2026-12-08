@@ -4,6 +4,8 @@ from frappe.tests.utils import FrappeTestCase
 
 from ury.ury.api.ury_production_context import resolve_production_context
 
+CONFIG_DOCTYPE = "URY Item Production Configuration"
+
 
 class TestResolveProductionContext(FrappeTestCase):
 	def setUp(self):
@@ -23,14 +25,25 @@ class TestResolveProductionContext(FrappeTestCase):
 				"availability_mode": "Always",
 			},
 		]
+		self.units = [{"name": "Main Kitchen", "warehouse": "MTO Warehouse - URY", "enabled": 1}]
+		self.departments = [
+			{"name": "Hot Kitchen", "department_warehouse": "Dept Warehouse - URY", "enabled": 1}
+		]
 
-	def _patch_get_all(self, rows=None):
-		return patch("ury.ury.api.ury_production_context.frappe.get_all", return_value=self.rows if rows is None else rows)
+	def _patch_get_all(self, rows=None, units=None, departments=None):
+		"""Configuration rows, then the linked production units and departments (one read each)."""
+		by_doctype = {
+			CONFIG_DOCTYPE: self.rows if rows is None else rows,
+			"URY Production Unit": self.units if units is None else units,
+			"URY Production Department": self.departments if departments is None else departments,
+		}
 
-	@patch(
-		"ury.ury.api.ury_production_context.frappe.db.get_value",
-		side_effect=["Dept Warehouse - URY", 1, 1, "Test Company"],
-	)
+		def get_all(doctype, *args, **kwargs):
+			return [dict(row) for row in by_doctype.get(doctype, [])]
+
+		return patch("ury.ury.api.ury_production_context.frappe.get_all", side_effect=get_all)
+
+	@patch("ury.ury.api.ury_production_context.frappe.db.get_value", return_value="Test Company")
 	def test_resolver_normalizes_policy_and_derives_company(self, mock_get_value):
 		with self._patch_get_all():
 			result = resolve_production_context("ITEM-CAKE", "Branch A")
@@ -42,22 +55,11 @@ class TestResolveProductionContext(FrappeTestCase):
 		# D13: PRE_PRODUCED resolves to the department warehouse, not
 		# direct_retail_warehouse (which stays DIRECT_RETAIL-only).
 		self.assertEqual(result.warehouse, "Dept Warehouse - URY")
-		self.assertEqual(
-			mock_get_value.call_args_list[0].args,
-			("URY Production Department", "Hot Kitchen", "department_warehouse"),
-		)
 		self.assertEqual(result.production_unit_disabled, 0)
 		self.assertEqual(result.department_disabled, 0)
-		# get_value is now also called to derive production_unit_disabled/
-		# department_disabled from the linked records' own `enabled` field
-		# (N2 fix) -- assert the company lookup happened, not that it was
-		# the only call.
 		self.assertIn(("Branch", "Branch A", "company"), [c.args for c in mock_get_value.call_args_list])
 
-	@patch(
-		"ury.ury.api.ury_production_context.frappe.db.get_value",
-		return_value="Retail Warehouse - URY",
-	)
+	@patch("ury.ury.api.ury_production_context.frappe.db.get_value", return_value="Test Company")
 	def test_direct_retail_still_uses_direct_retail_warehouse(self, mock_get_value):
 		row = dict(self.rows[0], production_policy="DIRECT_RETAIL", department=None, production_unit=None)
 		with self._patch_get_all([row]):
@@ -66,25 +68,24 @@ class TestResolveProductionContext(FrappeTestCase):
 		self.assertEqual(result.production_policy, "DIRECT_RETAIL")
 		self.assertEqual(result.warehouse, "FG Warehouse - URY")
 
-	@patch(
-		"ury.ury.api.ury_production_context.frappe.db.get_value",
-		side_effect=["MTO Warehouse - URY", 1, 1, "Test Company"],
-	)
+	@patch("ury.ury.api.ury_production_context.frappe.db.get_value", return_value="Test Company")
 	def test_mto_uses_production_unit_warehouse(self, mock_get_value):
 		row = dict(self.rows[0], production_policy="MADE_TO_ORDER")
 		with self._patch_get_all([row]):
 			result = resolve_production_context("ITEM-CAKE", "Branch A")
 
 		self.assertEqual(result.warehouse, "MTO Warehouse - URY")
-		self.assertEqual(
-			mock_get_value.call_args_list[0].args,
-			("URY Production Unit", "Main Kitchen", "warehouse"),
-		)
 
-	@patch(
-		"ury.ury.api.ury_production_context.frappe.db.get_value",
-		side_effect=["Dept Warehouse - URY", "Test Company"],
-	)
+	@patch("ury.ury.api.ury_production_context.frappe.db.get_value", return_value="Test Company")
+	def test_mto_falls_back_to_department_warehouse(self, mock_get_value):
+		row = dict(self.rows[0], production_policy="MADE_TO_ORDER")
+		units = [{"name": "Main Kitchen", "warehouse": None, "enabled": 1}]
+		with self._patch_get_all([row], units=units):
+			result = resolve_production_context("ITEM-CAKE", "Branch A")
+
+		self.assertEqual(result.warehouse, "Dept Warehouse - URY")
+
+	@patch("ury.ury.api.ury_production_context.frappe.db.get_value", return_value="Test Company")
 	def test_bundle_returns_product_bundle_field(self, mock_get_value):
 		row = dict(self.rows[0], production_policy="BUNDLE", product_bundle="BUNDLE-001", production_unit=None)
 		with self._patch_get_all([row]):
@@ -93,39 +94,40 @@ class TestResolveProductionContext(FrappeTestCase):
 		self.assertEqual(result.production_policy, "BUNDLE")
 		self.assertEqual(result.product_bundle, "BUNDLE-001")
 
-	def test_resolver_derives_disable_flags_from_linked_records(self):
+	@patch("ury.ury.api.ury_production_context.frappe.db.get_value", return_value="Test Company")
+	def test_resolver_derives_disable_flags_from_linked_records(self, mock_get_value):
 		"""production_unit_disabled/department_disabled are not real columns
 		on this doctype (N2 fix) -- they must be derived live from the
 		linked URY Production Unit/URY Production Department's own `enabled`
 		field, not read back off the row (any such value on the row, as
 		might be injected by a stale/legacy caller, must be ignored)."""
 		row = dict(self.rows[0], production_unit_disabled=1, department_disabled=1)
+		units = [{"name": "Main Kitchen", "warehouse": "MTO Warehouse - URY", "enabled": 0}]
 
-		def _get_value(doctype, name, field):
-			if doctype == "URY Production Unit":
-				return 0  # disabled
-			if doctype == "URY Production Department":
-				return 1  # enabled
-			if doctype == "Branch":
-				return "Test Company"
-			return None
-
-		with self._patch_get_all([row]), patch(
-			"ury.ury.api.ury_production_context.frappe.db.get_value", side_effect=_get_value
-		):
+		with self._patch_get_all([row], units=units):
 			result = resolve_production_context("ITEM-CAKE", "Branch A")
 
 		self.assertEqual(result.production_unit_disabled, 1)
 		self.assertEqual(result.department_disabled, 0)
 
 	@patch("ury.ury.api.ury_production_context.frappe.db.get_value", return_value="Test Company")
+	def test_missing_linked_record_reads_as_disabled(self, mock_get_value):
+		with self._patch_get_all(units=[], departments=[]):
+			result = resolve_production_context("ITEM-CAKE", "Branch A")
+
+		self.assertEqual(result.production_unit_disabled, 1)
+		self.assertEqual(result.department_disabled, 1)
+
+	@patch("ury.ury.api.ury_production_context.frappe.db.get_value", return_value="Test Company")
 	def test_resolver_respects_department_filter(self, mock_get_value):
-		with self._patch_get_all():
+		with self._patch_get_all() as get_all:
 			result = resolve_production_context("ITEM-CAKE", "Branch A", department="Hot Kitchen")
 
 		self.assertIsNotNone(result)
 		self.assertEqual(result.department, "Hot Kitchen")
 		self.assertEqual(result.company, "Test Company")
+		config_call = next(c for c in get_all.call_args_list if c.args[0] == CONFIG_DOCTYPE)
+		self.assertEqual(config_call.kwargs["filters"]["department"], "Hot Kitchen")
 		self.assertIn(("Branch", "Branch A", "company"), [c.args for c in mock_get_value.call_args_list])
 
 	def test_resolver_returns_none_for_missing_or_ambiguous_rows(self):

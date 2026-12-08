@@ -7,6 +7,7 @@ import os
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from ury.ury.doctype.ury_order.ury_order import release_merge_cluster_tables
+from ury.ury.printing.bill_copies import get_bill_print_copies as _get_bill_print_copies
 
 no_cache = 1
 
@@ -71,6 +72,7 @@ def network_printing(
         if not print_format:
             print_format = "POS Invoice"
 
+    copies = _get_bill_print_copies(doctype, name)
     printer_doc = frappe.get_doc("Network Printer Settings", printer_setting)
     result = printer_doc.print_doc(
         doctype=doctype,
@@ -84,7 +86,9 @@ def network_printing(
             "table": restaurant_table,
             "restaurant_table": restaurant_table,
             "job_owner": getattr(frappe.session, "user", "Administrator"),
+            "copies": copies,
         },
+        copies=copies,
     )
 
     if isinstance(result, dict) and result.get("status") == "Success":
@@ -156,6 +160,14 @@ def select_network_printer(pos_profile, invoice_id, print_format=None):
         "print_jobs": print_jobs,
         "invoice": invoice_id,
     })
+
+
+@frappe.whitelist()
+def get_bill_print_copies(invoice):
+    """Bill copies for a QZ print of this POS Invoice; Dine In always 1."""
+    invoice_doc = frappe.get_doc("POS Invoice", invoice)
+    invoice_doc.check_permission("read")
+    return _get_bill_print_copies("POS Invoice", invoice)
 
 
 @frappe.whitelist()

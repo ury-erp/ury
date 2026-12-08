@@ -23,10 +23,13 @@ export interface PosProfileLimited {
   multiple_cashier: number;
   owner: string;
   edit_order_type?: number;
+  /** Computed server-side from printer rows opted in to KOT reprint. */
+  enable_kot_reprint?: number;
   custom_invoice_warning_time?: number;
   enable_payment_without_printing?: number;
   custom_enable_payment_without_printing?: number;
   custom_disable_print_status_tracking?: number | boolean;
+  custom_disable_cart_kot_status?: number | boolean;
 }
 
 export interface PosProfileLimitedResponse {
@@ -97,12 +100,15 @@ export interface PosProfileCombined extends PosProfileFull {
   enable_discount: number;
   multiple_cashier: number;
   edit_order_type?: number;
+  /** Computed server-side from printer rows opted in to KOT reprint. */
+  enable_kot_reprint?: number;
   view_all_status?: number;
   custom_daily_pos_close?: number;
   custom_invoice_warning_time?: number;
   enable_payment_without_printing?: number;
   custom_enable_payment_without_printing?: number;
   custom_disable_print_status_tracking?: number | boolean;
+  custom_disable_cart_kot_status?: number | boolean;
 }
 
 export interface Currency {
@@ -166,10 +172,12 @@ export async function getCombinedPosProfile(): Promise<PosProfileCombined> {
     enable_discount: limitedProfile.enable_discount,
     multiple_cashier: limitedProfile.multiple_cashier,
     edit_order_type: limitedProfile.edit_order_type,
+    enable_kot_reprint: limitedProfile.enable_kot_reprint,
     custom_invoice_warning_time: limitedProfile.custom_invoice_warning_time ?? 0,
     enable_payment_without_printing: enablePaymentWithoutPrinting,
     custom_enable_payment_without_printing: enablePaymentWithoutPrinting,
     custom_disable_print_status_tracking: limitedProfile.custom_disable_print_status_tracking ?? 0,
+    custom_disable_cart_kot_status: limitedProfile.custom_disable_cart_kot_status ?? 0,
   };
 
   return combinedProfile;

@@ -905,20 +905,19 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
     dict shape sync_order() used to build inline, and sync_order() must
     delegate to it rather than re-deriving prices itself."""
 
+    @patch("ury.ury.doctype.ury_order.ury_order._department_warehouse_for_item", return_value=None)
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_list")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
-    def test_price_items_for_invoice_shape(self, mock_get_value, mock_get_list):
+    def test_price_items_for_invoice_shape(self, mock_get_value, mock_get_list, mock_get_all, _mock_wh):
         def get_value_side_effect(doctype, filters, fieldname=None, **kwargs):
-            if doctype == "URY Menu Item":
-                return "Starters"
             if doctype == "POS Profile":
                 return "Cost Center A"
             return None
 
         mock_get_value.side_effect = get_value_side_effect
-        mock_price = MagicMock()
-        mock_price.price_list_rate = 150
-        mock_get_list.return_value = [mock_price]
+        mock_get_all.return_value = [frappe._dict(item="Biryani", course="Starters")]
+        mock_get_list.return_value = [frappe._dict(item_code="Biryani", price_list_rate=150)]
 
         items = [{"item": "Biryani", "item_name": "Biryani", "qty": 2, "comment": "less spicy", "reservation_line_key": "ref:Biryani:POS-1"}]
         result = price_items_for_invoice(items, "Standard Selling", "Test Profile", "Branch A", "Menu A")
@@ -935,9 +934,42 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
         self.assertEqual(row["cost_center"], "Cost Center A")
         self.assertEqual(row["reservation_line_key"], "ref:Biryani:POS-1")
 
+    @patch("ury.ury.doctype.ury_order.ury_order._department_warehouse_for_item", return_value=None)
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_list")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
-    def test_price_items_for_invoice_throws_on_missing_price(self, mock_get_value, mock_get_list):
+    def test_price_items_for_invoice_reads_all_lines_at_once(self, mock_get_value, mock_get_list, mock_get_all, _mock_wh):
+        mock_get_value.return_value = "Cost Center A"
+        mock_get_all.return_value = [
+            frappe._dict(item="Biryani", course="Mains"),
+            frappe._dict(item="Biryani", course="Ignored second row"),
+        ]
+        mock_get_list.return_value = [
+            frappe._dict(item_code="Tea", price_list_rate=20),
+            frappe._dict(item_code="Biryani", price_list_rate=150),
+            frappe._dict(item_code="Biryani", price_list_rate=999),
+        ]
+
+        items = [
+            {"item": "Biryani", "item_name": "Biryani", "qty": 1},
+            {"item": "Tea", "item_name": "Tea", "qty": 2},
+            {"item": "Biryani", "item_name": "Biryani", "qty": 3},
+        ]
+        result = price_items_for_invoice(items, "Standard Selling", "Test Profile", "Branch A", "Menu A")
+
+        self.assertEqual([row["rate"] for row in result], [150, 20, 150])
+        self.assertEqual(result[0]["custom_course"], "Mains")
+        self.assertNotIn("custom_course", result[1])
+        self.assertEqual(mock_get_all.call_count, 1)
+        self.assertEqual(mock_get_list.call_count, 1)
+        self.assertEqual(mock_get_list.call_args.kwargs["filters"]["item_code"], ["in", ["Biryani", "Tea"]])
+        cost_center_reads = [c for c in mock_get_value.call_args_list if c.args[0] == "POS Profile"]
+        self.assertEqual(len(cost_center_reads), 1)
+
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all", return_value=[])
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_list")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
+    def test_price_items_for_invoice_throws_on_missing_price(self, mock_get_value, mock_get_list, _mock_get_all):
         mock_get_value.return_value = None
         mock_get_list.return_value = []
 
@@ -1105,6 +1137,48 @@ class TestGetTableOrderContext(FrappeTestCase):
             return_value=[{"name": assigned_room, "branch": user_branch}],
         ):
             return get_table_order_context("T1")
+
+    def test_reprint_kot_follows_profile_switch(self):
+        table_doc = self._table_doc()
+        invoice_doc = self._invoice_doc(waiter="captain@example.com")
+
+        enabled = self._run(
+            session_user="captain@example.com",
+            table_doc=table_doc,
+            invoice_doc=invoice_doc,
+            pos_profile=_make_pos_profile(custom_enable_kot_reprint=1),
+            user_roles=["URY Captain"],
+        )
+        self.assertTrue(enabled["permissions"]["reprint_kot"])
+
+        disabled = self._run(
+            session_user="captain@example.com",
+            table_doc=table_doc,
+            invoice_doc=invoice_doc,
+            pos_profile=_make_pos_profile(custom_enable_kot_reprint=0),
+            user_roles=["URY Captain"],
+        )
+        self.assertFalse(disabled["permissions"]["reprint_kot"])
+
+    def test_reprint_kot_allowed_for_billing_user_on_other_captains_order(self):
+        result = self._run(
+            session_user="cashier@example.com",
+            table_doc=self._table_doc(),
+            invoice_doc=self._invoice_doc(waiter="captain_b@example.com"),
+            pos_profile=_make_pos_profile(role_allowed_for_billing=["URY Cashier"], custom_enable_kot_reprint=1),
+            user_roles=["URY Cashier"],
+        )
+        self.assertTrue(result["permissions"]["reprint_kot"])
+
+    def test_reprint_kot_denied_for_other_captains_order_even_when_available(self):
+        result = self._run(
+            session_user="captain_a@example.com",
+            table_doc=self._table_doc(),
+            invoice_doc=self._invoice_doc(waiter="captain_b@example.com"),
+            pos_profile=_make_pos_profile(custom_enable_kot_reprint=1),
+            user_roles=["URY Captain"],
+        )
+        self.assertFalse(result["permissions"]["reprint_kot"])
 
     def test_free_table_no_order(self):
         """A free table has no owner to protect: view/modify default open."""
