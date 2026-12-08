@@ -42,7 +42,13 @@ def validate(doc, method=None):
 		key = (budget.name, distribution.name, row.expense_account, dimension[0], dimension[1])
 		groups.setdefault(
 			key,
-			{"budget": budget, "distribution": distribution, "amount": 0, "dimension": dimension},
+			{
+				"budget": budget,
+				"distribution": distribution,
+				"amount": 0,
+				"dimension": dimension,
+				"cost_center": row.cost_center,
+			},
 		)
 		groups[key]["amount"] += flt(row.amount)
 
@@ -82,7 +88,7 @@ def validate(doc, method=None):
 				"branch": group["dimension"][1] if dimension[0] == "branch" else None,
 			}
 		)
-		_upsert_reservation(doc, branch, budget, distribution, account, dimension, amount)
+		_upsert_reservation(doc, branch, budget, distribution, account, group["cost_center"], dimension, amount)
 
 	selected_role = above_role if requires_above_budget else up_to_role
 	total = sum(group["amount"] for group in groups.values())
@@ -406,7 +412,7 @@ def _release_stale_reservations(doc, active_periods):
 			reservation.save(ignore_permissions=True)
 
 
-def _upsert_reservation(doc, branch, budget, distribution, account, dimension, amount):
+def _upsert_reservation(doc, branch, budget, distribution, account, cost_center, dimension, amount):
 	filters = {
 		"reference_doctype": doc.doctype,
 		"reference_name": doc.name,
@@ -414,12 +420,11 @@ def _upsert_reservation(doc, branch, budget, distribution, account, dimension, a
 		"budget_distribution": distribution.name,
 	}
 	name = frappe.db.exists("URY Budget Reservation", filters)
-	dim_type, dim_value = dimension if dimension else (None, None)
 	values = {
 		"branch": branch,
 		"company": budget.company,
 		"expense_account": account,
-		"cost_center": dim_value if dim_type == "cost_center" else None,
+		"cost_center": cost_center,
 		"period_start": distribution.start_date,
 		"period_end": distribution.end_date,
 		"amount": max(flt(amount), 0),
