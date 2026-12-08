@@ -271,38 +271,38 @@ def get_approval_custom_fields():
 		{
 			"fieldname": "custom_ury_backdated_lock_day",
 			"fieldtype": "Int",
-			"label": "Previous Month Lock Day",
+			"label": "Month Lock Day",
 			"default": "5",
 			"insert_after": "custom_ury_enable_backdated_control",
 			"description": (
-				"Day of the following month, from 1 to 31, when a previous-month lock becomes active. "
-				"Example: 5 activates the October lock on November 5, subject to P&L finalization settings."
+				"Day of the following month when the previous month becomes locked. Example: 5 means "
+				"October entries become locked on November 5. The value is automatically capped to the "
+				"actual number of days in the following month (e.g., February limits it to 28 or 29)."
 			),
 		},
-		_check(
+		{
+			"fieldname": "custom_ury_pnl_finalization_required",
+			"fieldtype": "Check",
+			"label": "P&L Finalization Required",
+			"default": "0",
+			"insert_after": "custom_ury_backdated_lock_day",
+			"hidden": 1,
+			"description": "This setting is currently unused and is retained for historical compatibility.",
+		},
+		_table_multiselect(
+			"custom_ury_backdated_approval_roles",
+			"Backdated Exception Approval Roles",
 			"custom_ury_pnl_finalization_required",
-			"P&L Finalization Required",
-			"custom_ury_backdated_lock_day",
-			default="1",
+			options="URY Backdated Approval Role",
 			description=(
-				"Require the month to be finalized through URY Period Lock before it is treated as locked. "
-				"If disabled, locking depends only on Previous Month Lock Day. Example: finalize October "
-				"before October backdated entries require approval."
-			),
-		),
-		_table(
-			"custom_ury_backdated_approval_levels",
-			"Backdated Exception Approval Levels",
-			"custom_ury_pnl_finalization_required",
-			description=(
-				"Assign approvers for locked-period exceptions in authority order. Example: Level 1 = "
-				"Restaurant Manager and Level 2 = Finance Head."
+				"Select one or more roles allowed to approve backdated entries. The selected order "
+				"determines the escalation sequence. Example: Restaurant Manager, then Finance Head."
 			),
 		),
 		_table(
 			"custom_ury_notification_rules",
 			"Approval Alert Recipients",
-			"custom_ury_backdated_approval_levels",
+			"custom_ury_backdated_approval_roles",
 			options="URY Approval Notification Rule",
 			description=(
 				"Configure Telegram recipients for approval events. Recipient names must match recipients "
@@ -465,6 +465,17 @@ def _table(fieldname, label, insert_after, description=None, options="URY Approv
 	return {
 		"fieldname": fieldname,
 		"fieldtype": "Table",
+		"label": label,
+		"options": options,
+		"insert_after": insert_after,
+		"description": description,
+	}
+
+
+def _table_multiselect(fieldname, label, insert_after, description=None, options=None):
+	return {
+		"fieldname": fieldname,
+		"fieldtype": "Table MultiSelect",
 		"label": label,
 		"options": options,
 		"insert_after": insert_after,

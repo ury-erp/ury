@@ -113,11 +113,13 @@ class TestApprovalControls(IntegrationTestCase):
 			self.branch.set(ENABLE_FIELDS[control], 1)
 		if control == "backdated":
 			self.branch.custom_ury_backdated_lock_day = 5
-			self.branch.custom_ury_pnl_finalization_required = 1
+			self.branch.set("custom_ury_backdated_approval_roles", [])
+			self.branch.append("custom_ury_backdated_approval_roles", {"role": "Restaurant Manager"})
+			self.branch.append("custom_ury_backdated_approval_roles", {"role": "Finance Head"})
 		if control == "expense":
 			self.branch.custom_ury_expense_up_to_budget_approval = "Restaurant Manager"
 			self.branch.custom_ury_expense_above_budget_approval = "Finance Head"
-		else:
+		if control not in ("backdated", "expense"):
 			table = CONTROL_FIELDS.get(control, f"custom_ury_{control}_approval_levels")
 			self.branch.set(table, [])
 			level_kwargs = {"level": 1, "approver_role": "Restaurant Manager"}
@@ -1404,29 +1406,27 @@ class TestApprovalControls(IntegrationTestCase):
 		self.branch.custom_ury_expense_above_budget_approval = "Finance Head"
 		validate_branch(self.branch)
 
-	def test_approval_levels_must_form_consecutive_authority_sequence(self):
+	def test_backdated_approval_roles_require_at_least_one_role(self):
 		self.branch.custom_ury_enable_backdated_control = 1
-		for levels in ([2], [1, 3], [1, 2, 4]):
-			self.branch.set("custom_ury_backdated_approval_levels", [])
-			for level in levels:
-				self.branch.append(
-					"custom_ury_backdated_approval_levels",
-					{"level": level, "approver_role": "Finance Head"},
-				)
-			with (
-				self.subTest(levels=levels),
-				self.assertRaisesRegex(
-					frappe.ValidationError, "start at Level 1 and continue sequentially without gaps"
-				),
-			):
-				validate_branch(self.branch)
+		self.branch.set("custom_ury_backdated_approval_roles", [])
+		with self.assertRaisesRegex(
+			frappe.ValidationError, "At least one Backdated Exception Approval Role is required"
+		):
+			validate_branch(self.branch)
 
-		self.branch.set("custom_ury_backdated_approval_levels", [])
-		for level in (3, 1, 2):
-			self.branch.append(
-				"custom_ury_backdated_approval_levels",
-				{"level": level, "approver_role": "Finance Head"},
-			)
+	def test_backdated_approval_roles_reject_duplicates(self):
+		self.branch.custom_ury_enable_backdated_control = 1
+		self.branch.set("custom_ury_backdated_approval_roles", [])
+		self.branch.append("custom_ury_backdated_approval_roles", {"role": "Finance Head"})
+		self.branch.append("custom_ury_backdated_approval_roles", {"role": "Finance Head"})
+		with self.assertRaisesRegex(frappe.ValidationError, "Duplicate role"):
+			validate_branch(self.branch)
+
+	def test_backdated_approval_roles_accept_multiple_distinct_roles(self):
+		self.branch.custom_ury_enable_backdated_control = 1
+		self.branch.set("custom_ury_backdated_approval_roles", [])
+		self.branch.append("custom_ury_backdated_approval_roles", {"role": "Restaurant Manager"})
+		self.branch.append("custom_ury_backdated_approval_roles", {"role": "Finance Head"})
 		validate_branch(self.branch)
 
 	def test_payment_level_sequences_are_independent_per_rule_group(self):
@@ -1763,7 +1763,6 @@ class TestApprovalControls(IntegrationTestCase):
 	def test_backdated_control_before_lock_day_does_not_require_exception(self):
 		self._configure("backdated")
 		self.branch.custom_ury_backdated_lock_day = 5
-		self.branch.custom_ury_pnl_finalization_required = 0
 		self.branch.save(ignore_permissions=True)
 		posting_date = getdate(add_months(nowdate(), -1))
 		with patch("ury.ury.approval.periods.nowdate", return_value=get_first_day(nowdate())):
@@ -1774,10 +1773,9 @@ class TestApprovalControls(IntegrationTestCase):
 			)
 		)
 
-	def test_finalized_period_respects_exact_lock_day_boundary(self):
+	def test_backdated_period_respects_exact_lock_day_boundary(self):
 		self._configure("backdated")
 		previous_month = get_first_day(add_months(nowdate(), -1))
-		periods.finalize_period(self.branch.name, previous_month.year, previous_month.month)
 		activation_date = add_days(
 			get_first_day(add_months(previous_month, 1)), self.branch.custom_ury_backdated_lock_day - 1
 		)
@@ -1799,14 +1797,10 @@ class TestApprovalControls(IntegrationTestCase):
 		self.branch2.custom_ury_master_approval_control = 1
 		self.branch2.custom_ury_enable_backdated_control = 1
 		self.branch2.custom_ury_backdated_lock_day = 6
-		self.branch2.custom_ury_pnl_finalization_required = 1
-		self.branch2.set(
-			"custom_ury_backdated_approval_levels", [{"level": 1, "approver_role": "Finance Head"}]
-		)
+		self.branch2.set("custom_ury_backdated_approval_roles", [])
+		self.branch2.append("custom_ury_backdated_approval_roles", {"role": "Finance Head"})
 		self.branch2.save(ignore_permissions=True)
 		previous_month = get_first_day(add_months(nowdate(), -1))
-		for branch in (self.branch, self.branch2):
-			periods.finalize_period(branch.name, previous_month.year, previous_month.month)
 		first_activation = add_days(get_first_day(add_months(previous_month, 1)), 4)
 		second_activation = add_days(get_first_day(add_months(previous_month, 1)), 5)
 		with patch("ury.ury.approval.periods.nowdate", return_value=first_activation):
@@ -1815,20 +1809,22 @@ class TestApprovalControls(IntegrationTestCase):
 		with patch("ury.ury.approval.periods.nowdate", return_value=second_activation):
 			self.assertTrue(periods._locked_period(self.branch2.name, previous_month))
 
-	def test_posting_before_first_finalization_does_not_require_exception(self):
+	def test_posting_before_locked_month_does_not_require_exception(self):
 		self._configure("backdated")
 		previous_month = get_first_day(add_months(nowdate(), -1))
+		posting_date = add_days(previous_month, -1)
+		# The month before previous_month is not locked until the lock day of
+		# its following month (i.e. previous_month) arrives.
 		activation_date = add_days(
-			get_first_day(add_months(previous_month, 1)), self.branch.custom_ury_backdated_lock_day - 1
+			get_first_day(add_months(posting_date, 1)), self.branch.custom_ury_backdated_lock_day - 1
 		)
-		with patch("ury.ury.approval.periods.nowdate", return_value=activation_date):
-			self.assertIsNone(periods._locked_period(self.branch.name, add_days(previous_month, -1)))
+		with patch("ury.ury.approval.periods.nowdate", return_value=add_days(activation_date, -1)):
+			self.assertIsNone(periods._locked_period(self.branch.name, posting_date))
 
 	def test_rejected_backdated_journal_entry_cannot_submit(self):
 		self._configure("backdated")
 		self.approver.add_roles("Finance Head")
 		previous_month = get_first_day(add_months(nowdate(), -1))
-		periods.finalize_period(self.branch.name, previous_month.year, previous_month.month)
 		activation_date = add_days(
 			get_first_day(add_months(previous_month, 1)), self.branch.custom_ury_backdated_lock_day - 1
 		)
@@ -1870,17 +1866,6 @@ class TestApprovalControls(IntegrationTestCase):
 	def test_locked_period_requires_approval_and_alert(self):
 		self._configure("backdated")
 		previous_month = get_first_day(add_months(nowdate(), -1))
-		with self.assertRaises(frappe.PermissionError):
-			frappe.get_doc(
-				{
-					"doctype": "URY Period Lock",
-					"branch": self.branch.name,
-					"period_start": previous_month,
-					"period_end": previous_month,
-					"status": "Finalized",
-				}
-			).insert(ignore_permissions=True)
-		periods.finalize_period(self.branch.name, previous_month.year, previous_month.month)
 		activation_date = add_days(
 			get_first_day(add_months(previous_month, 1)), self.branch.custom_ury_backdated_lock_day - 1
 		)
@@ -1906,24 +1891,16 @@ class TestApprovalControls(IntegrationTestCase):
 			)
 			with self.assertRaises(frappe.PermissionError):
 				periods.before_submit(doc)
-			reopened = periods.reopen_period(self.branch.name, previous_month.year, previous_month.month)
-			self.assertFalse(periods._locked_period(self.branch.name, previous_month))
-			self.assertFalse(periods._locked_period(self.branch.name, older_month))
-			refinalized = periods.finalize_period(self.branch.name, previous_month.year, previous_month.month)
-			self.assertEqual(refinalized.status, "Finalized")
-			self.assertEqual(refinalized.reopened_by, frappe.session.user)
-			self.assertEqual(refinalized.reopened_at, reopened.reopened_at)
 
 	def test_real_backdated_payment_requires_exception_approval(self):
 		self._configure("backdated")
-		self.branch.set("custom_ury_backdated_approval_levels", [])
+		self.branch.set("custom_ury_backdated_approval_roles", [])
 		self.branch.append(
-			"custom_ury_backdated_approval_levels",
-			{"level": 1, "approver_role": "Restaurant Manager"},
+			"custom_ury_backdated_approval_roles",
+			{"role": "Restaurant Manager"},
 		)
 		self.branch.save(ignore_permissions=True)
 		previous_month = getdate(add_months(nowdate(), -1))
-		periods.finalize_period(self.branch.name, previous_month.year, previous_month.month)
 		activation_date = add_days(
 			get_first_day(add_months(previous_month, 1)), self.branch.custom_ury_backdated_lock_day - 1
 		)

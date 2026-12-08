@@ -8,7 +8,7 @@ from frappe.utils import flt
 CONTROL_FIELDS = {
 	"purchase_price": "custom_ury_purchase_approval_levels",
 	"purchase_total": "custom_ury_purchase_approval_levels",
-	"backdated": "custom_ury_backdated_approval_levels",
+	"backdated": "custom_ury_backdated_approval_roles",
 }
 
 ENABLE_FIELDS = {
@@ -47,10 +47,16 @@ def validate_branch(doc, method=None):
 		_validate_payment_groups(doc.get("custom_ury_payment_approval_levels") or [])
 
 	if doc.get(ENABLE_FIELDS["backdated"]):
-		_validate_sequential_levels(
-			sorted(doc.get("custom_ury_backdated_approval_levels") or [], key=lambda row: row.level),
-			_("Backdated Exception Approval"),
-		)
+		roles = doc.get("custom_ury_backdated_approval_roles") or []
+		if not roles:
+			frappe.throw(_("At least one Backdated Exception Approval Role is required when Backdated Control is enabled"))
+		seen = set()
+		for row in roles:
+			if not row.role:
+				frappe.throw(_("Every Backdated Exception Approval Role row must have a Role"))
+			if row.role in seen:
+				frappe.throw(_("Duplicate role {0} in Backdated Exception Approval Roles").format(row.role))
+			seen.add(row.role)
 
 	if doc.get(ENABLE_FIELDS["expense"]):
 		if not doc.get("custom_ury_expense_up_to_budget_approval"):
@@ -60,7 +66,7 @@ def validate_branch(doc, method=None):
 
 	lock_day = doc.get("custom_ury_backdated_lock_day")
 	if lock_day and not 1 <= lock_day <= 31:
-		frappe.throw(_("Backdated Lock Day must be between 1 and 31"))
+		frappe.throw(_("Month Lock Day must be between 1 and 31"))
 
 
 def _validate_payment_groups(rows):
@@ -144,8 +150,18 @@ def get_approval_levels(branch, control_type, doc=None):
 	config = frappe.get_doc("Branch", branch)
 	if control_type == "payment":
 		return get_payment_levels(config, doc)
+	if control_type == "backdated":
+		return _backdated_levels(config)
 	rows = config.get(CONTROL_FIELDS[control_type]) or []
 	return [_level_dict(row) for row in sorted(rows, key=lambda row: row.level)]
+
+
+def _backdated_levels(config):
+	roles = config.get("custom_ury_backdated_approval_roles") or []
+	return [
+		{"level": index + 1, "approver_role": row.role, "approver_user": None}
+		for index, row in enumerate(roles)
+	]
 
 
 def get_payment_levels(config, doc):

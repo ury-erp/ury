@@ -97,25 +97,8 @@ def _locked_period(branch, posting_date):
 	posting_date = getdate(posting_date)
 	if posting_date >= get_first_day(getdate(nowdate())):
 		return None
-	if config.custom_ury_pnl_finalization_required:
-		periods = frappe.get_all(
-			"URY Period Lock",
-			filters={
-				"branch": branch,
-				"period_end": [">=", posting_date],
-				"status": "Finalized",
-			},
-			fields=["period_start", "period_end"],
-			order_by="period_end asc",
-			limit=1,
-		)
-		if not periods:
-			return None
-		period_start = getdate(periods[0].period_start)
-		period_end = getdate(periods[0].period_end)
-	else:
-		period_start = get_first_day(posting_date)
-		period_end = get_last_day(posting_date)
+	period_start = get_first_day(posting_date)
+	period_end = get_last_day(posting_date)
 	next_month = get_first_day(add_months(period_start, 1))
 	lock_day = min(config.custom_ury_backdated_lock_day or 5, get_last_day(next_month).day)
 	activation_date = add_days(next_month, lock_day - 1)

@@ -66,3 +66,4 @@ ury.patches.v3_55.separate_expense_approval_levels
 ury.patches.v3_56.align_approval_control_configuration
 ury.patches.v3_57.add_approval_notification_fields
 ury.patches.v3_58.cleanup_approval_general_settings
+ury.patches.v3_60.migrate_backdated_approval_levels_to_roles
