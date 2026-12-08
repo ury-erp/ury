@@ -608,6 +608,21 @@ describe('Order page flow', () => {
     ).toBeInTheDocument()
   })
 
+  it('stacks the header above the mobile customer band so the actions menu is not covered', async () => {
+    const user = userEvent.setup()
+    resetFixtures({ existingOrder: false, withCart: true })
+    render(<OrderPage />)
+
+    await user.click(screen.getByRole('button', { name: 'Review Order' }))
+
+    // jsdom does not compute stacking, so guard the z-index classes directly.
+    // The actions dropdown lives inside the header's stacking context; the header
+    // must outrank the customer band (z-30), which outranks the footer (z-20).
+    expect(screen.getByTestId('order-header')).toHaveClass('relative', 'z-40')
+    expect(screen.getByTestId('order-customer-section')).toHaveClass('relative', 'z-30')
+    expect(screen.getByTestId('order-footer')).toHaveClass('z-20')
+  })
+
   it('blocks sync when no customer is selected', async () => {
     const user = userEvent.setup()
     resetFixtures({
