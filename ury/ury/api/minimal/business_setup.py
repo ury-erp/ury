@@ -187,6 +187,38 @@ def _prepare_and_insert_item(item_data):
     return doc
 
 
+def _get_or_create_production_department(branch_name, company, warehouse):
+    """Return the URY Production Department for a branch, creating "Kitchen - <branch>" if none exists."""
+    department = frappe.db.get_value(
+        "URY Production Department",
+        {"branch": branch_name, "company": company, "enabled": 1},
+        "name",
+        order_by="creation asc",
+    )
+    if department:
+        return department
+
+    department_name = f"Kitchen - {branch_name}"
+    if frappe.db.exists("URY Production Department", department_name):
+        return department_name
+
+    cost_center = frappe.db.get_value("Company", company, "cost_center") or frappe.db.get_value(
+        "Cost Center", {"company": company, "is_group": 0}, "name"
+    )
+    if not cost_center:
+        frappe.throw(_("No Cost Center found for Company {0}").format(company))
+
+    return frappe.get_doc({
+        "doctype": "URY Production Department",
+        "department_name": department_name,
+        "enabled": 1,
+        "company": company,
+        "branch": branch_name,
+        "department_warehouse": warehouse,
+        "cost_center": cost_center,
+    }).insert(ignore_permissions=True).name
+
+
 def _run_configure_data(data, results, user):
     # Step 0: Preparing setup
     frappe.publish_realtime("ury_configure_progress", {"step": 0, "status": "loading"}, user=user)
@@ -579,23 +611,30 @@ def _run_configure_data(data, results, user):
             p_doc.save(ignore_permissions=True)
             results["pos_profile"] = pos_profile_name
 
-        # Create URY Production Unit
+    except Exception as e:
+        frappe.log_error(frappe.get_traceback(), "Failed to create POS Profile")
+        results["pos_profile_error"] = str(e)
+
+    # 9. URY Production Unit (requires a URY Production Department)
+    try:
         production_unit_name = f"Kitchen - {branch_name}"
         if not frappe.db.exists("URY Production Unit", production_unit_name):
+            warehouse_name = f"Finished Goods - {frappe.db.get_value('Company', default_company, 'abbr')}"
+            department = _get_or_create_production_department(branch_name, default_company, warehouse_name)
             prod_doc = frappe.get_doc({
                 "doctype": "URY Production Unit",
                 "production": production_unit_name,
-                "pos_profile": pos_profile_name,
+                "pos_profile": branch_name if frappe.db.exists("POS Profile", branch_name) else None,
                 "branch": branch_name,
                 "warehouse": warehouse_name,
+                "department": department,
                 "item_groups": [{"item_group": item_group}]
             })
             prod_doc.insert(ignore_permissions=True)
             results["production_unit"] = prod_doc.name
-
     except Exception as e:
-        frappe.log_error(frappe.get_traceback(), "Failed to create POS Profile")
-        results["pos_profile_error"] = str(e)
+        frappe.log_error(frappe.get_traceback(), "Failed to create URY Production Unit")
+        results["production_unit_error"] = str(e)
 
     frappe.db.set_single_value("System Settings", "setup_complete", 1)
 

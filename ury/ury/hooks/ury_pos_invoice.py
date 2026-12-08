@@ -7,6 +7,7 @@ from ury.ury.utils.branch_settings import (
 from datetime import datetime
 from frappe.utils import now_datetime, get_time, now, flt, getdate, get_first_day, get_last_day, get_datetime
 from ury.ury.doctype.ury_order.ury_order import release_merge_cluster_tables
+from ury.ury.api.table_occupancy import publish_table_occupancy_updates
 from ury.ury.doctype.staff_discount_policy.staff_discount_policy import get_applicable_policy
 
 
@@ -414,6 +415,11 @@ def validate_invoice_print(doc, method):
     if not doc.restaurant_table:
         return
 
+    # cancel_order() submits a draft only to cancel it; printing is not required.
+    # Flags are server-side only and cannot be set from a request payload.
+    if doc.flags.get("ury_cancel_order"):
+        return
+
     pos_profile = getattr(doc, "pos_profile", None)
     if pos_profile:
         enable_pwp = frappe.db.get_value(
@@ -690,6 +696,7 @@ def on_submit(doc, method):
 
 def release_merged_tables(doc):
 
+    released_tables = []
     invoices = [doc]
 
     if doc.custom_merged_pos_invoice:
@@ -721,3 +728,6 @@ def release_merged_tables(doc):
             },
             update_modified=False,
         )
+        released_tables.append(invoice.restaurant_table)
+
+    publish_table_occupancy_updates(released_tables)

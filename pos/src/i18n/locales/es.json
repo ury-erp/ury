@@ -338,7 +338,9 @@
     "reserved_for": "Reservada para {{time}}",
     "reserved_choose_another": "La mesa {{table}} está reservada para {{time}}. Selecciona otra mesa.",
     "assigned_to": "Asignada a {{owner}}",
-    "table_occupied": "Esta mesa está ocupada"
+    "table_occupied": "Esta mesa está ocupada",
+    "attention_badge_label": "Necesita atención",
+    "attention_badge_tooltip": "Ocupada durante {{minutes}} minutos o más — necesita atención"
   },
   "reservations": {
     "page_title": "Reservas",

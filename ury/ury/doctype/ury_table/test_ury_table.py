@@ -18,8 +18,12 @@ Branch names are passed explicitly: the `make_branch()` factory otherwise
 falls back to Faker, which is not installed on every bench.
 """
 
+import json
+import os
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import cint
 
 from ury.ury.tests.factories import make_branch
 
@@ -76,3 +80,19 @@ class TestURYTable(FrappeTestCase):
 		table = frappe.get_doc({"doctype": "URY Table", "restaurant_room": "Any Room"})
 		with self.assertRaises(frappe.ValidationError):
 			table.autoname()
+
+	def test_disabled_field_schema_default(self):
+		# The `disabled` Check (default 0, shown in list view) drives the
+		# new-selection exclusion in reservation availability and the desk
+		# order form's table grid. Asserted at JSON-source level so it runs
+		# before `bench migrate` syncs the column into `tabURY Table`.
+		json_path = os.path.join(os.path.dirname(__file__), "ury_table.json")
+		with open(json_path) as f:
+			meta = json.load(f)
+
+		field = next((f for f in meta["fields"] if f.get("fieldname") == "disabled"), None)
+		self.assertIsNotNone(field, "URY Table must define a `disabled` field")
+		self.assertEqual(field["fieldtype"], "Check")
+		self.assertEqual(field["default"], "0")
+		self.assertEqual(cint(field["in_list_view"]), 1)
+		self.assertIn("disabled", meta["field_order"])

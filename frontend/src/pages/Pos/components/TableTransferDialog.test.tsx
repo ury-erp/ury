@@ -4,6 +4,36 @@ import userEvent from '@testing-library/user-event';
 import TableTransferDialog from './TableTransferDialog';
 import type { Table } from '../lib/table-api';
 
+// The shared naturalCompare lives in @ury/core; fall back to the same contract
+// until that export lands (see table-utils.test.ts).
+const { naturalCompareFallback } = vi.hoisted(() => {
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const naturalCompareFallback = (
+    a: string | null | undefined,
+    b: string | null | undefined,
+  ): number => {
+    const sa = a ?? '';
+    const sb = b ?? '';
+    if (sa === sb) return 0;
+    if (sa === '') return -1;
+    if (sb === '') return 1;
+    const order = collator.compare(sa, sb);
+    if (order !== 0) return order;
+    return sa < sb ? -1 : 1;
+  };
+  return { naturalCompareFallback };
+});
+
+vi.mock('@ury/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@ury/core')>();
+  return {
+    ...actual,
+    naturalCompare:
+      (actual as { naturalCompare?: typeof naturalCompareFallback }).naturalCompare ??
+      naturalCompareFallback,
+  };
+});
+
 vi.mock('../i18n', () => ({
   t: (key: string) => key,
 }));
@@ -18,6 +48,8 @@ const mockTable = (name: string = 'T1'): Table => ({
   table_shape: 'Rectangle' as const,
   no_of_seats: 4,
   occupied: 0,
+  latest_invoice_time: null,
+  is_take_away: 0,
 });
 
 describe('TableTransferDialog', () => {
@@ -85,6 +117,28 @@ describe('TableTransferDialog', () => {
       expect(screen.getByText('Main Hall')).toBeInTheDocument();
       expect(screen.getByText('Bar')).toBeInTheDocument();
     });
+  });
+
+  it('lists destination tables in natural name order within a room', () => {
+    const tables = [mockTable('T-10'), mockTable('T-2'), mockTable('T-1')];
+
+    render(
+      <TableTransferDialog
+        open={true}
+        onOpenChange={() => {}}
+        sourceTable={mockTable('T-0')}
+        destinationTables={tables}
+        onConfirm={() => Promise.resolve()}
+      />
+    );
+
+    const following = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(
+      screen.getByText('T-1').compareDocumentPosition(screen.getByText('T-2')) & following
+    ).toBeTruthy();
+    expect(
+      screen.getByText('T-2').compareDocumentPosition(screen.getByText('T-10')) & following
+    ).toBeTruthy();
   });
 
   it('allows selecting a destination table', async () => {

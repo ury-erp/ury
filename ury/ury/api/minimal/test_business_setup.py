@@ -3,7 +3,14 @@ from unittest.mock import patch, MagicMock
 
 import frappe
 
-from ury.ury.api.minimal.business_setup import submit_configure_data, _prepare_and_insert_item
+from ury.ury.api.minimal.business_setup import (
+    _get_or_create_production_department,
+    _prepare_and_insert_item,
+    _run_configure_data,
+    submit_configure_data,
+)
+
+MODULE = "ury.ury.api.minimal.business_setup"
 
 
 class TestSubmitConfigureDataGuard(unittest.TestCase):
@@ -162,6 +169,103 @@ class TestPrepareAndInsertItem(unittest.TestCase):
 
         self.assertEqual(item_data.get("gst_hsn_code"), "999512")
         mock_doc.insert.assert_called_once_with(ignore_permissions=True)
+
+
+class TestGetOrCreateProductionDepartment(unittest.TestCase):
+    """Mock-based tests for the department lookup used by the onboarding production unit."""
+
+    @patch(f"{MODULE}.frappe.get_doc")
+    @patch(f"{MODULE}.frappe.db.get_value", return_value="Existing Kitchen")
+    def test_existing_branch_department_is_reused(self, mock_get_value, mock_get_doc):
+        result = _get_or_create_production_department("Branch A", "Company A", "Finished Goods - CA")
+
+        self.assertEqual(result, "Existing Kitchen")
+        filters = mock_get_value.call_args.args[1]
+        self.assertEqual(filters, {"branch": "Branch A", "company": "Company A", "enabled": 1})
+        mock_get_doc.assert_not_called()
+
+    @patch(f"{MODULE}.frappe.get_doc")
+    @patch(f"{MODULE}.frappe.db.exists", return_value=False)
+    @patch(f"{MODULE}.frappe.db.get_value")
+    def test_department_created_with_mandatory_fields(self, mock_get_value, _mock_exists, mock_get_doc):
+        # branch lookup: none; Company.cost_center: "Main - CA"
+        mock_get_value.side_effect = [None, "Main - CA"]
+        mock_get_doc.return_value.insert.return_value.name = "Kitchen - Branch A"
+
+        result = _get_or_create_production_department("Branch A", "Company A", "Finished Goods - CA")
+
+        self.assertEqual(result, "Kitchen - Branch A")
+        payload = mock_get_doc.call_args.args[0]
+        self.assertEqual(payload["doctype"], "URY Production Department")
+        self.assertEqual(payload["department_name"], "Kitchen - Branch A")
+        self.assertEqual(payload["company"], "Company A")
+        self.assertEqual(payload["branch"], "Branch A")
+        self.assertEqual(payload["department_warehouse"], "Finished Goods - CA")
+        self.assertEqual(payload["cost_center"], "Main - CA")
+
+    @patch(f"{MODULE}.frappe.get_doc")
+    @patch(f"{MODULE}.frappe.db.exists", return_value=False)
+    @patch(f"{MODULE}.frappe.db.get_value", return_value=None)
+    def test_missing_cost_center_raises(self, _mock_get_value, _mock_exists, mock_get_doc):
+        with self.assertRaises(frappe.ValidationError):
+            _get_or_create_production_department("Branch A", "Company A", "Finished Goods - CA")
+        mock_get_doc.assert_not_called()
+
+
+class TestRunConfigureDataProductionUnit(unittest.TestCase):
+    """Integration: _run_configure_data creates the production unit with a department.
+
+    Writes are rolled back in tearDown; frappe.db.commit is patched out.
+    """
+
+    BRANCH = "ZZ Onboarding PU Branch"
+
+    def setUp(self):
+        frappe.set_user("Administrator")
+        self.company = frappe.defaults.get_user_default("Company") or frappe.db.get_value("Company", {}, "name")
+        if not self.company:
+            self.skipTest("No Company on site")
+        for doctype, name in (
+            ("URY Production Unit", f"Kitchen - {self.BRANCH}"),
+            ("URY Production Department", f"Kitchen - {self.BRANCH}"),
+        ):
+            if frappe.db.exists(doctype, name):
+                self.skipTest(f"{doctype} {name} already exists on site")
+
+    def tearDown(self):
+        frappe.db.rollback()
+
+    def _run(self):
+        results = {}
+        with patch.object(frappe.db, "commit"), patch.object(frappe, "publish_realtime"), patch.object(
+            frappe.db, "set_single_value"
+        ):
+            response = _run_configure_data({"branch": {"branchName": self.BRANCH}}, results, "Administrator")
+        return response["results"]
+
+    def test_production_unit_created_with_department(self):
+        results = self._run()
+
+        self.assertNotIn("production_unit_error", results, results.get("production_unit_error"))
+        unit_name = f"Kitchen - {self.BRANCH}"
+        self.assertEqual(results.get("production_unit"), unit_name)
+
+        department = frappe.db.get_value("URY Production Unit", unit_name, "department")
+        self.assertTrue(department)
+        dept = frappe.db.get_value(
+            "URY Production Department", department, ["branch", "company", "cost_center"], as_dict=True
+        )
+        self.assertEqual(dept.branch, self.BRANCH)
+        self.assertEqual(dept.company, self.company)
+        self.assertTrue(dept.cost_center)
+
+    def test_production_unit_failure_reported_separately(self):
+        with patch(f"{MODULE}._get_or_create_production_department", side_effect=Exception("dept boom")):
+            results = self._run()
+
+        self.assertEqual(results.get("production_unit_error"), "dept boom")
+        self.assertNotIn("production_unit", results)
+        self.assertNotEqual(results.get("pos_profile_error"), "dept boom")
 
 
 if __name__ == "__main__":

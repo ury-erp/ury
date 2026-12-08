@@ -6,7 +6,7 @@ from frappe.utils import flt
 
 from ury.ury.utils.branch_settings import get_branch_menu, get_branch_room_menu
 from ury.ury.api.ury_kot_routing import resolve_production_units
-from ury.ury.api.ury_production_context import resolve_production_context
+from ury.ury.api.ury_production_context import request_doc, resolve_production_context
 # Reuse the reservation service's stable per-line key derivation instead of
 # inventing a second concept. `_line_ref` prefers an explicit client-supplied
 # identifier (reservation_line_key/name/etc.); `_line_context` falls back to
@@ -23,6 +23,43 @@ def load_json(data):
     if isinstance(data, str):
         return json.loads(data)
     return data
+
+
+def _menu_courses(menu, item_codes):
+    """{item_code: course} for `item_codes` on `menu`, in one query.
+
+    Replaces one `URY Menu Item` lookup per KOT line. First row per item wins
+    (same default ordering the per-line `get_value` used); items not on the
+    menu are absent, so `.get()` gives None as before.
+    """
+    item_codes = list(dict.fromkeys(code for code in item_codes if code))
+    if not menu or not item_codes:
+        return {}
+    courses = {}
+    for row in frappe.get_all(
+        "URY Menu Item",
+        filters={"parent": menu, "item": ["in", item_codes]},
+        fields=["item", "course"],
+    ):
+        courses.setdefault(row.item, row.course)
+    return courses
+
+
+def _kot_menu(restaurant_table, pos_invoice):
+    """Menu whose courses label the KOT lines.
+
+    Table orders use the Menu for Room row of the table's room on its branch.
+    No-table orders (Takeaway/Delivery/Aggregators/QR-pickup) use the active
+    menu of the invoice's own branch, not the acting user's session branch
+    (getBranch()), which differs for billing/back-office users operating
+    across branches (same bug class as PR #373 bug #1).
+    """
+    if restaurant_table:
+        room = frappe.db.get_value("URY Table", restaurant_table, "restaurant_room")
+        table_branch = frappe.db.get_value("URY Table", restaurant_table, "branch")
+        # Room row only, regardless of the room-wise switch (former behaviour).
+        return get_branch_room_menu(table_branch, room)
+    return get_branch_menu(pos_invoice.branch)
 
 
 # Create a list of order items from a list of input items
@@ -89,8 +126,13 @@ def create_kot_doc(
     kot_naming_series,
     production,
     validation_dedup_key=None,
+    pos_invoice=None,
+    menu=None,
 ):
-    pos_invoice = frappe.get_doc("POS Invoice", invoice_id)
+    # `process_items_for_kot` passes the invoice it already loaded and the
+    # menu it resolved once for all KOTs of the order
+    # (tracks/sa-sync-order-performance). KOT submit does not change the invoice.
+    pos_invoice = pos_invoice or frappe.get_doc("POS Invoice", invoice_id)
     order_number = pos_invoice.custom_ury_order_number
     is_aggregator = 0
     if pos_invoice.order_type == "Aggregators":
@@ -124,25 +166,12 @@ def create_kot_doc(
         # etc.) must not collide with it, so callers only pass this for that
         # first-KOT case.
         kot_doc.validation_dedup_key = validation_dedup_key
-    if restaurant_table:
-        room = frappe.db.get_value("URY Table", restaurant_table, "restaurant_room")
-        table_branch = frappe.db.get_value("URY Table", restaurant_table, "branch")
-        # Room row only, regardless of the room-wise switch (former behaviour).
-        menu = get_branch_room_menu(table_branch, room)
+    if menu is None:
+        menu = _kot_menu(restaurant_table, pos_invoice)
 
-    else:
-        # No-table orders (Takeaway/Delivery/Aggregators/QR-pickup) have no
-        # session-branch-independent context of their own -- the invoice
-        # being ticketed is the only reliable source of branch. Using
-        # getBranch() here derives the menu from the ACTING USER's session
-        # branch instead of the invoice's own branch, which is wrong
-        # whenever those differ (e.g. a billing/back-office user operating
-        # across branches). Same bug class as PR #373 bug #1
-        # (_resolve_or_create_pos_invoice not setting invoice.branch).
-        menu = get_branch_menu(pos_invoice.branch)
-
+    courses = _menu_courses(menu, [item["item_code"] for item in items])
     for item in items:
-        course = frappe.db.get_value("URY Menu Item", {"item": item["item_code"],"parent":menu}, "course")
+        course = courses.get(item["item_code"])
         kot_doc.append(
             "kot_items",
             {
@@ -157,23 +186,67 @@ def create_kot_doc(
     kot_doc.insert()
     kot_doc.submit()
 
-    # N4: additive, non-blocking Work Order creation for MADE_TO_ORDER
-    # items on this KOT. Never allowed to block/fail KOT creation itself --
-    # `create_work_orders_for_kot` already isolates and swallows per-item
-    # failures internally, but this call is wrapped defensively as well so a
-    # completely unexpected error in that module can never propagate into
-    # the live KOT-creation path.
+    # MADE_TO_ORDER Work Orders (and the "On KOT Create" posting that depends
+    # on them) are created by a background job after this transaction
+    # commits, not inside the order request: creating and submitting a Work
+    # Order per line was the largest in-request cost that nothing in the
+    # response depends on (tracks/sa-defer-mto-work-orders). Nothing is
+    # enqueued if the order rolls back. The enqueue itself must never fail
+    # the order; if it does, the Work Order is created when the item is
+    # posted (see `_ensure_work_order_created` in the posting service).
     try:
-        from ury.ury.api.ury_mto_work_order_service import create_work_orders_for_kot
-
-        create_work_orders_for_kot(kot_doc.name)
+        frappe.enqueue(
+            "ury.ury.api.ury_kot_generate.run_kot_create_production",
+            queue="short",
+            kot_name=kot_doc.name,
+            enqueue_after_commit=True,
+        )
     except Exception:
         frappe.log_error(
-            title="ury_kot_generate.create_kot_doc: MTO Work Order creation failed",
+            title="ury_kot_generate.create_kot_doc: enqueue KOT production job failed",
             message=frappe.get_traceback(),
         )
 
     return kot_doc.name
+
+
+def run_kot_create_production(kot_name):
+    """Background job: Work Orders, then "On KOT Create" posting, for one KOT.
+
+    N4: additive, non-blocking Work Order creation for MADE_TO_ORDER items on
+    this KOT. `create_work_orders_for_kot` already isolates and swallows
+    per-item failures; it is wrapped here as well so that a completely
+    unexpected error in that module cannot stop the posting step below.
+
+    "On KOT Create" manufacture posting must run after the Work Orders exist
+    so the Manufacture Stock Entry links to its Work Order (otherwise the Work
+    Order never leaves "Not Started"). Failures stay on the posting intents /
+    Error Log. Other triggers (KOT serve, bill print) do not depend on this
+    job having run: posting creates a missing Work Order itself.
+    """
+    try:
+        from ury.ury.api.ury_mto_work_order_service import create_work_orders_for_kot
+
+        create_work_orders_for_kot(kot_name)
+    except Exception:
+        frappe.log_error(
+            title="ury_kot_generate.run_kot_create_production: MTO Work Order creation failed",
+            message=frappe.get_traceback(),
+        )
+
+    try:
+        from ury.ury.api.ury_production_settings import get_manufacture_trigger_time
+
+        if get_manufacture_trigger_time() == "On KOT Create":
+            from ury.ury.api.ury_fulfilment_posting_service import post_intents_for_kot
+
+            post_intents_for_kot(kot_name)
+    except Exception:
+        frappe.log_error(
+            title="ury_kot_generate.run_kot_create_production: On KOT Create posting failed",
+            message=frappe.get_traceback(),
+        )
+
 
 # Function to get all production item groups for a given branch
 def get_all_production_item_groups(branch):
@@ -209,10 +282,13 @@ def process_items_for_kot(
     pos_profile_id,
     kot_naming_series,
     kot_type,
+    pos_invoice=None,
+    pos_profile=None,
 ):
     kot_items = create_order_items(items)
-    pos_profile = frappe.get_doc("POS Profile", pos_profile_id)
-    pos_invoice = frappe.get_doc("POS Invoice", invoice_id)
+    pos_profile = pos_profile or frappe.get_doc("POS Profile", pos_profile_id)
+    pos_invoice = pos_invoice or frappe.get_doc("POS Invoice", invoice_id)
+    menu = None
 
     created_kot_names = []
 
@@ -270,6 +346,8 @@ def process_items_for_kot(
             )
 
     # Create one KOT per production unit
+    if production_items_map:
+        menu = _kot_menu(restaurant_table, pos_invoice)
     for production_unit, production_items in production_items_map.items():
         invoice_exist = frappe.db.exists(
             "URY KOT",
@@ -302,6 +380,8 @@ def process_items_for_kot(
             kot_naming_series,
             production_unit,
             validation_dedup_key=validation_dedup_key,
+            pos_invoice=pos_invoice,
+            menu=menu,
         )
         created_kot_names.append(kot_name)
 
@@ -319,11 +399,13 @@ def process_items_for_cancel_kot(
     cancel_kot_naming_series,
     kot_type,
     invoiceItems,
+    pos_invoice=None,
+    pos_profile=None,
 ):
 
     kot_items = create_order_items(items)
-    pos_profile = frappe.get_doc("POS Profile", pos_profile_id)
-    pos_invoice = frappe.get_doc("POS Invoice", invoice_id)
+    pos_profile = pos_profile or frappe.get_doc("POS Profile", pos_profile_id)
+    pos_invoice = pos_invoice or frappe.get_doc("POS Invoice", invoice_id)
 
     created_kot_names = []
 
@@ -401,21 +483,35 @@ def create_cancel_kot_doc(
     # item_code lines (different comments/courses, or a plain duplicate) be
     # told apart. Fall back to the legacy item_code match only when no line
     # key is available on either side (older/aggregator payloads).
+    #
+    # The KOT lines of every listed KOT are read with one query instead of
+    # loading each KOT document once per cancel item.
+    kot_items_by_kot = {kot.name: [] for kot in kot_list}
+    if kot_items_by_kot:
+        for kotItem in frappe.get_all(
+            "URY KOT Items",
+            filters={
+                "parent": ["in", list(kot_items_by_kot)],
+                "parenttype": "URY KOT",
+                "parentfield": "kot_items",
+            },
+            fields=["parent", "item", "reservation_line_key"],
+        ):
+            kot_items_by_kot[kotItem.parent].append(kotItem)
+
     original_kots = []
     for cancelItem in cancel_items:
         cancel_line_key = cancelItem.get("reservation_line_key")
         for kot in kot_list:
-            kot_doc = frappe.get_doc("URY KOT", kot.name)
-            kot_cancel_items = kot_doc.kot_items
             itemCheckFlag = False
-            for kotItem in kot_cancel_items:
+            for kotItem in kot_items_by_kot[kot.name]:
                 if cancel_line_key and kotItem.get("reservation_line_key"):
                     if cancel_line_key == kotItem.get("reservation_line_key"):
                         itemCheckFlag = True
                 elif cancelItem["item_code"] == kotItem.item:
                     itemCheckFlag = True
             if itemCheckFlag:
-                original_kots.append(kot_doc.name)
+                original_kots.append(kot.name)
                 break
 
     # Remove duplicate KOT names and join them into a single string
@@ -453,8 +549,9 @@ def create_cancel_kot_doc(
         # cancelling user's session branch differs from the invoice's own
         # branch.
         menu = get_branch_menu(pos_invoice.branch)
+    courses = _menu_courses(menu, [cancelItem["item_code"] for cancelItem in cancel_items])
     for cancelItem in cancel_items:
-        course = frappe.db.get_value("URY Menu Item", {"item": cancelItem["item_code"],"parent":menu}, "course")
+        course = courses.get(cancelItem["item_code"])
         cancel_line_key = cancelItem.get("reservation_line_key")
         # Resolve the single invoice line this cancellation belongs to.
         # Matching by reservation_line_key when available prevents this
@@ -505,7 +602,8 @@ def kot_execute(
 ):
     from frappe import _
 
-    pos_invoice = frappe.get_doc("POS Invoice", invoice_id)
+    # Loaded once per order request (tracks/sa-sync-order-performance); read-only here.
+    pos_invoice = request_doc("POS Invoice", invoice_id)
     if not frappe.has_permission("POS Invoice", "write", doc=pos_invoice):
         frappe.throw(_("Not permitted to execute KOT for this invoice"), frappe.PermissionError)
 
@@ -550,7 +648,7 @@ def kot_execute(
         removed_item.append(item)
 
     pos_profile_id = pos_invoice.pos_profile
-    pos_profile = frappe.get_doc("POS Profile", pos_profile_id)
+    pos_profile = request_doc("POS Profile", pos_profile_id)
     kot_naming_series = pos_profile.custom_kot_naming_series
     if kot_naming_series:
         cancel_kot_naming_series = "CNCL-" + kot_naming_series
@@ -560,7 +658,7 @@ def kot_execute(
             % pos_profile.name
         )
 
-    from ury.ury.api.ury_waiter_print import print_combined_waiter_order_slip
+    from ury.ury.printing.kot_print_jobs import queue_waiter_slip
 
     total_cancel_items = negative_qty_items + removed_item
     created_kot_names = []
@@ -576,6 +674,8 @@ def kot_execute(
                 pos_profile_id,
                 kot_naming_series,
                 "New Order",
+                pos_invoice=pos_invoice,
+                pos_profile=pos_profile,
             )
         )
     if total_cancel_items:
@@ -590,11 +690,14 @@ def kot_execute(
                 cancel_kot_naming_series,
                 "Partially cancelled",
                 list(previous_lines.values()),
+                pos_invoice=pos_invoice,
+                pos_profile=pos_profile,
             )
         )
 
     if created_kot_names:
-        print_combined_waiter_order_slip(invoice_id, created_kot_names, restaurant_table)
+        # Printed after commit by the same job as the KOTs, after them.
+        queue_waiter_slip(invoice_id, created_kot_names, restaurant_table)
 
 
 # Compare two arrays and return the items that are different

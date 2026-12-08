@@ -1,10 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, Square } from 'lucide-react';
 import { Button, Spinner, showToast } from '@ury/ui';
-import { call } from '@ury/core';
 import { useCaptainContext } from '../hooks/useCaptainContext';
 import { usePOSStore } from '../../store/pos-store';
+import { applyTableOccupancyUpdate, subscribeTableOccupancy, type TableOccupancyUpdate } from '@ury/core';
+import {
+  resolveAttentionThreshold,
+  useAttentionClock,
+} from '../../lib/table-attention';
 import {
   getRooms,
   getTables,
@@ -13,7 +17,7 @@ import {
   type Room,
   type Table,
 } from '../../lib/table-api';
-import { getMergeGroupMembers, sortTablesByMergeGroups } from '../../lib/table-utils';
+import { getMergeGroupMembers, sortTablesByMergeGroups, filterOperationalTables } from '../../lib/table-utils';
 import {
   getActiveTableOrders,
   getUserFullNames,
@@ -52,45 +56,18 @@ export default function CaptainTables() {
   // `posProfile` — no separate API call needed. `posProfile` is populated by
   // `CaptainRouteGuard`'s `fetchPosProfile()` call, which wraps this screen.
   const { posProfile } = usePOSStore();
-  const attentionThresholdMinutes =
-    typeof posProfile?.tableAttention === 'number' && posProfile.tableAttention > 0
-      ? posProfile.tableAttention
-      : null;
+  const attentionThresholdMinutes = resolveAttentionThreshold(posProfile?.tableAttention);
 
-  // Elapsed-time / attention math (CaptainTableCard's minutesElapsed) needs
-  // "now" in the same timezone `latest_invoice_time` was stored in (the
-  // site's configured timezone, e.g. Asia/Kolkata) — NOT the viewing
-  // device's own local clock, which can be a different timezone entirely
-  // (a captain's tablet, a manager's laptop abroad, or just a
-  // misconfigured device clock). Reusing the same
-  // `ury.ury.api.ury_server_time.get_server_time` endpoint the POS Closing
-  // Entry clock-integrity check already uses for this exact class of
-  // problem (see `pos_closing_entry.js`) avoids inventing a
-  // second mechanism. Fetched once per screen load and applied as a fixed
-  // offset against the browser's own `Date.now()` ticking forward, rather
-  // than re-fetched every render.
-  const [serverTimeOffsetMs, setServerTimeOffsetMs] = useState(0);
-
-  useEffect(() => {
-    let cancelled = false;
-    call
-      .get<{ message: string }>('ury.ury.api.ury_server_time.get_server_time')
-      .then((response) => {
-        if (cancelled || !response?.message) return;
-        const serverNow = new Date(response.message).getTime();
-        if (!Number.isNaN(serverNow)) {
-          setServerTimeOffsetMs(serverNow - Date.now());
-        }
-      })
-      .catch(() => {
-        // Non-fatal: falls back to the viewing device's own clock, same as
-        // before this fix — worst case is the pre-existing skew, not a new
-        // failure mode.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  // Attention/elapsed clock, shared with the main POS tables grid (see
+  // `lib/table-attention.ts`): "now" is anchored to the SITE's timezone via a
+  // one-shot offset from the existing `ury.ury.api.ury_server_time` endpoint
+  // (safe fallback: 0, i.e. trust the device clock), then ticked at least
+  // every 30 s and immediately when the tab becomes visible again — the
+  // elapsed labels and attention badges keep moving on their own instead of
+  // freezing at whatever the clock said on the last data refresh. The offset
+  // fetch, interval, and visibility listener are created exactly once per
+  // mount and torn down on unmount; individual cards stay timer-free.
+  const attentionClock = useAttentionClock();
 
   const [selectedRoom, setSelectedRoom] = useState<string | null>(null);
   const [branchRooms, setBranchRooms] = useState<Room[]>([]);
@@ -115,9 +92,8 @@ export default function CaptainTables() {
   // its room selector at all; it lists ALL branch rooms via `getRooms(branch)`
   // and lets the user pick. Match that pattern here — every table needs to be
   // reachable regardless of whether this Captain has a narrow room
-  // assignment, since room-level restriction (if any) is enforced
-  // server-side (captain_transfer's room-match, table_transfer's branch
-  // check), not by hiding rooms from the picker.
+  // assignment. Disabled rooms are excluded by getRooms; existing orders
+  // remain available through their direct/order-history workflows.
   useEffect(() => {
     if (!branch) return;
     let cancelled = false;
@@ -140,9 +116,13 @@ export default function CaptainTables() {
 
   // Default the selected tab to the Captain's own assigned room if they have
   // one (a real, non-null room name from get_captain_context), else the
-  // first branch room.
+  // first enabled branch room.
   useEffect(() => {
-    if (selectedRoom || branchRooms.length === 0) return;
+    if (branchRooms.length === 0) {
+      if (selectedRoom) setSelectedRoom(null);
+      return;
+    }
+    if (selectedRoom && branchRooms.some((room) => room.name === selectedRoom)) return;
     const assignedRoomName = rooms.find((r) => r.name)?.name;
     const defaultRoom = branchRooms.find((r) => r.name === assignedRoomName) ?? branchRooms[0];
     setSelectedRoom(defaultRoom.name);
@@ -153,7 +133,9 @@ export default function CaptainTables() {
     setTablesError(null);
     try {
       const fetchedTables = await getTables(roomName);
-      setTables(sortTablesByMergeGroups(fetchedTables));
+      // Hide disabled free tables; keep disabled occupied tables reachable so
+      // their open orders can be settled. Refresh brings back re-enabled ones.
+      setTables(sortTablesByMergeGroups(filterOperationalTables(fetchedTables)));
     } catch (err) {
       console.error(err);
       setTablesError('Failed to load tables');
@@ -182,18 +164,61 @@ export default function CaptainTables() {
     if (selectedRoom) {
       loadTables(selectedRoom);
     }
-  }, [selectedRoom, loadTables]);
-
-  useEffect(() => {
     if (branch) {
       loadActiveOrders(branch);
     }
-  }, [branch, loadActiveOrders]);
+  }, [selectedRoom, branch, loadTables, loadActiveOrders]);
 
   const refresh = useCallback(() => {
     if (selectedRoom) loadTables(selectedRoom);
     if (branch) loadActiveOrders(branch);
   }, [selectedRoom, branch, loadTables, loadActiveOrders]);
+
+  const tablesRef = useRef<Table[]>([]);
+  const loadTablesRef = useRef(loadTables);
+  const loadActiveOrdersRef = useRef(loadActiveOrders);
+  const refreshRef = useRef(refresh);
+
+  useEffect(() => {
+    tablesRef.current = tables;
+    loadTablesRef.current = loadTables;
+    loadActiveOrdersRef.current = loadActiveOrders;
+    refreshRef.current = refresh;
+  }, [tables, loadTables, loadActiveOrders, refresh]);
+
+  useEffect(() => {
+    if (!selectedRoom) return;
+
+    const handleOccupancyUpdate = (payload: TableOccupancyUpdate) => {
+      if (payload.restaurant_room !== selectedRoom) return;
+      const result = applyTableOccupancyUpdate(tablesRef.current, payload);
+      if (!result.found) {
+        void loadTablesRef.current(selectedRoom);
+        if (branch) void loadActiveOrdersRef.current(branch);
+        return;
+      }
+      if (!result.changed) return;
+
+      const nextTables = sortTablesByMergeGroups(filterOperationalTables(result.tables));
+      tablesRef.current = nextTables;
+      setTables(nextTables);
+      if (branch) void loadActiveOrdersRef.current(branch);
+    };
+
+    const reconcile = () => refreshRef.current();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') reconcile();
+    };
+    const unsubscribe = subscribeTableOccupancy(handleOccupancyUpdate, reconcile);
+    window.addEventListener('online', reconcile);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('online', reconcile);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [selectedRoom, branch]);
 
   const handleMergeConfirm = async (targetNames: string[]) => {
     if (!mergeSourceTable || targetNames.length === 0) return;
@@ -357,7 +382,7 @@ export default function CaptainTables() {
                   mergePartners={mergePartners}
                   onTap={() => handleTableTap(table, order)}
                   attentionThresholdMinutes={attentionThresholdMinutes}
-                  serverTimeOffsetMs={serverTimeOffsetMs}
+                  nowMs={attentionClock.nowMs}
                   showTableActions
                   menuOpen={menuOpenForTable === table.name}
                   onMenuOpenChange={(open) => setMenuOpenForTable(open ? table.name : null)}

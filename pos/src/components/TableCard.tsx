@@ -7,6 +7,7 @@ import { Badge } from '@ury/ui';
 import { TableShapeIcon } from './TableShapeIcon';
 import TableActionsMenu from './TableActionsMenu';
 import { formatReservationTime, isReservationLockWindowActive } from '../lib/table-utils';
+import { tableNeedsAttention } from '../lib/table-attention';
 import { t } from '../i18n';
 
 export const TABLE_STATE_STYLES = {
@@ -35,6 +36,23 @@ interface TableCardProps {
   onPrint: (event: MouseEvent<HTMLButtonElement>) => void;
   isPrinting: boolean;
   onReserve?: () => void;
+  /**
+   * Per-branch attention threshold in minutes, from the cached POS Profile's
+   * `tableAttention`. `null`/omitted disables the badge entirely.
+   */
+  attentionThresholdMinutes?: number | null;
+  /**
+   * `serverNow - Date.now()` from a one-shot server-time fetch, so elapsed
+   * math lines up with `latest_invoice_time`'s site timezone. Defaults to 0
+   * (device clock) when unavailable.
+   */
+  serverTimeOffsetMs?: number;
+  /**
+   * Server-anchored current time in ms, re-ticked by the page at least every
+   * 30 s and on visibility resume. Falls back to the device clock at render
+   * time when omitted.
+   */
+  nowMs?: number;
 }
 
 const TableCard = ({
@@ -56,6 +74,9 @@ const TableCard = ({
   onPrint,
   isPrinting,
   onReserve,
+  attentionThresholdMinutes = null,
+  serverTimeOffsetMs = 0,
+  nowMs,
 }: TableCardProps) => {
   const isOccupied = table.occupied === 1;
   const isLockedByReservation =
@@ -63,6 +84,16 @@ const TableCard = ({
     !!activeReservation &&
     (activeReservation.is_lock_window_active || isReservationLockWindowActive(activeReservation)) &&
     activeReservation.status === 'Confirmed';
+
+  // When the page supplies `nowMs` it is already server-anchored (device tick
+  // plus offset); a standalone card falls back to its own device clock plus
+  // whatever offset it was given.
+  const attentionNowMs = nowMs ?? Date.now() + serverTimeOffsetMs;
+  const needsAttention = tableNeedsAttention(
+    table,
+    attentionThresholdMinutes,
+    attentionNowMs
+  );
 
   return (
     <div
@@ -126,6 +157,16 @@ const TableCard = ({
               <Badge variant="success" className="whitespace-nowrap">
                 {t('tables.available')}
               </Badge>
+            )}
+            {needsAttention && (
+              <span
+                role="img"
+                aria-label={t('tables.attention_badge_label')}
+                title={t('tables.attention_badge_tooltip', { minutes: attentionThresholdMinutes ?? 0 })}
+                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold leading-none text-white"
+              >
+                !
+              </span>
             )}
             <TableActionsMenu
               table={table}

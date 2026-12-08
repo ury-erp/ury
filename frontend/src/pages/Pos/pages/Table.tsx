@@ -1,10 +1,11 @@
-import { Fragment, useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, Layout, Square } from 'lucide-react';
 import { usePOSStore } from '../store/pos-store';
 import { useRootStore } from '../store/root-store';
 import { getRooms, getTables, getTableCount, getVacantTablesForBranch, mergeTablesBatch, unmergeTables, type Room, type Table } from '../lib/table-api';
-import { getMergeGroupMembers, formatMergedTableLabelFromGroup, getTableRenderGroups, sortTablesByMergeGroups } from '../lib/table-utils';
+import { getMergeGroupMembers, formatMergedTableLabelFromGroup, getTableRenderGroups, sortTablesByMergeGroups, filterOperationalTables } from '../lib/table-utils';
+import { resolveAttentionThreshold, useAttentionClock } from '../lib/table-attention';
 import { Spinner } from '@ury/ui';
 import { Button } from '@ury/ui';
 import { Badge } from '@ury/ui';
@@ -12,7 +13,7 @@ import { DINE_IN } from '../data/order-types';
 import { captainTransfer, getTableOrder, tableTransfer } from '../lib/order-api';
 import { printOrder } from '../lib/print';
 import { resolvePrintFormat } from '../lib/invoice-api';
-import { canCaptainTransfer, isUserRestrictedFromTableOrders } from '@ury/core';
+import { applyTableOccupancyUpdate, canCaptainTransfer, isUserRestrictedFromTableOrders, subscribeTableOccupancy, type TableOccupancyUpdate } from '@ury/core';
 import { showToast } from '@ury/ui';
 import { t } from '../i18n';
 import LayoutView from '../components/LayoutView';
@@ -30,6 +31,16 @@ const TableView = () => {
   const showCaptainTransfer = canCaptainTransfer(user, posProfile);
 
   const branch = posProfile?.branch ?? null;
+
+  // Attention badge (legacy urypos parity): the threshold comes from the
+  // cached POS Profile (`tableAttention`, positive minutes only — zero or
+  // missing disables the badge); the clock re-ticks at least every 30 s and
+  // immediately on visibility resume so badges light up and clear on their
+  // own. The offset fetch and the timer live here, once for the whole grid —
+  // individual cards stay timer-free.
+  const attentionThresholdMinutes = resolveAttentionThreshold(posProfile?.tableAttention);
+  const attentionClock = useAttentionClock();
+
   const [rooms, setRooms] = useState<Room[]>([]);
   const [selectedRoom, setSelectedRoom] = useState<string | null>(null);
   const [tables, setTables] = useState<Table[]>([]);
@@ -66,18 +77,14 @@ const TableView = () => {
 
       try {
         const sessionKey = `ury_rooms_${branch}`;
-        const cachedRooms = sessionStorage.getItem(sessionKey);
-
-        if (cachedRooms) {
-          const parsedRooms = JSON.parse(cachedRooms) as Room[];
-          setRooms(parsedRooms);
-          setSelectedRoom((prev) => prev ?? (parsedRooms[0]?.name ?? null));
-        } else {
-          const fetchedRooms = await getRooms(branch);
-          setRooms(fetchedRooms);
-          setSelectedRoom((prev) => prev ?? (fetchedRooms[0]?.name ?? null));
-          sessionStorage.setItem(sessionKey, JSON.stringify(fetchedRooms));
-        }
+        const fetchedRooms = await getRooms(branch);
+        setRooms(fetchedRooms);
+        setSelectedRoom((prev) =>
+          prev && fetchedRooms.some((room) => room.name === prev)
+            ? prev
+            : (fetchedRooms[0]?.name ?? null)
+        );
+        sessionStorage.setItem(sessionKey, JSON.stringify(fetchedRooms));
       } catch (e) {
         console.error(e);
         setError('Failed to load rooms');
@@ -93,22 +100,13 @@ const TableView = () => {
     if (!branch || rooms.length === 0) return;
     const cacheKey = `ury_room_counts_${branch}`;
     const cachedCounts = sessionStorage.getItem(cacheKey);
-    let shouldFetch = true;
-
     if (cachedCounts) {
       try {
-        const parsedCounts = JSON.parse(cachedCounts) as Record<string, number>;
-        setRoomCounts(parsedCounts);
-        const hasAllRooms = rooms.every((room) => typeof parsedCounts[room.name] === 'number');
-        if (hasAllRooms) {
-          shouldFetch = false;
-        }
+        setRoomCounts(JSON.parse(cachedCounts) as Record<string, number>);
       } catch {
         sessionStorage.removeItem(cacheKey);
       }
     }
-
-    if (!shouldFetch) return;
 
     async function fetchRoomCounts() {
       try {
@@ -144,7 +142,10 @@ const TableView = () => {
       setLoadingTables(true);
       try {
         const fetchedTables = await getTables(roomName);
-        const sortedTables = sortTablesByMergeGroups(fetchedTables);
+        // Disabled free tables never render on the operational floor grid;
+        // disabled occupied tables stay so their open orders can be settled.
+        const visibleTables = filterOperationalTables(fetchedTables);
+        const sortedTables = sortTablesByMergeGroups(visibleTables);
         setTables(sortedTables);
         setTablesCache((prev) => ({ ...prev, [roomName]: sortedTables }));
       } catch (e) {
@@ -162,6 +163,66 @@ const TableView = () => {
     if (!selectedRoom) return;
     loadTables(selectedRoom);
   }, [selectedRoom, loadTables]);
+
+  const tablesRef = useRef<Table[]>([]);
+  const loadTablesRef = useRef(loadTables);
+
+  useEffect(() => {
+    tablesRef.current = tables;
+  }, [tables]);
+
+  useEffect(() => {
+    loadTablesRef.current = loadTables;
+  }, [loadTables]);
+
+  useEffect(() => {
+    if (!selectedRoom) return;
+
+    const handleOccupancyUpdate = (payload: TableOccupancyUpdate) => {
+      if (payload.restaurant_room === selectedRoom) {
+        const result = applyTableOccupancyUpdate(tablesRef.current, payload);
+        if (!result.found) {
+          void loadTablesRef.current(selectedRoom, { useCache: false });
+        } else if (result.changed) {
+          const nextTables = sortTablesByMergeGroups(filterOperationalTables(result.tables));
+          tablesRef.current = nextTables;
+          setTables(nextTables);
+        }
+      }
+
+      setTablesCache((previous) => {
+        const cached = previous[payload.restaurant_room];
+        if (!cached) return previous;
+        const result = applyTableOccupancyUpdate(cached, payload);
+        if (!result.found) {
+          const nextCache = { ...previous };
+          delete nextCache[payload.restaurant_room];
+          return nextCache;
+        }
+        if (!result.changed) return previous;
+        return {
+          ...previous,
+          [payload.restaurant_room]: sortTablesByMergeGroups(filterOperationalTables(result.tables)),
+        };
+      });
+    };
+
+    const reconcile = () => {
+      void loadTablesRef.current(selectedRoom, { useCache: false });
+    };
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') reconcile();
+    };
+    const unsubscribe = subscribeTableOccupancy(handleOccupancyUpdate, reconcile);
+    window.addEventListener('online', reconcile);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('online', reconcile);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [selectedRoom]);
 
   const handleNavigateToPOS = (tableName: string) => {
     if (!selectedRoom) return;
@@ -385,6 +446,9 @@ const TableView = () => {
       onPreview={(event) => handlePreviewTable(table, event)}
       onPrint={(event) => handlePrintTable(table, event)}
       isPrinting={printingTable === table.name}
+      attentionThresholdMinutes={attentionThresholdMinutes}
+      serverTimeOffsetMs={attentionClock.serverTimeOffsetMs}
+      nowMs={attentionClock.nowMs}
     />
     );
   };

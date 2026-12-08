@@ -44,6 +44,8 @@ def _config(**overrides):
         "controlled_by_sales_plan": 1,
         "allow_over_plan_sale": 0,
         "availability_mode": "Plan Available",
+        # MADE_TO_ORDER reads its recipe from the configuration's BOM (Plan v3).
+        "bom": "BOM-TEST-001",
     }
     base.update(overrides)
     return base
@@ -165,6 +167,31 @@ class TestGetItemAvailabilityMadeToOrder(FrappeTestCase):
         self.assertEqual(result["reason_code"], "MISSING_BOM")
         self.assertFalse(result["sellable"])
         self.assertEqual(result["available_qty"], 0)
+
+    @patch(f"{MODULE}.compile_bom_vector")
+    @patch(f"{MODULE}._resolve_production_config")
+    def test_config_without_bom_is_missing_bom(self, mock_config, mock_compile):
+        mock_config.return_value = _config(production_policy="MADE_TO_ORDER", bom=None)
+
+        result = get_item_availability("ITEM-BURGER", "Branch A", "Company A")
+
+        self.assertEqual(result["reason_code"], "MISSING_BOM")
+        self.assertFalse(result["sellable"])
+        mock_compile.assert_not_called()
+
+    @patch(f"{MODULE}._resolve_plan_remaining")
+    @patch(f"{MODULE}.project_component_allocatable")
+    @patch(f"{MODULE}.compile_bom_vector")
+    @patch(f"{MODULE}._resolve_production_config")
+    def test_recipe_is_read_from_configured_bom(self, mock_config, mock_compile, mock_alloc, mock_plan):
+        mock_config.return_value = _config(production_policy="MADE_TO_ORDER", bom="BOM-CONFIGURED")
+        mock_compile.return_value = {"components": []}
+        mock_alloc.return_value = {}
+        mock_plan.return_value = None
+
+        get_item_availability("ITEM-BURGER", "Branch A", "Company A")
+
+        mock_compile.assert_called_once_with("ITEM-BURGER", 1, "Company A", bom="BOM-CONFIGURED")
 
     @patch(f"{MODULE}._resolve_plan_remaining")
     @patch(f"{MODULE}.project_component_allocatable")
@@ -536,32 +563,34 @@ class TestBundleAlwaysAvailableChildren(FrappeTestCase):
 class TestAvailabilityProductionContextIntegration(FrappeTestCase):
     @patch(f"{MODULE}.project_fg_allocatable")
     @patch(f"{MODULE}._resolve_plan_remaining")
-    @patch(
-        f"{MODULE}.frappe.db.get_value",
-        # D13: PRE_PRODUCED resolves its warehouse from the department, not
-        # direct_retail_warehouse, so the resolver's `frappe.db.get_value`
-        # call order for this row is: department_warehouse, then
-        # production_unit_disabled/department_disabled's `enabled` reads,
-        # then the branch->company lookup.
-        side_effect=["Dept Warehouse - URY", 1, 1, "Company A"],
-    )
+    @patch(f"{MODULE}.frappe.db.get_value", return_value="Company A")
     @patch(f"{MODULE}.frappe.get_all")
     def test_uses_canonical_production_context_resolver(self, mock_get_all, mock_get_value, mock_plan, mock_fg):
-        mock_get_all.return_value = [
-            {
-                "name": "UIPC-1",
-                "item": "ITEM-CAKE",
-                "branch": "Branch A",
-                "department": "Hot Kitchen",
-                "production_unit": "Main Kitchen",
-                "production_policy": "Make to Stock",
-                "bom": None,
-                "direct_retail_warehouse": "FG Warehouse - URY",
-                "controlled_by_sales_plan": 1,
-                "allow_over_plan_sale": 0,
-                "availability_mode": "Always",
-            }
-        ]
+        # The resolver reads the configuration row, then the linked production
+        # units and departments in one read each. D13: PRE_PRODUCED resolves
+        # its warehouse from the department, not direct_retail_warehouse.
+        by_doctype = {
+            "URY Item Production Configuration": [
+                {
+                    "name": "UIPC-1",
+                    "item": "ITEM-CAKE",
+                    "branch": "Branch A",
+                    "department": "Hot Kitchen",
+                    "production_unit": "Main Kitchen",
+                    "production_policy": "Make to Stock",
+                    "bom": None,
+                    "direct_retail_warehouse": "FG Warehouse - URY",
+                    "controlled_by_sales_plan": 1,
+                    "allow_over_plan_sale": 0,
+                    "availability_mode": "Always",
+                }
+            ],
+            "URY Production Unit": [{"name": "Main Kitchen", "warehouse": None, "enabled": 1}],
+            "URY Production Department": [
+                {"name": "Hot Kitchen", "department_warehouse": "Dept Warehouse - URY", "enabled": 1}
+            ],
+        }
+        mock_get_all.side_effect = lambda doctype, *args, **kwargs: [dict(r) for r in by_doctype.get(doctype, [])]
         mock_plan.return_value = {"plan_qty": 10, "plan_remaining": 10}
         mock_fg.return_value = {
             "allocatable_qty": 4,
@@ -579,16 +608,9 @@ class TestAvailabilityProductionContextIntegration(FrappeTestCase):
         # never `direct_retail_warehouse` (still present on the row, unused).
         self.assertEqual(result["warehouse"], "Dept Warehouse - URY")
         self.assertEqual(result["available_qty"], 4)
-        mock_get_all.assert_called_once()
-        # get_value is now also called to derive production_unit_disabled/
-        # department_disabled from the linked records' own `enabled` field
-        # (N2 fix), not just the company lookup -- assert the company
-        # lookup happened, not that it was the only call.
+        config_reads = [c for c in mock_get_all.call_args_list if c.args[0] == "URY Item Production Configuration"]
+        self.assertEqual(len(config_reads), 1)
         self.assertIn(("Branch", "Branch A", "company"), [c.args for c in mock_get_value.call_args_list])
-        self.assertIn(
-            ("URY Production Department", "Hot Kitchen", "department_warehouse"),
-            [c.args for c in mock_get_value.call_args_list],
-        )
 
 
 class TestControlledBySalesPlanPolarity(FrappeTestCase):

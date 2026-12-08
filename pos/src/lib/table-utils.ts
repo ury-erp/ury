@@ -1,3 +1,4 @@
+import { naturalCompare } from '@ury/core';
 import type { Table, TableReservation } from './table-api';
 
 export function formatReservationTime(reservedAt?: string | null): string {
@@ -58,6 +59,24 @@ export function isMergedTable(table: Table): boolean {
   return parseMergedWith(table.merged_with).length > 0;
 }
 
+export function isTableDisabled(table: Pick<Table, 'disabled'>): boolean {
+  return Number(table?.disabled) === 1;
+}
+
+/**
+ * Operational floor-grid visibility: a disabled table is hidden only while it
+ * is free. A disabled table with an active order stays visible so staff can
+ * open and settle it (disabling never orphans existing orders), and a
+ * re-enabled table reappears on the next refresh.
+ */
+export function isOperationalTableVisible(table: Table): boolean {
+  return table.occupied === 1 || !isTableDisabled(table);
+}
+
+export function filterOperationalTables(tables: Table[]): Table[] {
+  return tables.filter(isOperationalTableVisible);
+}
+
 function buildAdjacency(tables: Table[]): Map<string, Set<string>> {
   const tableNames = new Set(tables.map((t) => t.name));
   const adjacency = new Map<string, Set<string>>();
@@ -97,7 +116,7 @@ export function getMergeGroupMembers(table: Table, allTables: Table[]): string[]
     }
   }
 
-  return members.sort((a, b) => a.localeCompare(b));
+  return members.sort(naturalCompare);
 }
 
 export function formatMergedTableLabel(
@@ -107,12 +126,12 @@ export function formatMergedTableLabel(
   if (!primary) return '';
   const partners = parseMergedWith(mergedTables);
   if (!partners.length) return primary;
-  return [primary, ...partners.sort((a, b) => a.localeCompare(b))].join(' + ');
+  return [primary, ...partners.sort(naturalCompare)].join(' + ');
 }
 
 export function formatMergedTableLabelFromGroup(members: string[]): string {
   if (!members.length) return '';
-  return [...members].sort((a, b) => a.localeCompare(b)).join(' + ');
+  return [...members].sort(naturalCompare).join(' + ');
 }
 
 function buildMergeClusters(tables: Table[]): string[][] {
@@ -147,10 +166,10 @@ function buildMergeClusters(tables: Table[]): string[][] {
         }
       }
     }
-    clusters.push(cluster.sort((a, b) => a.localeCompare(b)));
+    clusters.push(cluster.sort(naturalCompare));
   }
 
-  clusters.sort((a, b) => a[0].localeCompare(b[0]));
+  clusters.sort((a, b) => naturalCompare(a[0], b[0]));
   return clusters;
 }
 

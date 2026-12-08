@@ -45,7 +45,11 @@ It never touches `ury_batch_manufacture_service.py`,
 Idempotency: the created Work Order's name is written back onto the KOT
 item row's `custom_ury_work_order` field (see
 `ury/ury/fixtures/custom_field.json`) so a repeated call for the same KOT
-never double-creates a Work Order for a row that already has one.
+never double-creates a Work Order for a row that already has one. Callers
+are serialized per KOT by a row lock taken in `create_work_orders_for_kot`:
+the post-commit job (`ury_kot_generate.run_kot_create_production`) and a
+posting that finds a Work Order missing (`ury_fulfilment_posting_service.
+_ensure_work_order_created`) can both call it for the same KOT.
 
 Failure isolation: each item row is processed inside its own
 `frappe.db.savepoint`/try-except so one item's failure (e.g. no resolvable
@@ -66,6 +70,7 @@ BOM_DOCTYPE = "BOM"
 MADE_TO_ORDER = "MADE_TO_ORDER"
 
 WORK_ORDER_LINK_FIELD = "custom_ury_work_order"
+WORK_ORDER_KOT_ITEM_FIELD = "custom_ury_kot_item"
 
 
 def _resolve_bom(item_code, configured_bom=None):
@@ -204,6 +209,11 @@ def create_work_orders_for_kot(kot_name):
         result["errors"].append({"kot": kot_name, "reason": "KOT_NOT_FOUND"})
         return result
 
+    # Serialize callers per KOT. The second caller waits here, then sees the
+    # first one's Work Order links and skips those rows, so a line never gets
+    # two Work Orders. Held until the caller's transaction ends.
+    frappe.db.get_value(KOT_DOCTYPE, kot_name, "name", for_update=True)
+
     kot = frappe.get_doc(KOT_DOCTYPE, kot_name)
     branch = kot.get("branch")
 
@@ -214,7 +224,7 @@ def create_work_orders_for_kot(kot_name):
         if not item_code:
             continue
 
-        if has_link_field and row.get(WORK_ORDER_LINK_FIELD):
+        if has_link_field and row.get(WORK_ORDER_LINK_FIELD) and not _is_bundle_row(item_code, branch):
             result["skipped"].append(
                 {
                     "item_code": item_code,
@@ -237,16 +247,17 @@ def create_work_orders_for_kot(kot_name):
                 )
                 continue
 
-            target_item = item_code
-            target_qty = frappe.utils.flt(row.get("quantity")) or 1
-            configured_bom = context.get("bom")
-            target_wh = context.get("warehouse")
+            line_qty = frappe.utils.flt(row.get("quantity")) or 1
             company = context.get("company")
 
-            if context.production_policy == "BUNDLE":
-                from ury.ury.api.ury_fulfilment_posting_service import _resolve_bundle_mto_child
-                bundle_child, child_mult = _resolve_bundle_mto_child(item_code, branch)
-                if not bundle_child:
+            is_bundle = context.production_policy == "BUNDLE"
+            if is_bundle:
+                # One Work Order per MADE_TO_ORDER child, each from its own BOM
+                # into its own warehouse (previously only the first child).
+                from ury.ury.api.ury_fulfilment_posting_service import _bundle_mto_children
+
+                children = _bundle_mto_children(item_code, branch, company)
+                if not children:
                     result["skipped"].append(
                         {
                             "item_code": item_code,
@@ -254,12 +265,15 @@ def create_work_orders_for_kot(kot_name):
                         }
                     )
                     continue
-                target_item = bundle_child
-                target_qty = target_qty * child_mult
-                child_context = resolve_production_context(target_item, branch, company=company)
-                if child_context:
-                    configured_bom = child_context.get("bom")
-                    target_wh = child_context.get("warehouse") or target_wh
+                targets = [
+                    (
+                        child["item"],
+                        line_qty * frappe.utils.flt(child["multiplier"]),
+                        child["context"].get("bom"),
+                        child["context"].get("warehouse") or context.get("warehouse"),
+                    )
+                    for child in children
+                ]
             elif context.production_policy != MADE_TO_ORDER:
                 result["skipped"].append(
                     {
@@ -268,69 +282,24 @@ def create_work_orders_for_kot(kot_name):
                     }
                 )
                 continue
+            else:
+                targets = [(item_code, line_qty, context.get("bom"), context.get("warehouse"))]
 
-            bom_no = _resolve_bom(target_item, configured_bom)
-            if not bom_no:
-                raise frappe.ValidationError(
-                    _("No active BOM found for item {0}").format(target_item)
+            created = []
+            for target_item, target_qty, configured_bom, target_wh in targets:
+                if is_bundle and _existing_work_order_for(row.name, target_item):
+                    continue
+                created.append(
+                    _create_work_order(target_item, target_qty, configured_bom, target_wh, company, branch, row.name)
                 )
 
-            pp_name, pp_item_name = _resolve_production_plan_link(
-                target_item, branch, company, allow_no_work_order_row=True
-            )
-
-            wo_doc = frappe.get_doc(
-                {
-                    "doctype": WORK_ORDER_DOCTYPE,
-                    "production_item": target_item,
-                    "bom_no": bom_no,
-                    "qty": target_qty,
-                    "company": company,
-                    "fg_warehouse": target_wh,
-                    "source_warehouse": target_wh,
-                    # skip_transfer = 1: ERPNext's validate_work_order() (in
-                    # Stock Entry) requires the Work Order to be "In Process"
-                    # before accepting a Manufacture SE. Without this flag the
-                    # Work Order stays "Not Started" after submit (because no
-                    # Material Transfer is ever done in the Mosaic serve path)
-                    # and ERPNext blocks the Manufacture SE entirely. With it,
-                    # ERPNext skips the transfer-completion check and allows the
-                    # Manufacture SE to move the Work Order directly from
-                    # "Not Started" → "In Process" → "Completed".
-                    "skip_transfer": 1,
-                    # use_multi_level_bom = 0: only consume the direct BOM
-                    # components of this item. Sub-assembly explosion is handled
-                    # separately by the reservation/BOM-compiler layer; having
-                    # ERPNext recurse into sub-assemblies here would produce a
-                    # duplicate component deduction on top of what the
-                    # reservation snapshot already accounts for.
-                    "use_multi_level_bom": 0,
-                    # Link to the day's Production Plan and the specific
-                    # Production Plan Item row for this item. Both are None
-                    # only when no submitted Production Plan for today
-                    # carries this item. The row may legitimately be a
-                    # MADE_TO_ORDER row flagged custom_ury_no_work_order --
-                    # that flag only forbids BATCH Work Orders from Prepare
-                    # Production, and this order-triggered Work Order is
-                    # exactly the "produced from the actual order" case.
-                    # flags.from_mto_kot below tells ury_work_order_hooks.
-                    # validate to allow the link to a flagged row.
-                    "production_plan": pp_name,
-                    "production_plan_item": pp_item_name,
-                }
-            )
-
-            wo_doc.flags.from_mto_kot = True
-            wo_doc.insert(ignore_permissions=True)
-            wo_doc.flags.ignore_permissions = True
-            wo_doc.submit()
-
-            if has_link_field:
+            if has_link_field and created and not row.get(WORK_ORDER_LINK_FIELD):
                 frappe.db.set_value(
-                    "URY KOT Items", row.name, WORK_ORDER_LINK_FIELD, wo_doc.name
+                    "URY KOT Items", row.name, WORK_ORDER_LINK_FIELD, created[0]
                 )
 
-            result["created"].append({"item_code": item_code, "work_order": wo_doc.name})
+            for wo_name in created:
+                result["created"].append({"item_code": item_code, "work_order": wo_name})
         except Exception as exc:
             frappe.db.rollback(save_point=savepoint)
             frappe.log_error(
@@ -340,3 +309,81 @@ def create_work_orders_for_kot(kot_name):
             result["errors"].append({"item_code": item_code, "reason": str(exc)})
 
     return result
+
+
+def _is_bundle_row(item_code, branch):
+    context = resolve_production_context(item_code, branch)
+    return bool(context) and context.production_policy == "BUNDLE"
+
+
+def _existing_work_order_for(kot_item, production_item):
+    if not frappe.get_meta(WORK_ORDER_DOCTYPE).has_field(WORK_ORDER_KOT_ITEM_FIELD):
+        return None
+    return frappe.db.get_value(
+        WORK_ORDER_DOCTYPE,
+        {WORK_ORDER_KOT_ITEM_FIELD: kot_item, "production_item": production_item, "docstatus": ["<", 2]},
+        "name",
+    )
+
+
+def _create_work_order(target_item, target_qty, configured_bom, target_wh, company, branch, kot_item):
+    """Create and submit one order-triggered Work Order; returns its name."""
+    bom_no = _resolve_bom(target_item, configured_bom)
+    if not bom_no:
+        raise frappe.ValidationError(
+            _("No active BOM found for item {0}").format(target_item)
+        )
+
+    pp_name, pp_item_name = _resolve_production_plan_link(
+        target_item, branch, company, allow_no_work_order_row=True
+    )
+
+    wo_doc = frappe.get_doc(
+        {
+            "doctype": WORK_ORDER_DOCTYPE,
+            "production_item": target_item,
+            "bom_no": bom_no,
+            "qty": target_qty,
+            "company": company,
+            "fg_warehouse": target_wh,
+            "source_warehouse": target_wh,
+            # skip_transfer = 1: ERPNext's validate_work_order() (in
+            # Stock Entry) requires the Work Order to be "In Process"
+            # before accepting a Manufacture SE. Without this flag the
+            # Work Order stays "Not Started" after submit (because no
+            # Material Transfer is ever done in the Mosaic serve path)
+            # and ERPNext blocks the Manufacture SE entirely. With it,
+            # ERPNext skips the transfer-completion check and allows the
+            # Manufacture SE to move the Work Order directly from
+            # "Not Started" → "In Process" → "Completed".
+            "skip_transfer": 1,
+            # use_multi_level_bom = 0: only consume the direct BOM
+            # components of this item. Sub-assembly explosion is handled
+            # separately by the reservation/BOM-compiler layer; having
+            # ERPNext recurse into sub-assemblies here would produce a
+            # duplicate component deduction on top of what the
+            # reservation snapshot already accounts for.
+            "use_multi_level_bom": 0,
+            # Link to the day's Production Plan and the specific
+            # Production Plan Item row for this item. Both are None
+            # only when no submitted Production Plan for today
+            # carries this item. The row may legitimately be a
+            # MADE_TO_ORDER row flagged custom_ury_no_work_order --
+            # that flag only forbids BATCH Work Orders from Prepare
+            # Production, and this order-triggered Work Order is
+            # exactly the "produced from the actual order" case.
+            # flags.from_mto_kot below tells ury_work_order_hooks.
+            # validate to allow the link to a flagged row.
+            "production_plan": pp_name,
+            "production_plan_item": pp_item_name,
+            # Which KOT item this Work Order serves (bundles create one per
+            # made-to-order child; the posting service looks it up by this).
+            WORK_ORDER_KOT_ITEM_FIELD: kot_item,
+        }
+    )
+
+    wo_doc.flags.from_mto_kot = True
+    wo_doc.insert(ignore_permissions=True)
+    wo_doc.flags.ignore_permissions = True
+    wo_doc.submit()
+    return wo_doc.name

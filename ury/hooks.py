@@ -340,7 +340,23 @@ doc_events = {
     "AI Provider": {"on_update": "ury.ury.ai_tools.agent_seeding.on_ai_provider_update"},
     "Stock Reconciliation": {"validate": "ury.ury.utils.stock_reconciliation_guards.validate"},
     "Customer": {"validate": "ury.ury.hooks.ury_customer.validate"},
-    "BOM": {"before_validate": "ury.ury.hooks.ury_bom.apply_yield_back_calculation"},
+    "BOM": {
+        "before_validate": "ury.ury.hooks.ury_bom.apply_yield_back_calculation",
+        # Redis recipe cache (ury_recipe_cache): a submitted BOM only goes
+        # stale when it is cancelled or deactivated.
+        "on_cancel": "ury.ury.api.ury_recipe_cache.on_bom_cancel",
+        "on_update_after_submit": "ury.ury.api.ury_recipe_cache.on_bom_update_after_submit",
+    },
+    # Replace BOM rewrites submitted parent BOMs without BOM doc events.
+    "BOM Update Log": {"on_change": "ury.ury.api.ury_recipe_cache.on_bom_update_log_change"},
+    "Product Bundle": {
+        "on_update": "ury.ury.api.ury_recipe_cache.on_product_bundle_change",
+        "on_trash": "ury.ury.api.ury_recipe_cache.on_product_bundle_change",
+    },
+    "URY Item Production Configuration": {
+        "on_update": "ury.ury.api.ury_recipe_cache.on_production_config_change",
+        "on_trash": "ury.ury.api.ury_recipe_cache.on_production_config_change",
+    },
     "Stock Entry": {
         "validate": "ury.ury.api.ury_manufacture_enforcement.validate_manufacture_requires_work_order",
     },
@@ -571,6 +587,7 @@ fixtures = [
                     "Production Plan-custom_ury_execution_heartbeat",
                     "Production Plan-custom_ury_execution_step",
                     "URY KOT Items-custom_ury_work_order",
+                    "Work Order-custom_ury_kot_item",
                     "URY Sales Plan-custom_ury_production_plan",
                     "POS Invoice-custom_restaurant_room",
                     "POS Invoice-column_break_gd1mq",
@@ -752,6 +769,7 @@ fixtures = [
                     "POS Profile-custom_section_break_bmczy",
                     "POS Profile-custom_ury_pos_configurations",
                     "POS Profile-custom_disable_print_status_tracking",
+                    "POS Profile-custom_disable_cart_kot_status",
                     "POS Profile-custom_enable_multiple_prints",
                     "POS Profile-custom_print_count",
                     "Network Printer Settings-custom_printer_queue_name"
