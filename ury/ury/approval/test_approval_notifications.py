@@ -12,6 +12,7 @@ from ury.ury.approval.notifications import (
 	send_purchase_return_alert,
 )
 from ury.ury.approval.service import request_approval
+from ury.ury.doctype.alert_settings.alert_settings import send_test_telegram_alert
 from ury.ury.tests.factories import make_branch
 
 
@@ -165,3 +166,66 @@ class TestApprovalNotifications(IntegrationTestCase):
 		self.assertIn("reminder", events)
 		self.assertIn("escalation", events)
 		self.assertIn("digest", events)
+
+	def test_backdated_approval_alert_notifies_configured_recipients(self):
+		request = frappe.get_doc(
+			{
+				"doctype": "URY Approval Request",
+				"reference_doctype": "Journal Entry",
+				"reference_name": f"JE-BACKDATED-{random_string(8)}",
+				"control_type": "backdated",
+				"action": "Submit",
+				"branch": self.branch.name,
+				"requester": "Administrator",
+				"status": "Pending",
+				"current_level": 1,
+				"document_version_hash": "test-hash",
+				"created_at": now_datetime(),
+				"approval_plan": json.dumps(
+					[
+						{
+							"level": 1,
+							"approver_role": self.finance_role,
+							"approver_user": None,
+						}
+					]
+				),
+			}
+		)
+		request.flags.ury_approval_internal = True
+		request.insert(ignore_permissions=True)
+		with patch("ury.ury.approval.notifications.send_telegram_message", side_effect=self._success) as send:
+			send_approval_event(request, "backdated")
+		deliveries = frappe.get_all(
+			"URY Approval Delivery",
+			filters={"approval_request": request.name, "event": "backdated"},
+			pluck="recipient_name",
+		)
+		# Current-level approver + every name in Alert Settings approval_alert_recipients.
+		self.assertEqual(set(deliveries), {self.finance_role, self.rm_role, "Ops Alerts", "Administrator"})
+		self.assertEqual(send.call_count, 4)
+
+	def test_send_test_telegram_alert_delivers_to_enabled_recipient_tables(self):
+		settings = frappe.get_doc("Alert Settings")
+		settings.telegram_token = "test-token"
+		settings.enable_approval_alert = 1
+		settings.enable_pending_pos_closing_alert = 1
+		# keep only one row in approval recipients to keep call count predictable
+		settings.set("approval_alert_recipients", [{"name1": self.rm_role, "chat_id": "1001"}])
+		settings.set(
+			"pos_closing_alert_recipients",
+			[
+				{"name1": "Ops Alerts", "chat_id": "1003"},
+				{"name1": "Administrator", "chat_id": "1004"},
+			],
+		)
+		settings.save(ignore_permissions=True)
+		frappe.clear_cache(doctype="Alert Settings")
+
+		with patch("ury.ury.doctype.alert_settings.alert_settings.send_telegram_message", side_effect=self._success) as send:
+			result = send_test_telegram_alert()
+
+		self.assertTrue(result["sent"])
+		self.assertEqual(send.call_count, 2)
+		self.assertIn(self.rm_role, result["delivered_to"])
+		self.assertIn("Ops Alerts", result["delivered_to"])
