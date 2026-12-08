@@ -346,10 +346,19 @@ def seed_kot_item_executions(kot, actor=None):
 	actor = actor or frappe.session.user
 	branch, company, production_unit = _kot_scope(kot)
 	created = []
+	# One read of this KOT's existing execution rows instead of two lookups
+	# per item (tracks/sa-sync-order-performance). The rows come from the
+	# KOT's own child table, so they exist; a row seeded earlier under another
+	# KOT still hits the unique `kot_item` and is skipped below.
+	seeded = {
+		row.get("kot_item")
+		for row in frappe.get_all(ITEM_EXECUTION_DOCTYPE, filters={"kot": kot}, fields=["kot_item"])
+	}
 	for row in _kot_items(kot):
 		kot_item = row.get("name")
-		_require_kot_item(kot_item)
-		if frappe.db.exists(ITEM_EXECUTION_DOCTYPE, {"kot_item": kot_item}):
+		if not kot_item:
+			raise ItemExecutionError(KOT_ITEM_NOT_FOUND, _("KOT item {0} not found").format(kot_item))
+		if kot_item in seeded:
 			continue
 		frappe.db.savepoint("ury_seed_kot_item_execution")
 		doc = frappe.get_doc({

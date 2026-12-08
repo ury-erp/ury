@@ -5,6 +5,7 @@ import frappe
 import requests
 import json
 from frappe.model.document import Document
+from rq.timeouts import BaseTimeoutException
 
 
 class URYKOT(Document):
@@ -55,6 +56,9 @@ class URYKOT(Document):
                     "job_owner": self.owner or getattr(frappe.session, "user", "Administrator"),
                 },
             )
+        except BaseTimeoutException:
+            # The job timeout must end the job, not be logged as a failed print.
+            raise
         except Exception:
             frappe.logger("printing").warning(
                 {"event": "kot_print_submission_failed", "kot": self.name, "printer": printer},
@@ -155,7 +159,7 @@ class URYKOT(Document):
         production = self.production
 
         if production:
-            production_doc = frappe.get_doc("URY Production Unit", production)
+            production_doc = frappe.get_cached_doc("URY Production Unit", production)
             if production_doc.enable_order_type_wise_display_on_mosaic:
                 invoice_order_type = frappe.db.get_value("POS Invoice", self.invoice, "order_type")
                 allowed_order_types = [row.order_type for row in production_doc.get("order_type", [])]
@@ -176,5 +180,4 @@ class URYKOT(Document):
         frappe.cache().set_value(cache_key, self.time)
 
     def userSetting(self):
-        userDoc = frappe.get_doc("User", self.owner)
-        self.user = userDoc.full_name
+        self.user = frappe.get_cached_value("User", self.owner, "full_name")
