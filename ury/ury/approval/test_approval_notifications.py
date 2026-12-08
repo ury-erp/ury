@@ -26,18 +26,24 @@ class TestApprovalNotifications(IntegrationTestCase):
 
 		settings = frappe.get_doc("Alert Settings")
 		settings.telegram_token = "test-token"
-		settings.set("telegram_recipients", [
-			{"name1": self.rm_role, "chat_id": "1001"},
-			{"name1": self.finance_role, "chat_id": "1002"},
-			{"name1": "Ops Alerts", "chat_id": "1003"},
-			{"name1": "Administrator", "chat_id": "1004"},
-		])
+		settings.enable_approval_alert = 1
+		settings.set(
+			"approval_alert_recipients",
+			[
+				{"name1": self.rm_role, "chat_id": "1001"},
+				{"name1": self.finance_role, "chat_id": "1002"},
+				{"name1": "Ops Alerts", "chat_id": "1003"},
+				{"name1": "Administrator", "chat_id": "1004"},
+			],
+		)
 		settings.save(ignore_permissions=True)
+		frappe.clear_cache(doctype="Alert Settings")
 
 	def _request(self, levels=None):
 		doc = frappe.get_doc(
 			{
 				"doctype": "Payment Entry",
+				"name": f"PE-TEST-{random_string(8)}",
 				"company": self.company,
 				"payment_type": "Pay",
 				"base_paid_amount": 1001,
@@ -79,24 +85,20 @@ class TestApprovalNotifications(IntegrationTestCase):
 	def test_pending_alert_uses_existing_telegram_recipient_and_deduplicates(self):
 		with patch("ury.ury.approval.notifications.send_telegram_message", side_effect=self._success) as send:
 			request = self._request()
+			# A second explicit call must not duplicate deliveries.
 			send_approval_event(request, "pending")
 		deliveries = frappe.get_all(
 			"URY Approval Delivery",
 			filters={"approval_request": request.name, "event": "pending"},
+			fields=["name", "recipient_name"],
 		)
-		self.assertEqual(len(deliveries), 1)
-		delivery = frappe.get_doc("URY Approval Delivery", deliveries[0].name)
-		self.assertEqual(delivery.status, "Sent")
-		self.assertEqual(delivery.recipient_name, self.rm_role)
-		self.assertEqual(send.call_count, 1)
+		# Approver + the three additional recipients configured in Alert Settings.
+		self.assertEqual(len(deliveries), 4)
+		names = {d.recipient_name for d in deliveries}
+		self.assertEqual(names, {self.rm_role, self.finance_role, "Ops Alerts", "Administrator"})
+		self.assertEqual(send.call_count, 4)
 
-	def test_configured_additional_recipient_receives_pending_alert(self):
-		self.branch.append(
-			"custom_ury_notification_rules",
-			{"enabled": 1, "event": "pending", "control_type": "payment", "telegram_recipient": "Ops Alerts"},
-		)
-		self.branch.save(ignore_permissions=True)
-		frappe.clear_cache(doctype="Branch")
+	def test_configured_additional_recipients_receive_pending_alert(self):
 		with patch("ury.ury.approval.notifications.send_telegram_message", side_effect=self._success):
 			request = self._request()
 		names = frappe.get_all(
@@ -104,7 +106,8 @@ class TestApprovalNotifications(IntegrationTestCase):
 			filters={"approval_request": request.name, "event": "pending"},
 			pluck="recipient_name",
 		)
-		self.assertEqual(set(names), {self.rm_role, "Ops Alerts"})
+		# Approver (rm_role) plus every name in Alert Settings approval_alert_recipients.
+		self.assertEqual(set(names), {self.rm_role, self.finance_role, "Ops Alerts", "Administrator"})
 
 	def test_telegram_failure_does_not_change_approval_status(self):
 		with patch(

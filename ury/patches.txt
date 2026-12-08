@@ -69,3 +69,4 @@ ury.patches.v3_57.add_approval_notification_fields
 ury.patches.v3_58.cleanup_approval_general_settings
 ury.patches.v3_60.migrate_backdated_approval_levels_to_roles
 ury.patches.v3_61.delete_deprecated_approval_custom_fields
+ury.patches.v3_62.remove_branch_approval_notification_rules

@@ -506,7 +506,14 @@ scheduler_events = {
 		"0 * * * *":[
 			"ury.ury.api.ury_reservation_service.expire_stale_reservations_scheduled",
 			"ury.chairman_jobs.purge_chairman_whatsapp",
-		]
+		],
+		"5 23 * * *": [
+			"ury.ury.telegram_alerts.check_pos_openings",
+			"ury.ury.telegram_alerts.check_failed_bulk_production",
+			"ury.ury.telegram_alerts.check_daily_production",
+			"ury.ury.telegram_alerts.check_failed_stock_correction",
+			"ury.ury.telegram_alerts.check_failed_daily_p_and_l",
+		],
 	},
 	"daily": [
 		"ury.ury.services.yield_check_reminders.notify_overdue_yield_checks",

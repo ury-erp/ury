@@ -308,16 +308,6 @@ def get_approval_custom_fields():
 				"determines the escalation sequence. Example: Restaurant Manager, then Finance Head."
 			),
 		),
-		_table(
-			"custom_ury_notification_rules",
-			"Approval Alert Recipients",
-			"custom_ury_backdated_approval_roles",
-			options="URY Approval Notification Rule",
-			description=(
-				"Configure Telegram recipients for approval events. Recipient names must match names "
-				"configured under Alert Settings > Telegram Recipients."
-			),
-		),
 	]
 	fields = {"Branch": branch_fields}
 	fields["Item"] = [

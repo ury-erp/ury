@@ -36,18 +36,11 @@ def _recipients_for_event(request_doc, event):
 					"recipient_user": level.get("approver_user"),
 				}
 			)
-	config = frappe.get_cached_doc("Branch", request_doc.branch)
-	for row in config.get("custom_ury_notification_rules") or []:
-		if not row.enabled or row.event != event:
-			continue
-		if row.control_type and row.control_type != request_doc.control_type:
-			continue
-		recipients.append(
-			{
-				"recipient_name": row.telegram_recipient or row.approver_user or row.approver_role,
-				"recipient_user": row.approver_user,
-			}
-		)
+	# Additional Telegram recipients for all approval events are configured in
+	# Alert Settings > Telegram Alert > Approval alert recipients.
+	configured = _configured_recipients()
+	for name in configured:
+		recipients.append({"recipient_name": name, "recipient_user": None})
 	available = _configured_recipients()
 	unique = {}
 	for recipient in recipients:
@@ -62,9 +55,11 @@ def _configured_recipients():
 	if not frappe.db.exists("DocType", "Alert Settings"):
 		return {}
 	settings = frappe.get_doc("Alert Settings")
+	if not settings.enable_approval_alert:
+		return {}
 	return {
 		(row.name1 or "").strip().lower(): (row.name1 or "").strip()
-		for row in settings.get("telegram_recipients") or []
+		for row in settings.get("approval_alert_recipients") or []
 		if (row.name1 or "").strip() and (row.chat_id or "").strip()
 	}
 
@@ -222,8 +217,9 @@ def send_purchase_return_alert(doc):
 	)
 	role = settings.master_data_approver_role
 	recipients = [{"recipient_name": role, "recipient_user": None}]
-	recipients.extend(_recipients_for_event(request_doc, "purchase_return"))
 	available = _configured_recipients()
+	for name in available:
+		recipients.append({"recipient_name": name, "recipient_user": None})
 	seen = set()
 	for recipient in recipients:
 		key = (recipient.get("recipient_name") or "").lower()
