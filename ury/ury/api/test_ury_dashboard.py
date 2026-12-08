@@ -177,9 +177,9 @@ class TestResolveScopeCurrency(FrappeTestCase):
 
     @patch("ury.ury.api.ury_dashboard.frappe.get_cached_value", return_value="OMR")
     @patch("ury.ury.api.ury_dashboard.frappe.db.get_value", return_value="URY Oman")
-    def test_branch_resolves_through_restaurant_company(self, mock_get_value, mock_cached):
+    def test_branch_resolves_through_branch_company(self, mock_get_value, mock_cached):
         self.assertEqual(resolve_scope_currency(branch="Muscat"), "OMR")
-        mock_get_value.assert_called_once_with("URY Restaurant", {"branch": "Muscat"}, "company")
+        mock_get_value.assert_called_once_with("Branch", "Muscat", "company")
         mock_cached.assert_called_once_with("Company", "URY Oman", "default_currency")
 
     @patch("ury.ury.api.ury_dashboard.frappe.get_all", return_value=["AED", "OMR", "AED"])

@@ -453,7 +453,6 @@ describe('TablesPage room selection + ownership', () => {
         name: 'T1',
         occupied: 1,
         latest_invoice_time: '2026-12-02 11:32:10',
-        restaurant: 'Main',
         restaurant_room: 'Hall A',
         branch: 'Main',
         disabled: 0,

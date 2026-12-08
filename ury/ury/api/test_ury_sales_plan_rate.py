@@ -38,7 +38,7 @@ def _fake_get_all_factory(menu_price_lists, item_prices):
 class TestResolveItemRates(unittest.TestCase):
 	def _resolve(self, items, menu_pls, prices, active_menu="Main", default_pl="PL-Main"):
 		def fake_get_value(doctype, filters, fieldname=None, *a, **k):
-			if doctype == "URY Restaurant":
+			if doctype == "Branch":
 				return active_menu
 			if doctype == "URY Menu":
 				return default_pl
@@ -63,7 +63,7 @@ class TestResolveItemRates(unittest.TestCase):
 		rates = self._resolve(["C"], ["PL-Main"], {"PL-Main": {}})
 		self.assertEqual(rates, {"C": 0.0})
 
-	def test_no_restaurant_or_menu_returns_zero(self):
+	def test_no_branch_menu_returns_zero(self):
 		rates = self._resolve(["A"], [], {}, active_menu=None)
 		self.assertEqual(rates, {"A": 0.0})
 

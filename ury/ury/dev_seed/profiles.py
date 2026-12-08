@@ -27,11 +27,10 @@ def seed():
         return
 
     branch_name = _get_demo_branch(company_name)
-    restaurant_name = _get_demo_restaurant(branch_name)
 
-    pos_profile_name = _seed_pos_profile(company_name, branch_name, restaurant_name)
+    pos_profile_name = _seed_pos_profile(company_name, branch_name)
     _ensure_pos_opening_entry(company_name, branch_name, pos_profile_name)
-    _seed_self_ordering_profile(pos_profile_name, branch_name, restaurant_name)
+    _seed_self_ordering_profile(pos_profile_name, branch_name)
 
 
 # ---------------------------------------------------------------------------
@@ -60,36 +59,6 @@ def _get_demo_branch(company_name):
     branch_doc = frappe.get_doc({"doctype": "Branch", "branch": company_name})
     branch_doc.insert(ignore_permissions=True)
     return branch_doc.name
-
-
-def _get_demo_restaurant(branch_name):
-    # business_setup.py names the restaurant "<branch> Restaurant"; fall back to any
-    # URY Restaurant linked to this branch, then to any URY Restaurant at all.
-    conventional_name = f"{branch_name} Restaurant"
-    # NB: frappe.db.exists("<X>", "<X>") short-circuits True in v16 ("single
-    # always exists"), so a branch named exactly "URY" would fool an
-    # exists() check for the conventional name -- look the row up instead.
-    if frappe.db.get_value("URY Restaurant", conventional_name, "name"):
-        return conventional_name
-
-    linked = frappe.db.get_value("URY Restaurant", {"branch": branch_name}, "name")
-    if linked:
-        return linked
-
-    any_restaurant = frappe.get_all("URY Restaurant", limit=1, pluck="name")
-    if any_restaurant:
-        return any_restaurant[0]
-
-    restaurant_doc = frappe.get_doc(
-        {
-            "doctype": "URY Restaurant",
-            "name": conventional_name,
-            "company": frappe.db.get_value("Branch", branch_name, "company") or branch_name,
-            "branch": branch_name,
-        }
-    )
-    restaurant_doc.insert(ignore_permissions=True)
-    return restaurant_doc.name
 
 
 def _ensure_mode_of_payment(name, company_name=None):
@@ -185,7 +154,7 @@ def _ensure_price_list():
 # POS Profile
 # ---------------------------------------------------------------------------
 
-def _seed_pos_profile(company_name, branch_name, restaurant_name):
+def _seed_pos_profile(company_name, branch_name):
     company_doc = frappe.get_doc("Company", company_name)
 
     income_account = company_doc.default_income_account or frappe.db.get_value(
@@ -245,7 +214,6 @@ def _seed_pos_profile(company_name, branch_name, restaurant_name):
         "update_stock": 1,
         "print_format": frappe.db.get_value("Print Format", {"doc_type": "POS Invoice"}, "name"),
         "branch": branch_name,
-        "restaurant": restaurant_name,
         "paid_limit": 50000,
         "table_attention_time": 30,
         "custom_kot_naming_series": "KOT-URY-",
@@ -474,7 +442,7 @@ def _ensure_pos_opening_entry(company_name, branch_name, pos_profile_name):
 # Self Ordering Profile
 # ---------------------------------------------------------------------------
 
-def _seed_self_ordering_profile(pos_profile_name, branch_name, restaurant_name):
+def _seed_self_ordering_profile(pos_profile_name, branch_name):
     profile_name = f"{branch_name} Self Ordering"
 
     if frappe.db.exists("URY Self Ordering Profile", profile_name):
@@ -487,7 +455,6 @@ def _seed_self_ordering_profile(pos_profile_name, branch_name, restaurant_name):
             "doctype": "URY Self Ordering Profile",
             "name": profile_name,
             "profile_name": profile_name,
-            "restaurant": restaurant_name,
             "branch": branch_name,
             "pos_profile": pos_profile_name,
             "default_customer": default_customer,

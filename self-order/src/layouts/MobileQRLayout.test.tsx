@@ -84,7 +84,7 @@ describe("MobileQRLayout", () => {
   const baseContext: OrderingContext = {
     session: "test-session",
     source: "QR",
-    restaurant: "Test Restaurant",
+    branch: "Test Restaurant",
     table: "5",
     layout: "Mobile",
     session_idle_timeout_minutes: 30,

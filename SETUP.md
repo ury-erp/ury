@@ -69,34 +69,29 @@ This guide takes you step-by-step through setting up URY on top of ERPNext
 	- **Create Invoice without Tax** : Check this box if you want the aggregator's invoice to be created without tax. This applies to both Sales Invoice and POS Invoice.
 
 
-### Step 4 : URY Restaurant
+### Step 4 : Branch Restaurant Details
 
-- Go to the "URY Restaurant List" and create a new restaurant with the following details:
+- Open the Branch created in Step 3 and fill the **Restaurant Details** section:
 
-	The restaurant setup links your company, branch, and menu together, defining details like tax templates, invoice series, and menu configurations for rooms and order types.
+	These settings link the branch to its menu and define tax templates, invoice series, and menu configurations for rooms and order types. They used to live on the URY Restaurant doctype, which is deprecated and read-only; existing restaurants are copied to their Branch on upgrade.
 
-	<div style="text-align: center;">
-		<img src="https://raw.githubusercontent.com/ury-erp/ury/develop/DEMO/URY%20Restaurant.png" style="margin: 2rem 2rem;" alt="URY Restaurant">
-	</div>
-
-	- **Name** : Restaurant name
-	- **Company**: Specify the company under which the restaurant is being created.
-	- **Invoice Series Prefix**: allows you to define prefix for naming of an Invoice .
-	- **Aggregator Series Prefix**: allows you to define prefix for naming of a aggregator Invoice.
-	- **Branch** : Select the branch associated with the restaurant .
+	- **Company**: Specify the company of the branch.
+	- **Invoice Series Prefix**: allows you to define prefix for naming of an Invoice.
+	- **Aggregator Series Prefix**: allows you to define prefix for naming of an aggregator Invoice.
 	- **Default Tax Template** : Mention the [Sales tax](https://docs.erpnext.com/docs/user/manual/en/sales-taxes-and-charges-template) value if applicable.
-	- **Address** : Provide the address of the restaurant.
-	- **Default Menu** : Select Menu against the restaurant.
+	- **Default Menu** : Select the menu of the branch (set it after creating the menu in Step 7).
+	- **Default Room** : Room preselected in the POS (set it after creating rooms in Step 5).
 	- **Room Wise Menu** : To enable room wise menu.
-	- **Menu For Room** : Add restaurant menu against each room to handle room wise price list. 
+	- **Menu For Room** : Add a menu against each room to handle room wise price list.
 	- **Order Type Wise Menu** : To enable order type wise menu for cashier.
-	- **Menu For Order Type** : Add restaurant menu against each order type to handle order type wise price list.
+	- **Menu For Order Type** : Add a menu against each order type to handle order type wise price list.
+	- The restaurant address is set as the **Company Address** on the branch's POS Profile.
 
 ### Step 5 : URY Room
 
 - Next is to Create Restaurant Room with the following details :
 
-	Rooms help organize your restaurant layout—such as indoor, outdoor, or VIP areas and define where orders and print actions (like bills or KOTs) are directed. Each room can have its own printer setup to manage room-wise printing. Make sure to add the room to the corresponding URY Restaurant.
+	Rooms help organize your restaurant layout—such as indoor, outdoor, or VIP areas and define where orders and print actions (like bills or KOTs) are directed. Each room can have its own printer setup to manage room-wise printing. Make sure to select the branch of the room.
 
 	<div style="text-align: center;">
 		<img src="https://raw.githubusercontent.com/ury-erp/ury/refs/heads/develop/DEMO/URY%20Room.png" style="margin: 2rem 2rem;" alt="URY Room">
@@ -124,8 +119,7 @@ This guide takes you step-by-step through setting up URY on top of ERPNext
 	</div>
 
 	- **Name** : Specify a unique name to the menu .
-	- **Restaurant** : Linked to URY Restaurant to select restaurant .
-	- **Branch** : This field will be automatically populated when you select a restaurant.
+	- **Branch** : Select the branch the menu belongs to.
 	- **Enabled** : Activate the checkbox to enable the menu.
 	- **Items** : List the items included in the menu and their respective rates.
 	- **Special Dish** : You can use this checkbox in the Item table to show an item as a `Special Items` or `Priority` item for menu display.

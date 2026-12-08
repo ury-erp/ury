@@ -13,11 +13,6 @@
       "title": "Branch",
       "default": "Main Branch"
     },
-    "restaurant": {
-      "type": "string",
-      "title": "Restaurant",
-      "default": "URY Fine Dining"
-    },
     "operations": {
       "type": "object",
       "properties": {

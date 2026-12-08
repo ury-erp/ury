@@ -417,7 +417,6 @@ class TestGetAllowedPosProfiles(unittest.TestCase):
                 "name": "POS-Profile-1",
                 "company": "Test Co",
                 "branch": "Branch A",
-                "restaurant": "Rest A",
                 "custom_enable_multiple_cashier": 0,
                 "custom_daily_pos_close": 0,
             }],
@@ -438,7 +437,6 @@ class TestGetAllowedPosProfiles(unittest.TestCase):
                 "name": "POS-Profile-1",
                 "company": "Test Co",
                 "branch": "Branch A",
-                "restaurant": "Rest A",
                 "custom_enable_multiple_cashier": 0,
                 "custom_daily_pos_close": 0,
             }],
@@ -491,7 +489,6 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
             "pos_profile": "POS-Profile-1",
             "branch": "Branch A",
             "company": "Test Co",
-            "restaurant": "Rest A",
             "multiple_cashier": 1,
             "owner": "owner@example.com",
             "custom_daily_pos_close": 1,
@@ -532,7 +529,8 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
         self.assertEqual(result["allowed_profiles"][0]["name"], "POS-Profile-1")
         self.assertEqual(result["selected_profile"], "POS-Profile-1")
         self.assertEqual(result["branch"], "Branch A")
-        self.assertEqual(result["restaurant"], "Rest A")
+        # `restaurant` is a deprecated alias of `branch` (no URY Restaurant lookup).
+        self.assertEqual(result["restaurant"], "Branch A")
         self.assertTrue(result["multi_cashier"]["enabled"])
         self.assertTrue(result["multi_cashier"]["main_cashier_configured"])
         self.assertTrue(result["multi_cashier"]["main_cashier_open"])

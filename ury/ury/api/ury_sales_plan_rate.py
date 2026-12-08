@@ -3,7 +3,7 @@
 Rates come from ``Item Price`` through the Price List attached to a URY Menu
 (``URY Menu.price_list``). Resolution order, per item:
 
-1. The branch restaurant's default menu (``URY Restaurant.active_menu``).
+1. The branch's default menu (``Branch.custom_active_menu``).
 2. The price lists of the branch's other URY Menus (ordered by menu name).
 3. Not found: rate 0 (never an error).
 """
@@ -19,7 +19,7 @@ def get_branch_price_lists(branch):
 
 	price_lists = []
 
-	active_menu = frappe.db.get_value("URY Restaurant", {"branch": branch}, "active_menu")
+	active_menu = frappe.db.get_value("Branch", branch, "custom_active_menu")
 	if active_menu:
 		default_price_list = frappe.db.get_value("URY Menu", active_menu, "price_list")
 		if default_price_list:

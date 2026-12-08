@@ -374,7 +374,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     // An edited invoice whose type changed is priced from the new order type's menu, not the table's room menu.
     const leftDineIn = isUpdatingOrder && selectedOrderType !== 'Dine In' && selectedOrderType !== originalOrderType;
     const selectedRoom = leftDineIn ? null : get().selectedRoom;
-    if (!posProfile?.restaurant) return;
+    if (!posProfile?.branch) return;
 
     try {
       set({ menuLoading: true, error: null });

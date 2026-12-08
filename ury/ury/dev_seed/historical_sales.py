@@ -22,7 +22,7 @@ flow rather than reinvented:
   `ury/ury/doctype/ury_order/ury_order.py` (search that file for
   "def sync_order", "def price_items_for_invoice",
   "def _resolve_or_create_pos_invoice"). In particular: `is_pos=1`,
-  `taxes_and_charges` from `URY Restaurant.default_tax_template`,
+  `taxes_and_charges` from the Branch's `custom_default_tax_template`,
   `selling_price_list` from the branch's enabled `Price List`, item rows
   built from `Item Price` at that price list (`rate`/`price_list_rate`/
   `base_price_list_rate` all equal, plus `cost_center` from the POS
@@ -85,6 +85,8 @@ from datetime import timedelta
 
 import frappe
 from frappe.utils import add_days, flt, getdate, now_datetime, nowtime, today
+
+from ury.ury.utils.branch_settings import get_branch_settings
 
 # ---------------------------------------------------------------------------
 # Tunables
@@ -171,10 +173,6 @@ def _get_branch_and_company():
 	return branch_name, company_name
 
 
-def _get_restaurant(branch_name):
-	return frappe.db.get_value("URY Restaurant", {"branch": branch_name}, "name")
-
-
 def _get_pos_profile(branch_name):
 	pos_profile = frappe.db.get_value("POS Profile", {"branch": branch_name, "disabled": 0}, "name")
 	if not pos_profile:
@@ -197,10 +195,8 @@ def _get_price_list():
 	return candidates[0] if candidates else "Standard Selling"
 
 
-def _get_tax_template(restaurant_name):
-	if not restaurant_name:
-		return None
-	return frappe.db.get_value("URY Restaurant", restaurant_name, "default_tax_template")
+def _get_tax_template(branch_name):
+	return get_branch_settings(branch_name).get("custom_default_tax_template") or None
 
 
 def _get_tables(branch_name):
@@ -385,7 +381,6 @@ def _build_pos_invoice(
 	*,
 	branch_name,
 	company_name,
-	restaurant_name,
 	pos_profile,
 	price_list,
 	tax_template,
@@ -406,7 +401,6 @@ def _build_pos_invoice(
 	doc.pos_profile = pos_profile
 	doc.branch = branch_name
 	doc.company = company_name
-	doc.restaurant = restaurant_name
 	doc.cashier = cashier
 	doc.waiter = waiter
 	doc.order_type = order_type
@@ -699,7 +693,6 @@ def seed():
 		print("historical_sales.seed: no Branch/Company found on this site — skipping.")
 		return {"skipped": True, "reason": "no Branch/Company"}
 
-	restaurant_name = _get_restaurant(branch_name)
 	pos_profile = _get_pos_profile(branch_name)
 	if not pos_profile:
 		print("historical_sales.seed: no POS Profile found (run dev_seed.profiles.seed first) — skipping.")
@@ -752,7 +745,7 @@ def seed():
 		print("historical_sales.seed: no Customer records found — skipping (run dev_seed.catalog.seed first).")
 		return {"skipped": True, "reason": "no Customers"}
 
-	tax_template = _get_tax_template(restaurant_name)
+	tax_template = _get_tax_template(branch_name)
 	mode_of_payment = _get_mode_of_payment()
 	if not mode_of_payment:
 		print("historical_sales.seed: no Mode of Payment found — skipping.")
@@ -797,7 +790,6 @@ def seed():
 			name = _seed_submitted_invoice(
 				branch_name=branch_name,
 				company_name=company_name,
-				restaurant_name=restaurant_name,
 				pos_profile=pos_profile,
 				price_list=price_list,
 				tax_template=tax_template,
@@ -847,7 +839,6 @@ def seed():
 			name = _seed_submitted_invoice(
 				branch_name=branch_name,
 				company_name=company_name,
-				restaurant_name=restaurant_name,
 				pos_profile=pos_profile,
 				price_list=price_list,
 				tax_template=tax_template,
@@ -889,7 +880,6 @@ def seed():
 					mode_of_payment=mode_of_payment,
 					branch_name=branch_name,
 					company_name=company_name,
-					restaurant_name=restaurant_name,
 					pos_profile=pos_profile,
 					price_list=price_list,
 					tax_template=tax_template,

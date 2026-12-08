@@ -322,13 +322,14 @@ class TestCreateKotDoc(FrappeTestCase):
     # test here so no callback is registered on the real db connection, and
     # each test asserts the job is enqueued for the new KOT.
     @patch(f"{MODULE}.frappe.enqueue")
+    @patch(f"{MODULE}.get_branch_room_menu", return_value="MENU-1")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_value")
     def test_create_kot_doc_with_table(
-        self, mock_db_get_value, mock_get_doc, mock_enqueue
+        self, mock_db_get_value, mock_get_doc, mock_room_menu, mock_enqueue
     ):
         """Test creating a KOT document with a restaurant table: branch/menu
-        is derived from the table's room/restaurant, never from getBranch()
+        is derived from the table's room/branch, never from getBranch()
         (removed -- see the comment in create_kot_doc for why session-branch
         lookups are wrong for no-table orders; the with-table path never
         used getBranch in the first place)."""
@@ -346,8 +347,7 @@ class TestCreateKotDoc(FrappeTestCase):
 
         mock_db_get_value.side_effect = [
             "Room-1",  # room from table
-            "Restaurant-1",  # restaurant from table
-            "MENU-1",  # menu from room
+            "Branch-1",  # branch from table
         ]
 
         items = [{"item_code": "ITEM-001", "item_name": "Biryani", "qty": 2, "comments": ""}]
@@ -369,6 +369,8 @@ class TestCreateKotDoc(FrappeTestCase):
             )
 
         self.assertEqual(result, "KOT-001")
+        # Menu resolved by the table's branch and room (Menu for Room row).
+        mock_room_menu.assert_called_once_with("Branch-1", "Room-1")
         mock_get_all.assert_called_once()
         self.assertEqual(mock_get_all.call_args.kwargs["filters"]["parent"], "MENU-1")
         mock_kot_doc.append.assert_called_once()
@@ -378,10 +380,11 @@ class TestCreateKotDoc(FrappeTestCase):
         self._assert_production_job_enqueued(mock_enqueue, "KOT-001")
 
     @patch(f"{MODULE}.frappe.enqueue")
+    @patch(f"{MODULE}.get_branch_menu", return_value="MENU-1")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_value")
     def test_create_kot_doc_without_table(
-        self, mock_db_get_value, mock_get_doc, mock_enqueue
+        self, mock_db_get_value, mock_get_doc, mock_branch_menu, mock_enqueue
     ):
         """Test creating a KOT document without a restaurant table (takeaway):
         menu is derived from the INVOICE's own branch (pos_invoice.branch),
@@ -399,13 +402,13 @@ class TestCreateKotDoc(FrappeTestCase):
         mock_kot_doc.name = "KOT-002"
         mock_get_doc.side_effect = [pos_invoice, mock_kot_doc]
 
-        mock_db_get_value.side_effect = [
-            "MENU-1",  # active menu from the invoice's branch
-        ]
+        mock_db_get_value.side_effect = []
 
         items = [{"item_code": "ITEM-002", "item_name": "Pizza", "qty": 1, "comments": ""}]
 
-        with patch(f"{MODULE}.frappe.get_all", side_effect=_get_all_stub(courses={"ITEM-002": "Appetizer"})):
+        with patch(
+            f"{MODULE}.frappe.get_all", side_effect=_get_all_stub(courses={"ITEM-002": "Appetizer"})
+        ) as mock_get_all:
             result = create_kot_doc(
                 "INV-002",
                 "Jane Doe",
@@ -419,17 +422,21 @@ class TestCreateKotDoc(FrappeTestCase):
             )
 
         self.assertEqual(result, "KOT-002")
+        # Menu comes from the invoice's own branch (Branch default menu).
+        mock_branch_menu.assert_called_once_with("Branch-1")
+        self.assertEqual(mock_get_all.call_args.kwargs["filters"]["parent"], "MENU-1")
         self._assert_production_job_enqueued(mock_enqueue, "KOT-002")
 
 
 class TestCreateCancelKotDoc(FrappeTestCase):
     """Tests for create_cancel_kot_doc function."""
 
+    @patch(f"{MODULE}.get_branch_room_menu", return_value="MENU-1")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_value")
     @patch(f"{MODULE}.frappe.db.get_list")
     def test_create_cancel_kot_doc_success(
-        self, mock_db_get_list, mock_db_get_value, mock_get_doc
+        self, mock_db_get_list, mock_db_get_value, mock_get_doc, mock_room_menu
     ):
         """Test successfully creating a cancel KOT document. Branch/menu is
         derived from the table (with-table path never used getBranch); no
@@ -451,8 +458,7 @@ class TestCreateCancelKotDoc(FrappeTestCase):
 
         mock_db_get_value.side_effect = [
             "Room-1",  # room
-            "Restaurant-1",  # restaurant
-            "MENU-1",  # menu
+            "Branch-1",  # branch
         ]
 
         cancel_items = [
@@ -481,6 +487,7 @@ class TestCreateCancelKotDoc(FrappeTestCase):
             )
 
         self.assertEqual(result, "CNCL-KOT-001")
+        mock_room_menu.assert_called_once_with("Branch-1", "Room-1")
         self.assertEqual(mock_get_doc.call_args_list[1][0][0]["original_kot"], "KOT-001")
         self.assertEqual(mock_cancel_doc.append.call_args[0][1]["course"], "Appetizer")
         mock_cancel_doc.insert.assert_called_once()

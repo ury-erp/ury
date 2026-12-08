@@ -51,7 +51,7 @@ const createMockOrderingSession = (overrides = {}) => ({
   context: {
     session: "test-session",
     table: null,
-    restaurant: "Test Restaurant",
+    branch: "Test Restaurant",
     source: "QR Pickup",
     capabilities: {
       product_detail_enabled: true,

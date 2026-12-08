@@ -12,6 +12,12 @@ from frappe.model.document import Document
 from frappe.utils import cint, flt, get_datetime
 from erpnext.controllers.queries import item_query
 from ury.ury_pos.api import getBranch, getBranchRoom, getRoom, posOpening
+from ury.ury.utils.branch_settings import (
+	get_branch_menu,
+	get_branch_order_type_menu,
+	get_branch_room_menu,
+	get_branch_settings,
+)
 from ury.ury_pos.default_customer import get_default_customer_config, resolve_default_customer
 from ury.ury.api.ury_kot_generate import kot_execute
 from ury.ury.api.ury_kot_generate import process_items_for_cancel_kot
@@ -644,7 +650,6 @@ def split_bill(source_invoice, items_to_move, customer=None):
         "is_pos",
         "update_stock",
         "naming_series",
-        "restaurant",
         "branch",
         "restaurant_table",
         "custom_restaurant_room",
@@ -834,18 +839,17 @@ def split_bill(source_invoice, items_to_move, customer=None):
 
 
 
-def _resolve_pos_invoice_naming_series(restaurant):
-    """Resolve the POS Invoice naming series for `restaurant`.
+def _resolve_pos_invoice_naming_series(branch):
+    """Resolve the POS Invoice naming series for `branch`.
 
     Single source of truth for both the dine-in (table) and non-dine-in
     (Take Away/Aggregator) new-invoice paths in `_resolve_or_create_pos_invoice`,
-    so they cannot structurally drift apart on this field again. Mirrors
-    `frappe.db.get_value` behavior of returning None when the restaurant has
-    no `invoice_series_prefix` configured, so a new POS Invoice falls back to
+    so they cannot structurally drift apart on this field again. Returns
+    None when the branch has no `custom_invoice_series_prefix` configured, so a new POS Invoice falls back to
     ERPNext's default POS Profile series exactly as the dine-in path already
     does in that case.
     """
-    return frappe.db.get_value("URY Restaurant", restaurant, "invoice_series_prefix")
+    return get_branch_settings(branch).get("custom_invoice_series_prefix") or None
 
 
 def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, check_permission=True, override_branch=None):
@@ -899,7 +903,7 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
 
         invoices = frappe.get_all("POS Invoice", filters=filters, or_filters=or_filters, limit=1)
         invoice_name = invoices[0].name if invoices else None
-        branch, menu_name, restaurant = get_restaurant_and_menu_name(table)
+        branch, menu_name, _unused = get_restaurant_and_menu_name(table)
 
         if invoice_name:
             invoice = frappe.get_doc("POS Invoice", invoice_name)
@@ -920,10 +924,9 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
         else:
             invoice = frappe.new_doc("POS Invoice")
 
-            invoice.naming_series = _resolve_pos_invoice_naming_series(restaurant)
+            invoice.naming_series = _resolve_pos_invoice_naming_series(branch)
 
             invoice.is_pos = 1
-            invoice.restaurant = restaurant
             invoice.branch = branch
 
             is_take_away = frappe.db.get_value("URY Table", table, "is_take_away")
@@ -932,9 +935,7 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
             else:
                 invoice.order_type= "Dine In"
 
-        invoice.taxes_and_charges = frappe.db.get_value(
-            "URY Restaurant", restaurant, "default_tax_template"
-        )
+        invoice.taxes_and_charges = get_branch_settings(branch).get("custom_default_tax_template")
 
         invoice.selling_price_list = frappe.db.get_value(
             "Price List", dict(restaurant_menu=menu_name, enabled=1)
@@ -986,15 +987,14 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
 
         branch = override_branch or getBranch()
         invoice.branch = branch
-        restaurant = frappe.db.get_value("URY Restaurant", {"branch": branch}, "name")
 
         if not invoice_name:
-            invoice.naming_series = _resolve_pos_invoice_naming_series(restaurant)
+            invoice.naming_series = _resolve_pos_invoice_naming_series(branch)
 
         menu=get_menu_name(order_type)
 
         if (order_type == "Aggregators" and frappe.db.get_value("Branch", branch, "custom_no_taxes") == 0) or order_type != "Aggregators":
-            invoice.taxes_and_charges = frappe.db.get_value("URY Restaurant", restaurant, "default_tax_template")
+            invoice.taxes_and_charges = get_branch_settings(branch).get("custom_default_tax_template")
 
         invoice.selling_price_list = frappe.db.get_value(
             "Price List", dict(restaurant_menu=menu, enabled=1)
@@ -1343,41 +1343,28 @@ def _require_open_cashier_session(
 
 def _resolve_menu_for_sync(branch, table=None, room=None, order_type=None):
     """Authoritative menu for sync validation (room-wise / order-type-wise)."""
-    restaurant = frappe.db.get_value("URY Restaurant", {"branch": branch}, "name")
-    if not restaurant:
+    if not branch or not frappe.db.exists("Branch", branch):
         return None
 
     if table:
         _branch, menu, _restaurant = get_restaurant_and_menu_name(table)
         return menu
 
-    if room:
-        room_wise_menu = frappe.db.get_value(
-            "URY Restaurant", restaurant, "room_wise_menu"
-        )
-        if room_wise_menu:
-            menu = frappe.db.get_value(
-                "Menu for Room",
-                {"parent": restaurant, "room": room},
-                "menu",
-            )
-            if menu:
-                return menu
+    settings = get_branch_settings(branch)
 
-    if order_type:
-        order_type_wise_menu = frappe.db.get_value(
-            "URY Restaurant", restaurant, "order_type_wise_menu"
-        )
-        if order_type_wise_menu:
-            menu = frappe.db.get_value(
-                "Order Type Menu",
-                {"parent": restaurant, "order_type": order_type},
-                "menu",
-            )
-            if menu:
-                return menu
+    # Room row, then order-type row, then default. Order type is not
+    # cashier-gated here and is still consulted when the room has no row.
+    if room and settings.custom_room_wise_menu:
+        menu = get_branch_room_menu(branch, room)
+        if menu:
+            return menu
 
-    return frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
+    if order_type and settings.custom_order_type_wise_menu:
+        menu = get_branch_order_type_menu(branch, order_type)
+        if menu:
+            return menu
+
+    return settings.custom_active_menu
 
 
 def _validate_sync_items_against_menu(
@@ -1958,15 +1945,13 @@ def _apply_order_type_change(invoice, change, table):
         ):
             frappe.throw(_("Table {0} is already occupied.").format(table))
 
-        _branch, menu_name, restaurant = get_restaurant_and_menu_name(table)
+        table_branch, menu_name, _restaurant = get_restaurant_and_menu_name(table)
         # Tables the order held before (e.g. a take-away table) are freed,
         # except the one it is now seated at.
         change["release"] = [t for t in change["release"] if t != table]
         invoice.restaurant_table = table
         invoice.custom_merged_tables = None
-        invoice.taxes_and_charges = frappe.db.get_value(
-            "URY Restaurant", restaurant, "default_tax_template"
-        )
+        invoice.taxes_and_charges = get_branch_settings(table_branch).get("custom_default_tax_template")
         invoice.selling_price_list = frappe.db.get_value(
             "Price List", dict(restaurant_menu=menu_name, enabled=1)
         )
@@ -2425,7 +2410,7 @@ def item_query_restaurant(
     as_dict=False,
 ):
     """Return items that are selected in active menu of the restaurant"""
-    restaurant, menu = get_restaurant_and_menu_name(filters["table"])
+    _branch, menu, _restaurant = get_restaurant_and_menu_name(filters["table"])
     items = frappe.db.get_all("URY Menu Item", ["item"], dict(parent=menu, disabled=0))
     del filters["table"]
     filters["name"] = ("in", [d.item for d in items])
@@ -2435,60 +2420,32 @@ def item_query_restaurant(
 
 @frappe.whitelist()
 def get_restaurant_and_menu_name(table):
+    """Return (branch, menu, None). Third element kept for tuple-shape compatibility."""
     if not table:
         frappe.throw(_("Please select a table"))
 
-    restaurant, branch, room = frappe.get_value(
+    branch, room = frappe.get_value(
         "URY Table",
         table,
-        ["restaurant", "branch", "restaurant_room"],
+        ["branch", "restaurant_room"],
     )
-    room_wise_menu = frappe.db.get_value(
-        "URY Restaurant",
-        restaurant,
-        "room_wise_menu",
-    )
-
-    if not room_wise_menu:
-        menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
+    settings = get_branch_settings(branch)
+    # Room-wise on: the room's row is the only source (no default fallback).
+    if settings.custom_room_wise_menu:
+        menu = get_branch_room_menu(branch, room)
     else:
-        menu = frappe.db.get_value(
-            "Menu for Room",
-            {"parent": restaurant, "room": room},
-            "menu",
-        )
+        menu = settings.custom_active_menu
 
     if not menu:
-        frappe.throw(
-            _("Please set an active menu for Restaurant {0}").format(restaurant)
-        )
+        frappe.throw(_("Please set a menu for Branch {0}").format(branch))
 
-    return branch, menu, restaurant
+    return branch, menu, None
 
 @frappe.whitelist()
 def get_menu_name(order_type):
     branch = getBranch()
-    restaurant = frappe.get_value(
-        "URY Restaurant",
-        {"branch": branch},
-        "name",
-    )
-    order_type_wise_menu = frappe.db.get_value(
-            "URY Restaurant", restaurant, "order_type_wise_menu"
-        )
-    
-    if order_type_wise_menu:
-        menu = frappe.db.get_value(
-            "Order Type Menu",
-            {"parent": restaurant, "order_type": order_type},
-            "menu"
-        )
-        if not menu:
-            menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
-    else:
-        menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")   
-    return menu  
-    
+    return get_branch_menu(branch, order_type=order_type, cashier=True)
+
 
 @frappe.whitelist()
 def pos_opening_check():
@@ -2869,10 +2826,6 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
 
     order_type =  invoice_name = frappe.get_value("POS Invoice",invoice , "order_type")
     invoice = get_order_invoice(table, invoice, order_type, "Payments")
-
-    if table:
-        restaurant = get_restaurant_and_menu_name(table)
-        invoice.restaurant = restaurant
 
     invoice.customer = customer
     invoice.pos_profile = pos_profile
