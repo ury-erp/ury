@@ -577,8 +577,8 @@ def _crosses_limit(difference, percentage, limit):
 def _crosses(difference, percentage, amount_limit, percentage_limit):
 	amount_limit = flt(amount_limit)
 	percentage_limit = flt(percentage_limit)
-	amount_crossed = amount_limit > 0 and difference > amount_limit
-	percentage_crossed = percentage_limit > 0 and percentage > percentage_limit
+	amount_crossed = amount_limit > 0 and difference >= amount_limit
+	percentage_crossed = percentage_limit > 0 and percentage >= percentage_limit
 	return amount_crossed or percentage_crossed
 
 
