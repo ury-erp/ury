@@ -138,7 +138,7 @@ class TestApprovalScreenshotMatrix(IntegrationTestCase):
 			patch("ury.ury.approval.budget.expense_rows", return_value=[row]),
 			patch(
 				"ury.ury.approval.budget._find_budget",
-				return_value=(frappe._dict(name="BUDGET"), frappe._dict(name="DISTRIBUTION")),
+				return_value=(frappe._dict(name="BUDGET"), frappe._dict(name="DISTRIBUTION"), ("cost_center", "Cost Center")),
 			),
 			patch("ury.ury.approval.budget._release_stale_reservations"),
 			patch("ury.ury.approval.budget._lock_budget"),

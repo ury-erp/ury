@@ -38,9 +38,12 @@ def validate(doc, method=None):
 		match = _find_budget(doc, row)
 		if not match:
 			continue
-		budget, distribution = match
-		key = (budget.name, distribution.name, row.expense_account, row.cost_center)
-		groups.setdefault(key, {"budget": budget, "distribution": distribution, "amount": 0})
+		budget, distribution, dimension = match
+		key = (budget.name, distribution.name, row.expense_account, dimension[0], dimension[1])
+		groups.setdefault(
+			key,
+			{"budget": budget, "distribution": distribution, "amount": 0, "dimension": dimension},
+		)
 		groups[key]["amount"] += flt(row.amount)
 
 	config = frappe.get_doc("Branch", branch)
@@ -57,12 +60,13 @@ def validate(doc, method=None):
 	_release_stale_reservations(
 		doc, {(group["budget"].name, group["distribution"].name) for group in groups.values()}
 	)
-	for (budget_name, distribution_name, account, cost_center), group in groups.items():
+	for (budget_name, distribution_name, account, _dim_type, _dim_value), group in groups.items():
 		budget = group["budget"]
 		distribution = group["distribution"]
+		dimension = group["dimension"]
 		amount = group["amount"]
 		_lock_budget(budget_name)
-		available = available_budget(budget, distribution, doc, account, cost_center)
+		available = available_budget(budget, distribution, doc, account, dimension)
 		if amount > available:
 			requires_above_budget = True
 		details.append(
@@ -72,10 +76,13 @@ def validate(doc, method=None):
 				"available": available,
 				"amount": amount,
 				"account": account,
-				"cost_center": cost_center,
+				"cost_center": group["dimension"][1]
+				if dimension[0] == "cost_center"
+				else None,
+				"branch": group["dimension"][1] if dimension[0] == "branch" else None,
 			}
 		)
-		_upsert_reservation(doc, branch, budget, distribution, account, cost_center, amount)
+		_upsert_reservation(doc, branch, budget, distribution, account, dimension, amount)
 
 	selected_role = above_role if requires_above_budget else up_to_role
 	total = sum(group["amount"] for group in groups.values())
@@ -138,6 +145,7 @@ def expense_rows(doc):
 				cost_center=doc.custom_ury_cost_center,
 				amount=doc.advance_amount,
 				posting_date=posting_date,
+				branch=doc.get("branch"),
 			)
 		]
 	if doc.doctype == "Journal Entry":
@@ -156,6 +164,7 @@ def expense_rows(doc):
 					cost_center=cost_center,
 					amount=amount,
 					posting_date=posting_date,
+					branch=item.get("branch") or doc.get("branch"),
 				)
 			)
 		return rows
@@ -171,45 +180,84 @@ def expense_rows(doc):
 					cost_center=cost_center,
 					amount=item.get("base_amount") or item.get("amount"),
 					posting_date=getdate(item.get("expense_date") or posting_date),
+					branch=item.get("branch") or doc.get("branch"),
 				)
 			)
 	return rows
 
 
-def available_budget(budget, distribution, doc, account, cost_center):
+def available_budget(budget, distribution, doc, account, dimension):
+	if isinstance(dimension, str):
+		dimension = ("cost_center", dimension)
 	actual = _actual_expense(
-		budget.company, account, cost_center, distribution.start_date, distribution.end_date
+		budget.company, account, dimension, distribution.start_date, distribution.end_date
 	)
 	commitments = _purchase_order_commitments(
-		budget.company, account, cost_center, distribution.start_date, distribution.end_date
+		budget.company, account, dimension, distribution.start_date, distribution.end_date
 	) + _material_request_commitments(
-		budget.company, account, cost_center, distribution.start_date, distribution.end_date
+		budget.company, account, dimension, distribution.start_date, distribution.end_date
 	)
 	reserved = _other_reservations(budget.name, distribution.name, doc)
 	return flt(distribution.amount) - flt(actual) - flt(commitments) - flt(reserved)
 
 
 def _find_budget(doc, row):
+	"""Return (budget, distribution, dimension) for an expense row.
+
+	Supports both Cost Center and Branch budgets when the Branch field is
+	present on the Budget DocType. Cost Center budgets take precedence when
+	both exist. Dimension is a tuple ("cost_center", value) or ("branch", value)
+	and drives how actual/commitment queries are filtered.
+	"""
+	has_branch_field = frappe.db.has_column("Budget", "branch")
+	fields = [
+		"name",
+		"company",
+		"budget_amount",
+		"distribution_frequency",
+		"budget_against",
+		"cost_center",
+	]
+	if has_branch_field:
+		fields.append("branch")
+
 	budgets = frappe.get_all(
 		"Budget",
 		filters={
 			"docstatus": 1,
 			"company": doc.company,
 			"account": row.expense_account,
-			"budget_against": "Cost Center",
-			"cost_center": row.cost_center,
 			"budget_start_date": ["<=", row.posting_date],
 			"budget_end_date": [">=", row.posting_date],
 		},
-		fields=["name", "company", "budget_amount", "distribution_frequency"],
-		limit=1,
+		fields=fields,
 	)
 	if not budgets:
 		return None
-	cc_branch = frappe.db.get_value("Cost Center", row.cost_center, "branch")
-	if cc_branch and cc_branch != approval_branch(doc):
+
+	cc_match = next(
+		(b for b in budgets if b.budget_against == "Cost Center" and b.cost_center == row.cost_center),
+		None,
+	)
+	branch_match = None
+	if has_branch_field:
+		branch_match = next(
+			(b for b in budgets if b.budget_against == "Branch" and b.branch == row.branch),
+			None,
+		)
+	budget = cc_match or branch_match
+	if not budget:
 		return None
-	budget = frappe._dict(budgets[0])
+
+	if budget.budget_against == "Cost Center":
+		cc_branch = frappe.db.get_value("Cost Center", row.cost_center, "branch")
+		if cc_branch and cc_branch != approval_branch(doc):
+			return None
+		dimension = ("cost_center", row.cost_center)
+	else:
+		dimension = ("branch", row.branch)
+
+	budget = frappe._dict(budget)
 	distributions = frappe.get_all(
 		"Budget Distribution",
 		filters={
@@ -220,10 +268,40 @@ def _find_budget(doc, row):
 		fields=["name", "start_date", "end_date", "amount"],
 		limit=1,
 	)
-	return (budget, frappe._dict(distributions[0])) if distributions else None
+	if not distributions:
+		return None
+	return budget, frappe._dict(distributions[0]), dimension
 
 
-def _actual_expense(company, account, cost_center, start_date, end_date):
+def _cost_centers_for_branch(branch):
+	return [
+		r.name
+		for r in frappe.get_all(
+			"Cost Center",
+			filters={"branch": branch, "is_group": 0, "disabled": 0},
+			fields=["name"],
+		)
+	]
+
+
+def _apply_dimension_filter(query, table, dimension):
+	"""Apply cost_center or branch filter to a query builder query."""
+	if not dimension:
+		return query
+	dim_type, dim_value = dimension
+	if dim_type == "cost_center":
+		return query.where(table.cost_center == dim_value)
+	if dim_type == "branch":
+		cost_centers = _cost_centers_for_branch(dim_value)
+		if cost_centers:
+			return query.where(table.cost_center.isin(cost_centers))
+		# No cost centers belong to this branch, so nothing has been consumed
+		# against it. Return a query that yields 0 by forcing a false condition.
+		return query.where(table.cost_center == "")
+	return query
+
+
+def _actual_expense(company, account, dimension, start_date, end_date):
 	gl = frappe.qb.DocType("GL Entry")
 	query = (
 		frappe.qb.from_(gl)
@@ -231,17 +309,17 @@ def _actual_expense(company, account, cost_center, start_date, end_date):
 		.where(
 			(gl.company == company)
 			& (gl.account == account)
-			& (gl.cost_center == cost_center)
 			& (gl.docstatus == 1)
 			& (gl.is_cancelled == 0)
 			& (gl.posting_date >= start_date)
 			& (gl.posting_date <= end_date)
 		)
 	)
+	query = _apply_dimension_filter(query, gl, dimension)
 	return flt(query.run()[0][0])
 
 
-def _purchase_order_commitments(company, account, cost_center, start_date, end_date):
+def _purchase_order_commitments(company, account, dimension, start_date, end_date):
 	po = frappe.qb.DocType("Purchase Order")
 	item = frappe.qb.DocType("Purchase Order Item")
 	query = (
@@ -259,13 +337,13 @@ def _purchase_order_commitments(company, account, cost_center, start_date, end_d
 			& (po.transaction_date <= end_date)
 			& (item.amount > item.billed_amt)
 			& (item.expense_account == account)
-			& (item.cost_center == cost_center)
 		)
 	)
+	query = _apply_dimension_filter(query, item, dimension)
 	return flt(query.run()[0][0])
 
 
-def _material_request_commitments(company, account, cost_center, start_date, end_date):
+def _material_request_commitments(company, account, dimension, start_date, end_date):
 	mr = frappe.qb.DocType("Material Request")
 	item = frappe.qb.DocType("Material Request Item")
 	query = (
@@ -286,9 +364,9 @@ def _material_request_commitments(company, account, cost_center, start_date, end
 			& (mr.transaction_date <= end_date)
 			& (item.stock_qty > item.ordered_qty)
 			& (item.expense_account == account)
-			& (item.cost_center == cost_center)
 		)
 	)
+	query = _apply_dimension_filter(query, item, dimension)
 	return flt(query.run()[0][0])
 
 
@@ -328,7 +406,7 @@ def _release_stale_reservations(doc, active_periods):
 			reservation.save(ignore_permissions=True)
 
 
-def _upsert_reservation(doc, branch, budget, distribution, account, cost_center, amount):
+def _upsert_reservation(doc, branch, budget, distribution, account, dimension, amount):
 	filters = {
 		"reference_doctype": doc.doctype,
 		"reference_name": doc.name,
@@ -336,11 +414,12 @@ def _upsert_reservation(doc, branch, budget, distribution, account, cost_center,
 		"budget_distribution": distribution.name,
 	}
 	name = frappe.db.exists("URY Budget Reservation", filters)
+	dim_type, dim_value = dimension if dimension else (None, None)
 	values = {
 		"branch": branch,
 		"company": budget.company,
 		"expense_account": account,
-		"cost_center": cost_center,
+		"cost_center": dim_value if dim_type == "cost_center" else None,
 		"period_start": distribution.start_date,
 		"period_end": distribution.end_date,
 		"amount": max(flt(amount), 0),
@@ -403,8 +482,8 @@ def get_expense_budget_summary(request_name):
 				}
 			)
 			continue
-		budget, distribution = match
-		key = (budget.name, distribution.name, row.expense_account, row.cost_center)
+		budget, distribution, dimension = match
+		key = (budget.name, distribution.name, row.expense_account, dimension[0], dimension[1])
 		groups.setdefault(
 			key,
 			{
@@ -412,7 +491,7 @@ def get_expense_budget_summary(request_name):
 				"distribution": distribution,
 				"amount": 0,
 				"account": row.expense_account,
-				"cost_center": row.cost_center,
+				"dimension": dimension,
 			},
 		)
 		groups[key]["amount"] += flt(row.amount)
@@ -421,10 +500,11 @@ def get_expense_budget_summary(request_name):
 	for group in groups.values():
 		budget = group["budget"]
 		distribution = group["distribution"]
+		dimension = group["dimension"]
 		_lock_budget(budget.name)
 		allocated = flt(distribution.amount)
 		available = available_budget(
-			budget, distribution, doc, group["account"], group["cost_center"]
+			budget, distribution, doc, group["account"], dimension
 		)
 		utilized = max(allocated - available, 0)
 		amount = flt(group["amount"])
@@ -433,7 +513,8 @@ def get_expense_budget_summary(request_name):
 			{
 				"budget": budget.name,
 				"account": group["account"],
-				"cost_center": group["cost_center"],
+				"cost_center": dimension[1] if dimension[0] == "cost_center" else None,
+				"branch": dimension[1] if dimension[0] == "branch" else None,
 				"period": f"{distribution.start_date} to {distribution.end_date}",
 				"allocated": allocated,
 				"utilized": utilized,
