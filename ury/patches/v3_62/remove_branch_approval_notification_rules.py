@@ -2,7 +2,8 @@ import frappe
 
 # The Branch-level Approval Alert Recipients table (URY Approval Notification
 # Rule) is replaced by Alert Settings > Telegram Alert > Approval alert
-# recipients. This patch removes the old custom field and its child rows.
+# recipients. This patch removes the old custom field, its child rows, and the
+# now-unused child DocType itself.
 DEPRECATED_FIELDS = {
 	"Branch": ["custom_ury_notification_rules"],
 }
@@ -11,10 +12,13 @@ DEPRECATED_CHILDTABLE_ROWS = (
 	("Branch", "custom_ury_notification_rules", "URY Approval Notification Rule"),
 )
 
+DEPRECATED_DOCTYPES = ("URY Approval Notification Rule",)
+
 
 def execute():
 	_delete_deprecated_child_table_rows()
 	_delete_deprecated_custom_fields()
+	_delete_deprecated_doctypes()
 
 
 def _delete_deprecated_child_table_rows():
@@ -34,3 +38,11 @@ def _delete_deprecated_custom_fields():
 		frappe.db.sql_ddl(
 			"ALTER TABLE `tab{0}` DROP COLUMN IF EXISTS `{1}`".format(doctype, fieldname)
 		)
+
+
+def _delete_deprecated_doctypes():
+	for doctype in DEPRECATED_DOCTYPES:
+		if frappe.db.table_exists(doctype):
+			frappe.db.sql_ddl("DROP TABLE IF EXISTS `tab{0}`".format(doctype))
+		if frappe.db.exists("DocType", doctype):
+			frappe.delete_doc("DocType", doctype, ignore_permissions=True, force=True)
