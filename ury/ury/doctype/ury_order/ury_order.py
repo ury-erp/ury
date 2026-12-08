@@ -1945,15 +1945,13 @@ def _apply_order_type_change(invoice, change, table):
         ):
             frappe.throw(_("Table {0} is already occupied.").format(table))
 
-        _branch, menu_name, restaurant = get_restaurant_and_menu_name(table)
+        table_branch, menu_name, _restaurant = get_restaurant_and_menu_name(table)
         # Tables the order held before (e.g. a take-away table) are freed,
         # except the one it is now seated at.
         change["release"] = [t for t in change["release"] if t != table]
         invoice.restaurant_table = table
         invoice.custom_merged_tables = None
-        invoice.taxes_and_charges = frappe.db.get_value(
-            "URY Restaurant", restaurant, "default_tax_template"
-        )
+        invoice.taxes_and_charges = get_branch_settings(table_branch).get("custom_default_tax_template")
         invoice.selling_price_list = frappe.db.get_value(
             "Price List", dict(restaurant_menu=menu_name, enabled=1)
         )

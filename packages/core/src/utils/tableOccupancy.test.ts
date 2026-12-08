@@ -12,7 +12,6 @@ const update = {
   name: 'T1',
   occupied: 1,
   latest_invoice_time: '11:32:10.269023',
-  restaurant: 'URY',
   restaurant_room: 'Ground Floor',
   branch: 'URY',
   disabled: 0,

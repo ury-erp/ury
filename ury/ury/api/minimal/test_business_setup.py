@@ -412,11 +412,9 @@ class TestRunConfigureDataIntegration(unittest.TestCase):
         with patch.object(frappe.db, "commit"):
             _run_configure_data(payload, results, frappe.session.user)
         self.assertEqual(results.get("pos_profile"), branch)
-        # Known gap on version-16, unrelated to the Branch move: the Production
-        # Unit created after the POS Profile lacks the mandatory `department`,
-        # and the error lands in the shared "pos_profile_error" key.
-        error = results.get("pos_profile_error")
-        self.assertTrue(not error or "URY Production Unit" in error, error)
+        self.assertNotIn("pos_profile_error", results, results.get("pos_profile_error"))
+        self.assertNotIn("production_unit_error", results, results.get("production_unit_error"))
+        self.assertEqual(results.get("production_unit"), f"Kitchen - {branch}")
         b = frappe.get_doc("Branch", branch)
         self.assertEqual(b.company, company)
         self.assertEqual(b.custom_default_room, f"WP5 Room {suffix}")

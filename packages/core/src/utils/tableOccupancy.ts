@@ -4,7 +4,6 @@ export interface TableOccupancyUpdate {
   name: string;
   occupied: number;
   latest_invoice_time: string | null;
-  restaurant: string;
   restaurant_room: string;
   branch: string;
   disabled?: number;
