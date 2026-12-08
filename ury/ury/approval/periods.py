@@ -72,11 +72,8 @@ def validate(doc, method=None):
 
 	send_approval_event(request_doc, "backdated")
 	doc.flags.ury_backdated_approval_required = True
-	frappe.msgprint(
-		_("This entry is in a locked period and requires backdated exception approval."),
-		indicator="orange",
-		alert=True,
-	)
+	# The approval status is shown in the document's dashboard headline; do not
+	# duplicate it with a separate msgprint popup.
 
 
 def before_submit(doc, method=None):

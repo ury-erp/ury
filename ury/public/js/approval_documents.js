@@ -20,7 +20,9 @@
 		) {
 			return;
 		}
-		load_approval_status(frm);
+		// Wait briefly so the database transaction is committed before we
+		// re-query the latest approval status.
+		setTimeout(() => load_approval_status(frm), 300);
 	});
 
 	[
@@ -77,7 +79,15 @@
 	}
 
 	function render_approval_status(frm, requests) {
-		if (frm.doc.docstatus === 1 && !frm.ury_cancellation_button_added) {
+		// Always render approval UI from a clean slate so repeated refreshes or
+		// realtime updates do not accumulate duplicate buttons or headlines.
+		frm.clear_custom_buttons();
+		frm.ury_cancellation_button_added = false;
+		if (frm.dashboard && frm.dashboard.clear_headline) {
+			frm.dashboard.clear_headline();
+		}
+
+		if (frm.doc.docstatus === 1) {
 			frm.ury_cancellation_button_added = true;
 			frm.add_custom_button(__("Request Cancellation"), () => {
 				frappe.call({
@@ -144,6 +154,11 @@
 	function add_decision_buttons(frm, request) {
 		const control = control_label(request);
 		const approve_label = __("Approve {0}", [control]);
+		const reject_label = __("Reject {0}", [control]);
+
+		// Approve is shown as the primary toolbar action. Remove the default
+		// class so Bootstrap primary styling is applied cleanly and hover
+		// behaviour matches standard ERPNext primary buttons.
 		const approve_button = frm.add_custom_button(approve_label, () => {
 			if (request.control_type === "purchase_price") {
 				frappe.ury.price_hike_review.show({
@@ -163,13 +178,10 @@
 				() => decide(frm, request, "approve")
 			);
 		});
-		approve_button.addClass("btn-primary");
+		approve_button.removeClass("btn-default").addClass("btn-primary");
 
-		frm.add_custom_button(
-			__("Reject {0}", [control]),
-			() => prompt_reject_remarks(frm, request),
-			__("Approval")
-		);
+		// Reject is grouped under Approval as a secondary action.
+		frm.add_custom_button(reject_label, () => prompt_reject_remarks(frm, request), __("Approval"));
 	}
 
 	function prompt_reject_remarks(frm, request) {

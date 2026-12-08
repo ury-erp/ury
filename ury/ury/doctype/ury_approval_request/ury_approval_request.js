@@ -14,6 +14,10 @@ frappe.ui.form.on("URY Approval Request", {
 		const control = control_label(frm.doc);
 		frm.dashboard.set_headline_alert(`${__("Approval Control")}: ${control}`, "blue");
 		render_details_html(frm);
+
+		// Render action buttons from a clean slate to avoid duplicates on reload.
+		frm.clear_custom_buttons();
+
 		const review_price_hike = () =>
 			frappe.call({
 				method: "ury.ury.approval.service.get_document_approvals",
@@ -34,7 +38,7 @@ frappe.ui.form.on("URY Approval Request", {
 				},
 			});
 		if (frm.doc.control_type === "purchase_price") {
-			frm.add_custom_button(__("Review Price Comparison"), review_price_hike);
+			frm.add_custom_button(__("Review Price Comparison"), review_price_hike, __("Approval"));
 		}
 		frappe.call({
 			method: "ury.ury.approval.service.get_document_approvals",
@@ -49,12 +53,13 @@ frappe.ui.form.on("URY Approval Request", {
 				if (!request?.can_decide) {
 					return;
 				}
-				frm.add_custom_button(__("Approve {0}", [control]), () =>
+				const approve_btn = frm.add_custom_button(__("Approve {0}", [control]), () =>
 					frm.doc.control_type === "purchase_price"
 						? review_price_hike()
-						: decide_approval(frm, "approve"),
-				).addClass("btn-primary");
-				frm.add_custom_button(__("Reject {0}", [control]), () => prompt_reject(frm));
+						: decide_approval(frm, "approve")
+				);
+				approve_btn.removeClass("btn-default").addClass("btn-primary");
+				frm.add_custom_button(__("Reject {0}", [control]), () => prompt_reject(frm), __("Approval"));
 			},
 		});
 	},
