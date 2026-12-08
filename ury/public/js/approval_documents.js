@@ -262,7 +262,6 @@
 									${numHead(__("Utilized"))}
 									${numHead(__("Available"))}
 									${numHead(__("Expense Amount"))}
-									${numHead(__("Excess"))}
 								</tr>
 							</thead>
 							<tbody>`;
@@ -276,10 +275,6 @@
 							${numCell(format_currency(row.utilized, currency))}
 							${numCell(`<strong>${format_currency(row.available, currency)}</strong>`)}
 							${numCell(format_currency(row.amount, currency))}
-							${numCell(
-								format_currency(row.excess, currency),
-								flt(row.excess) > 0 ? "text-danger" : ""
-							)}
 						</tr>`;
 					});
 					html += `</tbody></table></div>`;
