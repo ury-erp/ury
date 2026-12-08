@@ -295,7 +295,9 @@ class TestApprovalScreenshotMatrix(IntegrationTestCase):
 	def test_expense_above_budget_routes_to_area_manager(self):
 		self.assertEqual(self._expense_roles(101, 100), ["Area Manager"])
 
-	def test_missing_budget_requires_exception_approval(self):
+	def test_missing_budget_skips_expense_approval(self):
+		"""When no applicable budget exists, expense approval is skipped rather than
+		routed to an exception approver."""
 		self.branch.custom_ury_expense_up_to_budget_approval = "Restaurant Manager"
 		self.branch.custom_ury_expense_above_budget_approval = "Area Manager"
 		self.branch.save(ignore_permissions=True)
@@ -309,16 +311,15 @@ class TestApprovalScreenshotMatrix(IntegrationTestCase):
 			patch("ury.ury.approval.budget.approval_branch", return_value=self.branch.name),
 			patch("ury.ury.approval.budget.control_enabled", return_value=True),
 			patch("ury.ury.approval.budget.expense_rows", return_value=[]),
-			patch("ury.ury.approval.budget.release_reservations"),
-			patch("ury.ury.approval.budget.invalidate_requests"),
+			patch("ury.ury.approval.budget.release_reservations") as release,
+			patch("ury.ury.approval.budget.invalidate_requests") as invalidate,
 			patch("ury.ury.approval.budget.request_approval") as request,
 		):
 			budget.validate(doc)
-		self.assertEqual(
-			[level["approver_role"] for level in request.call_args.kwargs["levels"]],
-			["Area Manager"],
-		)
-		self.assertTrue(doc.flags.ury_expense_approval_required)
+		request.assert_not_called()
+		invalidate.assert_called_once()
+		release.assert_called_once()
+		self.assertFalse(doc.flags.ury_expense_approval_required)
 
 	def test_item_creation_requires_finance_head_approval(self):
 		item = make_item(is_stock_item=0)
