@@ -479,6 +479,7 @@ def get_expense_budget_summary(request_name):
 				{
 					"account": row.expense_account,
 					"cost_center": row.cost_center,
+					"branch": row.branch,
 					"amount": flt(row.amount),
 					"is_expense_account": frappe.db.get_value(
 						"Account", row.expense_account, "root_type"

@@ -241,75 +241,87 @@
 				const currency = frappe.defaults.get_default("currency");
 				const budgets = data.budgets || [];
 				const missing = data.missing || [];
+				const missing_expense = missing.filter((row) => row.is_expense_account);
 				const has_excess = budgets.some((row) => flt(row.excess) > 0);
-				const has_missing = missing.length > 0;
 
-				let html = `<p><strong>${__("Transaction")}:</strong> ${frappe.utils.escape_html(
+				const numCell = (value, extraClass = "") =>
+					`<td class="text-right ${extraClass}" style="white-space: nowrap;">${value}</td>`;
+				const numHead = (label) =>
+					`<th class="text-right" style="white-space: nowrap;">${label}</th>`;
+
+				let html = `<p class="text-muted"><strong>${__("Transaction")}:</strong> ${frappe.utils.escape_html(
 					data.transaction
 				)}</p>`;
 
 				if (budgets.length) {
-					html += `<table class="table table-bordered table-hover">
-						<thead>
-							<tr>
-								<th>${__("Budget")}</th>
-								<th>${__("Account")}</th>
-								<th>${__("Cost Center")}</th>
-								<th class="text-right">${__("Allocated")}</th>
-								<th class="text-right">${__("Utilized")}</th>
-								<th class="text-right">${__("Available")}</th>
-								<th class="text-right">${__("Expense Amount")}</th>
-								<th class="text-right">${__("Excess")}</th>
-							</tr>
-						</thead>
-						<tbody>`;
+					html += `<div class="table-responsive">
+						<table class="table table-bordered table-hover table-sm">
+							<thead>
+								<tr>
+									<th>${__("Budget")}</th>
+									<th>${__("Account")}</th>
+									<th>${__("Cost Center / Branch")}</th>
+									${numHead(__("Allocated"))}
+									${numHead(__("Utilized"))}
+									${numHead(__("Available"))}
+									${numHead(__("Expense Amount"))}
+									${numHead(__("Excess"))}
+								</tr>
+							</thead>
+							<tbody>`;
 					budgets.forEach((row) => {
+						const dimension = frappe.utils.escape_html(row.cost_center || row.branch || "");
 						html += `<tr>
 							<td>${frappe.utils.escape_html(row.budget)}</td>
 							<td>${frappe.utils.escape_html(row.account)}</td>
-							<td>${frappe.utils.escape_html(row.cost_center)}</td>
-							<td class="text-right">${format_currency(row.allocated, currency)}</td>
-							<td class="text-right">${format_currency(row.utilized, currency)}</td>
-							<td class="text-right"><strong>${format_currency(
-								row.available,
-								currency
-							)}</strong></td>
-							<td class="text-right">${format_currency(row.amount, currency)}</td>
-							<td class="text-right ${flt(row.excess) > 0 ? "text-danger" : ""}">${format_currency(
-								row.excess,
-								currency
-							)}</td>
+							<td>${dimension}</td>
+							${numCell(format_currency(row.allocated, currency))}
+							${numCell(format_currency(row.utilized, currency))}
+							${numCell(`<strong>${format_currency(row.available, currency)}</strong>`)}
+							${numCell(format_currency(row.amount, currency))}
+							${numCell(
+								format_currency(row.excess, currency),
+								flt(row.excess) > 0 ? "text-danger" : ""
+							)}
 						</tr>`;
 					});
-					html += `</tbody></table>`;
+					html += `</tbody></table></div>`;
 				}
 
-				if (has_missing) {
-					html += `<div class="alert alert-warning">${frappe.utils.escape_html(
-						data.no_budget_warning
-					)}</div>`;
-					html += `<table class="table table-bordered">
-						<thead>
-							<tr>
-								<th>${__("Account")}</th>
-								<th>${__("Cost Center")}</th>
-								<th class="text-right">${__("Amount")}</th>
-								<th>${__("Note")}</th>
-							</tr>
-						</thead>
-						<tbody>`;
+				if (missing.length) {
+					if (missing_expense.length) {
+						html += `<div class="alert alert-warning">${frappe.utils.escape_html(
+							data.no_budget_warning
+						)}</div>`;
+					} else {
+						html += `<div class="alert alert-light text-muted border">
+							<small>${__("Non-expense accounts are not checked against budgets.")}</small>
+						</div>`;
+					}
+					html += `<div class="table-responsive">
+						<table class="table table-bordered table-sm">
+							<thead>
+								<tr>
+									<th>${__("Account")}</th>
+									<th>${__("Cost Center / Branch")}</th>
+									${numHead(__("Amount"))}
+									<th>${__("Note")}</th>
+								</tr>
+							</thead>
+							<tbody>`;
 					missing.forEach((row) => {
+						const dimension = frappe.utils.escape_html(row.cost_center || row.branch || "");
 						const note = row.is_expense_account
 							? __("No matching budget")
 							: __("Not an expense account; no budget lookup performed");
 						html += `<tr>
 							<td>${frappe.utils.escape_html(row.account)}</td>
-							<td>${frappe.utils.escape_html(row.cost_center)}</td>
-							<td class="text-right">${format_currency(row.amount, currency)}</td>
+							<td>${dimension}</td>
+							${numCell(format_currency(row.amount, currency))}
 							<td>${frappe.utils.escape_html(note)}</td>
 						</tr>`;
 					});
-					html += `</tbody></table>`;
+					html += `</tbody></table></div>`;
 				}
 
 				if (has_excess) {
@@ -324,6 +336,7 @@
 
 				const dialog = new frappe.ui.Dialog({
 					title: __("{0} Approval", [control]),
+					size: "extra-large",
 					fields: [{ fieldname: "budget_html", fieldtype: "HTML", options: html }],
 					primary_action_label: __("Approve"),
 					primary_action() {
