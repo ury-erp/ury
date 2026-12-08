@@ -97,21 +97,21 @@ frappe.provide("frappe.ury.price_hike_review");
 					<div class="table-responsive">
 						<table class="table table-bordered table-sm ury-price-hike-comparison">
 							<thead><tr>
-								<th class="text-right">${__("Quantity")}</th>
-								<th class="text-right">${__("Reference Rate")}</th>
-								<th class="text-right">${__("Reference Source")}</th>
-								<th class="text-right">${__("Purchase Rate")}</th>
-								<th class="text-right">${__("Increase")}</th>
-								<th class="text-right">${__("Increase %")}</th>
+								<th class="text-right" style="white-space: nowrap;">${__("Quantity")}</th>
+								<th class="text-right" style="white-space: nowrap;">${__("Reference Rate")}</th>
+								<th class="text-right" style="white-space: nowrap;">${__("Reference Source")}</th>
+								<th class="text-right" style="white-space: nowrap;">${__("Purchase Rate")}</th>
+								<th class="text-right" style="white-space: nowrap; min-width: 90px;">${__("Increase")}</th>
+								<th class="text-right" style="white-space: nowrap; min-width: 90px;">${__("Increase %")}</th>
 								<th>${__("Required Authority")}</th>
 							</tr></thead>
 							<tbody><tr>
-								<td class="text-right">${escape(format_number(row.quantity || 0))} ${escape(row.uom)}</td>
-								<td class="text-right">${money(row.reference_rate, currency)}</td>
-								<td class="text-right"><small class="text-muted">${escape(reference_source)}</small></td>
-								<td class="text-right"><strong>${money(row.rate, currency)}</strong></td>
-								<td class="text-right text-warning"><strong>+${money(row.difference, currency)}</strong></td>
-								<td class="text-right text-warning"><strong>+${percentage(row.percentage)}</strong></td>
+								<td class="text-right" style="white-space: nowrap;">${escape(format_number(row.quantity || 0))} ${escape(row.uom)}</td>
+								<td class="text-right" style="white-space: nowrap;">${money(row.reference_rate, currency)}</td>
+								<td class="text-right" style="white-space: nowrap;"><small class="text-muted">${escape(reference_source)}</small></td>
+								<td class="text-right" style="white-space: nowrap;"><strong>${money(row.rate, currency)}</strong></td>
+								<td class="text-right text-warning" style="white-space: nowrap;"><strong>+${money(row.difference, currency)}</strong></td>
+								<td class="text-right text-warning" style="white-space: nowrap;"><strong>+${percentage(row.percentage)}</strong></td>
 								<td>${__("Level {0}", [escape(row.approval_level)])}</td>
 							</tr></tbody>
 						</table>
@@ -137,12 +137,14 @@ frappe.provide("frappe.ury.price_hike_review");
 			},
 		});
 		const branch_tag = branch
-			? `<span class="badge badge-light ml-2">${__("Branch")}: ${escape(branch)}</span>`
+			? `<span class="badge badge-light ml-2 align-middle">${__("Branch")}: ${escape(branch)}</span>`
 			: "";
 		const heading = `<div class="alert alert-warning">
-			<strong>${__("Level {0} approval: {1}", [escape(request.current_level), escape(approver)])}</strong>
-			${branch_tag}
-			<div>${escape(document_name || request.reference_name)}</div>
+			<div class="d-flex flex-wrap align-items-center">
+				<strong class="mr-2">${__("Level {0} approval: {1}", [escape(request.current_level), escape(approver)])}</strong>
+				${branch_tag}
+			</div>
+			<div class="mt-1 text-muted small">${escape(document_name || request.reference_name)}</div>
 		</div>
 		<p class="text-muted">${__(
 			"Only items requiring price approval are shown. Reference uses the saved Last Purchase Rate when available, otherwise the buying Price List. Currency and UOM conversion are applied."
