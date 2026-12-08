@@ -394,7 +394,8 @@ class TestRunConfigureDataIntegration(unittest.TestCase):
         from ury.ury.api.minimal.business_setup import _run_configure_data
 
         suffix = frappe.generate_hash(length=6)
-        company = frappe.db.get_value("Company", {}, "name")
+        # Same resolution as _run_configure_data (user default, else first Company).
+        company = frappe.defaults.get_user_default("Company") or frappe.db.get_value("Company", {}, "name")
         branch = f"WP5 Branch {suffix}"
         payload = {
             "branch": {"branchName": branch, "invoicePrefix": f"W{suffix[:3]}-", "aggregatorPrefix": f"A{suffix[:3]}-"},
