@@ -326,6 +326,7 @@ class TestApprovalControls(IntegrationTestCase):
 				{
 					"level": level,
 					"approval_price_limit": limit,
+					"approver_role": "Restaurant Manager",
 				},
 			)
 		item.save(ignore_permissions=True)
@@ -2065,7 +2066,7 @@ class TestApprovalControls(IntegrationTestCase):
 		item.set("custom_ury_price_warning_limits", [])
 		item.append(
 			"custom_ury_price_approval_limits",
-			{"level": 1, "approval_price_limit": 20},
+			{"level": 1, "approval_price_limit": 20, "approver_role": "Restaurant Manager"},
 		)
 		item.save(ignore_permissions=True)
 		self.assertTrue(item.custom_ury_enable_price_control)
@@ -2073,7 +2074,7 @@ class TestApprovalControls(IntegrationTestCase):
 		item.set("custom_ury_price_approval_limits", [])
 		item.append(
 			"custom_ury_price_approval_limits",
-			{"level": 1, "approval_percentage_limit": 20},
+			{"level": 1, "approval_percentage_limit": 20, "approver_role": "Restaurant Manager"},
 		)
 		item.save(ignore_permissions=True)
 		self.assertTrue(item.custom_ury_enable_price_control)
@@ -2081,7 +2082,12 @@ class TestApprovalControls(IntegrationTestCase):
 		item.set("custom_ury_price_approval_limits", [])
 		item.append(
 			"custom_ury_price_approval_limits",
-			{"level": 1, "approval_price_limit": 0, "approval_percentage_limit": 0},
+			{
+				"level": 1,
+				"approval_price_limit": 0,
+				"approval_percentage_limit": 0,
+				"approver_role": "Restaurant Manager",
+			},
 		)
 		with self.assertRaises(frappe.ValidationError):
 			item.save(ignore_permissions=True)
@@ -2108,15 +2114,21 @@ class TestApprovalControls(IntegrationTestCase):
 			"URY Approval Request", {"reference_name": approval.name, "control_type": "purchase_price"}
 		)
 		self.assertEqual(request.current_level, 2)
-		self.assertEqual(json.loads(request.approval_plan)[-1]["approver_role"], "Finance Head")
+		self.assertEqual(json.loads(request.approval_plan)[-1]["approver_role"], "Restaurant Manager")
 
 	def test_purchase_price_limit_is_hike_amount_not_final_rate(self):
 		item = self._price_control_item()
 		# With reference 100 and approval price limit 25, the threshold is rate 125.
 		# Rate 120 (hike 20) should not require approval; rate 130 (hike 30) should.
 		item.set("custom_ury_price_approval_limits", [])
-		item.append("custom_ury_price_approval_limits", {"level": 1, "approval_price_limit": 25})
-		item.append("custom_ury_price_approval_limits", {"level": 2, "approval_price_limit": 100})
+		item.append(
+			"custom_ury_price_approval_limits",
+			{"level": 1, "approval_price_limit": 25, "approver_role": "Restaurant Manager"},
+		)
+		item.append(
+			"custom_ury_price_approval_limits",
+			{"level": 2, "approval_price_limit": 100, "approver_role": "Finance Head"},
+		)
 		item.save(ignore_permissions=True)
 
 		within = self._purchase_invoice(item, 120).insert(ignore_permissions=True)
@@ -2136,8 +2148,14 @@ class TestApprovalControls(IntegrationTestCase):
 		item = self._price_control_item()
 		# With reference 100 and approval percentage 25%, the hike amount is 25 and threshold is rate 125.
 		item.set("custom_ury_price_approval_limits", [])
-		item.append("custom_ury_price_approval_limits", {"level": 1, "approval_percentage_limit": 25})
-		item.append("custom_ury_price_approval_limits", {"level": 2, "approval_percentage_limit": 100})
+		item.append(
+			"custom_ury_price_approval_limits",
+			{"level": 1, "approval_percentage_limit": 25, "approver_role": "Restaurant Manager"},
+		)
+		item.append(
+			"custom_ury_price_approval_limits",
+			{"level": 2, "approval_percentage_limit": 100, "approver_role": "Finance Head"},
+		)
 		item.save(ignore_permissions=True)
 
 		within = self._purchase_invoice(item, 120).insert(ignore_permissions=True)
@@ -2248,7 +2266,7 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertIn("Current Purchase Rate: 125", message)
 		self.assertIn("Price Increase: 25.0 (25.00%)", message)
 		self.assertIn("Approval Level: Level 2", message)
-		self.assertIn("Approver: Finance Head", message)
+		self.assertIn("Approver: Restaurant Manager", message)
 
 	def test_purchase_price_telegram_message_for_approved_event(self):
 		item = self._price_control_item()
@@ -2410,7 +2428,7 @@ class TestApprovalControls(IntegrationTestCase):
 			"URY Approval Request",
 			{"reference_name": first_branch_doc.name, "control_type": "purchase_price"},
 		)
-		self.assertEqual(json.loads(first_request.approval_plan)[-1]["approver_role"], "Finance Head")
+		self.assertEqual(json.loads(first_request.approval_plan)[-1]["approver_role"], "Restaurant Manager")
 
 		other_branch_doc = self._purchase_invoice(item, 125)
 		other_branch_doc.custom_ury_branch = self.branch2.name
@@ -2462,13 +2480,18 @@ class TestApprovalControls(IntegrationTestCase):
 		item = self._price_control_item()
 		item.append(
 			"custom_ury_price_approval_limits",
-			{"level": 3, "approval_price_limit": 30, "approval_percentage_limit": 30},
+			{
+				"level": 3,
+				"approval_price_limit": 40,
+				"approval_percentage_limit": 40,
+				"approver_role": "Finance Head",
+			},
 		)
 		item.save(ignore_permissions=True)
 		levels = [
-			{"level": 1, "approver_role": "Audit Level 1", "approver_user": None},
-			{"level": 2, "approver_role": "Audit Level 2", "approver_user": None},
-			{"level": 3, "approver_role": "Audit Level 3", "approver_user": None},
+			{"level": 1, "approver_role": "Restaurant Manager", "approver_user": None},
+			{"level": 2, "approver_role": "Finance Head", "approver_user": None},
+			{"level": 3, "approver_role": "Finance Head", "approver_user": None},
 		]
 		cases = (
 			("amount-only", ((10, 90), (20, 95), (30, 99)), 1015, 1000, 2),
@@ -2488,6 +2511,7 @@ class TestApprovalControls(IntegrationTestCase):
 							"level": level,
 							"approval_price_limit": amount,
 							"approval_percentage_limit": percentage,
+							"approver_role": "Restaurant Manager" if level == 1 else "Finance Head",
 						},
 					)
 				result = purchases._evaluate_row(

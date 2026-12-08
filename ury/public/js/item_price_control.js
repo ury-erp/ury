@@ -31,6 +31,19 @@ frappe.ui.form.on("URY Item Price Warning Limit", {
 frappe.ui.form.on("URY Item Price Approval Limit", {
 	form_render(frm, cdt, cdn) {
 		_set_row_read_only(frm, cdt, cdn, "approval_price_limit", "approval_percentage_limit");
+		_set_branch_query(frm, cdt, cdn);
+	},
+
+	entity(frm, cdt, cdn) {
+		const row = locals[cdt][cdn];
+		if (row.branch && row.entity) {
+			frappe.db.get_value("Branch", row.branch, "company").then((r) => {
+				if (r.message && r.message.company && r.message.company !== row.entity) {
+					frappe.model.set_value(cdt, cdn, "branch", "");
+				}
+			});
+		}
+		_set_branch_query(frm, cdt, cdn);
 	},
 
 	approval_price_limit(frm, cdt, cdn) {
@@ -45,6 +58,18 @@ frappe.ui.form.on("URY Item Price Approval Limit", {
 		_set_row_read_only(frm, cdt, cdn, "approval_price_limit", "approval_percentage_limit");
 	},
 });
+
+function _set_branch_query(frm, cdt, cdn) {
+	const row = locals[cdt][cdn];
+	const grid = frm.fields_dict.custom_ury_price_approval_limits.grid;
+	const grid_row = grid.get_row(cdn);
+	if (!grid_row) return;
+	grid_row.get_field("branch").set_query = function () {
+		return {
+			filters: row.entity ? { company: row.entity } : {},
+		};
+	};
+}
 
 function _auto_calculate(frm, cdt, cdn, price_field, percentage_field, source) {
 	const row = locals[cdt][cdn];

@@ -2,7 +2,14 @@
  "actions": [],
  "doctype": "DocType",
  "engine": "InnoDB",
- "field_order": ["level", "branch", "entity", "approval_price_limit", "approval_percentage_limit"],
+ "field_order": [
+  "level",
+  "entity",
+  "branch",
+  "approver_role",
+  "approval_price_limit",
+  "approval_percentage_limit"
+ ],
  "fields": [
   {
    "fieldname": "level",
@@ -12,6 +19,13 @@
    "description": "Defines the approval hierarchy. Higher authority levels handle price increases exceeding the lower-level thresholds."
   },
   {
+   "fieldname": "entity",
+   "fieldtype": "Link",
+   "label": "Company Override",
+   "options": "Company",
+   "description": "Optional company-specific configuration. When provided, this approval level applies to the selected company."
+  },
+  {
    "fieldname": "branch",
    "fieldtype": "Link",
    "label": "Branch Override",
@@ -19,11 +33,12 @@
    "description": "Optional branch-specific configuration. When provided, this approval level applies to the selected branch instead of the general configuration."
   },
   {
-   "fieldname": "entity",
+   "fieldname": "approver_role",
    "fieldtype": "Link",
-   "label": "Company Override",
-   "options": "Company",
-   "description": "Optional company-specific configuration. When provided, this approval level applies to the selected company."
+   "label": "Approver Role",
+   "options": "Role",
+   "reqd": 1,
+   "description": "Role responsible for approving price hikes that fall within this authority level."
   },
   {
    "fieldname": "approval_price_limit",
@@ -45,5 +60,8 @@
  "istable": 1,
  "module": "URY",
  "name": "URY Item Price Approval Limit",
- "permissions": []
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
 }

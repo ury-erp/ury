@@ -9,6 +9,7 @@ from frappe.utils import flt, getdate, nowdate
 from ury.ury.approval.config import control_enabled, get_approval_levels
 from ury.ury.approval.documents import approval_branch, validate_mixed_branch
 from ury.ury.approval.service import assert_approved, invalidate_requests, request_approval
+from ury.ury.telegram_alert import send_telegram_message
 
 APPROVAL_LIMIT_FIELDS = ("approval_price_limit", "approval_percentage_limit")
 
@@ -43,12 +44,15 @@ def validate_item(doc, method=None):
 		if row.level in seen_levels:
 			frappe.throw(_("Duplicate Item price approval level {0}").format(row.level))
 		seen_levels.add(row.level)
+		if not row.approver_role:
+			frappe.throw(_("Approval level {0} must have an Approver Role").format(row.level))
 		if not _is_valid_approval_row(row):
 			frappe.throw(
 				_(
 					"Approval level {0} must have at least an Approval Price Limit or an Approval Percentage Limit."
 				).format(row.level)
 			)
+	_validate_item_approval_hierarchy(doc.get("custom_ury_price_approval_limits") or [])
 
 
 def _has_any_valid_threshold(doc):
@@ -69,15 +73,83 @@ def _is_valid_approval_row(row):
 	return flt(row.get("approval_price_limit")) > 0 or flt(row.get("approval_percentage_limit")) > 0
 
 
+def _validate_item_approval_hierarchy(rows):
+	"""Ensure higher authority levels have strictly higher limits than lower levels.
+
+	Validation is scoped by company/branch override so a global Level 1 and a
+	branch-specific Level 2 do not conflict.
+	"""
+	from collections import defaultdict
+
+	groups = defaultdict(list)
+	for row in rows:
+		if not _is_valid_approval_row(row):
+			continue
+		key = (row.get("entity") or "", row.get("branch") or "")
+		groups[key].append(row)
+
+	for key, group_rows in groups.items():
+		sorted_rows = sorted(group_rows, key=lambda row: row.level)
+		previous = None
+		for row in sorted_rows:
+			current = _limit_value(row.approval_price_limit, row.approval_percentage_limit)
+			if current <= 0:
+				continue
+			if previous is not None and current <= previous:
+				scope = _scope_label(key)
+				frappe.throw(
+					_(
+						"Approval limits must increase strictly with each authority level{0}. "
+						"Level {1} must be higher than Level {2}."
+					).format(scope, row.level, row.level - 1)
+				)
+			previous = current
+
+
+def _limit_value(price_limit, percentage_limit):
+	"""Return a single comparable value for a price/percentage pair.
+
+	When both are provided, use the price limit; otherwise use whichever is set.
+	This preserves the user's explicit primary input.
+	"""
+	price = flt(price_limit)
+	percentage = flt(percentage_limit)
+	if price > 0 and percentage > 0:
+		return price
+	return price or percentage
+
+
+def _scope_label(key):
+	entity, branch = key
+	parts = []
+	if entity:
+		parts.append(_(" for company {0}").format(entity))
+	if branch:
+		parts.append(_(" for branch {0}").format(branch))
+	return "".join(parts)
+
+
 def before_validate(doc, method=None):
 	branch = approval_branch(doc)
 	if branch and not doc.flags.ury_mixed_branches and control_enabled(branch, "purchase_price"):
 		_capture_price_snapshot(doc, branch)
 
 
+def _send_purchase_hike_alert(subject, lines):
+	"""Send a Telegram alert to the configured purchase hike recipients if enabled."""
+	settings = frappe.get_doc("Alert Settings")
+	if not settings.enable_purchase_hike_alert or not settings.purchase_hike_alert_recipients:
+		return
+	if not settings.telegram_token:
+		return
+	message = subject + "\n\n" + "\n".join(lines)
+	send_telegram_message(text=message, table_field="purchase_hike_alert_recipients")
+
+
 def validate(doc, method=None):
 	doc.flags.ury_purchase_price_approval_required = False
 	branch = approval_branch(doc)
+	company = doc.get("company")
 	if not branch or doc.flags.ury_mixed_branches or not control_enabled(branch, "purchase_price"):
 		return
 	levels = get_approval_levels(branch, "purchase_price", doc)
@@ -116,6 +188,11 @@ def validate(doc, method=None):
 	if not violations:
 		for warning in warnings:
 			frappe.msgprint(warning, indicator="orange")
+		if warnings:
+			_send_purchase_hike_alert(
+				_("Purchase Price Warning: {0}").format(doc.name),
+				warnings,
+			)
 		invalidate_requests(
 			doc, "purchase_price", remarks="Purchase price no longer requires approval", force=True
 		)
@@ -135,6 +212,11 @@ def validate(doc, method=None):
 	if not new_violations:
 		for warning in warnings:
 			frappe.msgprint(warning, indicator="orange")
+		if warnings:
+			_send_purchase_hike_alert(
+				_("Purchase Price Warning: {0}").format(doc.name),
+				warnings,
+			)
 		if inherited_violations:
 			frappe.msgprint(
 				_(
@@ -152,6 +234,17 @@ def validate(doc, method=None):
 	selected_levels = [level for level in levels if level["level"] == target_level]
 	if not selected_levels:
 		frappe.throw(_("No approver is configured for purchase price level {0}").format(target_level))
+
+	# Prefer the approver role configured on the Item's matching approval limit row.
+	item_approver_role = _approver_role_for_item_level(
+		new_violations[0].get("item_code"),
+		target_level,
+		branch,
+		company,
+	)
+	if item_approver_role:
+		selected_levels = [{**selected_levels[0], "approver_role": item_approver_role}]
+
 	for warning in warnings:
 		frappe.msgprint(warning, indicator="orange")
 	amount = (
@@ -171,6 +264,31 @@ def validate(doc, method=None):
 
 	event = "high_impact" if target_level == levels[-1]["level"] else "price_hike"
 	send_approval_event(request_doc, event)
+
+	approval_lines = [
+		_("Document: {0} {1}").format(doc.doctype, doc.name),
+		_("Branch: {0}").format(branch),
+		_("Authority Level: {0}").format(target_level),
+	]
+	for result in new_violations:
+		if result.get("missing_reference"):
+			approval_lines.append(result.get("warning", ""))
+			continue
+		approval_lines.append(
+			_(
+				"Item {0}: rate {1} exceeds reference {2} by {3} ({4:.2f}%)."
+			).format(
+				result.get("item_code"),
+				result.get("rate"),
+				result.get("reference_rate"),
+				result.get("difference"),
+				result.get("percentage"),
+			)
+		)
+	_send_purchase_hike_alert(
+		_("Purchase Price Approval Required: {0}").format(doc.name),
+		approval_lines,
+	)
 	doc.flags.ury_purchase_price_approval_required = True
 
 
@@ -407,20 +525,38 @@ def _approval_limits_for_context(item, levels, branch, company):
 		if not candidates:
 			continue
 
-		def scope_score(row):
-			if branch and row.get("branch") == branch:
-				return 3
-			if company and row.get("entity") == company:
-				return 2
-			if not row.get("branch") and not row.get("entity"):
-				return 1
-			return 0
-
-		scored = [(scope_score(row), row) for row in candidates]
-		scored = [(score, row) for score, row in scored if score]
+		scored = _score_item_approval_rows(candidates, branch, company)
 		if scored:
 			limits[level["level"]] = max(scored, key=lambda pair: pair[0])[1]
 	return limits
+
+
+def _approver_role_for_item_level(item_code, level, branch, company):
+	item = frappe.get_cached_doc("Item", item_code) if item_code else None
+	if not item or not item.get("custom_ury_price_approval_limits"):
+		return None
+	candidates = [row for row in item.custom_ury_price_approval_limits if row.level == level]
+	if not candidates:
+		return None
+	scored = _score_item_approval_rows(candidates, branch, company)
+	if not scored:
+		return None
+	best = max(scored, key=lambda pair: pair[0])[1]
+	return best.get("approver_role")
+
+
+def _score_item_approval_rows(rows, branch, company):
+	def scope_score(row):
+		if branch and row.get("branch") == branch:
+			return 3
+		if company and row.get("entity") == company:
+			return 2
+		if not row.get("branch") and not row.get("entity"):
+			return 1
+		return 0
+
+	scored = [(scope_score(row), row) for row in rows]
+	return [(score, row) for score, row in scored if score]
 
 
 def _warning_limits_for_context(item, branch):

@@ -56,7 +56,12 @@ class TestApprovalScreenshotMatrix(IntegrationTestCase):
 			custom_ury_enable_price_control=1,
 			custom_ury_price_warning_limits=[],
 			custom_ury_price_approval_limits=[
-				frappe._dict(level=level, approval_price_limit=limit, approval_percentage_limit=0)
+				frappe._dict(
+					level=level,
+					approval_price_limit=limit,
+					approval_percentage_limit=0,
+					approver_role=f"Screenshot Level {level}",
+				)
 				for level, limit in ((1, 100), (2, 500), (3, 1000))
 			],
 		)
@@ -227,10 +232,18 @@ class TestApprovalScreenshotMatrix(IntegrationTestCase):
 		item.custom_ury_price_approval_limits.extend(
 			[
 				frappe._dict(
-					level=1, entity=self.company, approval_price_limit=200, approval_percentage_limit=200
+					level=1,
+					entity=self.company,
+					approval_price_limit=200,
+					approval_percentage_limit=200,
+					approver_role="Company Override Approver",
 				),
 				frappe._dict(
-					level=1, branch=self.branch.name, approval_price_limit=300, approval_percentage_limit=300
+					level=1,
+					branch=self.branch.name,
+					approval_price_limit=300,
+					approval_percentage_limit=300,
+					approver_role="Branch Override Approver",
 				),
 			]
 		)
@@ -267,7 +280,7 @@ class TestApprovalScreenshotMatrix(IntegrationTestCase):
 			purchases.validate(doc)
 		self.assertEqual(
 			[level["approver_role"] for level in request.call_args.kwargs["levels"]],
-			["Area Manager"],
+			["Screenshot Level 3"],
 		)
 
 	def test_missing_purchase_reference_requires_exception_approval(self):

@@ -11,7 +11,12 @@ from ury.ury.telegram_alert import send_telegram_message
 
 
 class AlertSettings(Document):
-	pass
+	def validate(self):
+		if self.has_value_changed("telegram_token") and frappe.session.user != "Administrator":
+			frappe.throw(
+				_("Only the Administrator user can change the Telegram bot token."),
+				frappe.PermissionError,
+			)
 
 
 @frappe.whitelist()
@@ -69,7 +74,7 @@ def send_test_telegram_alert():
 	alert_types = [
 		("enable_approval_alert", "approval_alert_recipients"),
 		("enable_pending_pos_closing_alert", "pos_closing_alert_recipients"),
-		("enable_purchase_red_flag_alert", "red_flag_alert_recipients"),
+		("enable_purchase_hike_alert", "purchase_hike_alert_recipients"),
 		("enable_failed_bulk_production_alert", "bulk_production_alert_recipients"),
 		("enable_pending_production_plan_alert", "production_plan_alert_recipients"),
 	]
