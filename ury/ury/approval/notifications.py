@@ -4,6 +4,8 @@ from collections import defaultdict
 import frappe
 from frappe.utils import flt, get_url_to_form, now_datetime, nowdate
 
+from ury.ury.telegram_alert import send_telegram_message
+
 
 def send_approval_event(request_doc, event, remarks=None):
 	recipients = _recipients_for_event(request_doc, event)
@@ -57,22 +59,13 @@ def _recipients_for_event(request_doc, event):
 
 
 def _configured_recipients():
-	if not frappe.db.table_exists("Integration Settings"):
+	if not frappe.db.exists("DocType", "Alert Settings"):
 		return {}
-	settings = frappe.get_all(
-		"Integration Settings",
-		filters={"service": "telegram", "is_active": 1},
-		fields=["name"],
-		order_by="is_default desc, modified desc",
-		limit=1,
-	)
-	if not settings:
-		return {}
-	doc = frappe.get_doc("Integration Settings", settings[0].name)
+	settings = frappe.get_doc("Alert Settings")
 	return {
-		(row.recipient_name or "").strip().lower(): (row.recipient_name or "").strip()
-		for row in doc.recipients
-		if (row.recipient_name or "").strip() and (row.recipient_id or "").strip()
+		(row.name1 or "").strip().lower(): (row.name1 or "").strip()
+		for row in settings.get("telegram_recipients") or []
+		if (row.name1 or "").strip() and (row.chat_id or "").strip()
 	}
 
 
@@ -98,12 +91,11 @@ def _deliver(request_doc, event, recipient, dedupe_key, remarks=None, message=No
 
 
 def _send_delivery(delivery, request_doc, remarks=None, message=None):
-	from huf.ai.tools.telegram import handle_send_message
-
 	delivery.attempts = (delivery.attempts or 0) + 1
 	text = message or _message(request_doc, delivery.event, remarks)
+	response = None
 	try:
-		response = handle_send_message(recipient_name=delivery.recipient_name, text=text)
+		response = send_telegram_message(recipient_name=delivery.recipient_name, text=text)
 		payload = json.loads(response)
 		if not payload.get("success"):
 			raise ValueError(payload.get("error") or "Telegram delivery failed")
@@ -114,7 +106,7 @@ def _send_delivery(delivery, request_doc, remarks=None, message=None):
 	except Exception as exc:
 		delivery.status = "Failed"
 		delivery.error = str(exc)[:1000]
-		delivery.provider_response = response if "response" in locals() else None
+		delivery.provider_response = response
 	delivery.save(ignore_permissions=True)
 
 

@@ -23,25 +23,16 @@ class TestApprovalNotifications(IntegrationTestCase):
 		self.rm_role = f"RM {random_string(8)}"
 		self.finance_role = f"Finance {random_string(8)}"
 		self.company = frappe.db.get_value("Account", {"root_type": "Expense", "is_group": 0}, "company")
-		service = frappe.db.get_value("Integration Service", {"service_name": "telegram"}, "name")
-		self.settings = frappe.get_doc(
-			{
-				"doctype": "Integration Settings",
-				"service": service,
-				"is_active": 1,
-				"is_default": 1,
-				"credentials": [
-					{"key": "token", "value": "test-token"},
-					{"key": "webhook_secret", "value": "test-secret"},
-				],
-				"recipients": [
-					{"recipient_name": self.rm_role, "recipient_id": "1001"},
-					{"recipient_name": self.finance_role, "recipient_id": "1002"},
-					{"recipient_name": "Ops Alerts", "recipient_id": "1003"},
-					{"recipient_name": "Administrator", "recipient_id": "1004"},
-				],
-			}
-		).insert(ignore_permissions=True)
+
+		settings = frappe.get_doc("Alert Settings")
+		settings.telegram_token = "test-token"
+		settings.set("telegram_recipients", [
+			{"name1": self.rm_role, "chat_id": "1001"},
+			{"name1": self.finance_role, "chat_id": "1002"},
+			{"name1": "Ops Alerts", "chat_id": "1003"},
+			{"name1": "Administrator", "chat_id": "1004"},
+		])
+		settings.save(ignore_permissions=True)
 
 	def _request(self, levels=None):
 		doc = frappe.get_doc(
@@ -70,7 +61,7 @@ class TestApprovalNotifications(IntegrationTestCase):
 		return json.dumps({"success": True, "results": {"message_id": 42}})
 
 	def test_pending_alert_uses_existing_telegram_recipient_and_deduplicates(self):
-		with patch("huf.ai.tools.telegram.handle_send_message", side_effect=self._success) as send:
+		with patch("ury.ury.approval.notifications.send_telegram_message", side_effect=self._success) as send:
 			request = self._request()
 			send_approval_event(request, "pending")
 		deliveries = frappe.get_all(
@@ -90,7 +81,7 @@ class TestApprovalNotifications(IntegrationTestCase):
 		)
 		self.branch.save(ignore_permissions=True)
 		frappe.clear_cache(doctype="Branch")
-		with patch("huf.ai.tools.telegram.handle_send_message", side_effect=self._success):
+		with patch("ury.ury.approval.notifications.send_telegram_message", side_effect=self._success):
 			request = self._request()
 		names = frappe.get_all(
 			"URY Approval Delivery",
@@ -101,7 +92,7 @@ class TestApprovalNotifications(IntegrationTestCase):
 
 	def test_telegram_failure_does_not_change_approval_status(self):
 		with patch(
-			"huf.ai.tools.telegram.handle_send_message",
+			"ury.ury.approval.notifications.send_telegram_message",
 			return_value=json.dumps({"success": False, "error": "chat unavailable"}),
 		):
 			request = self._request()
@@ -126,7 +117,7 @@ class TestApprovalNotifications(IntegrationTestCase):
 				"custom_ury_branch": self.branch.name,
 			}
 		)
-		with patch("huf.ai.tools.telegram.handle_send_message", side_effect=self._success):
+		with patch("ury.ury.approval.notifications.send_telegram_message", side_effect=self._success):
 			send_purchase_return_alert(doc)
 		delivery = frappe.get_doc(
 			"URY Approval Delivery", {"event": "purchase_return", "recipient_name": self.rm_role}
@@ -136,7 +127,7 @@ class TestApprovalNotifications(IntegrationTestCase):
 		self.assertFalse(frappe.db.exists("URY Approval Request", {"reference_name": doc.name}))
 
 	def test_pending_reminder_escalation_and_digest(self):
-		with patch("huf.ai.tools.telegram.handle_send_message", side_effect=self._success):
+		with patch("ury.ury.approval.notifications.send_telegram_message", side_effect=self._success):
 			request = self._request()
 			request.created_at = add_days(now_datetime(), -3)
 			request.flags.ury_approval_internal = True

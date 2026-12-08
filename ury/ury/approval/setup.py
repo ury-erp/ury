@@ -314,8 +314,8 @@ def get_approval_custom_fields():
 			"custom_ury_backdated_approval_roles",
 			options="URY Approval Notification Rule",
 			description=(
-				"Configure Telegram recipients for approval events. Recipient names must match recipients "
-				"in the active Telegram Integration Settings."
+				"Configure Telegram recipients for approval events. Recipient names must match names "
+				"configured under Alert Settings > Telegram Recipients."
 			),
 		),
 	]
