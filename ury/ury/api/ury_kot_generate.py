@@ -24,6 +24,26 @@ def load_json(data):
     return data
 
 
+def _menu_courses(menu, item_codes):
+    """{item_code: course} for `item_codes` on `menu`, in one query.
+
+    Replaces one `URY Menu Item` lookup per KOT line. First row per item wins
+    (same default ordering the per-line `get_value` used); items not on the
+    menu are absent, so `.get()` gives None as before.
+    """
+    item_codes = list(dict.fromkeys(code for code in item_codes if code))
+    if not menu or not item_codes:
+        return {}
+    courses = {}
+    for row in frappe.get_all(
+        "URY Menu Item",
+        filters={"parent": menu, "item": ["in", item_codes]},
+        fields=["item", "course"],
+    ):
+        courses.setdefault(row.item, row.course)
+    return courses
+
+
 # Create a list of order items from a list of input items
 def create_order_items(items):
     order_items = []
@@ -139,8 +159,9 @@ def create_kot_doc(
         # (_resolve_or_create_pos_invoice not setting invoice.branch).
         menu = frappe.db.get_value("URY Restaurant", {"branch": pos_invoice.branch}, "active_menu")
 
+    courses = _menu_courses(menu, [item["item_code"] for item in items])
     for item in items:
-        course = frappe.db.get_value("URY Menu Item", {"item": item["item_code"],"parent":menu}, "course")
+        course = courses.get(item["item_code"])
         kot_doc.append(
             "kot_items",
             {
@@ -443,21 +464,35 @@ def create_cancel_kot_doc(
     # item_code lines (different comments/courses, or a plain duplicate) be
     # told apart. Fall back to the legacy item_code match only when no line
     # key is available on either side (older/aggregator payloads).
+    #
+    # The KOT lines of every listed KOT are read with one query instead of
+    # loading each KOT document once per cancel item.
+    kot_items_by_kot = {kot.name: [] for kot in kot_list}
+    if kot_items_by_kot:
+        for kotItem in frappe.get_all(
+            "URY KOT Items",
+            filters={
+                "parent": ["in", list(kot_items_by_kot)],
+                "parenttype": "URY KOT",
+                "parentfield": "kot_items",
+            },
+            fields=["parent", "item", "reservation_line_key"],
+        ):
+            kot_items_by_kot[kotItem.parent].append(kotItem)
+
     original_kots = []
     for cancelItem in cancel_items:
         cancel_line_key = cancelItem.get("reservation_line_key")
         for kot in kot_list:
-            kot_doc = frappe.get_doc("URY KOT", kot.name)
-            kot_cancel_items = kot_doc.kot_items
             itemCheckFlag = False
-            for kotItem in kot_cancel_items:
+            for kotItem in kot_items_by_kot[kot.name]:
                 if cancel_line_key and kotItem.get("reservation_line_key"):
                     if cancel_line_key == kotItem.get("reservation_line_key"):
                         itemCheckFlag = True
                 elif cancelItem["item_code"] == kotItem.item:
                     itemCheckFlag = True
             if itemCheckFlag:
-                original_kots.append(kot_doc.name)
+                original_kots.append(kot.name)
                 break
 
     # Remove duplicate KOT names and join them into a single string
@@ -494,8 +529,9 @@ def create_cancel_kot_doc(
         # cancelling user's session branch differs from the invoice's own
         # branch.
         menu = frappe.db.get_value("URY Restaurant", {"branch": pos_invoice.branch}, "active_menu")
+    courses = _menu_courses(menu, [cancelItem["item_code"] for cancelItem in cancel_items])
     for cancelItem in cancel_items:
-        course = frappe.db.get_value("URY Menu Item", {"item": cancelItem["item_code"],"parent":menu}, "course")
+        course = courses.get(cancelItem["item_code"])
         cancel_line_key = cancelItem.get("reservation_line_key")
         # Resolve the single invoice line this cancellation belongs to.
         # Matching by reservation_line_key when available prevents this
@@ -601,7 +637,7 @@ def kot_execute(
             % pos_profile.name
         )
 
-    from ury.ury.api.ury_waiter_print import print_combined_waiter_order_slip
+    from ury.ury.printing.kot_print_jobs import queue_waiter_slip
 
     total_cancel_items = negative_qty_items + removed_item
     created_kot_names = []
@@ -635,7 +671,8 @@ def kot_execute(
         )
 
     if created_kot_names:
-        print_combined_waiter_order_slip(invoice_id, created_kot_names, restaurant_table)
+        # Printed after commit by the same job as the KOTs, after them.
+        queue_waiter_slip(invoice_id, created_kot_names, restaurant_table)
 
 
 # Compare two arrays and return the items that are different

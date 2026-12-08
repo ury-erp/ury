@@ -410,7 +410,7 @@ class TestURYWaiterPrint(FrappeTestCase):
 		mock_print_by_server.assert_not_called()
 		mock_log_error.assert_called_once()
 
-	@patch("ury.ury.api.ury_waiter_print.print_combined_waiter_order_slip")
+	@patch("ury.ury.printing.kot_print_jobs.queue_waiter_slip")
 	@patch("ury.ury.api.ury_kot_generate.process_items_for_cancel_kot")
 	@patch("ury.ury.api.ury_kot_generate.process_items_for_kot")
 	@patch("ury.ury.api.ury_kot_generate.frappe.get_doc")
