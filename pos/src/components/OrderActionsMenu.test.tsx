@@ -161,4 +161,29 @@ describe('OrderActionsMenu', () => {
     button = screen.getByLabelText('order.order_actions');
     expect(button.getAttribute('aria-expanded')).toBe('true');
   });
+
+  it('renders only Reprint KOT when it is the only action', async () => {
+    const onReprintKOT = vi.fn();
+    const onOpenChange = vi.fn();
+    render(
+      <OrderActionsMenu
+        isOpen={true}
+        onOpenChange={onOpenChange}
+        showReprintKOT={true}
+        onReprintKOT={onReprintKOT}
+      />
+    );
+
+    expect(screen.queryByText('bill_split.split_bill')).toBeNull();
+    await userEvent.click(screen.getByText('cart.reprint_kot'));
+    expect(onReprintKOT).toHaveBeenCalledTimes(1);
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('hides Reprint KOT when not allowed', () => {
+    render(
+      <OrderActionsMenu isOpen={true} onOpenChange={vi.fn()} showSplitBill={true} showReprintKOT={false} />
+    );
+    expect(screen.queryByText('cart.reprint_kot')).toBeNull();
+  });
 });

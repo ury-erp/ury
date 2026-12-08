@@ -4,12 +4,20 @@
 import json
 from collections import defaultdict
 
+import functools
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt, get_datetime
 from erpnext.controllers.queries import item_query
 from ury.ury_pos.api import getBranch, getBranchRoom, getRoom, posOpening
+from ury.ury.utils.branch_settings import (
+	get_branch_menu,
+	get_branch_order_type_menu,
+	get_branch_room_menu,
+	get_branch_settings,
+)
 from ury.ury_pos.default_customer import get_default_customer_config, resolve_default_customer
 from ury.ury.api.ury_kot_generate import kot_execute
 from ury.ury.api.ury_kot_generate import process_items_for_cancel_kot
@@ -20,7 +28,14 @@ from ury.ury.api.ury_order_reservation_service import (
     resolve_production_context,
     _warehouse_for_context,
 )
+from ury.ury.api.ury_production_context import (
+    prefetch_production_contexts,
+    production_context_memo,
+    remember_doc,
+    request_doc,
+)
 from ury.ury.api.ury_stock_policy import get_branch_stock_policy
+from ury.ury.api.table_occupancy import publish_table_occupancy_updates
 from ury.ury.doctype.alert_settings.alert_settings import get_alert_rule
 from ury.ury.api.ury_kot_notification import create_system_notification, get_users_with_role
 
@@ -228,6 +243,8 @@ def _sync_active_order_with_merge_cluster(table):
             },
         )
 
+    publish_table_occupancy_updates(members)
+
 def _parse_merged_with(merged_with):
     if not merged_with:
         return []
@@ -394,6 +411,8 @@ def release_merge_cluster_tables(table_or_tables, commit=True):
             update_modified=False,
         )
 
+    publish_table_occupancy_updates(cluster)
+
     if commit:
         frappe.db.commit()
 
@@ -424,6 +443,7 @@ def release_tables_after_print(invoice):
             },
         )
 
+    publish_table_occupancy_updates(tables)
     frappe.db.commit()
 
     return True
@@ -630,7 +650,6 @@ def split_bill(source_invoice, items_to_move, customer=None):
         "is_pos",
         "update_stock",
         "naming_series",
-        "restaurant",
         "branch",
         "restaurant_table",
         "custom_restaurant_room",
@@ -820,18 +839,17 @@ def split_bill(source_invoice, items_to_move, customer=None):
 
 
 
-def _resolve_pos_invoice_naming_series(restaurant):
-    """Resolve the POS Invoice naming series for `restaurant`.
+def _resolve_pos_invoice_naming_series(branch):
+    """Resolve the POS Invoice naming series for `branch`.
 
     Single source of truth for both the dine-in (table) and non-dine-in
     (Take Away/Aggregator) new-invoice paths in `_resolve_or_create_pos_invoice`,
-    so they cannot structurally drift apart on this field again. Mirrors
-    `frappe.db.get_value` behavior of returning None when the restaurant has
-    no `invoice_series_prefix` configured, so a new POS Invoice falls back to
+    so they cannot structurally drift apart on this field again. Returns
+    None when the branch has no `custom_invoice_series_prefix` configured, so a new POS Invoice falls back to
     ERPNext's default POS Profile series exactly as the dine-in path already
     does in that case.
     """
-    return frappe.db.get_value("URY Restaurant", restaurant, "invoice_series_prefix")
+    return get_branch_settings(branch).get("custom_invoice_series_prefix") or None
 
 
 def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, check_permission=True, override_branch=None):
@@ -885,7 +903,7 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
 
         invoices = frappe.get_all("POS Invoice", filters=filters, or_filters=or_filters, limit=1)
         invoice_name = invoices[0].name if invoices else None
-        branch, menu_name, restaurant = get_restaurant_and_menu_name(table)
+        branch, menu_name, _unused = get_restaurant_and_menu_name(table)
 
         if invoice_name:
             invoice = frappe.get_doc("POS Invoice", invoice_name)
@@ -906,10 +924,9 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
         else:
             invoice = frappe.new_doc("POS Invoice")
 
-            invoice.naming_series = _resolve_pos_invoice_naming_series(restaurant)
+            invoice.naming_series = _resolve_pos_invoice_naming_series(branch)
 
             invoice.is_pos = 1
-            invoice.restaurant = restaurant
             invoice.branch = branch
 
             is_take_away = frappe.db.get_value("URY Table", table, "is_take_away")
@@ -918,9 +935,7 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
             else:
                 invoice.order_type= "Dine In"
 
-        invoice.taxes_and_charges = frappe.db.get_value(
-            "URY Restaurant", restaurant, "default_tax_template"
-        )
+        invoice.taxes_and_charges = get_branch_settings(branch).get("custom_default_tax_template")
 
         invoice.selling_price_list = frappe.db.get_value(
             "Price List", dict(restaurant_menu=menu_name, enabled=1)
@@ -972,15 +987,14 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
 
         branch = override_branch or getBranch()
         invoice.branch = branch
-        restaurant = frappe.db.get_value("URY Restaurant", {"branch": branch}, "name")
 
         if not invoice_name:
-            invoice.naming_series = _resolve_pos_invoice_naming_series(restaurant)
+            invoice.naming_series = _resolve_pos_invoice_naming_series(branch)
 
         menu=get_menu_name(order_type)
 
         if (order_type == "Aggregators" and frappe.db.get_value("Branch", branch, "custom_no_taxes") == 0) or order_type != "Aggregators":
-            invoice.taxes_and_charges = frappe.db.get_value("URY Restaurant", restaurant, "default_tax_template")
+            invoice.taxes_and_charges = get_branch_settings(branch).get("custom_default_tax_template")
 
         invoice.selling_price_list = frappe.db.get_value(
             "Price List", dict(restaurant_menu=menu, enabled=1)
@@ -1057,40 +1071,52 @@ def price_items_for_invoice(items, price_list, pos_profile, branch, menu):
     they are deducted once, at closing, from that default warehouse.
     """
     company = frappe.db.get_value("Branch", branch, "company")
-    priced_items = []
-
-    for d in items:
-
-        course = frappe.db.get_value("URY Menu Item", {"item": d.get("item"), "parent": menu}, "course")
-
-        item_prices = frappe.db.get_list(
+    item_codes = list(dict.fromkeys(d.get("item") for d in items if d.get("item")))
+    # One read each for the courses and prices of all lines, and for the
+    # production contexts that give the department warehouse
+    # (tracks/sa-sync-order-performance). The first row per item wins, as
+    # the per-line `get_value` / `get_list(...)[0]` did.
+    courses = {}
+    prices = {}
+    if item_codes:
+        for row in frappe.get_all(
+            "URY Menu Item",
+            filters={"parent": menu, "item": ["in", item_codes]},
+            fields=["item", "course"],
+        ):
+            courses.setdefault(row.item, row.course)
+        for row in frappe.db.get_list(
             "Item Price",
-            filters={"item_code": d.get("item"), "price_list": price_list},
-            fields=["price_list_rate"],
-        )
+            filters={"item_code": ["in", item_codes], "price_list": price_list},
+            fields=["item_code", "price_list_rate"],
+        ):
+            prices.setdefault(row.item_code, row.price_list_rate)
+        prefetch_production_contexts(item_codes, branch)
+    cost_center = frappe.db.get_value("POS Profile", pos_profile, "cost_center")
 
-        if not item_prices:
+    priced_items = []
+    for d in items:
+        if d.get("item") not in prices:
             frappe.throw(_("No item price found for Item: {0} in Price List: {1}. Please check the price list settings.").format(d.get("item"), price_list))
 
-        else:
-            department_warehouse = _department_warehouse_for_item(d.get("item"), branch, company)
-            priced_items.append(
-                dict(
-                    item_code=d.get("item"),
-                    item_name=d.get("item_name"),
-                    qty=d.get("qty"),
-                    reservation_line_key=d.get("reservation_line_key"),
-                    **({"custom_course": course} if course else {}),
-                    **({"warehouse": department_warehouse} if department_warehouse else {}),
-                    comment=d.get("comment"),
-                    rate = item_prices[0].price_list_rate,
-                    price_list_rate = item_prices[0].price_list_rate,
-                    base_price_list_rate = item_prices[0].price_list_rate,
-                    cost_center = frappe.db.get_value(
-                        "POS Profile", pos_profile, "cost_center"
-                        ),
-                )
+        course = courses.get(d.get("item"))
+        rate = prices[d.get("item")]
+        department_warehouse = _department_warehouse_for_item(d.get("item"), branch, company)
+        priced_items.append(
+            dict(
+                item_code=d.get("item"),
+                item_name=d.get("item_name"),
+                qty=d.get("qty"),
+                reservation_line_key=d.get("reservation_line_key"),
+                **({"custom_course": course} if course else {}),
+                **({"warehouse": department_warehouse} if department_warehouse else {}),
+                comment=d.get("comment"),
+                rate=rate,
+                price_list_rate=rate,
+                base_price_list_rate=rate,
+                cost_center=cost_center,
             )
+        )
 
     return priced_items
 
@@ -1317,41 +1343,28 @@ def _require_open_cashier_session(
 
 def _resolve_menu_for_sync(branch, table=None, room=None, order_type=None):
     """Authoritative menu for sync validation (room-wise / order-type-wise)."""
-    restaurant = frappe.db.get_value("URY Restaurant", {"branch": branch}, "name")
-    if not restaurant:
+    if not branch or not frappe.db.exists("Branch", branch):
         return None
 
     if table:
         _branch, menu, _restaurant = get_restaurant_and_menu_name(table)
         return menu
 
-    if room:
-        room_wise_menu = frappe.db.get_value(
-            "URY Restaurant", restaurant, "room_wise_menu"
-        )
-        if room_wise_menu:
-            menu = frappe.db.get_value(
-                "Menu for Room",
-                {"parent": restaurant, "room": room},
-                "menu",
-            )
-            if menu:
-                return menu
+    settings = get_branch_settings(branch)
 
-    if order_type:
-        order_type_wise_menu = frappe.db.get_value(
-            "URY Restaurant", restaurant, "order_type_wise_menu"
-        )
-        if order_type_wise_menu:
-            menu = frappe.db.get_value(
-                "Order Type Menu",
-                {"parent": restaurant, "order_type": order_type},
-                "menu",
-            )
-            if menu:
-                return menu
+    # Room row, then order-type row, then default. Order type is not
+    # cashier-gated here and is still consulted when the room has no row.
+    if room and settings.custom_room_wise_menu:
+        menu = get_branch_room_menu(branch, room)
+        if menu:
+            return menu
 
-    return frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
+    if order_type and settings.custom_order_type_wise_menu:
+        menu = get_branch_order_type_menu(branch, order_type)
+        if menu:
+            return menu
+
+    return settings.custom_active_menu
 
 
 def _validate_sync_items_against_menu(
@@ -1605,10 +1618,14 @@ def get_table_order_context(table):
             table_doc.branch, table_doc.restaurant_room, frappe.session.user
         )
 
+    # Same rule as reprint_kot(): own order, transfer role, billing role or
+    # Administrator/System Manager. A plain Captain still cannot reprint
+    # another Captain's order.
+    is_super_user = frappe.session.user == "Administrator" or "System Manager" in user_roles
     can_reprint_kot = (
         bool(order)
         and bool(pos_profile.custom_enable_kot_reprint)
-        and (is_mine or has_elevated_access)
+        and (is_mine or has_elevated_access or is_billing_user or is_super_user)
     )
 
     # Gated by can_view (not just the bare DocType-level print permission)
@@ -1717,6 +1734,10 @@ def get_captain_context():
                 user_roles, pos_profile.role_allowed_for_billing
             ),
             "role_restricted_for_table_order": role_restricted_for_table_order,
+            # Serve takeaway: billing roles keep access; the multiselect adds
+            # non-billing roles (e.g. captains) without granting settlement.
+            "serve_takeaway_allowed": _has_role(user_roles, pos_profile.role_allowed_for_billing)
+            or _has_role(user_roles, pos_profile.get("role_allowed_for_serve_takeaway")),
             "remove_items": bool(pos_profile.remove_items),
             "show_image": bool(pos_profile.show_image),
             "custom_enable_kot_reprint": bool(pos_profile.custom_enable_kot_reprint),
@@ -1866,7 +1887,111 @@ def _backfill_previous_line_keys(previous_items, current_items):
     return previous_items
 
 
+def _resolve_order_type_change(invoice_name, order_type, posprofile):
+    """Describe an order type change on an existing invoice, or return None.
+
+    Changing the order type of an open invoice is allowed only when the POS
+    Profile has "Enable Order Type Edit" (`custom_edit_order_type`) set.
+    """
+    if not invoice_name or not order_type:
+        return None
+
+    existing = frappe.db.get_value(
+        "POS Invoice",
+        invoice_name,
+        ["order_type", "restaurant_table", "custom_merged_tables"],
+        as_dict=True,
+    )
+    if not existing or not existing.order_type or existing.order_type == order_type:
+        return None
+
+    if not cint(posprofile.get("custom_edit_order_type")):
+        frappe.throw(
+            _("Changing the order type is not enabled in the POS Profile."),
+            frappe.PermissionError,
+        )
+
+    # Every table the invoice currently holds (primary + merged partners). The
+    # ones the order will no longer occupy are freed after the save; entering
+    # Dine In removes the newly chosen table from this list.
+    release = []
+    for t in [existing.restaurant_table] + (existing.custom_merged_tables or "").split(","):
+        t = (t or "").strip()
+        if t and t not in release:
+            release.append(t)
+
+    return {
+        "old": existing.order_type,
+        "new": order_type,
+        "release": release,
+    }
+
+
+def _apply_order_type_change(invoice, change, table):
+    """Re-resolve table, price list and taxes on an invoice whose order type changed.
+
+    The invoice must have been loaded without a table lookup, so its price list
+    comes from the new order type's menu (`get_menu_name`, which honours
+    "Order Type Wise Menu"). Returns the table `sync_order` should use: the
+    requested table for Dine In, otherwise None. Tables of an order that leaves
+    a table are released by the caller after the invoice saves
+    (`change["release"]`).
+    """
+    if change["new"] == "Dine In":
+        if not table:
+            frappe.throw(_("Please select a table for a Dine In order."))
+        if table != invoice.restaurant_table and (
+            frappe.db.get_value("URY Table", table, "occupied") or _open_invoice_names_for_table(table)
+        ):
+            frappe.throw(_("Table {0} is already occupied.").format(table))
+
+        table_branch, menu_name, _restaurant = get_restaurant_and_menu_name(table)
+        # Tables the order held before (e.g. a take-away table) are freed,
+        # except the one it is now seated at.
+        change["release"] = [t for t in change["release"] if t != table]
+        invoice.restaurant_table = table
+        invoice.custom_merged_tables = None
+        invoice.taxes_and_charges = get_branch_settings(table_branch).get("custom_default_tax_template")
+        invoice.selling_price_list = frappe.db.get_value(
+            "Price List", dict(restaurant_menu=menu_name, enabled=1)
+        )
+        return table
+
+    invoice.restaurant_table = None
+    invoice.custom_merged_tables = None
+
+    if change["new"] == "Aggregators":
+        branch_applies_taxes = frappe.db.get_value("Branch", invoice.branch, "custom_no_taxes") == 0
+        if not branch_applies_taxes:
+            # The non-table lookup leaves the previous template in place for
+            # this case; an Aggregators order without taxes must not keep it.
+            invoice.taxes_and_charges = None
+            invoice.set("taxes", [])
+    # Aggregators price list is resolved from Aggregator Settings in sync_order.
+    return None
+
+
+def _with_request_memos(fn):
+    """Run `fn` with the production context and table reservation memos on.
+
+    Pricing, reservation and KOT routing each resolve the same items'
+    production configuration, and `sync_order` and the POS Invoice hooks each
+    check the same table's reservation; inside one order request each is read
+    once (tracks/sa-sync-order-performance).
+    """
+
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        from ury.ury.api.table_reservation import table_reservation_memo
+
+        with production_context_memo(), table_reservation_memo():
+            return fn(*args, **kwargs)
+
+    return wrapper
+
+
 @frappe.whitelist()
+@_with_request_memos
 def sync_order(
     items,
     cashier,
@@ -1886,9 +2011,9 @@ def sync_order(
     room=None,
     merged_tables=None
 ):
-    
+
     user_role = frappe.get_roles()
-    posprofile = frappe.get_doc("POS Profile", pos_profile)
+    posprofile = request_doc("POS Profile", pos_profile)
     
     billing_user = any(
         role.role in user_role for role in posprofile.role_allowed_for_billing
@@ -1907,7 +2032,15 @@ def sync_order(
         )
         return {"status": "Failure"}
 
-    invoice = get_order_invoice(table, invoice,order_type)
+    order_type_change = _resolve_order_type_change(invoice, order_type, posprofile)
+    if order_type_change:
+        # Load by name without the table lookup: the price list then comes from
+        # the new order type's menu, and a requested Dine In table (not the
+        # invoice's current one) would not be found by a table lookup.
+        invoice = get_order_invoice(None, invoice, order_type)
+        table = _apply_order_type_change(invoice, order_type_change, table)
+    else:
+        invoice = get_order_invoice(table, invoice,order_type)
 
     if invoice.name and not frappe.has_permission("POS Invoice", "write", doc=invoice):
         frappe.throw(_("Not permitted to modify this order"), frappe.PermissionError)
@@ -1945,7 +2078,7 @@ def sync_order(
         # Enforce server-side reservation lock check ONLY for NEW table orders or table changes
         is_new_order = not bool(getattr(invoice, "name", None)) or (
             getattr(invoice, "restaurant_table", None) and invoice.restaurant_table != table
-        )
+        ) or bool(order_type_change and order_type_change["new"] == "Dine In")
         if is_new_order and (order_type == "Dine In" or (invoice and getattr(invoice, "order_type", None) == "Dine In")):
             from ury.ury.api.table_reservation import check_table_reservation, parse_to_datetime
             active_res = check_table_reservation(table)
@@ -2049,7 +2182,8 @@ def sync_order(
     if not customer:
         frappe.throw("Please enter valid customer details")
     else:
-        _validate_customer_change(invoice, customer)
+        if not order_type_change:
+            _validate_customer_change(invoice, customer)
         invoice.customer = customer
 
     if order_type:
@@ -2220,6 +2354,8 @@ def sync_order(
     except Exception as e:
         frappe.throw(f"Error while updating order: {e}")   
 
+    # kot_execute reads this saved invoice instead of loading it again.
+    remember_doc(invoice)
     try:
         kot_execute(invoice.name, customer, table, items, past_item, comments)
     except Exception as e:
@@ -2233,16 +2369,32 @@ def sync_order(
         frappe.log_error(error_msg, "KOT Error")
         frappe.throw(_("Failed to create kitchen order ticket(s) for this order: {0}").format(str(e)))
 
+    occupancy_changed_tables = list((order_type_change or {}).get("release", []))
+
+    # An order moved off Dine In frees the table(s) it was holding.
+    for released_table in occupancy_changed_tables:
+        frappe.db.set_value(
+            "URY Table",
+            released_table,
+            {"occupied": 0, "latest_invoice_time": None},
+            update_modified=False,
+        )
+
     # table status
-    if invoice.invoice_printed == 0:
+    if invoice.invoice_printed == 0 and invoice.restaurant_table:
         frappe.db.set_value(
             "URY Table", invoice.restaurant_table, {"occupied": 1, "latest_invoice_time": invoice.creation}
         )
+        occupancy_changed_tables.append(invoice.restaurant_table)
         if invoice.custom_merged_tables:
             for merged_table in invoice.custom_merged_tables.split(","):
+                merged_table = merged_table.strip()
                 frappe.db.set_value(
-                    "URY Table", merged_table.strip(), {"occupied": 1, "latest_invoice_time": invoice.creation}
+                    "URY Table", merged_table, {"occupied": 1, "latest_invoice_time": invoice.creation}
                 )
+                occupancy_changed_tables.append(merged_table)
+
+    publish_table_occupancy_updates(occupancy_changed_tables)
 
     return invoice.as_dict()
 
@@ -2258,7 +2410,7 @@ def item_query_restaurant(
     as_dict=False,
 ):
     """Return items that are selected in active menu of the restaurant"""
-    restaurant, menu = get_restaurant_and_menu_name(filters["table"])
+    _branch, menu, _restaurant = get_restaurant_and_menu_name(filters["table"])
     items = frappe.db.get_all("URY Menu Item", ["item"], dict(parent=menu, disabled=0))
     del filters["table"]
     filters["name"] = ("in", [d.item for d in items])
@@ -2268,60 +2420,32 @@ def item_query_restaurant(
 
 @frappe.whitelist()
 def get_restaurant_and_menu_name(table):
+    """Return (branch, menu, None). Third element kept for tuple-shape compatibility."""
     if not table:
         frappe.throw(_("Please select a table"))
 
-    restaurant, branch, room = frappe.get_value(
+    branch, room = frappe.get_value(
         "URY Table",
         table,
-        ["restaurant", "branch", "restaurant_room"],
+        ["branch", "restaurant_room"],
     )
-    room_wise_menu = frappe.db.get_value(
-        "URY Restaurant",
-        restaurant,
-        "room_wise_menu",
-    )
-
-    if not room_wise_menu:
-        menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
+    settings = get_branch_settings(branch)
+    # Room-wise on: the room's row is the only source (no default fallback).
+    if settings.custom_room_wise_menu:
+        menu = get_branch_room_menu(branch, room)
     else:
-        menu = frappe.db.get_value(
-            "Menu for Room",
-            {"parent": restaurant, "room": room},
-            "menu",
-        )
+        menu = settings.custom_active_menu
 
     if not menu:
-        frappe.throw(
-            _("Please set an active menu for Restaurant {0}").format(restaurant)
-        )
+        frappe.throw(_("Please set a menu for Branch {0}").format(branch))
 
-    return branch, menu, restaurant
+    return branch, menu, None
 
 @frappe.whitelist()
 def get_menu_name(order_type):
     branch = getBranch()
-    restaurant = frappe.get_value(
-        "URY Restaurant",
-        {"branch": branch},
-        "name",
-    )
-    order_type_wise_menu = frappe.db.get_value(
-            "URY Restaurant", restaurant, "order_type_wise_menu"
-        )
-    
-    if order_type_wise_menu:
-        menu = frappe.db.get_value(
-            "Order Type Menu",
-            {"parent": restaurant, "order_type": order_type},
-            "menu"
-        )
-        if not menu:
-            menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
-    else:
-        menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")   
-    return menu  
-    
+    return get_branch_menu(branch, order_type=order_type, cashier=True)
+
 
 @frappe.whitelist()
 def pos_opening_check():
@@ -2441,6 +2565,7 @@ def table_transfer(table, newTable, invoice):
     # inconsistent. An empty matching-KOT set is a valid no-op and does not
     # raise.
     change_table_in_kot(pos_invoice.name, new_table.name, pos_invoice.branch)
+    publish_table_occupancy_updates([current_table.name, new_table.name])
 
 
 @frappe.whitelist()
@@ -2576,8 +2701,11 @@ def cancel_order(invoice_id, reason):
             )
 
     # Release the full merge cluster, not only the primary table and CSV partners.
+    # commit=False: the release must roll back with the rest of the cancellation
+    # if a later step (KOT cancel, submit, cancel) throws; otherwise the table
+    # shows free while the order is still open. The request commits on success.
     if pos_invoice.restaurant_table:
-        release_merge_cluster_tables(pos_invoice.restaurant_table)
+        release_merge_cluster_tables(pos_invoice.restaurant_table, commit=False)
 
     # KOT cancellation is part of the order-cancellation transaction. If it
     # fails, stop immediately so the invoice is not cancelled while the KOT
@@ -2624,9 +2752,13 @@ def cancel_order(invoice_id, reason):
     if pos_invoice.docstatus == 2:
         frappe.throw(_("Invoice {0} is already cancelled.").format(invoice_id))
 
-    # Draft invoice: submit first so it can follow standard document lifecycle cancellation
+    # Draft invoice: submit first so it can follow standard document lifecycle cancellation.
+    # The submit is only a step towards docstatus=2, not a settlement, so the
+    # print-before-submit rule (validate_invoice_print) must not apply: a table
+    # order is normally cancelled before its bill is printed.
     if pos_invoice.docstatus == 0:
         pos_invoice.flags.ignore_mandatory = True
+        pos_invoice.flags.ury_cancel_order = True
         pos_invoice.submit()
 
     # Cancel through standard document workflow so on_cancel hooks run and docstatus=2 is set
@@ -2694,10 +2826,6 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
 
     order_type =  invoice_name = frappe.get_value("POS Invoice",invoice , "order_type")
     invoice = get_order_invoice(table, invoice, order_type, "Payments")
-
-    if table:
-        restaurant = get_restaurant_and_menu_name(table)
-        invoice.restaurant = restaurant
 
     invoice.customer = customer
     invoice.pos_profile = pos_profile

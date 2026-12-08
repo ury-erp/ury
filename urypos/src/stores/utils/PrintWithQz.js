@@ -45,7 +45,7 @@ export function disconnectQzPrinter(){
         qz.websocket.disconnect();
 }
 
-export function printWithQz(host,htmlToPrint){
+export function printWithQz(host,htmlToPrint,copies=1){
     
     return new Promise((resolve,reject)=>{
         qz.security.setSignatureAlgorithm("SHA512"); // Since 2.1
@@ -72,7 +72,7 @@ export function printWithQz(host,htmlToPrint){
                         format:"plain",
                         data:htmlToPrint
                     }];
-                    const config=qz.configs.create(printer)
+                    const config=qz.configs.create(printer,{copies:Math.max(1,Math.floor(Number(copies)||1))})
                     try {
                         await qz.print(config, data);
                         return resolve("printed");

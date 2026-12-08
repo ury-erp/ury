@@ -49,7 +49,8 @@ export interface POSOpeningContext {
   user: string;
   user_full_name?: string;
   branch: string;
-  restaurant: string;
+  /** @deprecated alias of branch */
+  restaurant?: string;
   rooms?: string[];
   session_start?: string;
   daily_close_pending: boolean;
@@ -82,6 +83,7 @@ export interface POSOpeningEntry {
   pos_profile: string;
   user: string;
   branch?: string;
+  /** @deprecated alias of branch */
   restaurant?: string;
   period_start_date?: string;
   posting_date?: string;

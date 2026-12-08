@@ -1,5 +1,6 @@
 import frappe
 from frappe.utils import flt
+from rq.timeouts import BaseTimeoutException
 
 WAITER_PRINT_FORMAT = "URY Waiter Order Slip"
 ADD_KOT_TYPES = ("New Order", "Order Modified")
@@ -225,6 +226,8 @@ def print_combined_waiter_order_slip(invoice_id, kot_names, restaurant_table):
 				doc=combined_doc,
 				no_letterhead=1,
 			)
+		except BaseTimeoutException:
+			raise
 		except Exception as e:
 			frappe.log_error(
 				f"Waiter print failed for invoice {invoice_id}: {e}",

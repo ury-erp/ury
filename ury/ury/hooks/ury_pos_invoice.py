@@ -1,7 +1,13 @@
 import frappe
+from ury.ury.utils.branch_settings import (
+    get_branch_room_menu,
+    get_branch_series_prefix,
+    get_branch_settings,
+)
 from datetime import datetime
 from frappe.utils import now_datetime, get_time, now, flt, getdate, get_first_day, get_last_day, get_datetime
 from ury.ury.doctype.ury_order.ury_order import release_merge_cluster_tables
+from ury.ury.api.table_occupancy import publish_table_occupancy_updates
 from ury.ury.doctype.staff_discount_policy.staff_discount_policy import get_applicable_policy
 
 
@@ -409,6 +415,11 @@ def validate_invoice_print(doc, method):
     if not doc.restaurant_table:
         return
 
+    # cancel_order() submits a draft only to cancel it; printing is not required.
+    # Flags are server-side only and cannot be set from a request payload.
+    if doc.flags.get("ury_cancel_order"):
+        return
+
     pos_profile = getattr(doc, "pos_profile", None)
     if pos_profile:
         enable_pwp = frappe.db.get_value(
@@ -437,26 +448,16 @@ def pos_invoice_naming(doc, method):
     if not frappe.db.exists("POS Profile", doc.pos_profile):
         return
 
-    pos_profile = frappe.db.get_value("POS Profile", doc.pos_profile, ["restaurant"], as_dict=True)
-    if not pos_profile or not pos_profile.get("restaurant"):
+    # Former gate was "POS Profile has a restaurant"; now "POS Profile has a branch".
+    branch = frappe.db.get_value("POS Profile", doc.pos_profile, "branch")
+    if not branch:
         return
 
-    restaurant = pos_profile.get("restaurant")
-
     if not doc.restaurant_table:
-        prefix = frappe.db.get_value(
-            "URY Restaurant", restaurant, "invoice_series_prefix"
-        )
+        # Aggregator orders use the aggregator prefix when set, else the invoice prefix.
+        prefix = get_branch_series_prefix(branch, aggregator=doc.order_type == "Aggregators")
         if prefix:
             doc.naming_series = prefix
-
-        if doc.order_type == "Aggregators":
-            agg_prefix = frappe.db.get_value(
-                "URY Restaurant", restaurant, "aggregator_series_prefix"
-            )
-            if agg_prefix:
-                doc.naming_series = agg_prefix
-    
 
 
 def order_type_update(doc, method):
@@ -478,43 +479,45 @@ def ro_reload_submit(doc, method):
 
 
 def validate_price_list(doc, method):
-        
-    if doc.restaurant:
-        
-        if doc.restaurant_table:
-            room = frappe.db.get_value("URY Table", doc.restaurant_table, "restaurant_room")
-            menu_name = (
-                frappe.db.get_value("URY Restaurant", doc.restaurant, "active_menu")
-                if not frappe.db.get_value(
-                    "URY Restaurant", doc.restaurant, "room_wise_menu"
-                )
-                else frappe.db.get_value(
-                    "Menu for Room", {"parent": doc.restaurant, "room": room}, "menu"
-                )
+    branch = doc.branch or (
+        frappe.db.get_value("POS Profile", doc.pos_profile, "branch") if doc.pos_profile else None
+    )
+    settings = get_branch_settings(branch)
+    # Former gate was `doc.restaurant`: only branches that had a URY Restaurant.
+    # invoice_series_prefix was mandatory there, so it marks a configured branch.
+    if not settings.get("custom_invoice_series_prefix"):
+        return
+
+    if doc.restaurant_table:
+        room = frappe.db.get_value("URY Table", doc.restaurant_table, "restaurant_room")
+        menu_name = (
+            get_branch_room_menu(branch, room)
+            if settings.custom_room_wise_menu
+            else settings.custom_active_menu
+        )
+
+        doc.selling_price_list = frappe.db.get_value(
+            "Price List", dict(restaurant_menu=menu_name, enabled=1)
+        )
+
+    if doc.order_type == "Aggregators":
+        price_list = frappe.db.get_value("Aggregator Settings",
+            {"customer": doc.customer, "parent": branch, "parenttype": "Branch"},
+            "price_list",
             )
 
-            doc.selling_price_list = frappe.db.get_value(
-                "Price List", dict(restaurant_menu=menu_name, enabled=1)
-            )
-        
-        if doc.order_type == "Aggregators":
-            price_list = frappe.db.get_value("Aggregator Settings",
-                {"customer": doc.customer, "parent": doc.branch, "parenttype": "Branch"},
-                "price_list",
-                )
-            
-            if not price_list:
-                frappe.throw(f"Price list for customer {doc.customer} in branch {doc.branch} not found in Aggregator Settings.")
-                
-            doc.selling_price_list = price_list
-            
-        else:
-            menu_name = frappe.db.get_value("URY Restaurant", doc.restaurant, "active_menu") 
+        if not price_list:
+            frappe.throw(f"Price list for customer {doc.customer} in branch {branch} not found in Aggregator Settings.")
 
-            doc.selling_price_list = frappe.db.get_value(
-                "Price List", dict(restaurant_menu=menu_name, enabled=1)
-            )
-            
+        doc.selling_price_list = price_list
+
+    else:
+        menu_name = settings.custom_active_menu
+
+        doc.selling_price_list = frappe.db.get_value(
+            "Price List", dict(restaurant_menu=menu_name, enabled=1)
+        )
+
 
 def restrict_existing_order(doc, event):
     if not doc.restaurant_table:
@@ -693,6 +696,7 @@ def on_submit(doc, method):
 
 def release_merged_tables(doc):
 
+    released_tables = []
     invoices = [doc]
 
     if doc.custom_merged_pos_invoice:
@@ -724,3 +728,6 @@ def release_merged_tables(doc):
             },
             update_modified=False,
         )
+        released_tables.append(invoice.restaurant_table)
+
+    publish_table_occupancy_updates(released_tables)

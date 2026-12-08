@@ -74,7 +74,8 @@
     "add_comment": "Add comment",
     "edit_comment": "Edit comment",
     "pax": "Pax",
-    "insufficient_capacity": "Insufficient capacity to add more of this item"
+    "insufficient_capacity": "Insufficient capacity to add more of this item",
+    "reprint_kot": "Reprint KOT"
   },
   "order": {
     "select_to_view": "Select an order to view details",
@@ -263,7 +264,8 @@
     "order_updated": "Order updated successfully",
     "printed": "Printed successfully",
     "payment_successful": "Payment successful",
-    "order_moved_to_draft": "Order moved to Draft after printing."
+    "order_moved_to_draft": "Order moved to Draft after printing.",
+    "kot_reprinted": "KOT reprinted."
   },
   "orders": {
     "no_orders_found": "No orders found",
@@ -373,7 +375,9 @@
     "no_rooms_for_branch": "No rooms found for this branch",
     "zoom_in": "Zoom In",
     "zoom_out": "Zoom Out",
-    "reset_zoom": "Reset Zoom & Pan"
+    "reset_zoom": "Reset Zoom & Pan",
+    "attention_badge_label": "Needs attention",
+    "attention_badge_tooltip": "Occupied for {{minutes}} minutes or more — needs attention"
   },
   "reservations": {
     "page_title": "Reservations",

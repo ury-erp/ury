@@ -1,4 +1,5 @@
 import frappe
+from ury.ury.utils.branch_settings import get_branch_series_prefix
 from frappe.utils import flt
 
 
@@ -28,9 +29,14 @@ def set_sales_invoice_commission_attribution(doc, method=None):
     doc.custom_closing_employee = _employee_for_user(doc.cashier) or doc.get("custom_closing_employee")
 
 
+from ury.ury.class_overrides.pos_invoice import set_packed_item_warehouses
+
+
 def validate(doc, method):
     if doc.is_pos:
         doc.update_stock = 1
+    # Runs after ERPNext's own validate has built the packing list.
+    set_packed_item_warehouses(doc)
 
 
 def before_insert(doc, method):
@@ -50,39 +56,24 @@ def sales_invoice_naming(doc, method):
     pos_profile = frappe.db.get_value(
         "POS Profile", 
         doc.pos_profile, 
-        ["restaurant_prefix", "restaurant"], 
+        ["restaurant_prefix", "branch"], 
         as_dict=True
     )
 
     if not pos_profile:
         frappe.throw(f"POS Profile '{doc.pos_profile}' does not exist. Please select a valid POS Profile.")
-    
-    restaurant = pos_profile.get("restaurant")
 
-    if pos_profile.get("restaurant_prefix") == 1 and restaurant:
-        if doc.order_type == "Aggregators":
-            
-            # Get the aggregator series prefix
-            aggregator_series_prefix = frappe.db.get_value(
-                "URY Restaurant", 
-                restaurant, 
-                "aggregator_series_prefix"
-            )
-            
-            if aggregator_series_prefix: 
-                doc.naming_series = "SINV-" +  aggregator_series_prefix
-                
-            else: 
-                # Fallback to invoice_series_prefix if aggregator_series_prefix is not available            
-                doc.naming_series = "SINV-" + frappe.db.get_value("URY Restaurant", restaurant, "invoice_series_prefix")
-                      
-        else:
-            # Use invoice_series_prefix for non-aggregator orders
-            doc.naming_series = "SINV-" + frappe.db.get_value(
-                "URY Restaurant", restaurant, "invoice_series_prefix"
-            )
-            
-            
+    branch = doc.get("branch") or pos_profile.get("branch")
+
+    if pos_profile.get("restaurant_prefix") == 1 and branch:
+        # Aggregator orders use the aggregator prefix when set, else the invoice prefix.
+        prefix = get_branch_series_prefix(branch, aggregator=doc.order_type == "Aggregators")
+        # The former code raised TypeError when no invoice prefix was set; leave
+        # the naming series untouched instead.
+        if prefix:
+            doc.naming_series = "SINV-" + prefix
+
+
 def aggregator_unpaid(doc,method):
     if doc.order_type == "Aggregators" and frappe.db.get_value("Branch", doc.branch , "custom_make_unpaid") == 1 :
         doc.is_pos = 0

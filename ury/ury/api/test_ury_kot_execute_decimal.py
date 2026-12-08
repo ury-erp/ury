@@ -15,7 +15,7 @@ def run(cur, prev):
          patch(f"{G}.frappe.get_precision", return_value=3), \
          patch(f"{G}.process_items_for_kot", return_value=["K"]) as pk, \
          patch(f"{G}.process_items_for_cancel_kot", return_value=["C"]) as pc, \
-         patch("ury.ury.api.ury_waiter_print.print_combined_waiter_order_slip"):
+         patch("ury.ury.printing.kot_print_jobs.queue_waiter_slip"):
         gd.return_value.custom_kot_naming_series = "KOT-"
         g.kot_execute("INV","c","T1",cur,prev,"")
     pos = pk.call_args[0][3] if pk.called else []

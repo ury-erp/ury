@@ -69,6 +69,8 @@ from datetime import timedelta
 import frappe
 from frappe.utils import add_days, cint, flt, get_datetime, getdate, now_datetime, today
 
+from ury.ury.utils.branch_settings import get_branch_settings
+
 MARK = "roll_forward_demo"
 REPORT_DAYS = 7  # window: today-6 .. today
 PLAN_PATH = ("Draft", "Proposed", "Submitted for Approval", "Approved", "Locked for Production")
@@ -94,16 +96,16 @@ def _imp(name):
 
 
 def _resolve_branch(branch=None):
-	"""Same resolution as pos_today_demo: first Branch with POS Profile + URY Restaurant."""
+	"""Same resolution as pos_today_demo: first Branch with a POS Profile and restaurant settings."""
 	cands = [branch] if branch else frappe.get_all("Branch", order_by="creation asc", pluck="name")
 	for b in cands:
-		if frappe.db.exists("POS Profile", {"branch": b}) and frappe.db.get_value("URY Restaurant", {"branch": b}, "name"):
+		if frappe.db.exists("POS Profile", {"branch": b}) and get_branch_settings(b):
 			profile = frappe.db.get_value("POS Profile", {"branch": b}, "name")
 			company = frappe.db.get_value("POS Profile", profile, "company") or frappe.db.get_value(
 				"Branch", b, "company"
 			)
 			return b, company
-	frappe.throw("roll_forward_demo: no Branch with both a POS Profile and a URY Restaurant")
+	frappe.throw("roll_forward_demo: no Branch with a POS Profile found")
 
 
 def _marker(key, day=None):

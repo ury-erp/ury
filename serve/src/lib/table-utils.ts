@@ -1,3 +1,4 @@
+import { naturalCompare } from '@ury/core';
 import type { Table } from './table-api';
 
 export function parseMergedWith(mergedWith: string | null | undefined): string[] {
@@ -14,6 +15,24 @@ export function isMergedTable(table: Table): boolean {
 
 export function isTableOccupied(table: Table | null | undefined): boolean {
   return Number(table?.occupied) === 1;
+}
+
+/**
+ * URY Table `disabled=1` blocks NEW selection only — it never deletes or
+ * orphans existing orders. Tolerant of missing values: backends that do not
+ * return `disabled` yet are treated as enabled.
+ */
+export function isTableDisabled(table: Table | null | undefined): boolean {
+  return Number(table?.disabled) === 1;
+}
+
+/**
+ * Floor-grid visibility rule: free disabled tables disappear (no new orders
+ * can start on them), occupied disabled tables stay so staff can open and
+ * settle their active/historical orders.
+ */
+export function filterFloorTables(tables: Table[]): Table[] {
+  return tables.filter((table) => !isTableDisabled(table) || isTableOccupied(table));
 }
 
 /** RN `canUnmergeTable`: every member of the merge cluster must be free. */
@@ -77,7 +96,7 @@ export function getMergeGroupMembers(table: Table, allTables: Table[]): string[]
     }
   }
 
-  return members.sort((a, b) => a.localeCompare(b));
+  return members.sort(naturalCompare);
 }
 
 export function formatMergedTableLabel(
@@ -87,12 +106,12 @@ export function formatMergedTableLabel(
   if (!primary) return '';
   const partners = parseMergedWith(mergedTables);
   if (!partners.length) return primary;
-  return [primary, ...partners.sort((a, b) => a.localeCompare(b))].join(' + ');
+  return [primary, ...partners.sort(naturalCompare)].join(' + ');
 }
 
 export function formatMergedTableLabelFromGroup(members: string[]): string {
   if (!members.length) return '';
-  return [...members].sort((a, b) => a.localeCompare(b)).join(' + ');
+  return [...members].sort(naturalCompare).join(' + ');
 }
 
 function buildMergeClusters(tables: Table[]): string[][] {
@@ -127,10 +146,10 @@ function buildMergeClusters(tables: Table[]): string[][] {
         }
       }
     }
-    clusters.push(cluster.sort((a, b) => a.localeCompare(b)));
+    clusters.push(cluster.sort(naturalCompare));
   }
 
-  clusters.sort((a, b) => a[0].localeCompare(b[0]));
+  clusters.sort((a, b) => naturalCompare(a[0], b[0]));
   return clusters;
 }
 

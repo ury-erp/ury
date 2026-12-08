@@ -485,7 +485,20 @@ export const useInvoiceDataStore = defineStore("invoiceData", {
             return;
           }
 
-          const print = await printWithQz(this.qz_host, result?.message?.html);
+          let copies = 1;
+          try {
+            const copiesResult = await this.call.post(
+              "ury.ury.api.ury_print.get_bill_print_copies",
+              { invoice: invoiceNo }
+            );
+            const parsed = Number(copiesResult?.message);
+            copies = Number.isFinite(parsed) && parsed > 0 ? Math.floor(parsed) : 1;
+          } catch (error) {
+            console.error("Error fetching bill print copies:", error);
+            copies = 1;
+          }
+
+          const print = await printWithQz(this.qz_host, result?.message?.html, copies);
 
           if (print === "printed") {
             const updateSuccess = await this.updatePrintTable(invoiceNo);

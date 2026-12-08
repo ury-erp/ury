@@ -175,6 +175,9 @@ def get_custom_fields():
 					"label": "Restaurant",
 					"options": "URY Restaurant",
 					"read_only": 0,
+					"hidden": 1,
+					"reqd": 0,
+					"description": "DEPRECATED: Will be removed in future. Use Branch instead.",
 				},
 				{
 					"fieldname": "branch",
@@ -290,7 +293,6 @@ def get_custom_fields():
 					"fieldname": "order_type",
 					"fieldtype": "Select",
 					"default": "Dine In",
-					"options": "URY Restaurant",
 					"fetch_from": "customer.mobile_number",
 					"label": "Order Type",
 					"options": "\nDine In\nTake Away\nDelivery\nPhone In\nAggregators",
@@ -339,6 +341,9 @@ def get_custom_fields():
 					"label": "Restaurant",
 					"options": "URY Restaurant",
 					"read_only": 0,
+					"hidden": 1,
+					"reqd": 0,
+					"description": "DEPRECATED: Will be removed in future. Use Branch instead.",
 				},
 				{
 					"fieldname": "branch",
@@ -388,6 +393,9 @@ def get_custom_fields():
 				"insert_after": "restaurant_info",
 				"label": "Restaurant",
 				"options": "URY Restaurant",
+				"hidden": 1,
+				"reqd": 0,
+				"description": "DEPRECATED: Will be removed in future. Use Branch instead.",
 			},
 			{
 				"fieldname": "column_break_c10ag",
@@ -395,7 +403,6 @@ def get_custom_fields():
 				"insert_after": "restaurant",
 			},
 			{
-				"fetch_from": "restaurant.branch" ,
 				"fieldname": "branch",
 				"fieldtype": "Link",
 				"insert_after": "column_break_c10ag",
@@ -444,6 +451,14 @@ def get_custom_fields():
 				"insert_after": "qz_host",
 				"label": "Disable Print & Printer Status Tracking",
 				"description": "When enabled, hides the printer status indicator in POS.",
+			},
+			{
+				"fieldname": "custom_disable_cart_kot_status",
+				"fieldtype": "Check",
+				"insert_after": "custom_disable_print_status_tracking",
+				"label": "Hide KOT Status in POS Cart",
+				"description": "When enabled, hides the kitchen status badge (Sent, Preparing, Ready, Served) on items in the POS order cart.",
+				"default": 0,
 			}
 		],
   
@@ -460,7 +475,9 @@ def get_custom_fields():
 				"insert_after": "restaurant_info",
 				"label": "Restaurant",
 				"options": "URY Restaurant",
-				"reqd": 1
+				"hidden": 1,
+				"reqd": 0,
+				"description": "DEPRECATED: Will be removed in future. Use Branch instead."
 			},
 			{
 				"fieldname": "column_break_e3dky",
@@ -514,6 +531,81 @@ def get_custom_fields():
 				"label": "User",
 				"insert_after": "branch",
 				"reqd": 1
+			},
+			{
+				"fieldname": "custom_restaurant_details_section",
+				"fieldtype": "Section Break",
+				"label": "Restaurant Details",
+				"collapsible": 1,
+				"insert_after": "custom_avg_table_time_last_week",
+			},
+			{
+				"fieldname": "custom_invoice_series_prefix",
+				"fieldtype": "Data",
+				"label": "Invoice Series Prefix",
+				"insert_after": "custom_restaurant_details_section",
+			},
+			{
+				"fieldname": "custom_aggregator_series_prefix",
+				"fieldtype": "Data",
+				"label": "Aggregator Series Prefix",
+				"insert_after": "custom_invoice_series_prefix",
+			},
+			{
+				"fieldname": "custom_active_menu",
+				"fieldtype": "Link",
+				"label": "Default Menu",
+				"options": "URY Menu",
+				"insert_after": "custom_aggregator_series_prefix",
+			},
+			{
+				"fieldname": "custom_default_tax_template",
+				"fieldtype": "Link",
+				"label": "Default Tax Template",
+				"options": "Sales Taxes and Charges Template",
+				"insert_after": "custom_active_menu",
+			},
+			{
+				"fieldname": "custom_column_break_restaurant",
+				"fieldtype": "Column Break",
+				"insert_after": "custom_default_tax_template",
+			},
+			{
+				"fieldname": "custom_default_room",
+				"fieldtype": "Link",
+				"label": "Default Room",
+				"options": "URY Room",
+				"insert_after": "custom_column_break_restaurant",
+			},
+			{
+				"fieldname": "custom_room_wise_menu",
+				"fieldtype": "Check",
+				"label": "Room Wise Menu",
+				"default": "0",
+				"insert_after": "custom_default_room",
+			},
+			{
+				"fieldname": "custom_menu_for_room",
+				"fieldtype": "Table",
+				"label": "Menu for Room",
+				"options": "Menu for Room",
+				"depends_on": "eval:doc.custom_room_wise_menu",
+				"insert_after": "custom_room_wise_menu",
+			},
+			{
+				"fieldname": "custom_order_type_wise_menu",
+				"fieldtype": "Check",
+				"label": "Order Type Wise Menu",
+				"default": "0",
+				"insert_after": "custom_menu_for_room",
+			},
+			{
+				"fieldname": "custom_order_type_menu",
+				"fieldtype": "Table",
+				"label": "Order Type Menu",
+				"options": "Order Type Menu",
+				"depends_on": "eval:doc.custom_order_type_wise_menu",
+				"insert_after": "custom_order_type_wise_menu",
 			}
 		],
 

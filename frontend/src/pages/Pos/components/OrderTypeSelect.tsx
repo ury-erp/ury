@@ -15,7 +15,16 @@ interface OrderTypeSelectProps {
 }
 
 const OrderTypeSelect = ({ disabled }: OrderTypeSelectProps) => {
-  const { selectedOrderType, setSelectedOrderType, selectedTable, tableOrder, posProfile, isUpdatingOrder } = usePOSStore();
+  const {
+    selectedOrderType,
+    setSelectedOrderType,
+    changeOrderTypeOnUpdate,
+    originalOrderType,
+    selectedTable,
+    tableOrder,
+    posProfile,
+    isUpdatingOrder,
+  } = usePOSStore();
   const { user } = useRootStore();
   const [showTableDialog, setShowTableDialog] = useState(false);
 
@@ -28,11 +37,24 @@ const OrderTypeSelect = ({ disabled }: OrderTypeSelectProps) => {
       return;
     }
     
+    if (isUpdatingOrder) {
+      changeOrderTypeOnUpdate(type);
+      if (type === DINE_IN) {
+        setShowTableDialog(true);
+      }
+      return;
+    }
+
     setSelectedOrderType(type);
     if (type === DINE_IN) {
       setShowTableDialog(true);
     }
   };
+
+  // Editing an existing invoice locks the type unless the profile enables
+  // "Enable Order Type Edit". The server re-prices the order for the new type
+  // and releases / assigns the table when moving off / onto Dine In.
+  const canEditExistingOrderType = !!posProfile?.edit_order_type;
 
   const handleTableDialogClose = () => {
     setShowTableDialog(false);
@@ -40,7 +62,12 @@ const OrderTypeSelect = ({ disabled }: OrderTypeSelectProps) => {
     setTimeout(() => {
       const currentState = usePOSStore.getState();
       if (currentState.selectedOrderType === DINE_IN && !currentState.selectedTable) {
-        setSelectedOrderType(DEFAULT_ORDER_TYPE);
+        if (currentState.isUpdatingOrder && currentState.originalOrderType) {
+          // No table picked: keep the invoice's original type, stay in edit mode.
+          currentState.changeOrderTypeOnUpdate(currentState.originalOrderType);
+        } else {
+          setSelectedOrderType(DEFAULT_ORDER_TYPE);
+        }
       }
     }, 100);
   };
@@ -58,7 +85,8 @@ const OrderTypeSelect = ({ disabled }: OrderTypeSelectProps) => {
       <div className="inline-flex gap-0.5 bg-muted rounded-lg p-0.5 overflow-x-auto">
         {ORDER_TYPES.map(({ value, icon: Icon }) => {
           const isDineIn = value === DINE_IN;
-          const isDisabled = disabled || (isDineIn && isRestrictedFromTableOrders) || isUpdatingOrder;
+          const lockedWhileUpdating = isUpdatingOrder && !canEditExistingOrderType;
+          const isDisabled = disabled || (isDineIn && isRestrictedFromTableOrders) || lockedWhileUpdating;
 
           return (
             <Button

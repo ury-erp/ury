@@ -40,6 +40,7 @@ from ury.ury.doctype.ury_order.ury_order import (
 from ury.ury.api.ury_kot_generate import kot_execute
 from ury.ury.api.ury_order_reservation_service import reconcile_order_reservations
 from ury.ury.api.ury_stock_policy import get_branch_stock_policy
+from ury.ury.api.table_occupancy import publish_table_occupancy_update
 
 SESSION_TOKEN_BYTES_HASH_LEN = 64  # frappe.generate_hash(length=..)
 MAX_ITEMS_PER_REQUEST = 50
@@ -298,7 +299,9 @@ def _ordering_context_response(raw_session_token, source, profile, table, layout
     return {
         "session": raw_session_token,
         "source": source,
-        "restaurant": profile.restaurant,
+        "branch": profile.branch,
+        # Deprecated alias of "branch" (URY Restaurant removed); kept for one release for old self-order clients.
+        "restaurant": profile.branch,
         # Company for the V3-44 availability display check (get_item_availability
         # requires branch+company; see self-order's lib/availability.ts). Derived
         # from profile.branch the same way _resolve_or_create_pos_invoice() already
@@ -737,6 +740,7 @@ def add_customer_items(session, items):
                 "URY Table", invoice.restaurant_table,
                 {"occupied": 1, "latest_invoice_time": invoice.creation},
             )
+            publish_table_occupancy_update(invoice.restaurant_table)
 
         try:
             # kot_execute()'s diff (compare_two_array) expects `current_items`

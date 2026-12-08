@@ -156,14 +156,15 @@ at order/production settlement time. This module intentionally does not
 touch POS Invoice / invoice settlement code anywhere.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 
 import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
-from ury.ury.api.ury_bom_compiler import compile_bom_vector, publish_component_stock_fanout
+from ury.ury.api.ury_bom_compiler import compile_bom_vector, publish_component_stock_change
 from ury.ury.api.ury_production_context import resolve_production_context
+from ury.ury.api.ury_recipe_cache import get_bundle_children
 from ury.ury.api.ury_sales_plan_commit import apply_commit_delta
 
 # Slack allowed when comparing a required quantity against available capacity,
@@ -188,6 +189,11 @@ POLICY_MADE_TO_ORDER = "MADE_TO_ORDER"
 POLICY_DIRECT_RETAIL = "DIRECT_RETAIL"
 POLICY_BUNDLE = "BUNDLE"
 
+# `URY Item Production Configuration.availability_mode` value that waives
+# stock gating: such an item (or bundle child) is never capacity-checked or
+# reserved.
+ALWAYS_AVAILABLE = "Always Available"
+
 RESERVED = "Reserved"
 FULFILLED = "Fulfilled"
 RELEASED = "Released"
@@ -199,32 +205,6 @@ ACTIVE_STATUSES = (RESERVED,)
 # Audit-log event name for one contributor's partial consumption of a shared
 # reservation group. See `fulfil_reservation_if_pending`.
 PARTIAL_FULFIL_EVENT = "partial_fulfil"
-
-
-def _best_effort_department(item_code, branch):
-	"""Best-effort department lookup for the H1 fan-out event payload only.
-
-	Looks up the active `URY Item Production Configuration` mapping for
-	`item_code`/`branch`. This is deliberately a plain, non-raising lookup
-	(unlike `ury_kot_routing.resolve_production_units`, which fails closed
-	on ambiguity/missing config for routing purposes) -- department here is
-	informational context on a best-effort realtime event, not something a
-	stock mutation should ever be blocked or failed by. Returns None on any
-	ambiguity, absence, or lookup error.
-	"""
-	try:
-		rows = frappe.get_all(
-			"URY Item Production Configuration",
-			filters={"item": item_code, "branch": branch, "active": 1},
-			pluck="department",
-			limit=1,
-		)
-		return rows[0] if rows else None
-	except Exception:
-		frappe.logger("ury_reservation_service").exception(
-			"Failed to resolve department for item {0} branch {1}".format(item_code, branch)
-		)
-		return None
 
 
 # ---------------------------------------------------------------------------
@@ -322,8 +302,92 @@ def committed_read_connection():
 			)
 
 
+_BATCH_ATTR = "ury_reservation_batch"
+
+
+@contextmanager
+def reservation_batch(collect_targets):
+	"""Reserve several order lines under one lock set and one committed read.
+
+	`reconcile_order_reservations` calls `create_reservation` once per changed
+	line. Without a batch each line locks its own Bin rows, opens its own
+	committed-read connection, and re-reads components shared with other lines
+	(milk, coffee). Inside this block (tracks/sa-sync-order-performance):
+
+	- every Bin in `targets` ((component_item, warehouse) pairs of all lines)
+	  is locked once, up front, in one global sorted order -- the same order
+	  `create_reservation` uses, now across lines as well;
+	- one committed-read connection serves every line. Hoisting it across lines
+	  is sound only because every Bin is locked before its first read: from
+	  then on no other reservation transaction can commit a row for any
+	  component in the set, which is the argument `committed_read_connection`
+	  makes for one call. Releases committed by others after that instant are
+	  not seen, so the read can only be conservative;
+	- committed rows are read once per component, and rows this block inserted
+	  are counted without a probe (they are this transaction's own inserts).
+
+	`collect_targets()` runs once the batch is active, so components it
+	resolves through `resolve_components_for_reservation` are reused by
+	`create_reservation`. A line whose components were not all locked up front
+	takes the unbatched path (own locks, own connection). All-or-nothing per
+	line is unchanged. Nested blocks join the outer one.
+	"""
+	if getattr(frappe.local, _BATCH_ATTR, None) is not None:
+		yield
+		return
+	batch = frappe._dict(locked={}, conn=None, committed={}, own_inserted=set(), components={})
+	setattr(frappe.local, _BATCH_ATTR, batch)
+	try:
+		keys = sorted(
+			{(item, warehouse) for item, warehouse in collect_targets() if item and warehouse}
+		)
+		for key in keys:
+			batch.locked[key] = _lock_bin_row(*key)
+		if keys:
+			with committed_read_connection() as conn:
+				batch.conn = conn
+				yield
+		else:
+			yield
+	finally:
+		setattr(frappe.local, _BATCH_ATTR, None)
+
+
+def _active_batch():
+	return getattr(frappe.local, _BATCH_ATTR, None)
+
+
+def resolve_components_for_reservation(
+	item_code, qty, company, production_policy=None, branch=None, warehouse=None, bom=None
+):
+	"""`_resolve_components`, memoized inside `reservation_batch` (returns copies)."""
+	batch = _active_batch()
+	if batch is None:
+		return _resolve_components(
+			item_code, qty, company, production_policy=production_policy,
+			branch=branch, warehouse=warehouse, bom=bom,
+		)
+	key = (item_code, flt(qty), company, production_policy, branch, warehouse, bom)
+	if key not in batch.components:
+		batch.components[key] = _resolve_components(
+			item_code, qty, company, production_policy=production_policy,
+			branch=branch, warehouse=warehouse, bom=bom,
+		)
+	return [dict(component) for component in batch.components[key] or []]
+
+
 def _committed_active_rows(conn, item_code, warehouse, company):
 	"""Active reservation rows for the component as of latest commit."""
+	batch = _active_batch()
+	if batch is not None and batch.conn is not None and conn is batch.conn:
+		key = (item_code, warehouse, company)
+		if key not in batch.committed:
+			batch.committed[key] = _query_committed_active_rows(conn, item_code, warehouse, company)
+		return [dict(row) for row in batch.committed[key]]
+	return _query_committed_active_rows(conn, item_code, warehouse, company)
+
+
+def _query_committed_active_rows(conn, item_code, warehouse, company):
 	return conn.sql(
 		_RESERVATION_SUM_SQL,
 		{
@@ -403,6 +467,13 @@ def _reconciled_active_rows(conn, item_code, warehouse, company):
 
 	# Case 2: active for us, not in the committed active set.
 	own_only = [name for name in own if name not in committed]
+	batch = _active_batch()
+	if batch is not None and batch.conn is not None and conn is batch.conn and batch.own_inserted:
+		# Rows this batch inserted are this transaction's own uncommitted inserts.
+		for name in own_only:
+			if name in batch.own_inserted:
+				resolved[name] = own[name]
+		own_only = [name for name in own_only if name not in batch.own_inserted]
 	if own_only:
 		exists_committed = {
 			r["name"]
@@ -592,6 +663,7 @@ def _resolve_components(
 	production_policy=None,
 	branch=None,
 	warehouse=None,
+	bom=None,
 ):
 	"""Return [{"component_item": ..., "qty": ..., "warehouse": ...}, ...] for `item_code` at `qty`.
 
@@ -628,7 +700,9 @@ def _resolve_components(
 		return [{"component_item": item_code, "qty": qty, "warehouse": warehouse, "policy": production_policy}]
 
 	if production_policy == POLICY_MADE_TO_ORDER:
-		vector = compile_bom_vector(item_code, qty, company)
+		# `bom`: the production configuration's BOM (order path). Without it
+		# (direct or legacy callers) the item's active default BOM is used.
+		vector = compile_bom_vector(item_code, qty, company, bom=bom)
 		return [
 			{
 				"component_item": component["component_item"],
@@ -719,12 +793,7 @@ def _resolve_bundle_components(item_code, qty, company, branch=None, default_war
 			frappe.ValidationError,
 		)
 
-	children = frappe.get_all(
-		"Product Bundle Item",
-		filters={"parent": product_bundle},
-		fields=["item_code", "qty"],
-		order_by="idx asc",
-	)
+	children = get_bundle_children(product_bundle)
 	if not children:
 		frappe.throw(
 			_("Product Bundle {0} for item {1} has no child items").format(product_bundle, item_code),
@@ -743,19 +812,30 @@ def _resolve_bundle_components(item_code, qty, company, branch=None, default_war
 
 		child_policy = None
 		child_wh = None
+		child_mode = None
+		child_bom = None
 		if child_context:
+			child_mode = child_context.get("availability_mode")
 			child_policy = child_context.get("production_policy")
+			child_bom = child_context.get("bom")
 			child_wh = child_context.get("warehouse") or child_context.get("direct_retail_warehouse")
 		else:
 			# Fallback when no branch-specific IPC is found
 			child_policy_row = frappe.get_all(
 				"URY Item Production Configuration",
 				filters={"item": child_item, "active": 1},
-				fields=["production_policy", "direct_retail_warehouse", "production_unit", "department"],
+				fields=[
+					"production_policy",
+					"direct_retail_warehouse",
+					"production_unit",
+					"department",
+					"availability_mode",
+				],
 				limit=1,
 			)
 			if child_policy_row:
 				row = child_policy_row[0]
+				child_mode = row.get("availability_mode")
 				child_policy = row.get("production_policy")
 				if child_policy == POLICY_DIRECT_RETAIL:
 					child_wh = row.get("direct_retail_warehouse")
@@ -772,6 +852,12 @@ def _resolve_bundle_components(item_code, qty, company, branch=None, default_war
 						"URY Production Department", row["department"], "department_warehouse"
 					)
 
+		# An "Always Available" child is never stock-gated: it contributes no
+		# component to check or reserve. Its siblings still follow their own
+		# modes, so a short strictly-gated child still blocks the bundle.
+		if child_mode == ALWAYS_AVAILABLE:
+			continue
+
 		child_wh = child_wh or default_warehouse
 
 		child_components = _resolve_components(
@@ -781,6 +867,7 @@ def _resolve_bundle_components(item_code, qty, company, branch=None, default_war
 			production_policy=child_policy,
 			branch=branch,
 			warehouse=child_wh,
+			bom=child_bom,
 		)
 		for comp in child_components:
 			wh = comp.get("warehouse") or child_wh or default_warehouse
@@ -880,9 +967,39 @@ def create_reservation(
 	_require_positive_qty(qty)
 	_require_scope(branch, company, warehouse, item_code, order_ref)
 
-	components = _resolve_components(
-		item_code, qty, company, production_policy=policy, branch=branch, warehouse=warehouse
+	# Resolve the availability mode up front, before any Bin is locked. Callers
+	# that carry it in `frozen_context` (order reconciliation) supply it
+	# directly; a direct/legacy caller without one resolves it here,
+	# best-effort.
+	commit_department = (frozen_context or {}).get("department")
+	availability_mode = (frozen_context or {}).get("availability_mode")
+	if not availability_mode:
+		cfg = resolve_production_context(
+			item_code, branch, company=company, department=commit_department
+		)
+		if cfg:
+			availability_mode = cfg.get("availability_mode")
+
+	# An "Always Available" item is never stock-gated: no capacity check, no
+	# reservation rows, no Sales Plan commit. Order reconciliation already
+	# skips such lines; this guards direct callers. A BUNDLE is exempt here --
+	# `_resolve_bundle_components` drops its "Always Available" children and
+	# keeps its strictly-gated ones.
+	if availability_mode == ALWAYS_AVAILABLE and policy != POLICY_BUNDLE:
+		return {"reservation_group": None, "reservations": []}
+
+	components = resolve_components_for_reservation(
+		item_code,
+		qty,
+		company,
+		production_policy=policy,
+		branch=branch,
+		warehouse=warehouse,
+		bom=(frozen_context or {}).get("bom"),
 	)
+	if not components:
+		# A bundle whose children are all "Always Available": nothing to reserve.
+		return {"reservation_group": None, "reservations": []}
 	components_sorted = sorted(
 		components,
 		key=lambda c: (c["component_item"], c.get("warehouse") or warehouse),
@@ -894,10 +1011,21 @@ def create_reservation(
 	distinct_targets = sorted(
 		{(c["component_item"], c.get("warehouse") or warehouse) for c in components_sorted}
 	)
-	locked_bins = {
-		(comp_item, comp_wh): _lock_bin_row(comp_item, comp_wh)
-		for comp_item, comp_wh in distinct_targets
-	}
+	# Inside `reservation_batch` every Bin of the order was locked up front, in
+	# one global order, and one committed-read connection serves all lines.
+	batch = _active_batch()
+	use_batch = (
+		batch is not None
+		and batch.conn is not None
+		and all(target in batch.locked for target in distinct_targets)
+	)
+	if use_batch:
+		locked_bins = {target: batch.locked[target] for target in distinct_targets}
+	else:
+		locked_bins = {
+			(comp_item, comp_wh): _lock_bin_row(comp_item, comp_wh)
+			for comp_item, comp_wh in distinct_targets
+		}
 
 	# Step 2: check capacity for every component against the now-locked
 	# snapshot. Collect all shortfalls before raising, so the error message
@@ -919,7 +1047,7 @@ def create_reservation(
 	# component: each connect is a TCP connect + MySQL auth handshake, and
 	# this loop runs while holding `FOR UPDATE` on every component's Bin row.
 	shortfalls = []
-	with committed_read_connection() as committed_conn:
+	with (nullcontext(batch.conn) if use_batch else committed_read_connection()) as committed_conn:
 		for component in components_sorted:
 			comp_wh = component.get("warehouse") or warehouse
 			locked_bin = locked_bins.get((component["component_item"], comp_wh)) or locked_bins.get(component["component_item"])
@@ -1002,20 +1130,10 @@ def create_reservation(
 	# component rows, which is not always possible (a MADE_TO_ORDER item's
 	# component rows never equal the top-level item/qty).
 	commit_qty = flt(qty)
-	commit_department = (frozen_context or {}).get("department")
 	# "Stock Available" is an availability mode, not a production policy: it
 	# bypasses Sales Plan gating at the availability layer and must therefore
 	# never touch the Sales Plan committed_qty/fulfilled_qty counters -- there
-	# is no plan commitment to track. Callers that carry the resolved mode in
-	# `frozen_context` (order reconciliation) supply it directly; a direct/
-	# legacy caller without one resolves it here, best-effort.
-	availability_mode = (frozen_context or {}).get("availability_mode")
-	if not availability_mode:
-		cfg = resolve_production_context(
-			item_code, branch, company=company, department=commit_department
-		)
-		if cfg:
-			availability_mode = cfg.get("availability_mode")
+	# is no plan commitment to track. `availability_mode` was resolved above.
 	if availability_mode == "Stock Available":
 		commit_result = None
 	else:
@@ -1097,33 +1215,36 @@ def create_reservation(
 		append_audit(doc, actor, event="create", frozen_context=row_frozen_context)
 		doc.insert(ignore_permissions=False)
 		created_names.append(doc.name)
+		if use_batch:
+			batch.own_inserted.add(doc.name)
 
-	# Emit realtime events (cheap component-level + rich fan-out) for each
-	# distinct component_item affected. `publish_component_stock_fanout` is
+	# Emit realtime events (component stock event + menu availability update) for each
+	# distinct component_item affected. `publish_component_stock_change` is
 	# itself fully failure-isolated (see H1/ury_bom_compiler.py), so no
 	# try/except is needed here -- but this loop must still never raise, so
 	# a defensive except stays in place in case department resolution above
 	# it is ever inlined here in future.
-	department = _best_effort_department(item_code, branch)
+	# The department for the event payload is resolved by the after-commit
+	# menu availability update job from `top_level_item` (one query per order, not per line).
 	for component in components_sorted:
 		comp_wh = component.get("warehouse") or warehouse
 		try:
-			publish_component_stock_fanout(
+			publish_component_stock_change(
 				component["component_item"],
 				comp_wh,
 				company,
 				branch,
-				department=department,
 				logger_name="ury_reservation_service",
 				# Still inside the transaction: defer to commit so a rollback
-				# does not fan out phantom availability changes to clients.
+				# does not push phantom availability changes to clients.
 				after_commit=True,
+				top_level_item=item_code,
 			)
 		except Exception:
 			# Failure to publish is best-effort, fire-and-forget.
 			# Log but do not raise, so the reservation commit is never aborted.
 			frappe.logger("ury_reservation_service").exception(
-				"Failed to publish realtime fan-out for component {0}".format(
+				"Failed to publish menu availability update for component {0}".format(
 					component["component_item"]
 				)
 			)
@@ -1437,7 +1558,7 @@ def release_reservation(reservation_name, reason=None):
 	"""
 	result = _transition_group(reservation_name, RESERVED, RELEASED, reason, event="release")
 
-	# Emit realtime events (cheap component-level + rich fan-out) for each
+	# Emit realtime events (component stock event + menu availability update) for each
 	# distinct component_item affected.
 	# Extract distinct components from the released reservation group.
 	# Since _transition_group transitions the entire group, get distinct
@@ -1452,21 +1573,20 @@ def release_reservation(reservation_name, reason=None):
 		key = (row.component_item, row.warehouse, row.company)
 		if key not in seen:
 			try:
-				department = _best_effort_department(row.top_level_item, row.branch)
-				publish_component_stock_fanout(
+				publish_component_stock_change(
 					row.component_item,
 					row.warehouse,
 					row.company,
 					row.branch,
-					department=department,
 					logger_name="ury_reservation_service",
 					# Still inside the transaction -- see create_reservation.
 					after_commit=True,
+					top_level_item=row.top_level_item,
 				)
 			except Exception:
 				# Failure to publish is best-effort, fire-and-forget.
 				frappe.logger("ury_reservation_service").exception(
-					"Failed to publish realtime fan-out for released component {0}".format(
+					"Failed to publish menu availability update for released component {0}".format(
 						row.component_item
 					)
 				)

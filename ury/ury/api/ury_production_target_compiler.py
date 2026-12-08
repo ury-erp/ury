@@ -284,8 +284,8 @@ def compile_production_targets(sales_plan_snapshot, branch, company=None):
     graph = _TargetGraph()
     blockers = []
 
-    for row in rows:
-        _seed_from_snapshot_row(row, branch, company, graph, blockers)
+    for index, row in enumerate(rows):
+        _seed_from_snapshot_row(row, branch, company, graph, blockers, origin=("plan_row", index))
 
     graph.run_to_fixed_point(branch, company, blockers)
 
@@ -295,8 +295,16 @@ def compile_production_targets(sales_plan_snapshot, branch, company=None):
 # --- snapshot seeding --------------------------------------------------------
 
 
-def _seed_from_snapshot_row(row, branch, company, graph, blockers):
+def _seed_from_snapshot_row(row, branch, company, graph, blockers, origin=None):
+    """Seed one Sales Plan row (or one exploded bundle child) into ``graph``.
+
+    ``origin`` identifies this seed uniquely (snapshot row index, plus the
+    bundle chain for an exploded child). It is the demand edge's parent key,
+    so the same item arriving from several rows -- e.g. directly and as a
+    bundle child -- sums instead of one edge overwriting the other.
+    """
     item_code = row.get("item_code")
+    origin = origin or ("plan_row", item_code)
     policy = row.get("production_policy")
 
     if policy == POLICY_PRE_PRODUCED:
@@ -323,7 +331,7 @@ def _seed_from_snapshot_row(row, branch, company, graph, blockers):
             sourcing_mode=_sourcing_mode_for(item_code, branch),
         )
         graph.add_edge(
-            parent_key=("plan_row", item_code),
+            parent_key=origin,
             child_key=graph.key(department, item_code, bom_no, warehouse),
             qty=flt(row.get("qty")),
             parent_item=None,
@@ -368,7 +376,7 @@ def _seed_from_snapshot_row(row, branch, company, graph, blockers):
             skip_work_order=True,
         )
         graph.add_edge(
-            parent_key=("plan_row", item_code),
+            parent_key=origin,
             child_key=graph.key(department, item_code, bom_no, warehouse),
             qty=flt(row.get("qty")),
             parent_item=None,
@@ -377,7 +385,7 @@ def _seed_from_snapshot_row(row, branch, company, graph, blockers):
         return
 
     if policy == POLICY_BUNDLE:
-        _seed_bundle_row(row, branch, company, graph, blockers)
+        _seed_bundle_row(row, branch, company, graph, blockers, origin)
         return
 
     # DIRECT_RETAIL, or any other/unclassified policy: not a target, and
@@ -386,7 +394,7 @@ def _seed_from_snapshot_row(row, branch, company, graph, blockers):
     # DIRECT_RETAIL configuration), so there is no tree to walk here.
 
 
-def _seed_bundle_row(row, branch, company, graph, blockers):
+def _seed_bundle_row(row, branch, company, graph, blockers, origin=None):
     """Explode a BUNDLE snapshot row into its Product Bundle children.
 
     Fetches the ERPNext ``Product Bundle Item`` rows linked to the IPC's
@@ -398,6 +406,7 @@ def _seed_bundle_row(row, branch, company, graph, blockers):
     """
     item_code = row.get("item_code")
     parent_qty = flt(row.get("qty"))
+    origin = origin or ("plan_row", item_code)
 
     # Resolve the product_bundle name from the item's IPC at this branch.
     ipc = resolve_production_context(item_code, branch, company=company)
@@ -432,7 +441,7 @@ def _seed_bundle_row(row, branch, company, graph, blockers):
         })
         return
 
-    for child in children:
+    for child_index, child in enumerate(children):
         child_item = child["item_code"]
         child_qty = flt(child["qty"]) * parent_qty
 
@@ -457,7 +466,14 @@ def _seed_bundle_row(row, branch, company, graph, blockers):
             "production_unit": child_ipc.get("production_unit"),
             "stock_uom": frappe.db.get_value("Item", child_item, "stock_uom"),
         }
-        _seed_from_snapshot_row(child_row, branch, company, graph, blockers)
+        _seed_from_snapshot_row(
+            child_row,
+            branch,
+            company,
+            graph,
+            blockers,
+            origin=origin + ("bundle_child", child_index, child_item),
+        )
 
 
 # --- target-level dependency graph -------------------------------------------

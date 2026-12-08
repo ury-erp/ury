@@ -4,7 +4,8 @@
 <html lang="{{ user_lang }}" dir="{{ 'rtl' if is_rtl else 'ltr' }}">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- interactive-widget: Android Chrome shrinks the layout above the keyboard, so the order screen header, customer search and footer stay reachable. Desktop browsers ignore it. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
     <link rel="icon" href="/assets/ury/serve/ury.ico" sizes="any" />
     <link rel="apple-touch-icon" href="/assets/ury/serve/icons/apple-touch-icon.png" />
     <link rel="manifest" href="/assets/ury/serve/manifest.webmanifest" />
@@ -23,6 +24,7 @@
       window.csrf_token = "{{ csrf_token }}";
       if (!window.frappe) window.frappe = {};
       window.app_name = "{{ app_name }}";
+      window.dev_server = {{ dev_server or 0 }};
       frappe.boot = JSON.parse({{ boot }});
     </script>
     <script type="module" src="/src/main.tsx"></script>

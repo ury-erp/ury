@@ -55,7 +55,8 @@
     "add_comment": "Agregar comentario",
     "edit_comment": "Editar comentario",
     "pax": "Pax",
-    "insufficient_capacity": "Capacidad insuficiente para agregar más de este artículo"
+    "insufficient_capacity": "Capacidad insuficiente para agregar más de este artículo",
+    "reprint_kot": "Reimprimir KOT"
   },
   "order": {
     "select_to_view": "Selecciona un pedido para ver el detalle",
@@ -187,7 +188,8 @@
     "order_updated": "Pedido actualizado correctamente",
     "printed": "Impreso correctamente",
     "payment_successful": "Pago exitoso",
-    "order_moved_to_draft": "El pedido pasó a Borrador después de imprimir."
+    "order_moved_to_draft": "El pedido pasó a Borrador después de imprimir.",
+    "kot_reprinted": "KOT reimpreso."
   },
   "orders": {
     "no_orders_found": "No se encontraron pedidos",
@@ -276,7 +278,9 @@
     "no_destination_tables": "No hay mesas libres en esta sucursal",
     "transfer_not_for_merged": "No se puede transferir una mesa unida. Sepárala primero.",
     "order_already_billed": "Este pedido ya fue facturado",
-    "no_captains_found": "No se encontraron capitanes"
+    "no_captains_found": "No se encontraron capitanes",
+    "attention_badge_label": "Necesita atención",
+    "attention_badge_tooltip": "Ocupada durante {{minutes}} minutos o más — necesita atención"
   },
   "bill_split": {
     "split_bill": "Dividir cuenta",

@@ -80,7 +80,7 @@ export interface MenuAvailabilityEventPayload {
 /**
  * Subscribes to the "menu_availability_update_<branch>" realtime channel
  * (published by ury/ury/api/ury_bom_compiler.py's
- * `publish_component_stock_fanout`) for the lifetime of the mounted
+ * `publish_component_stock_change`) for the lifetime of the mounted
  * component. Scoped per-branch: the channel name already filters to the
  * current branch, so callers only need to check `affected_items` against the
  * item(s) they render before triggering a `skipCache: true` refetch.

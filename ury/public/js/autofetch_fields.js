@@ -24,12 +24,14 @@ frappe.ui.form.on("Quality Review", {
             }
 
         }
-        frappe.db.get_doc('User', user)
-            .then(user_role => {
-                if (user_role.role_profile_name) {
+        // role_profile_name is a permlevel-1 field on User; read it through a
+        // whitelisted method that returns only the session user's own data.
+        frappe.xcall("ury.ury.api.session_user.get_session_user_access")
+            .then(access => {
+                if (access.role_profile_name) {
                     frm.set_query("goal", {
                         filters: {
-                            "custom_role": user_role.role_profile_name
+                            "custom_role": access.role_profile_name
                         }
                     });
                 }

@@ -33,7 +33,6 @@ TEST_COMPANY = "_Test Company"
 TEST_MODE_OF_PAYMENT = "Cash"
 TEST_BRANCH = "_Test E2E P0P1 Branch"
 TEST_ROOM = "_Test E2E P0P1 Room"
-TEST_RESTAURANT = "_Test E2E P0P1 Restaurant"
 TEST_POS_PROFILE = "_Test E2E P0P1 POS Profile"
 TEST_USER_EMAIL = "e2e_p0_p1_cashier@example.com"
 CHECKLIST_ITEM_LABEL = "Cash Drawer Verified"
@@ -52,7 +51,7 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
 
         self.cashier = self._make_cashier_user()
         self.branch = self._make_branch()
-        self.restaurant = self._make_restaurant()
+        self.room = self._make_room()
         self.pos_profile = self._make_pos_profile()
         self.opening_entry = self._make_pos_opening_entry()
 
@@ -118,12 +117,12 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
             branch = make_branch(branch=TEST_BRANCH, user=[{"user": self.cashier.name}])
         return branch
 
-    def _make_restaurant(self):
-        # POS Opening Entry has mandatory custom fields "branch" and
-        # "restaurant" (fixtures/custom_field.json), and URY Restaurant in
-        # turn requires a "default_room" (URY Room), which requires a
-        # "branch". None of these are populated automatically outside the
-        # desk form's fetch_from wiring, so they're created explicitly here.
+    def _make_room(self):
+        # POS Opening Entry has the mandatory custom field "branch"
+        # (fixtures/custom_field.json), which is not populated automatically
+        # outside the desk form's fetch_from wiring, so the Branch and its
+        # default room (URY Room, which requires a "branch") are created
+        # explicitly here. Restaurant settings live on Branch itself.
         if frappe.db.exists("URY Room", TEST_ROOM):
             room = frappe.get_doc("URY Room", TEST_ROOM)
         else:
@@ -132,21 +131,18 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
             )
             room.insert(ignore_permissions=True)
 
-        if frappe.db.exists("URY Restaurant", TEST_RESTAURANT):
-            restaurant = frappe.get_doc("URY Restaurant", TEST_RESTAURANT)
-        else:
-            restaurant = frappe.get_doc(
+        # The Branch restaurant-setting fields exist only after `bench migrate`.
+        if frappe.get_meta("Branch").has_field("custom_invoice_series_prefix"):
+            frappe.db.set_value(
+                "Branch",
+                self.branch.name,
                 {
-                    "doctype": "URY Restaurant",
-                    "name": TEST_RESTAURANT,
                     "company": TEST_COMPANY,
-                    "invoice_series_prefix": "E2EP0P1",
-                    "branch": self.branch.name,
-                    "default_room": room.name,
-                }
+                    "custom_invoice_series_prefix": "E2EP0P1",
+                    "custom_default_room": room.name,
+                },
             )
-            restaurant.insert(ignore_permissions=True)
-        return restaurant
+        return room
 
     def _make_pos_profile(self):
         if frappe.db.exists("POS Profile", TEST_POS_PROFILE):
@@ -188,7 +184,6 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
                 "write_off_limit": 0,
                 "selling_price_list": "Standard Selling",
                 "branch": self.branch.name,
-                "restaurant": self.restaurant.name,
                 "custom_checklist_items": [
                     {
                         "item_label": CHECKLIST_ITEM_LABEL,
@@ -214,7 +209,6 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
         # normally auto-populated by the desk form's fetch_from wiring;
         # set explicitly here since we insert directly via the API.
         entry.branch = self.branch.name
-        entry.restaurant = self.restaurant.name
         entry.set(
             "balance_details",
             [{"mode_of_payment": row.mode_of_payment} for row in self.pos_profile.payments],
@@ -247,11 +241,6 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
         if frappe.db.exists("POS Profile", TEST_POS_PROFILE):
             frappe.delete_doc(
                 "POS Profile", TEST_POS_PROFILE, ignore_permissions=True, force=1
-            )
-
-        if frappe.db.exists("URY Restaurant", TEST_RESTAURANT):
-            frappe.delete_doc(
-                "URY Restaurant", TEST_RESTAURANT, ignore_permissions=True, force=1
             )
 
         if frappe.db.exists("URY Room", TEST_ROOM):

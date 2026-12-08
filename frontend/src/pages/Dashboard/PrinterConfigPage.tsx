@@ -30,6 +30,9 @@ interface PrinterRow {
   printer: string;
   custom_kot_print_format: string;
   custom_waiter_print_format: string;
+  /** Opt this printer in to KOT reprints (with its own POS Invoice format). */
+  custom_kot_reprint: number;
+  custom_kot_reprint_format: string;
   custom_block_takeaway_kot?: number;
 }
 
@@ -49,6 +52,8 @@ interface NetworkPrinter {
 interface OptionList {
   printers: { value: string; label: string }[];
   printFormats: { value: string; label: string }[];
+  /** Print Formats for POS Invoice; KOT reprints render a POS Invoice. */
+  reprintFormats: { value: string; label: string }[];
   letterHeads: { value: string; label: string }[];
   printHeadings: { value: string; label: string }[];
   terms: { value: string; label: string }[];
@@ -57,6 +62,7 @@ interface OptionList {
 const EMPTY_OPTIONS: OptionList = {
   printers: [],
   printFormats: [],
+  reprintFormats: [],
   letterHeads: [],
   printHeadings: [],
   terms: [],
@@ -69,6 +75,8 @@ const emptyRow = (): PrinterRow => ({
   printer: '',
   custom_kot_print_format: '',
   custom_waiter_print_format: '',
+  custom_kot_reprint: 0,
+  custom_kot_reprint_format: '',
   custom_block_takeaway_kot: 0,
 });
 
@@ -79,10 +87,9 @@ const emptyPosForm = () => ({
   select_print_heading: '',
   qz_print: false,
   qz_host: '',
+  custom_enable_multiple_prints: false,
+  custom_print_count: 1,
   custom_enable_kot_reprint: false,
-  custom_reprint_kot_format: '',
-  custom_table_order_printer: '',
-  custom_parcel_order_printer: '',
   printer_settings: [] as PrinterRow[],
 });
 
@@ -105,6 +112,8 @@ const normalizeRow = (row: Partial<PrinterRow>, withBlockTakeaway: boolean): Pri
     printer: row.printer || '',
     custom_kot_print_format: row.custom_kot_print_format || '',
     custom_waiter_print_format: row.custom_waiter_print_format || '',
+    custom_kot_reprint: row.custom_kot_reprint ? 1 : 0,
+    custom_kot_reprint_format: row.custom_kot_reprint_format || '',
   };
   if (withBlockTakeaway) {
     normalized.custom_block_takeaway_kot = row.custom_block_takeaway_kot ? 1 : 0;
@@ -225,6 +234,9 @@ export const PrinterConfigPage: React.FC = () => {
     const next: OptionList = {
       ...EMPTY_OPTIONS,
       printFormats: toOptions(unwrap(printFormats)),
+      reprintFormats: toOptions(
+        ((unwrap(printFormats) as { doc_type?: string }[]) || []).filter((f) => f.doc_type === 'POS Invoice')
+      ),
       letterHeads: toOptions(unwrap(letterHeads)),
       printHeadings: toOptions(unwrap(printHeadings)),
       terms: toOptions(unwrap(terms)),
@@ -353,10 +365,9 @@ export const PrinterConfigPage: React.FC = () => {
       select_print_heading: doc.select_print_heading || '',
       qz_print: doc.qz_print === 1,
       qz_host: doc.qz_host || '',
+      custom_enable_multiple_prints: doc.custom_enable_multiple_prints === 1,
+      custom_print_count: Math.max(1, Number(doc.custom_print_count) || 1),
       custom_enable_kot_reprint: doc.custom_enable_kot_reprint === 1,
-      custom_reprint_kot_format: doc.custom_reprint_kot_format || '',
-      custom_table_order_printer: doc.custom_table_order_printer || '',
-      custom_parcel_order_printer: doc.custom_parcel_order_printer || '',
       printer_settings: rows.map((r: any) => ({ name: r.name, ...normalizeRow(r, false) })) as PrinterRow[],
     };
   }, []);
@@ -490,10 +501,9 @@ export const PrinterConfigPage: React.FC = () => {
                 select_print_heading: posForm.select_print_heading,
                 qz_print: posForm.qz_print ? 1 : 0,
                 qz_host: posForm.qz_host,
+                custom_enable_multiple_prints: posForm.custom_enable_multiple_prints ? 1 : 0,
+                custom_print_count: Math.max(1, Math.floor(Number(posForm.custom_print_count) || 1)),
                 custom_enable_kot_reprint: posForm.custom_enable_kot_reprint ? 1 : 0,
-                custom_reprint_kot_format: posForm.custom_reprint_kot_format,
-                custom_table_order_printer: posForm.custom_table_order_printer,
-                custom_parcel_order_printer: posForm.custom_parcel_order_printer,
                 printer_settings: posForm.printer_settings.map(rowForSave),
               },
             })
@@ -627,6 +637,7 @@ export const PrinterConfigPage: React.FC = () => {
                 <th className="text-start font-medium text-muted-foreground px-2.5 py-1.5 whitespace-nowrap">{__('Bill')}</th>
                 <th className="text-start font-medium text-muted-foreground px-2.5 py-1.5 whitespace-nowrap">{__('KOT Print')}</th>
                 <th className="text-start font-medium text-muted-foreground px-2.5 py-1.5 whitespace-nowrap">{__('Waiter Print')}</th>
+                <th className="text-start font-medium text-muted-foreground px-2.5 py-1.5 whitespace-nowrap">{__('KOT Reprint')}</th>
                 <th className="text-start font-medium text-muted-foreground px-2.5 py-1.5 min-w-[180px]">{__('Printer')}</th>
                 <th className="w-10 px-2 py-2" aria-label={__('actions')} />
               </tr>
@@ -660,6 +671,29 @@ export const PrinterConfigPage: React.FC = () => {
                         onChange(rows.map((r, i) => (i === idx ? { ...r, custom_waiter_print: checked ? 1 : 0 } : r)))
                       }
                     />
+                  </td>
+                  <td className="px-2.5 py-1.5">
+                    <div className="flex items-center gap-2">
+                      <Switch
+                        aria-label={__('{0} row {1} KOT reprint', [labelPrefix, idx + 1])}
+                        checked={row.custom_kot_reprint === 1}
+                        onCheckedChange={(checked) =>
+                          onChange(rows.map((r, i) => (i === idx ? { ...r, custom_kot_reprint: checked ? 1 : 0 } : r)))
+                        }
+                      />
+                      {row.custom_kot_reprint === 1 && (
+                        <div className="min-w-[180px]">
+                          <SearchableSelect
+                            id={`${idPrefix}-reprint-format-row-${idx}`}
+                            value={row.custom_kot_reprint_format}
+                            onChange={(_, value) =>
+                              onChange(rows.map((r, i) => (i === idx ? { ...r, custom_kot_reprint_format: value } : r)))
+                            }
+                            options={withEmpty(options.reprintFormats, 'Select KOT Reprint Format')}
+                          />
+                        </div>
+                      )}
+                    </div>
                   </td>
                   <td className="px-2.5 py-1.5">
                     <SearchableSelect
@@ -854,10 +888,42 @@ export const PrinterConfigPage: React.FC = () => {
                     disabled={!posForm.qz_print}
                   />
                 </div>
+              </div>
+
+              <div className="pt-3 border-t border-border space-y-3">
+                <div className="flex items-center justify-between gap-4">
+                  <div>
+                    <p className="text-sm text-foreground">{__('Enable Multiple Invoice Prints')}</p>
+                    <p className="text-xs text-muted-foreground">{__('Print this many copies of each bill on network and QZ printers. Dine In orders always print one copy.')}</p>
+                  </div>
+                  <Switch
+                    id="custom_enable_multiple_prints"
+                    aria-label={__('Enable Multiple Invoice Prints')}
+                    checked={posForm.custom_enable_multiple_prints}
+                    onCheckedChange={(checked) => setPosForm((prev) => ({ ...prev, custom_enable_multiple_prints: checked }))}
+                  />
+                </div>
+                {posForm.custom_enable_multiple_prints && (
+                  <div className="max-w-xs">
+                    <label className="block text-xs font-medium text-muted-foreground mb-1.5">{__('Print Count')}</label>
+                    <Input
+                      id="custom_print_count"
+                      type="number"
+                      min={1}
+                      step={1}
+                      value={posForm.custom_print_count}
+                      onChange={(e) => setPosForm((prev) => ({ ...prev, custom_print_count: Math.max(0, parseInt(e.target.value, 10) || 0) }))}
+                      onBlur={() => setPosForm((prev) => ({ ...prev, custom_print_count: Math.max(1, prev.custom_print_count) }))}
+                    />
+                    <p className="text-xs text-muted-foreground mt-1.5">{__('Dine In orders always print one copy.')}</p>
+                  </div>
+                )}
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <p className="text-sm text-foreground">{__('Enable KOT Reprint')}</p>
-                    <p className="text-xs text-muted-foreground">{__('Allow reprinting KOTs for table and parcel orders.')}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {__('Reprints go to printers with KOT Reprint turned on in this profile, its Production Units and Rooms.')}
+                    </p>
                   </div>
                   <Switch
                     id="custom_enable_kot_reprint"
@@ -866,40 +932,6 @@ export const PrinterConfigPage: React.FC = () => {
                     onCheckedChange={(checked) => setPosForm((prev) => ({ ...prev, custom_enable_kot_reprint: checked }))}
                   />
                 </div>
-                {posForm.custom_enable_kot_reprint && (
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-medium text-muted-foreground mb-1.5">{__('Reprint KOT Format')}</label>
-                      <SearchableSelect
-                        id="custom_reprint_kot_format"
-                        value={posForm.custom_reprint_kot_format}
-                        onChange={(_, value) => setPosForm((prev) => ({ ...prev, custom_reprint_kot_format: value }))}
-                        options={withEmpty(options.printFormats, 'Select Print Format')}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-muted-foreground mb-1.5">{__('Table Order Printer')}</label>
-                      <SearchableSelect
-                        id="custom_table_order_printer"
-                        value={posForm.custom_table_order_printer}
-                        onChange={(_, value) => setPosForm((prev) => ({ ...prev, custom_table_order_printer: value }))}
-                        options={withEmpty(options.printers, 'Select Printer')}
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-xs font-medium text-muted-foreground mb-1.5">{__('Parcel Order Printer')}</label>
-                      <SearchableSelect
-                        id="custom_parcel_order_printer"
-                        value={posForm.custom_parcel_order_printer}
-                        onChange={(_, value) => setPosForm((prev) => ({ ...prev, custom_parcel_order_printer: value }))}
-                        options={withEmpty(options.printers, 'Select Printer')}
-                      />
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              <div className="pt-3 border-t border-border">
                 {renderPrinterTable(posForm.printer_settings, (rows) => setPosForm((prev) => ({ ...prev, printer_settings: rows })), {
                   idPrefix: 'pos',
                   labelPrefix: 'POS',
