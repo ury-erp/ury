@@ -156,9 +156,9 @@
 		const approve_label = __("Approve {0}", [control]);
 		const reject_label = __("Reject {0}", [control]);
 
-		// Approve is shown as the primary toolbar action. Remove the default
-		// class so Bootstrap primary styling is applied cleanly and hover
-		// behaviour matches standard ERPNext primary buttons.
+		// Approve is shown as the primary toolbar action and dressed with the
+		// same espresso "solid" variant used by the standard ERPNext Submit
+		// button, so default/hover/focus/disabled states match exactly.
 		const approve_button = frm.add_custom_button(approve_label, () => {
 			if (request.control_type === "purchase_price") {
 				frappe.ury.price_hike_review.show({
@@ -178,7 +178,9 @@
 				() => decide(frm, request, "approve")
 			);
 		});
-		approve_button.removeClass("btn-default").addClass("btn-primary");
+		if (frappe.ui.button && frappe.ui.button.dress) {
+			frappe.ui.button.dress(approve_button, { variant: "solid" });
+		}
 
 		// Reject is grouped under Approval as a secondary action.
 		frm.add_custom_button(reject_label, () => prompt_reject_remarks(frm, request), __("Approval"));

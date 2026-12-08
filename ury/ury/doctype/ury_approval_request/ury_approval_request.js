@@ -58,7 +58,9 @@ frappe.ui.form.on("URY Approval Request", {
 						? review_price_hike()
 						: decide_approval(frm, "approve")
 				);
-				approve_btn.removeClass("btn-default").addClass("btn-primary");
+				if (frappe.ui.button && frappe.ui.button.dress) {
+					frappe.ui.button.dress(approve_btn, { variant: "solid" });
+				}
 				frm.add_custom_button(__("Reject {0}", [control]), () => prompt_reject(frm), __("Approval"));
 			},
 		});
