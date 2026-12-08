@@ -219,6 +219,13 @@ class TestApprovalNotifications(IntegrationTestCase):
 				{"name1": "Administrator", "chat_id": "1004"},
 			],
 		)
+		# Disable other alert types so the test call count reflects only the two enabled tables above.
+		settings.enable_purchase_hike_alert = 0
+		settings.set("purchase_hike_alert_recipients", [])
+		settings.enable_failed_bulk_production_alert = 0
+		settings.set("bulk_production_alert_recipients", [])
+		settings.enable_pending_production_plan_alert = 0
+		settings.set("production_plan_alert_recipients", [])
 		settings.save(ignore_permissions=True)
 		frappe.clear_cache(doctype="Alert Settings")
 
