@@ -1,0 +1,67 @@
+{
+ "actions": [],
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "level",
+  "entity",
+  "branch",
+  "approver_role",
+  "approval_price_limit",
+  "approval_percentage_limit"
+ ],
+ "fields": [
+  {
+   "fieldname": "level",
+   "fieldtype": "Int",
+   "label": "Authority Level",
+   "reqd": 1,
+   "description": "Defines the approval hierarchy. Higher authority levels handle price increases exceeding the lower-level thresholds."
+  },
+  {
+   "fieldname": "entity",
+   "fieldtype": "Link",
+   "label": "Company Override",
+   "options": "Company",
+   "description": "Optional company-specific configuration. When provided, this approval level applies to the selected company."
+  },
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch Override",
+   "options": "Branch",
+   "description": "Optional branch-specific configuration. When provided, this approval level applies to the selected branch instead of the general configuration."
+  },
+  {
+   "fieldname": "approver_role",
+   "fieldtype": "Link",
+   "label": "Approver Role",
+   "options": "Role",
+   "reqd": 1,
+   "description": "Role responsible for approving price hikes that fall within this authority level."
+  },
+  {
+   "fieldname": "approval_price_limit",
+   "fieldtype": "Currency",
+   "label": "Approval Price Limit",
+   "non_negative": 1,
+   "description": "Enter the maximum permitted price increase amount above the reference purchase price for this approval level. Example: Reference price ₹100 and limit ₹25 means the effective approval threshold is ₹125.",
+   "read_only_depends_on": "eval:doc.approval_percentage_limit"
+  },
+  {
+   "fieldname": "approval_percentage_limit",
+   "fieldtype": "Percent",
+   "label": "Approval Percentage Limit",
+   "non_negative": 1,
+   "description": "Enter the maximum permitted percentage increase above the reference purchase price for this approval level. Example: Reference price ₹100 and percentage 25% means the effective approval threshold is ₹125.",
+   "read_only_depends_on": "eval:doc.approval_price_limit"
+  }
+ ],
+ "istable": 1,
+ "module": "URY",
+ "name": "URY Item Price Approval Limit",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

@@ -3,6 +3,7 @@
 ury.patches.v3_33.normalize_kot_start_time_serv
 ury.patches.v3_39.sanitize_no_of_pax_default
 ury.patches.v3_44.validate_kot_item_quantity_before_float
+ury.patches.v3_59.migrate_global_price_warning_limits
 
 [post_model_sync]
 # Patches added in this section will be executed after doctypes are migrated
@@ -47,9 +48,26 @@ ury.patches.v3_39.set_pos_invoice_default_print_format
 ury.patches.v3_43.add_network_printer_settings_queue_name
 ury.patches.v3_44.backfill_wastage_datetime
 ury.patches.v3_45.backfill_sales_plan_rates
-ury.patches.v3_47.add_department_head_role_permissions
 ury.patches.v3_46.create_auto_manufacture_entry_type
+ury.patches.v3_47.add_department_head_role_permissions
 ury.patches.v3_48.move_kot_reprint_to_printer_rows
 ury.patches.v3_49.set_made_to_order_configuration_bom
 ury.patches.v3_50.remove_user_permlevel1_access
 ury.patches.v3_49.migrate_ury_restaurant_to_branch
+ury.patches.v3_46.add_approval_control_custom_fields
+ury.patches.v3_47.add_item_price_control_custom_fields
+ury.patches.v3_48.layout_branch_approval_fields
+ury.patches.v3_49.add_purchase_total_approval_custom_fields
+ury.patches.v3_50.consolidate_purchase_approval_switch
+ury.patches.v3_51.configure_purchase_payment_limits
+ury.patches.v3_52.separate_purchase_approval_levels
+ury.patches.v3_53.move_item_price_control_to_pricing_tab
+ury.patches.v3_54.add_payment_classification_and_exposure_fields
+ury.patches.v3_55.separate_expense_approval_levels
+ury.patches.v3_56.align_approval_control_configuration
+ury.patches.v3_57.add_approval_notification_fields
+ury.patches.v3_58.cleanup_approval_general_settings
+ury.patches.v3_60.migrate_backdated_approval_levels_to_roles
+ury.patches.v3_61.delete_deprecated_approval_custom_fields
+ury.patches.v3_62.remove_branch_approval_notification_rules
+ury.patches.v3_62.rename_purchase_red_flag_alert

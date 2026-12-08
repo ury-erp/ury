@@ -1,0 +1,43 @@
+{
+ "actions": [],
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["branch", "warning_price_limit", "warning_percentage_limit", "enabled"],
+ "fields": [
+  {
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "label": "Branch",
+   "options": "Branch",
+   "reqd": 1,
+   "description": "Select the branch for which this warning configuration applies. The configured warning threshold will be used for purchase transactions belonging to this branch."
+  },
+  {
+   "fieldname": "warning_price_limit",
+   "fieldtype": "Currency",
+   "label": "Warning Price Limit",
+   "non_negative": 1,
+   "description": "Enter the maximum permitted price increase amount above the reference purchase price. Example: If the reference price is ₹100 and the limit is ₹25, a purchase rate above ₹125 triggers the warning. Entering this value automatically calculates the percentage.",
+   "read_only_depends_on": "eval:doc.warning_percentage_limit"
+  },
+  {
+   "fieldname": "warning_percentage_limit",
+   "fieldtype": "Percent",
+   "label": "Warning Percentage Limit",
+   "non_negative": 1,
+   "description": "Enter the maximum permitted percentage increase above the reference purchase price. Example: If the reference price is ₹100 and the percentage is 25%, the calculated price increase limit is ₹25. A purchase rate above ₹125 triggers the warning.",
+   "read_only_depends_on": "eval:doc.warning_price_limit"
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled",
+   "description": "Disable to temporarily exclude this branch from warning evaluation without deleting the configuration."
+  }
+ ],
+ "istable": 1,
+ "module": "URY",
+ "name": "URY Item Price Warning Limit",
+ "permissions": []
+}

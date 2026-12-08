@@ -1,0 +1,42 @@
+{
+ "actions": [],
+ "autoname": "format:URY-APR-{#####}",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["reference_doctype", "reference_name", "control_type", "action", "branch", "requester", "column_break_reference", "status", "current_level", "requested_amount", "document_version_hash", "approval_plan", "details", "details_html", "created_at", "decided_at", "last_reminder_at", "escalated_at", "escalated_from_level", "escalated_to_level"],
+ "fields": [
+  {"fieldname": "reference_doctype", "fieldtype": "Link", "label": "Reference DocType", "options": "DocType", "read_only": 1, "reqd": 1},
+  {"fieldname": "reference_name", "fieldtype": "Data", "label": "Reference Name", "read_only": 1, "reqd": 1, "search_index": 1},
+  {"fieldname": "control_type", "fieldtype": "Select", "label": "Control Type", "options": "purchase_price\npurchase_total\npayment\nexpense\nbackdated\nmaster_data\nstock\ncancellation", "read_only": 1, "reqd": 1, "search_index": 1},
+  {"fieldname": "action", "fieldtype": "Data", "label": "Action", "read_only": 1, "reqd": 1},
+  {"fieldname": "branch", "fieldtype": "Link", "label": "Branch", "options": "Branch", "read_only": 1, "reqd": 1},
+  {"fieldname": "requester", "fieldtype": "Link", "label": "Requester", "options": "User", "read_only": 1, "reqd": 1},
+  {"fieldname": "column_break_reference", "fieldtype": "Column Break"},
+  {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "Pending\nApproved\nRejected\nChanges Requested\nInvalidated", "default": "Pending", "read_only": 1, "reqd": 1, "in_list_view": 1},
+  {"fieldname": "current_level", "fieldtype": "Int", "label": "Current Level", "default": "1", "read_only": 1, "reqd": 1},
+  {"fieldname": "requested_amount", "fieldtype": "Currency", "label": "Requested Amount", "read_only": 1},
+  {"fieldname": "document_version_hash", "fieldtype": "Data", "label": "Document Version Hash", "read_only": 1, "reqd": 1, "permlevel": 1},
+  {"fieldname": "approval_plan", "fieldtype": "Long Text", "label": "Approval Plan", "read_only": 1, "reqd": 1, "permlevel": 1},
+  {"fieldname": "details", "fieldtype": "Long Text", "label": "Details", "read_only": 1, "hidden": 1},
+  {"fieldname": "details_html", "fieldtype": "HTML", "label": "Approval Details", "read_only": 1},
+  {"fieldname": "created_at", "fieldtype": "Datetime", "label": "Created At", "read_only": 1, "reqd": 1},
+  {"fieldname": "decided_at", "fieldtype": "Datetime", "label": "Decided At", "read_only": 1},
+  {"fieldname": "last_reminder_at", "fieldtype": "Datetime", "label": "Last Reminder At", "read_only": 1},
+  {"fieldname": "escalated_at", "fieldtype": "Datetime", "label": "Escalated At", "read_only": 1},
+  {"fieldname": "escalated_from_level", "fieldtype": "Int", "label": "Escalated From Level", "read_only": 1},
+  {"fieldname": "escalated_to_level", "fieldtype": "Int", "label": "Escalated To Level", "read_only": 1}
+ ],
+ "in_list_view": 1,
+ "module": "URY",
+ "name": "URY Approval Request",
+ "permissions": [
+  {"role": "System Manager", "read": 1, "write": 1, "create": 1, "export": 1, "report": 1},
+  {"role": "System Manager", "permlevel": 1, "read": 1},
+  {"role": "URY Manager", "read": 1, "report": 1},
+  {"role": "Restaurant Manager", "read": 1, "report": 1},
+  {"role": "Finance Head", "read": 1, "report": 1}
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "track_changes": 1
+}

@@ -1,0 +1,31 @@
+{
+ "actions": [],
+ "autoname": "format:URY-DLV-{#####}",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["approval_request", "event", "recipient_user", "recipient_name", "channel", "status", "dedupe_key", "attempts", "error", "provider_response", "sent_at"],
+ "fields": [
+  {"fieldname": "approval_request", "fieldtype": "Link", "label": "Approval Request", "options": "URY Approval Request", "search_index": 1},
+  {"fieldname": "event", "fieldtype": "Data", "label": "Event", "reqd": 1},
+  {"fieldname": "recipient_user", "fieldtype": "Link", "label": "Recipient User", "options": "User"},
+  {"fieldname": "recipient_name", "fieldtype": "Data", "label": "Telegram Recipient", "reqd": 1},
+  {"fieldname": "channel", "fieldtype": "Select", "label": "Channel", "options": "Telegram", "default": "Telegram", "reqd": 1},
+  {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "Pending\nSent\nFailed", "default": "Pending", "reqd": 1},
+  {"fieldname": "dedupe_key", "fieldtype": "Data", "label": "Deduplication Key", "reqd": 1, "unique": 1},
+  {"fieldname": "attempts", "fieldtype": "Int", "label": "Attempts", "default": "0"},
+  {"fieldname": "error", "fieldtype": "Small Text", "label": "Delivery Error"},
+  {"fieldname": "provider_response", "fieldtype": "Long Text", "label": "Provider Response"},
+  {"fieldname": "sent_at", "fieldtype": "Datetime", "label": "Sent At"}
+ ],
+ "permissions": [
+  {"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1},
+  {"role": "Finance Head", "read": 1},
+  {"role": "URY Manager", "read": 1},
+  {"role": "Restaurant Manager", "read": 1}
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "track_changes": 1,
+ "module": "URY",
+ "name": "URY Approval Delivery"
+}
