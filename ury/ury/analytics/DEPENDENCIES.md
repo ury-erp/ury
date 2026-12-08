@@ -48,6 +48,18 @@ imports nothing from the skill.
 
 ## Runtime in this app
 
-`ury/ury/desk_islands.py` (`bench --site SITE execute ury.ury.desk_islands.setup`) creates the desk Dashboard docs,
-the "URY Analytics" sidebar and the dock item, and does nothing on a site without islands or Insights. Insights is
+`ury/ury/analytics_setup.py` sets the section up on its own: on URY install, on every `bench migrate`, and when
+Insights is installed on a site that already has URY (`after_app_install`). It adds Insights' `insights_dashboard`
+claim field (Insights' own after_migrate may run after URY's), imports only the URY dashboards the site does not
+have yet (`import_dashboards.import_missing`; existing dashboards are left as they are), runs
+`ury/ury/desk_islands.py` (the desk Dashboard docs, the "URY Analytics" sidebar and the dock item), points the role
+workspace shortcuts at this site's dashboard names and applies the analytics access grants. Every step is
+idempotent and logs its own failure, so it never breaks an install or a migrate. Run it by hand with
+`bench --site SITE execute ury.ury.analytics_setup.setup`.
+
+It does nothing on a site without Insights, and the desk part does nothing on a Frappe without islands. Insights is
 therefore a soft dependency: it is not in `required_apps`.
+
+The dashboards run on the site's own database (Insights data source `Site DB`). To run them on another Insights
+data source, set it in site_config.json before importing:
+`bench --site SITE set-config ury_analytics_data_source <data source name>`.

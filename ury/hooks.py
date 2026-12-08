@@ -232,7 +232,8 @@ override_doctype_class = {
 after_migrate = [
     "ury.ury.ai_tools.agent_seeding.after_migrate",
     "ury.setup_customizations.hide_setup_sidebar_options",
-    "ury.ury.desk_islands.after_migrate",
+    # URY Analytics desk section: Insights claim field, missing dashboards, desk wiring, workspace shortcuts, access
+    "ury.ury.analytics_setup.after_migrate",
     "ury.ury.brief_admin.ensure_default",
 ]
 
@@ -242,6 +243,9 @@ after_migrate = [
 # BEFORE running after_migrate hooks, so seeding these in after_migrate would be
 # too late on a fresh site -- before_migrate runs first, ahead of fixture sync.
 before_migrate = ["ury.ury.workflow.ury_sales_plan.install.before_migrate"]
+
+# Insights installed after URY: set up the URY Analytics section then (see ury/ury/analytics_setup.py)
+after_app_install = "ury.ury.analytics_setup.after_app_install"
 
 # Document Events
 # ---------------

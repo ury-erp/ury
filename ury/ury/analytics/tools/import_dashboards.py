@@ -92,6 +92,31 @@ def refresh_latest_day_defaults():
 def _get_app_path():
     return os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
+
+def missing_dashboard_files():
+    """The dashboard YAML files (names without .yaml) whose dashboard this site does not have yet, by title."""
+    existing = set(frappe.get_all("Insights Dashboard v3", pluck="title"))
+    missing = []
+    for fpath in sorted(glob.glob(os.path.join(_get_app_path(), "dashboards", "DB*.yaml"))):
+        with open(fpath) as fp:
+            spec = yaml.safe_load(fp)
+        dsh = (spec.get("dashboards") or [{}])[0]
+        title = dsh.get("title") or (spec.get("workbook") or {}).get("title")
+        if title and title not in existing:
+            missing.append(os.path.splitext(os.path.basename(fpath))[0])
+    return missing
+
+
+def import_missing():
+    """Import only the dashboards this site does not have yet; existing ones are left as they are.
+
+    import_all deletes and rebuilds every dashboard it imports (new names, any change made in the
+    Insights UI gone), so install and migrate call this instead. Returns the files imported."""
+    missing = missing_dashboard_files()
+    if missing:
+        import_all(only=missing)
+    return missing
+
 def extract_col_and_agg(y_meas):
     meas_name = y_meas.get('as')
     col_name = y_meas.get('column')

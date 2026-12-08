@@ -67,6 +67,11 @@ def after_install():
     # prevent, so it must fail loudly rather than leave the site half-set-up.
     ensure_role_permissions()
 
+    # The URY Analytics section (Insights dashboards in the desk). Does nothing without Insights; never raises.
+    from ury.ury.analytics_setup import setup as setup_analytics
+
+    setup_analytics()
+
 
 def before_tests():
 	"""frappe.utils.install.before_tests() (the default hook) no-ops
