@@ -107,7 +107,10 @@ class _FakeSite:
 			return 1 if filters in self.stock_items else 0
 		if doctype == "BOM":
 			if isinstance(filters, str):
-				return 1 if filters in self.boms.values() else None  # docstatus of a named BOM
+				if fieldname != "docstatus":
+					self.unexpected.append(("get_value", doctype, filters, fieldname))
+					return None
+				return 1 if filters in self.boms.values() else None
 			return self.boms.get(filters.get("item"))
 		if doctype == "Branch":
 			return self.branch_company.get(filters)
@@ -149,6 +152,12 @@ class _FakeSite:
 		self.unexpected.append(("get_doc", arg, name))
 		raise frappe.DoesNotExistError(arg)
 
+	def exists(self, doctype, name=None, *args, **kwargs):
+		if doctype == "URY KOT":
+			return name in self.kots
+		self.unexpected.append(("exists", doctype, name))
+		return False
+
 	def set_value(self, doctype, name, field, value, *args, **kwargs):
 		for kot in self.kots.values():
 			for row in kot.kot_items:
@@ -161,7 +170,7 @@ class _FakeSite:
 		return [
 			patch("frappe.get_all", side_effect=self.get_all),
 			patch("frappe.db.get_value", side_effect=self.get_value),
-			patch("frappe.db.exists", side_effect=lambda dt, name=None, *a, **k: dt != "URY KOT" or name in self.kots),
+			patch("frappe.db.exists", side_effect=self.exists),
 			patch("frappe.db.savepoint"),
 			patch("frappe.db.rollback"),
 			patch("frappe.db.set_value", side_effect=self.set_value),
@@ -281,6 +290,9 @@ class TestKotWorkOrdersForBundles(_SiteCase):
 		return wo_svc.create_work_orders_for_kot(name)
 
 	def made(self):
+		for w in self.site.work_orders:
+			w.insert.assert_called_once()
+			w.submit.assert_called_once()
 		return [(w.production_item, w.qty, w.bom_no) for w in self.site.work_orders]
 
 	def test_k1_bundle_of_pre_produced_child_with_bom_creates_no_work_order(self):
