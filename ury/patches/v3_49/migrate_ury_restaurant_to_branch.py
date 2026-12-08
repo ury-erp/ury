@@ -11,7 +11,9 @@ custom fields. This patch:
    The first restaurant on a branch wins; later ones are logged and skipped.
 3. Copies Menu for Room / Order Type Menu rows to Branch when the Branch has
    none yet.
-4. Sets POS Profile.company_address from the restaurant address when empty.
+4. Sets POS Profile.company_address from the restaurant address when empty and
+   the address is linked to the profile's company (ERPNext rejects unlinked
+   company addresses when POS invoices are consolidated); others are logged.
 
 Re-running is a no-op. Writes bypass Branch.save() so existing branches are
 not revalidated.
@@ -174,13 +176,31 @@ def _set_pos_profile_address(restaurant):
 	profiles = frappe.get_all(
 		"POS Profile",
 		or_filters={"branch": restaurant.branch, "restaurant": restaurant.name},
-		fields=["name", "company_address"],
+		fields=["name", "company", "company_address"],
 	)
 	for profile in profiles:
-		if not profile.company_address:
-			frappe.db.set_value(
-				"POS Profile", profile.name, "company_address", restaurant.address, update_modified=False
+		if profile.company_address:
+			continue
+		if not _address_belongs_to_company(restaurant.address, profile.company):
+			_log(
+				f"POS Profile {profile.name}: address {restaurant.address} of restaurant {restaurant.name} "
+				f"is not linked to company {profile.company}; company_address left empty"
 			)
+			continue
+		frappe.db.set_value(
+			"POS Profile", profile.name, "company_address", restaurant.address, update_modified=False
+		)
+
+
+def _address_belongs_to_company(address, company):
+	# Same rule as AccountsController.validate_company_linked_addresses.
+	return bool(
+		company
+		and frappe.db.exists(
+			"Dynamic Link",
+			{"parent": address, "parenttype": "Address", "link_doctype": "Company", "link_name": company},
+		)
+	)
 
 
 def _log(message):

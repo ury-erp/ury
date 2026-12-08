@@ -160,18 +160,41 @@ class ChildRowsTest(unittest.TestCase):
 class PosProfileAddressTest(unittest.TestCase):
 	def test_address_set_only_when_empty(self):
 		profiles = [
-			frappe._dict(name="P1", company_address=None),
-			frappe._dict(name="P2", company_address="Existing"),
+			frappe._dict(name="P1", company="C1", company_address=None),
+			frappe._dict(name="P2", company="C1", company_address="Existing"),
 		]
 		restaurant = frappe._dict(name="R1", branch="B1", address="Addr")
 		with (
 			patch(f"{MODULE}.frappe.get_all", return_value=profiles),
+			patch(f"{MODULE}._address_belongs_to_company", return_value=True),
 			patch(f"{MODULE}.frappe.db.set_value") as set_value,
 		):
 			mig._set_pos_profile_address(restaurant)
 		set_value.assert_called_once_with(
 			"POS Profile", "P1", "company_address", "Addr", update_modified=False
 		)
+
+	def test_address_not_linked_to_company_is_logged_not_set(self):
+		profiles = [frappe._dict(name="P1", company="C1", company_address=None)]
+		restaurant = frappe._dict(name="R1", branch="B1", address="Addr")
+		with (
+			patch(f"{MODULE}.frappe.get_all", return_value=profiles),
+			patch(f"{MODULE}._address_belongs_to_company", return_value=False),
+			patch(f"{MODULE}.frappe.db.set_value") as set_value,
+			patch(f"{MODULE}._log") as log,
+		):
+			mig._set_pos_profile_address(restaurant)
+		set_value.assert_not_called()
+		log.assert_called_once()
+		self.assertIn("not linked to company C1", log.call_args.args[0])
+
+	def test_address_belongs_to_company_checks_dynamic_link(self):
+		with patch(f"{MODULE}.frappe.db.exists", return_value="DL1") as exists:
+			self.assertTrue(mig._address_belongs_to_company("Addr", "C1"))
+		exists.assert_called_once_with(
+			"Dynamic Link", {"parent": "Addr", "parenttype": "Address", "link_doctype": "Company", "link_name": "C1"}
+		)
+		self.assertFalse(mig._address_belongs_to_company("Addr", None))
 
 	def test_no_address_is_noop(self):
 		with patch(f"{MODULE}.frappe.get_all") as get_all:
