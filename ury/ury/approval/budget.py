@@ -140,6 +140,26 @@ def expense_rows(doc):
 				posting_date=posting_date,
 			)
 		]
+	if doc.doctype == "Journal Entry":
+		rows = []
+		for item in doc.get("accounts") or []:
+			account = item.get("account")
+			cost_center = item.get("cost_center") or doc.get("cost_center")
+			if not account or not cost_center:
+				continue
+			amount = flt(item.get("debit")) - flt(item.get("credit"))
+			if amount == 0:
+				continue
+			rows.append(
+				frappe._dict(
+					expense_account=account,
+					cost_center=cost_center,
+					amount=amount,
+					posting_date=posting_date,
+				)
+			)
+		return rows
+
 	rows = []
 	for item in doc.get("items") or doc.get("expenses") or []:
 		account = item.get("expense_account") or item.get("default_account")
@@ -186,7 +206,8 @@ def _find_budget(doc, row):
 	)
 	if not budgets:
 		return None
-	if frappe.db.get_value("Cost Center", row.cost_center, "branch") != approval_branch(doc):
+	cc_branch = frappe.db.get_value("Cost Center", row.cost_center, "branch")
+	if cc_branch and cc_branch != approval_branch(doc):
 		return None
 	budget = frappe._dict(budgets[0])
 	distributions = frappe.get_all(
