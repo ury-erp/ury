@@ -9,7 +9,7 @@ export interface Branch {
   code?: string;
   is_active?: boolean;
   address?: string;
-  /** Owning company (via its URY Restaurant); drives currency in "All companies". */
+  /** Owning company (Branch.company); drives currency in "All companies". */
   company?: string | null;
 }
 

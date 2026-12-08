@@ -259,10 +259,10 @@ export function useOrderingSession(initialContext?: OrderingContext) {
       // app (pos frontend, ProductDialog.tsx) against the same
       // getItemAvailability(..., { skipCache: true }) contract documented
       // in lib/availability.ts.
-      if (context.restaurant && context.company) {
+      if (context.branch && context.company) {
         for (const entry of cartItems) {
           const availability = await getItemAvailability(
-            { item_code: entry.item.item, branch: context.restaurant, company: context.company },
+            { item_code: entry.item.item, branch: context.branch, company: context.company },
             { skipCache: true },
           )
           if (!availability.sellable) {

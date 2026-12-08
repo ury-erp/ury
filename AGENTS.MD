@@ -114,10 +114,10 @@ ury/
 | `URY Order Item` | Line items for URY Order. |
 | `URY KOT` | Kitchen Order Ticket generated when an order is placed/modified. |
 | `URY KOT Items` | Line items for a KOT. |
-| `URY Menu` | Menu definition linked to a Restaurant and Price List. |
+| `URY Menu` | Menu definition linked to a Branch and Price List. |
 | `URY Menu Item` | Individual item in a menu with rate and image. |
 | `URY Menu Course` | Course grouping (starter, main, dessert) with serve priority. |
-| `URY Restaurant` | Restaurant master record. |
+| `URY Restaurant` | Deprecated, read-only. Restaurant settings now live on Branch ("Restaurant Details"); read them via `ury/ury/utils/branch_settings.py`. |
 | `URY Table` | Table in a restaurant room. |
 | `URY Room` | Section/room within a restaurant. |
 | `URY Printer Settings` | Thermal printer configuration (IP, port, format). |

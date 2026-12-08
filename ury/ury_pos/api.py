@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 from frappe.utils import validate_phone_number
 
 from ury.ury_pos.default_customer import get_default_customer_config
+from ury.ury.utils.branch_settings import get_branch_menu
 
 
 #GetTable  decripted temporarily
@@ -34,48 +35,10 @@ def resolve_restaurant_menu(branch, room=None, order_type=None, cashier=False):
     menu_items = []
     menu_items_with_image = []
 
-    restaurant = frappe.db.get_value("URY Restaurant", {"branch": branch}, "name")
-
-    if room:
-
-        room_wise_menu = frappe.db.get_value(
-            "URY Restaurant", restaurant, "room_wise_menu"
-        )
-
-        if room_wise_menu:
-            menu = frappe.db.get_value(
-                "Menu for Room",
-                {"parent": restaurant, "room": room},
-                "menu"
-            )
-            if not menu:
-                 menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
-        else:
-            menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
-
-    elif cashier and order_type:
-        order_type_wise_menu = frappe.db.get_value(
-            "URY Restaurant", restaurant, "order_type_wise_menu"
-        )
-
-        if order_type_wise_menu:
-            menu = frappe.db.get_value(
-                "Order Type Menu",
-                {"parent": restaurant, "order_type": order_type},
-                "menu"
-            )
-            if not menu:
-                 menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
-
-        else:
-            menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
-
-    # Default menu if nothing is selected
-    else:
-        menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu")
+    menu = get_branch_menu(branch, room=room, order_type=order_type, cashier=cashier)
 
     if not menu:
-        frappe.throw(_("Please set an active menu for Restaurant {0}").format(restaurant))
+        frappe.throw(_("Please set a Default Menu on Branch {0}").format(branch))
 
 
     # Get menu items (your existing code)
@@ -904,7 +867,8 @@ def getPosProfileFull(pos_profile):
         "warehouse": profile.warehouse,
         "campaign": profile.get("campaign"),
         "company_address": profile.company_address,
-        "restaurant": profile.restaurant,
+        # Deprecated alias of `branch`; the POS frontends gate menu loading on it until they read `branch`.
+        "restaurant": profile.branch,
         "branch": profile.branch,
         "currency": profile.currency,
         "paid_limit": profile.paid_limit,
@@ -1338,7 +1302,7 @@ def create_pos_opening_entry(pos_profile: str, company: str = None, balance_deta
     """Create and submit a POS Opening Entry for the ORI native screen.
 
     Wraps the standard ERPNext flow but fills URY-mandatory fields
-    (branch, restaurant, and company) from the selected POS Profile so ORI
+    (branch and company) from the selected POS Profile so ORI
     users do not need to leave the React app, and so a caller cannot submit
     an Opening Entry against a company the POS Profile isn't actually
     configured for.
@@ -1358,9 +1322,7 @@ def create_pos_opening_entry(pos_profile: str, company: str = None, balance_deta
     pos_profile_doc = frappe.get_doc("POS Profile", pos_profile)
 
     if not pos_profile_doc.branch:
-        frappe.throw(_("Selected POS Profile has no Branch."))
-    if not pos_profile_doc.restaurant:
-        frappe.throw(_("Selected POS Profile has no Restaurant."))
+        frappe.throw(_("POS Profile {0} has no Branch").format(pos_profile_doc.name))
     if not pos_profile_doc.company:
         frappe.throw(_("Selected POS Profile has no Company."))
 
@@ -1368,7 +1330,7 @@ def create_pos_opening_entry(pos_profile: str, company: str = None, balance_deta
         frappe.throw(_("Not permitted to use this POS Profile."), frappe.PermissionError)
 
     # U24: derive company from the resolved POS Profile the same way
-    # branch/restaurant already are, rather than trusting a caller-supplied
+    # branch already is, rather than trusting a caller-supplied
     # value that may not match the profile at all.
     company = pos_profile_doc.company
 
@@ -1386,7 +1348,6 @@ def create_pos_opening_entry(pos_profile: str, company: str = None, balance_deta
             "company": company,
             "pos_profile": pos_profile,
             "branch": pos_profile_doc.branch,
-            "restaurant": pos_profile_doc.restaurant,
         }
     )
     opening.set("balance_details", balance_details)
@@ -1401,7 +1362,7 @@ def get_pos_opening_screen_data() -> dict:
 
     This is a read-only, permission-aware context call. It aggregates the
     current user/company, the POS Profiles the user may open, the active
-    POS Profile data (including branch, restaurant and multi-cashier flags),
+    POS Profile data (including branch and multi-cashier flags),
     payment modes seeded with an opening amount of zero, the daily-close
     pre-check status, create/submit permission flags, and any existing open
     POS Opening Entry for the current user.
@@ -1438,7 +1399,8 @@ def get_pos_opening_screen_data() -> dict:
                 "pos_profile": pos_profile_doc.name,
                 "branch": pos_profile_doc.branch,
                 "company": pos_profile_doc.company,
-                "restaurant": pos_profile_doc.restaurant,
+                # Deprecated alias of `branch`.
+                "restaurant": pos_profile_doc.branch,
                 "warehouse": pos_profile_doc.warehouse,
                 "cashier": user,
                 "multiple_cashier": pos_profile_doc.custom_enable_multiple_cashier,
@@ -1522,7 +1484,8 @@ def get_pos_opening_screen_data() -> dict:
         "allowed_profiles": allowed_profiles,
         "selected_profile": pos_profile_name,
         "branch": pos_profile_data.get("branch") if pos_profile_data else None,
-        "restaurant": pos_profile_data.get("restaurant") if pos_profile_data else None,
+        # Deprecated alias of `branch`; kept until the POS frontends stop reading it.
+        "restaurant": pos_profile_data.get("branch") if pos_profile_data else None,
         "payment_modes": payment_modes,
         "daily_close_pending": daily_close_pending,
         "multi_cashier": multi_cashier,

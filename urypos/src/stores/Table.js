@@ -142,18 +142,19 @@ export const useTableStore = defineStore("table", {
               this.handleRoomChange();
             } else {
               this.db
-                .getDocList("URY Restaurant", {
-                  fields: ["branch", "default_room"],
-                  filters: [["branch", "like", this.invoiceData.branch]],
-                })
-                .then((docs) => {
-                  let room = docs.find((room) =>
-                    room.default_room && this.rooms.some((enabled) => enabled.name === room.default_room)
-                  );
-                  this.selectedRoom = room
-                    ? room.default_room
-                    : (this.rooms.find((enabled) => enabled.name)?.name ?? null);
+                .getDoc("Branch", this.invoiceData.branch)
+                .then((branchDoc) => {
+                  const defaultRoom = branchDoc.custom_default_room;
+                  this.selectedRoom =
+                    defaultRoom && this.rooms.some((enabled) => enabled.name === defaultRoom)
+                      ? defaultRoom
+                      : (this.rooms.find((enabled) => enabled.name)?.name ?? null);
 
+                  this.handleRoomChange();
+                })
+                .catch(() => {
+                  // Same outcome as the former empty URY Restaurant lookup: first enabled room.
+                  this.selectedRoom = this.rooms.find((enabled) => enabled.name)?.name ?? null;
                   this.handleRoomChange();
                 });
             }

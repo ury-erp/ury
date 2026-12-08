@@ -22,8 +22,7 @@ const M = 'ury.ury.api.ury_availability'
  *     `getItemAvailability(..., { skipCache: true })` at that decision
  *     point, or rely on the backend's own transactional rejection.
  *
- * `OrderingContext` (see `api.ts`) exposes both `restaurant` (used here as
- * `branch`) and `company`, sourced server-side from the ordering profile's
+ * `OrderingContext` (see `api.ts`) exposes `branch` and `company`, sourced server-side from the ordering profile's
  * branch -> company lookup (see self_ordering.py's
  * `_ordering_context_response`). `get_item_availability` requires `company`
  * and fails closed (throws) without it — callers here should still treat a

@@ -619,7 +619,12 @@ export default function OrderPage() {
     // shows, which made the document scroll and pushed the header and footer out of view.
     // dvh tracks the visible height; desktop keeps h-screen.
     <div className="flex h-screen flex-col overflow-hidden bg-gray-50 max-lg:h-dvh">
-      <div className="z-20 flex shrink-0 items-center justify-between border-b border-border bg-white px-3 py-3 max-lg:pt-[calc(0.75rem+env(safe-area-inset-top))]">
+      {/* z-40 keeps the header above the customer band (z-30) and footer (z-20): the
+          actions dropdown lives in this stacking context and must overlay both. */}
+      <div
+        className="relative z-40 flex shrink-0 items-center justify-between border-b border-border bg-white px-3 py-3 max-lg:pt-[calc(0.75rem+env(safe-area-inset-top))]"
+        data-testid="order-header"
+      >
         <div className="flex items-center gap-2">
           <Button onClick={() => navigate('/')} variant="ghost" size="icon" aria-label="Back">
             <ChevronLeft className="h-5 w-5" />

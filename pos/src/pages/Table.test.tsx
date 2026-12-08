@@ -354,7 +354,6 @@ describe("Table View", () => {
         name: "T1",
         occupied: 1,
         latest_invoice_time: "11:32:10",
-        restaurant: "URY",
         restaurant_room: "Main Hall",
         branch: "Kozhikode",
         disabled: 0,

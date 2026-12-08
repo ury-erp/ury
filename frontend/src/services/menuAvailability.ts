@@ -80,8 +80,8 @@ export const menuAvailabilityService = {
   /**
    * Best-effort default company, mirroring the same fallback
    * `ury.ury.api.minimal.business_setup.get_branches` uses server-side
-   * (user default company, else the first `Company` record) -- there is no
-   * per-branch company field on the `Branch` doctype in this app.
+   * (user default company, else the first `Company` record) when no branch
+   * (`Branch.company`) context is available.
    */
   async resolveDefaultCompany(): Promise<string | null> {
     const res = await call<FrappeListResponse<CompanyListRow>>('frappe.client.get_list', {

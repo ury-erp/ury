@@ -67,7 +67,8 @@ export interface PosProfileFull {
   warehouse: string;
   campaign: string | null;
   company_address: string | null;
-  restaurant: string;
+  /** @deprecated alias of branch */
+  restaurant?: string;
   branch: string;
   currency: string;
   role_allowed_for_billing: RolePermission[];

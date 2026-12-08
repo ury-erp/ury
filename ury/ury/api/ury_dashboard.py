@@ -309,11 +309,11 @@ def search_branch_items(branch, company=None, query="", limit=25):
 def resolve_scope_currency(branch=None, company=None):
 	"""Currency of a dashboard scope, or None when the scope spans several.
 
-	A branch belongs to a company through its URY Restaurant, so a branch-only
+	A branch belongs to a company through Branch.company, so a branch-only
 	scope (e.g. "All companies" + one branch) still has a single currency.
 	"""
 	if not company and branch:
-		company = frappe.db.get_value("URY Restaurant", {"branch": branch}, "company")
+		company = frappe.db.get_value("Branch", branch, "company")
 	if company:
 		return frappe.get_cached_value("Company", company, "default_currency")
 
