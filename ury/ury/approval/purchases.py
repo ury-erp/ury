@@ -466,23 +466,18 @@ def _evaluate_row(row, item, levels, snapshot, branch=None, company=None):
 		warning_limits.get("warning_percentage_limit"),
 	)
 	limits = _approval_limits_for_context(item, levels, branch, company)
-	first_level = levels[0]["level"]
-	if first_level not in limits:
-		frappe.throw(
-			_("Item {0} has no approval limits for branch level {1}").format(row.item_code, first_level)
-		)
+	if not limits:
+		return {"warning": warning} if warning_crossed else {}
+
+	# Only consider authority levels that this item actually defines.
+	item_levels = sorted(limits.keys())
+	first_level = item_levels[0]
 	if not _crosses_limit(difference, percentage, limits[first_level]):
 		return {"warning": warning} if warning_crossed else {}
-	approval_level = levels[-1]["level"]
-	for level in levels[1:]:
-		if level["level"] not in limits:
-			frappe.throw(
-				_("Item {0} has no approval limits for branch level {1}").format(
-					row.item_code, level["level"]
-				)
-			)
-		if not _crosses_limit(difference, percentage, limits[level["level"]]):
-			approval_level = level["level"]
+	approval_level = item_levels[-1]
+	for lvl in item_levels[1:]:
+		if not _crosses_limit(difference, percentage, limits[lvl]):
+			approval_level = lvl
 			break
 	return {
 		"item_code": row.item_code,
@@ -507,9 +502,9 @@ def _evaluate_row(row, item, levels, snapshot, branch=None, company=None):
 				"price_limit": flt(limits[level["level"]].approval_price_limit),
 				"percentage_limit": flt(limits[level["level"]].approval_percentage_limit),
 				"amount_crossed": flt(limits[level["level"]].approval_price_limit) > 0
-				and difference > flt(limits[level["level"]].approval_price_limit),
+				and difference >= flt(limits[level["level"]].approval_price_limit),
 				"percentage_crossed": flt(limits[level["level"]].approval_percentage_limit) > 0
-				and percentage > flt(limits[level["level"]].approval_percentage_limit),
+				and percentage >= flt(limits[level["level"]].approval_percentage_limit),
 			}
 			for level in levels
 			if level["level"] in limits
