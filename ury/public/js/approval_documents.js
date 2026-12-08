@@ -240,9 +240,6 @@
 				const data = response.message || {};
 				const currency = frappe.defaults.get_default("currency");
 				const budgets = data.budgets || [];
-				const missing = data.missing || [];
-				const missing_expense = missing.filter((row) => row.is_expense_account);
-				const has_excess = budgets.some((row) => flt(row.excess) > 0);
 
 				const numCell = (value, extraClass = "") =>
 					`<td class="text-right ${extraClass}" style="white-space: nowrap;">${value}</td>`;
@@ -286,52 +283,8 @@
 						</tr>`;
 					});
 					html += `</tbody></table></div>`;
-				}
-
-				if (missing.length) {
-					if (missing_expense.length) {
-						html += `<div class="alert alert-warning">${frappe.utils.escape_html(
-							data.no_budget_warning
-						)}</div>`;
-					} else {
-						html += `<div class="alert alert-light text-muted border">
-							<small>${__("Non-expense accounts are not checked against budgets.")}</small>
-						</div>`;
-					}
-					html += `<div class="table-responsive">
-						<table class="table table-bordered table-sm">
-							<thead>
-								<tr>
-									<th>${__("Account")}</th>
-									<th>${__("Cost Center / Branch")}</th>
-									${numHead(__("Amount"))}
-									<th>${__("Note")}</th>
-								</tr>
-							</thead>
-							<tbody>`;
-					missing.forEach((row) => {
-						const dimension = frappe.utils.escape_html(row.cost_center || row.branch || "");
-						const note = row.is_expense_account
-							? __("No matching budget")
-							: __("Not an expense account; no budget lookup performed");
-						html += `<tr>
-							<td>${frappe.utils.escape_html(row.account)}</td>
-							<td>${dimension}</td>
-							${numCell(format_currency(row.amount, currency))}
-							<td>${frappe.utils.escape_html(note)}</td>
-						</tr>`;
-					});
-					html += `</tbody></table></div>`;
-				}
-
-				if (has_excess) {
-					const total_excess = budgets.reduce((sum, row) => sum + flt(row.excess), 0);
-					html += `<div class="alert alert-danger">
-						<strong>${__("Warning")}:</strong> ${__(
-							"This expense exceeds the available budget by {0}.",
-							[format_currency(total_excess, currency)]
-						)}
-					</div>`;
+				} else {
+					html += `<div class="text-muted">${__("No applicable budget rows found.")}</div>`;
 				}
 
 				const dialog = new frappe.ui.Dialog({
