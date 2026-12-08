@@ -9,6 +9,10 @@ def execute():
 		return
 	if not frappe.db.has_column("Item", "custom_ury_warning_percentage_limit"):
 		return
+	if not frappe.db.has_column("Item", "custom_ury_enable_price_control"):
+		return
+	if not frappe.db.table_exists("URY Item Price Warning Limit"):
+		return
 
 	branches = frappe.get_all("Branch", pluck="name")
 	if not branches:
