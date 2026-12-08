@@ -8,6 +8,7 @@ Insights dashboard can render INSIDE the desk. This module wires that up:
 - Module Def "URY Analytics"
 - a `Sidebar` "URY Analytics" with one Dashboard link per row
 - one `Dock Item` in the `Dock` "frappe"
+- the site's arrangement of that dock, hiding every Frappe entry except Analytics
 
 Everything is idempotent (get-or-create, update only changed fields, never
 delete) and does nothing on Frappe 16 or on a site without Insights. It never
@@ -271,6 +272,49 @@ def _setup_dock(summary):
 		summary["dock"] = "unchanged"
 
 
+def _is_analytics_entry(entry):
+	return entry.get("link_type") == "Sidebar" and entry.get("link_to") == SIDEBAR
+
+
+def _setup_site_dock(summary):
+	"""Show only Analytics on the Frappe Framework rail (Website, Data, Build, ... are hidden).
+
+	Written as the site's arrangement of the `frappe` dock (a `Dock` with app=frappe, user="",
+	standard=0), not by editing frappe's own dock, so nothing in the frappe app changes and a
+	Workspace Manager can bring an entry back from Manage Dock > Hidden.
+
+	The layer is created once. On later runs an existing arrangement is respected: only the
+	Analytics entry is put back (and unhidden) if someone removed it.
+	"""
+	frappe = _frappe()
+	try:
+		from frappe.desk.doctype.dock import dock as dock_api
+	except ImportError:
+		summary["site_dock"] = "unsupported"
+		return
+
+	existing = dock_api.get_site_dock(DOCK)
+	if not existing:
+		base = dock_api.resolve_app_dock(DOCK, upto="app", gated=False)
+		if not any(_is_analytics_entry(e) for e in base):
+			summary["site_dock"] = "analytics entry missing; left alone"
+			return
+		rows = [{**e, "hidden": 0 if _is_analytics_entry(e) else 1} for e in base]
+		state = "created"
+	else:
+		analytics = next((r for r in existing if _is_analytics_entry(r)), None)
+		if analytics and not analytics.get("hidden"):
+			summary["site_dock"] = "unchanged"
+			return
+		rows = [r for r in existing if not _is_analytics_entry(r)]
+		rows.insert(0, {"link_type": "Sidebar", "link_to": SIDEBAR, "hidden": 0})
+		state = "analytics restored"
+
+	dock_api._save_layer(DOCK, rows, user=None, require_visible=False)
+	frappe.cache.delete_key("bootinfo")
+	summary["site_dock"] = state
+
+
 def setup():
 	"""Create/refresh the island wiring. Idempotent; returns a summary dict."""
 	summary = {
@@ -281,6 +325,7 @@ def setup():
 		"module_def_created": False,
 		"sidebar": None,
 		"dock": None,
+		"site_dock": None,
 	}
 	if not islands_supported():
 		_log("desk islands not supported on this site (needs Frappe island support + Insights); skipped")
@@ -306,6 +351,7 @@ def setup():
 	_setup_module_def(summary)
 	_setup_sidebar(resolved, summary)
 	_setup_dock(summary)
+	_setup_site_dock(summary)
 	_log(f"done: {summary}")
 	return summary
 
