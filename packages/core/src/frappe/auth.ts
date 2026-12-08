@@ -1,15 +1,10 @@
-import { db, auth } from './client';
+import { db, auth, call } from './client';
 
 type LoggedUserResponse = string | null;
 
 interface UserDoc {
   name: string;
   full_name: string;
-  roles: Array<{
-    name: string;
-    role: string;
-    parent: string;
-  }>;
 }
 
 export const getLoggedUser = async (): Promise<LoggedUserResponse> => {
@@ -37,18 +32,17 @@ export const getUserRoles = async (email: string): Promise<{ roles: string[]; fu
     let roles: string[] = bootRoles;
     let full_name: string = bootFullName;
 
-    // Fall back to (and merge with) the persisted User doctype when boot data
-    // is unavailable or incomplete, e.g. when looking up a user other than the
-    // current session user, or when frappe.boot hasn't loaded yet.
-    if (!roles.length || !full_name) {
+    // Fallback when boot data is missing (e.g. frappe.boot not loaded yet).
+    // Every caller passes the session user. `roles` is a permlevel-1 field on
+    // User that restaurant roles cannot read, so roles come from a whitelisted
+    // method that returns the session user's own roles; full_name is level 0.
+    if (!roles.length) {
+      const res = await call.get('ury.ury.api.session_user.get_session_user_access');
+      roles = res?.message?.roles || [];
+    }
+    if (!full_name) {
       const userDoc = await db.getDoc<UserDoc>('User', email);
-
-      if (!roles.length && userDoc?.roles) {
-        roles = userDoc.roles.map(role => role.role);
-      }
-      if (!full_name && userDoc?.full_name) {
-        full_name = userDoc.full_name;
-      }
+      full_name = userDoc?.full_name || '';
     }
 
     return { roles, full_name };
