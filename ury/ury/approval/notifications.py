@@ -57,6 +57,8 @@ def _recipients_for_event(request_doc, event):
 
 
 def _configured_recipients():
+	if not frappe.db.table_exists("Integration Settings"):
+		return {}
 	settings = frappe.get_all(
 		"Integration Settings",
 		filters={"service": "telegram", "is_active": 1},
