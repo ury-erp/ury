@@ -80,11 +80,20 @@ def _remove_deprecated_custom_fields():
 	for doctype, fieldname in (
 		("Item", "custom_ury_warning_price_limit"),
 		("Item", "custom_ury_warning_percentage_limit"),
+		("Branch", "custom_ury_enable_purchase_total_approval"),
+		("Branch", "custom_ury_backdated_approval_levels"),
+		("Branch", "custom_ury_expense_approval_levels"),
+		("Branch", "custom_ury_allow_self_approval"),
+		("Branch", "custom_ury_buying_price_list"),
 	):
 		name = frappe.db.get_value("Custom Field", {"dt": doctype, "fieldname": fieldname})
 		if name:
 			frappe.delete_doc("Custom Field", name, ignore_permissions=True)
-			frappe.db.updatedb(doctype)
+		# The column may already have been dropped by Custom Field deletion; use
+		# IF EXISTS so the statement is idempotent.
+		frappe.db.sql_ddl(
+			"ALTER TABLE `tab{0}` DROP COLUMN IF EXISTS `{1}`".format(doctype, fieldname)
+		)
 
 
 def get_approval_custom_fields():
