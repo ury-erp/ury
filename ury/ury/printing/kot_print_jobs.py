@@ -38,9 +38,14 @@ See tracks/sa-sync-order-performance (Plan v2).
 """
 
 import frappe
+from rq.timeouts import BaseTimeoutException
 
 PRINT_QUEUE = "pos"
 FALLBACK_QUEUE = "short"
+# Seconds a job may spend per print (PDF render + CUPS submit take 1-6 s; the rest is
+# headroom for a slow Chromium start). A job gets this per print so one stuck print frees the
+# worker in about a minute instead of the queue default (300 s) plus the 60 s RQ kill delay.
+PRINT_TIMEOUT_SECONDS = 60
 PRINT_JOB = "ury.ury.printing.kot_print_jobs.print_pending"
 PRINTER_JOB = "ury.ury.printing.kot_print_jobs.print_on_printer"
 WAITER_SLIP_JOB = "ury.ury.printing.kot_print_jobs.print_waiter_slips"
@@ -114,22 +119,38 @@ def _flush():
 			title="URY KOT print: routing failed, printing in one job",
 			message=frappe.get_traceback(),
 		)
-		_enqueue_or_run(PRINT_JOB, queue, print_pending, kot_names=kot_names, waiter_slips=waiter_slips)
+		_enqueue_or_run(
+			PRINT_JOB,
+			queue,
+			print_pending,
+			_job_timeout(len(kot_names) + len(waiter_slips)),
+			kot_names=kot_names,
+			waiter_slips=waiter_slips,
+		)
 		return
 
 	# at_front: the last job enqueued runs first. Waiter slips go in first so
 	# they run after the KOTs; printers in reverse so the first KOT's printer
 	# starts first when there are more printers than workers.
 	if waiter_slips:
-		_enqueue_or_run(WAITER_SLIP_JOB, queue, print_waiter_slips, waiter_slips=waiter_slips)
+		_enqueue_or_run(
+			WAITER_SLIP_JOB, queue, print_waiter_slips, _job_timeout(len(waiter_slips)), waiter_slips=waiter_slips
+		)
 	for printer, prints in reversed(list(by_printer.items())):
-		_enqueue_or_run(PRINTER_JOB, queue, print_on_printer, printer=printer, prints=prints)
+		_enqueue_or_run(
+			PRINTER_JOB, queue, print_on_printer, _job_timeout(len(prints)), printer=printer, prints=prints
+		)
 
 
-def _enqueue_or_run(method, queue, func, **kwargs):
+def _job_timeout(print_count):
+	"""RQ timeout for a job that makes `print_count` prints."""
+	return PRINT_TIMEOUT_SECONDS * max(1, print_count)
+
+
+def _enqueue_or_run(method, queue, func, timeout, **kwargs):
 	"""Enqueue at the front of `queue`; if Redis refuses, print inline so nothing is lost."""
 	try:
-		frappe.enqueue(method, queue=queue, at_front=True, **kwargs)
+		frappe.enqueue(method, queue=queue, at_front=True, timeout=timeout, **kwargs)
 	except Exception:
 		frappe.log_error(
 			title="URY KOT print: enqueue failed, printing inline",
@@ -159,6 +180,9 @@ def print_on_printer(printer, prints):
 		try:
 			kot_doc = docs.get(kot_name) or docs.setdefault(kot_name, frappe.get_doc("URY KOT", kot_name))
 			kot_doc.print_kot_on_printer(printer, print_format)
+		except BaseTimeoutException:
+			# End the job: swallowing it leaves later prints with no alarm and RQ kills the horse.
+			raise
 		except Exception:
 			frappe.log_error(title=f"URY KOT print failed: {kot_name} on {printer}", message=frappe.get_traceback())
 
@@ -172,6 +196,9 @@ def print_waiter_slips(waiter_slips):
 			print_combined_waiter_order_slip(
 				slip.get("invoice_id"), slip.get("kot_names"), slip.get("restaurant_table")
 			)
+		except BaseTimeoutException:
+			# End the job: swallowing it leaves later prints with no alarm and RQ kills the horse.
+			raise
 		except Exception:
 			frappe.log_error(
 				title=f"URY waiter slip print failed: {slip.get('invoice_id')}",
@@ -189,6 +216,9 @@ def print_pending(kot_names=None, waiter_slips=None):
 	for kot_name in kot_names or []:
 		try:
 			kot_docs.append(frappe.get_doc("URY KOT", kot_name))
+		except BaseTimeoutException:
+			# End the job: swallowing it leaves later prints with no alarm and RQ kills the horse.
+			raise
 		except Exception:
 			frappe.log_error(title=f"URY KOT print: cannot load {kot_name}", message=frappe.get_traceback())
 
@@ -196,6 +226,9 @@ def print_pending(kot_names=None, waiter_slips=None):
 	for kot_doc in kot_docs:
 		try:
 			kot_doc.multi_print_kot(printer_rows=printer_rows)
+		except BaseTimeoutException:
+			# End the job: swallowing it leaves later prints with no alarm and RQ kills the horse.
+			raise
 		except Exception:
 			frappe.log_error(title=f"URY KOT print failed: {kot_doc.name}", message=frappe.get_traceback())
 
