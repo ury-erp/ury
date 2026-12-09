@@ -1,43 +1,66 @@
 {
  "actions": [],
+ "creation": "2026-12-06 01:29:49.452866",
  "doctype": "DocType",
  "engine": "InnoDB",
- "field_order": ["branch", "warning_price_limit", "warning_percentage_limit", "enabled"],
+ "field_order": [
+  "branch",
+  "warning_price_limit",
+  "warning_percentage_limit",
+  "enabled"
+ ],
  "fields": [
   {
+   "description": "Select the branch for which this warning configuration applies. The configured warning threshold will be used for purchase transactions belonging to this branch.",
    "fieldname": "branch",
    "fieldtype": "Link",
+   "in_list_view": 1,
+   "columns": 3,
    "label": "Branch",
    "options": "Branch",
-   "reqd": 1,
-   "description": "Select the branch for which this warning configuration applies. The configured warning threshold will be used for purchase transactions belonging to this branch."
+   "reqd": 1
   },
   {
+   "description": "Enter the maximum permitted price increase amount above the reference purchase price. Example: If the reference price is \u20b9100 and the limit is \u20b925, a purchase rate above \u20b9125 triggers the warning. Entering this value automatically calculates the percentage.",
    "fieldname": "warning_price_limit",
    "fieldtype": "Currency",
+   "in_list_view": 1,
+   "columns": 3,
    "label": "Warning Price Limit",
    "non_negative": 1,
-   "description": "Enter the maximum permitted price increase amount above the reference purchase price. Example: If the reference price is ₹100 and the limit is ₹25, a purchase rate above ₹125 triggers the warning. Entering this value automatically calculates the percentage.",
    "read_only_depends_on": "eval:doc.warning_percentage_limit"
   },
   {
+   "description": "Enter the maximum permitted percentage increase above the reference purchase price. Example: If the reference price is \u20b9100 and the percentage is 25%, the calculated price increase limit is \u20b925. A purchase rate above \u20b9125 triggers the warning.",
    "fieldname": "warning_percentage_limit",
    "fieldtype": "Percent",
+   "in_list_view": 1,
+   "columns": 3,
    "label": "Warning Percentage Limit",
    "non_negative": 1,
-   "description": "Enter the maximum permitted percentage increase above the reference purchase price. Example: If the reference price is ₹100 and the percentage is 25%, the calculated price increase limit is ₹25. A purchase rate above ₹125 triggers the warning.",
    "read_only_depends_on": "eval:doc.warning_price_limit"
   },
   {
    "default": "1",
+   "description": "Disable to temporarily exclude this branch from warning evaluation without deleting the configuration.",
    "fieldname": "enabled",
    "fieldtype": "Check",
-   "label": "Enabled",
-   "description": "Disable to temporarily exclude this branch from warning evaluation without deleting the configuration."
+   "in_list_view": 1,
+   "columns": 1,
+   "label": "Enabled"
   }
  ],
  "istable": 1,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-09 11:50:06.669873",
+ "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Item Price Warning Limit",
- "permissions": []
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
 }

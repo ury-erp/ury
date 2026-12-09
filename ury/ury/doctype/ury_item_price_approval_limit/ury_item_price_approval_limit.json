@@ -1,5 +1,6 @@
 {
  "actions": [],
+ "creation": "2026-12-08 20:56:11.141129",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -12,55 +13,73 @@
  ],
  "fields": [
   {
+   "description": "Defines the approval hierarchy. Higher authority levels handle price increases exceeding the lower-level thresholds.",
    "fieldname": "level",
    "fieldtype": "Int",
+   "in_list_view": 1,
+   "columns": 1,
    "label": "Authority Level",
-   "reqd": 1,
-   "description": "Defines the approval hierarchy. Higher authority levels handle price increases exceeding the lower-level thresholds."
+   "reqd": 1
   },
   {
+   "description": "Optional company-specific configuration. When provided, this approval level applies to the selected company.",
    "fieldname": "entity",
    "fieldtype": "Link",
+   "in_list_view": 1,
+   "columns": 2,
    "label": "Company Override",
-   "options": "Company",
-   "description": "Optional company-specific configuration. When provided, this approval level applies to the selected company."
+   "options": "Company"
   },
   {
+   "description": "Optional branch-specific configuration. When provided, this approval level applies to the selected branch instead of the general configuration.",
    "fieldname": "branch",
    "fieldtype": "Link",
+   "in_list_view": 1,
+   "columns": 2,
    "label": "Branch Override",
-   "options": "Branch",
-   "description": "Optional branch-specific configuration. When provided, this approval level applies to the selected branch instead of the general configuration."
+   "options": "Branch"
   },
   {
+   "description": "Role responsible for approving price hikes that fall within this authority level.",
    "fieldname": "approver_role",
    "fieldtype": "Link",
+   "in_list_view": 1,
+   "columns": 2,
    "label": "Approver Role",
    "options": "Role",
-   "reqd": 1,
-   "description": "Role responsible for approving price hikes that fall within this authority level."
+   "reqd": 1
   },
   {
+   "description": "Enter the maximum permitted price increase amount above the reference purchase price for this approval level. Example: Reference price \u20b9100 and limit \u20b925 means the effective approval threshold is \u20b9125.",
    "fieldname": "approval_price_limit",
    "fieldtype": "Currency",
+   "in_list_view": 1,
+   "columns": 2,
    "label": "Approval Price Limit",
    "non_negative": 1,
-   "description": "Enter the maximum permitted price increase amount above the reference purchase price for this approval level. Example: Reference price ₹100 and limit ₹25 means the effective approval threshold is ₹125.",
    "read_only_depends_on": "eval:doc.approval_percentage_limit"
   },
   {
+   "description": "Enter the maximum permitted percentage increase above the reference purchase price for this approval level. Example: Reference price \u20b9100 and percentage 25% means the effective approval threshold is \u20b9125.",
    "fieldname": "approval_percentage_limit",
    "fieldtype": "Percent",
+   "in_list_view": 1,
+   "columns": 2,
    "label": "Approval Percentage Limit",
    "non_negative": 1,
-   "description": "Enter the maximum permitted percentage increase above the reference purchase price for this approval level. Example: Reference price ₹100 and percentage 25% means the effective approval threshold is ₹125.",
    "read_only_depends_on": "eval:doc.approval_price_limit"
   }
  ],
  "istable": 1,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-09 11:50:35.263487",
+ "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Item Price Approval Limit",
+ "owner": "Administrator",
  "permissions": [],
+ "row_format": "Dynamic",
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": []
