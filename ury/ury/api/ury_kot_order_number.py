@@ -1,6 +1,26 @@
 import frappe
 
 
+def _set_invoice_order_number(doc, order_number):
+    """Write the order number to the database and to `doc` in memory.
+
+    Callers in the same request reuse this in-memory document: `sync_order`
+    hands the just-saved invoice to `kot_execute` through `remember_doc`, and
+    `create_kot_doc` copies `custom_ury_order_number` into URY KOT `order_no`.
+    A database-only write left the first KOT of every new order without an
+    order number. Plain `frappe.db.set_value` (not `doc.db_set`) so the
+    invoice's `before_change`/`on_change` hooks do not run a second time.
+    """
+    frappe.db.set_value(
+        "POS Invoice",
+        doc.name,
+        "custom_ury_order_number",
+        order_number,
+        update_modified=False,
+    )
+    doc.custom_ury_order_number = order_number
+
+
 def set_order_number(doc, event):
     pos_profile = doc.pos_profile
     if doc.order_type == "Aggregators":
@@ -26,21 +46,9 @@ def set_order_number(doc, event):
         if order_number > 0:
             if doc.order_type == "Aggregators":
                 order_number = "AGR - " + str(order_number)
-            frappe.db.set_value(
-                "POS Invoice",
-                doc.name,
-                "custom_ury_order_number",
-                order_number,
-                update_modified=False,
-            )
+            _set_invoice_order_number(doc, order_number)
         else:
-            frappe.db.set_value(
-                "POS Invoice",
-                doc.name,
-                "custom_ury_order_number",
-                current_invoice_number,
-                update_modified=False,
-            )
+            _set_invoice_order_number(doc, current_invoice_number)
     else:
         pos_open_name = frappe.get_value(
             "POS Opening Entry",
@@ -74,13 +82,7 @@ def set_order_number(doc, event):
             )
         
         default_value = "AGR - 1" if doc.order_type == "Aggregators" else "1"
-        frappe.db.set_value(
-            "POS Invoice",
-            doc.name,
-            "custom_ury_order_number",
-            default_value,
-            update_modified=False,  
-        )
+        _set_invoice_order_number(doc, default_value)
 
 
 def set_last_invoice_in_pos_open(doc, event):
