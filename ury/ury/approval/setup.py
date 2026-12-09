@@ -139,7 +139,7 @@ def get_approval_custom_fields():
 			"Enable Purchase Approval",
 			"custom_ury_purchase_approval_section",
 			description=(
-				"Check company-currency grand total against Payment Limits in Purchase Receipts and Purchase Invoices. "
+				"Check company-currency grand total against Purchase Limits in Purchase Receipts and Purchase Invoices. "
 				"Requires Master Approval Control. Amounts up to "
 				"Level 1 need no total approval; higher amounts route to the highest matching level. Price-hike "
 				"approval is independently controlled by Enable Price Control and the limits on each Item."
@@ -152,8 +152,8 @@ def get_approval_custom_fields():
 			options="URY Purchase Approval Level",
 			description=(
 				"Share approver levels between purchase-price and purchase-total controls. Item limits determine "
-				"price-hike routing. Payment Limit is independent and used only by total approval. "
-				"Every configured level requires a positive Payment Limit, and limits must increase strictly "
+				"price-hike routing. Purchase Limit is independent and used only by total approval. "
+				"Every configured level requires a positive Purchase Limit, and limits must increase strictly "
 				"with each level. The highest applicable threshold determines the required approver. "
 				"Example: Level 1 = Restaurant Manager at 5000 and Level 2 = Finance Head at 10000."
 			),

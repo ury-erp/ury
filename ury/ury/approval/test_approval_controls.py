@@ -1483,7 +1483,7 @@ class TestApprovalControls(IntegrationTestCase):
 			[field.fieldname for field in purchase_meta.fields],
 			["level", "payment_limit", "approver_role"],
 		)
-		self.assertEqual(purchase_meta.get_field("payment_limit").label, "Payment Limit")
+		self.assertEqual(purchase_meta.get_field("payment_limit").label, "Purchase Limit")
 		self.assertEqual([field.fieldname for field in expense_meta.fields], ["level", "approver_role"])
 		self.assertTrue(all(field.in_list_view for field in expense_meta.fields))
 
@@ -3336,14 +3336,14 @@ class TestApprovalControls(IntegrationTestCase):
 		self._configure_purchase_total((100, 200, 300))
 		rows = self.branch.custom_ury_purchase_approval_levels
 		rows[0].payment_limit = None
-		with self.assertRaisesRegex(frappe.ValidationError, "positive Payment Limit"):
+		with self.assertRaisesRegex(frappe.ValidationError, "positive limit"):
 			validate_branch(self.branch)
 		rows[0].payment_limit = 200
 		rows[1].payment_limit = 100
-		with self.assertRaisesRegex(frappe.ValidationError, "Payment Limits must increase"):
+		with self.assertRaisesRegex(frappe.ValidationError, "limits must increase"):
 			validate_branch(self.branch)
 		rows[1].payment_limit = 200
-		with self.assertRaisesRegex(frappe.ValidationError, "Payment Limits must increase"):
+		with self.assertRaisesRegex(frappe.ValidationError, "limits must increase"):
 			validate_branch(self.branch)
 
 	def test_purchase_total_does_not_use_payment_threshold(self):

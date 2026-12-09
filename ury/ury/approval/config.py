@@ -122,9 +122,9 @@ def _validate_ascending_limits(rows, label):
 		seen_levels.add(row.level)
 		limit = flt(row.get("payment_limit") or row.get("threshold"))
 		if limit <= 0:
-			frappe.throw(_("{0} at Level {1} must have a positive Payment Limit").format(label, row.level))
+			frappe.throw(_("{0} at Level {1} must have a positive limit").format(label, row.level))
 		if previous_limit is not None and limit <= previous_limit:
-			frappe.throw(_("{0} Payment Limits must increase strictly with each level").format(label))
+			frappe.throw(_("{0} limits must increase strictly with each level").format(label))
 		previous_limit = limit
 
 

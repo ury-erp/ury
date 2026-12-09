@@ -15,10 +15,10 @@
   {
    "fieldname": "payment_limit",
    "fieldtype": "Currency",
-   "label": "Payment Limit",
+   "label": "Purchase Limit",
    "non_negative": 1,
    "in_list_view": 1,
-   "description": "Company-currency grand-total authority limit used only by Purchase Total Approval. Every configured level requires a positive Payment Limit, and limits must increase strictly with each level. The highest applicable limit determines the required approver. Example: Level 1 = 5000 and Level 2 = 10000."
+   "description": "Company-currency grand-total authority limit used only by Purchase Total Approval. Every configured level requires a positive Purchase Limit, and limits must increase strictly with each level. The highest applicable limit determines the required approver. Example: Level 1 = 5000 and Level 2 = 10000."
   },
   {
    "fieldname": "approver_role",
