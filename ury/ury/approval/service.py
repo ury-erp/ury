@@ -298,6 +298,7 @@ def get_document_approvals(reference_doctype: str, reference_name: str, action: 
 				"price_comparisons": _price_comparison_details(request_doc, document),
 				"is_open": request_doc.status in OPEN_STATUSES,
 				"can_decide": can_decide,
+				"is_requester": request_doc.requester == frappe.session.user,
 			}
 		)
 	return requests
@@ -362,6 +363,8 @@ def decide_approval(request_name, action, remarks=None):
 		request_doc.decided_at = now_datetime()
 	request_doc.flags.ury_approval_internal = True
 	request_doc.save(ignore_permissions=True)
+	if frappe.session.user == request_doc.requester and action == "approve":
+		remarks = (remarks or "") + _(" [Self-approved by requester]")
 	_append_log(request_doc, action, remarks)
 	if old_status != request_doc.status or old_level != request_doc.current_level:
 		_notify_status_change(
@@ -416,8 +419,6 @@ def _validate_approver(request_doc):
 			)
 	if not allowed:
 		frappe.throw(_("You are not the configured approver for this level"), frappe.PermissionError)
-	if user == request_doc.requester:
-		frappe.throw(_("Requesters cannot approve their own requests"), frappe.PermissionError)
 
 
 def _set_status(request_doc, status, log_action, remarks=None, release=True):

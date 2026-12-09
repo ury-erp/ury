@@ -46,13 +46,23 @@ class TestApprovalControls(IntegrationTestCase):
 		super().setUp()
 		frappe.set_user("Administrator")
 		self.addCleanup(lambda: frappe.set_user("Administrator"))
-		self.company = (
-			"_Test Company"
-			if frappe.db.exists(
+		if (
+			frappe.db.exists("Company", "_Test Company")
+			and frappe.db.exists(
 				"Account", {"company": "_Test Company", "root_type": "Expense", "is_group": 0}
 			)
-			else frappe.db.get_value("Account", {"root_type": "Expense", "is_group": 0}, "company")
-		)
+		):
+			self.company = "_Test Company"
+		else:
+			self.company = frappe.db.get_value(
+				"Account",
+				{
+					"root_type": "Expense",
+					"is_group": 0,
+					"company": ["!=", "_Test Company"],
+				},
+				"company",
+			)
 		suffix = random_string(8)
 		if not hasattr(self.__class__, "_approval_test_users"):
 			self.__class__._approval_test_users = (
@@ -569,23 +579,21 @@ class TestApprovalControls(IntegrationTestCase):
 			initial_notifications,
 		)
 
-	def test_unauthorized_and_self_approval_are_blocked(self):
+	def test_unauthorized_approval_is_blocked(self):
 		doc = self._source()
-		request = self._request(doc, approver=self.requester)
-		with self.assertRaises(frappe.PermissionError):
-			decide_approval(request.name, "approve")
-		frappe.set_user(self.requester.name)
+		request = self._request(doc, approver=self.approver)
+		plain_user = self._approval_user("ury-plain-approver-", [])
+		frappe.set_user(plain_user.name)
 		with self.assertRaises(frappe.PermissionError):
 			decide_approval(request.name, "approve")
 
-	def test_self_approval_is_always_blocked(self):
+	def test_self_approval_is_allowed_when_user_has_approver_role(self):
 		request = self._request(self._source(), approver=self.requester)
 		self.requester.add_roles("Restaurant Manager")
 		frappe.set_user(self.requester.name)
-		with self.assertRaisesRegex(frappe.PermissionError, "cannot approve their own"):
-			decide_approval(request.name, "approve")
+		decide_approval(request.name, "approve")
 		request.reload()
-		self.assertEqual(request.status, "Pending")
+		self.assertEqual(request.status, "Approved")
 
 	def test_employee_advance_actions_follow_current_approval_role(self):
 		self._configure("payment")
@@ -654,18 +662,15 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertFalse(approved_view[0]["is_open"])
 		self.assertFalse(approved_view[0]["can_decide"])
 
-	def test_document_approval_status_respects_self_approval_setting(self):
+	def test_document_approval_status_allows_self_approval_for_requester_with_role(self):
 		self._configure_purchase_total()
 		self.approver.add_roles("Finance Head", "Accounts User")
 		item = make_item(is_stock_item=0)
 		frappe.set_user(self.approver.name)
 		doc = self._purchase_invoice(item, 125).insert(ignore_permissions=True)
-		self.assertFalse(get_document_approvals(doc.doctype, doc.name)[0]["can_decide"])
-
-		frappe.set_user("Administrator")
-		self.branch.save(ignore_permissions=True)
-		frappe.set_user(self.approver.name)
-		self.assertFalse(get_document_approvals(doc.doctype, doc.name)[0]["can_decide"])
+		approvals = get_document_approvals(doc.doctype, doc.name)
+		self.assertTrue(approvals[0]["can_decide"])
+		self.assertTrue(approvals[0]["is_requester"])
 
 	def test_document_approval_status_requires_document_read_permission(self):
 		self._configure_purchase_total()
@@ -1660,11 +1665,9 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(len(plan), 1)
 		self.assertEqual(plan[0]["level"], 1)
 		self.assertEqual(plan[0]["approver_role"], "Finance Head")
-		with self.assertRaisesRegex(frappe.PermissionError, "cannot approve their own"):
-			frappe.set_user(doc.owner)
-			decide_approval(request.name, "approve")
+		frappe.set_user(doc.owner)
+		decide_approval(request.name, "approve")
 		frappe.set_user("Administrator")
-		self._approve(request)
 		self.assertEqual(request.status, "Approved")
 		self.assertEqual(request.current_level, 1)
 
@@ -3257,7 +3260,7 @@ class TestApprovalControls(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			decide_approval(request.name, "approve")
 
-	def test_purchase_total_rejects_self_approval_when_disabled(self):
+	def test_purchase_total_allows_self_approval_when_requester_has_approver_role(self):
 		self._configure_purchase_total((100,))
 		self.branch.custom_ury_enable_purchase_approval = 0
 		self.branch.save(ignore_permissions=True)
@@ -3268,8 +3271,9 @@ class TestApprovalControls(IntegrationTestCase):
 		purchase_totals.validate(doc)
 		request = self._purchase_total_request(doc)
 		self.assertEqual(request.requester, self.requester.name)
-		with self.assertRaisesRegex(frappe.PermissionError, "cannot approve their own"):
-			decide_approval(request.name, "approve")
+		decide_approval(request.name, "approve")
+		request.reload()
+		self.assertEqual(request.status, "Approved")
 
 	def test_purchase_total_repeated_save_does_not_duplicate_request(self):
 		self._configure_purchase_total()

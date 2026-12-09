@@ -160,23 +160,36 @@
 		// same espresso "solid" variant used by the standard ERPNext Submit
 		// button, so default/hover/focus/disabled states match exactly.
 		const approve_button = frm.add_custom_button(approve_label, () => {
-			if (request.control_type === "purchase_price") {
-				frappe.ury.price_hike_review.show({
-					request,
-					document_name: frm.doc.name,
-					branch: request.branch || frm.doc.custom_ury_branch || frm.doc.branch,
-					on_approve: () => decide(frm, request, "approve"),
-				});
+			const proceed = () => {
+				if (request.control_type === "purchase_price") {
+					frappe.ury.price_hike_review.show({
+						request,
+						document_name: frm.doc.name,
+						branch: request.branch || frm.doc.custom_ury_branch || frm.doc.branch,
+						on_approve: () => decide(frm, request, "approve"),
+					});
+					return;
+				}
+				if (request.control_type === "expense") {
+					confirm_expense_approval(frm, request, control);
+					return;
+				}
+				frappe.confirm(
+					__("Approve {0} approval for {1}?", [control, frm.doc.name]),
+					() => decide(frm, request, "approve")
+				);
+			};
+			if (request.is_requester) {
+				frappe.confirm(
+					__(
+						"You are the requester and the configured approver for this {0}. Approving your own request will be logged. Continue?",
+						[control]
+					),
+					proceed
+				);
 				return;
 			}
-			if (request.control_type === "expense") {
-				confirm_expense_approval(frm, request, control);
-				return;
-			}
-			frappe.confirm(
-				__("Approve {0} approval for {1}?", [control, frm.doc.name]),
-				() => decide(frm, request, "approve")
-			);
+			proceed();
 		});
 		if (frappe.ui.button && frappe.ui.button.dress) {
 			frappe.ui.button.dress(approve_button, { variant: "solid" });
