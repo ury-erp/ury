@@ -258,16 +258,6 @@ def _consume_removed_line(row, removed_qty):
 	return True
 
 
-def _covered_by_finished_stock(kot_item):
-	"""True when the order's production plan needs no production (stock covers it)."""
-	from ury.ury.api.ury_fulfilment_posting_service import mto_work_order_qty
-
-	try:
-		return mto_work_order_qty(kot_item) == 0.0
-	except Exception:
-		return False
-
-
 def _verify_item_execution_intent(row, kot_name, doc, process_posting_intent, strict=False):
 	item_code, invoiced_qty = _kot_item_scope(row.get("kot_item"))
 	if not item_code:
@@ -277,11 +267,6 @@ def _verify_item_execution_intent(row, kot_name, doc, process_posting_intent, st
 		return
 
 	intent = _latest_intent(row.get("kot_item"))
-	if not intent and _covered_by_finished_stock(row.get("kot_item")):
-		# Minimum Production Qty: finished stock already covers this order, so
-		# nothing was produced and there is no posting to verify. The sale takes
-		# the held finished goods at closing.
-		return
 	heal_error = None
 	if not intent:
 		# The intent is normally created at READY (or at KOT submit under

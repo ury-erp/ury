@@ -95,9 +95,7 @@ import math
 
 import frappe
 from frappe import _
-from frappe.utils import flt, getdate, now_datetime
-
-from ury.ury.api.ury_batch_service import is_batch_tracked
+from frappe.utils import getdate, now_datetime
 
 from ury.ury.api.ury_bom_compiler import compile_bom_vector
 from ury.ury.api.ury_production_context import resolve_production_context
@@ -542,20 +540,6 @@ def _fill_made_to_order(response, item_code, branch, company, department, wareho
 
 	recipe_capacity = recipe_capacity if recipe_capacity is not None else 0
 	recipe_capacity = max(recipe_capacity, 0)
-
-	# Made-to-Order with a Minimum Production Qty: earlier batches can leave
-	# finished stock, which later orders take before anything is produced
-	# (track sa-batch-production-release-1). Actual, unexpired, unreserved stock.
-	if config and flt(config.get("minimum_production_qty")) > 0:
-		fg = get_allocatable_qty(item_code, warehouse, company)
-		finished_stock = (
-			fg["allocatable_qty"]
-			if is_batch_tracked(item_code)
-			else (fg["bin_actual_qty"] or 0) - (fg["ury_reservation_qty"] or 0)
-		)
-		finished_stock = max(math.floor(finished_stock + 1e-9), 0)
-		response["finished_stock_qty"] = finished_stock
-		recipe_capacity += finished_stock
 
 	response["max_producible"] = recipe_capacity
 
