@@ -60,3 +60,36 @@ def resolve_production_units(item_code, branch):
         .orderby(unit.name)
     ).run(as_dict=True)
     return [row.name for row in rows]
+
+
+def production_owner_unit(item_code, branch):
+    """The one Production Unit whose KOT line carries the item's production
+    (MTO Work Orders, manufacture posting), or None when the item routes to no
+    unit.
+
+    An Item Group listed on several units puts the item on several KOTs, but it
+    is produced once: on the item configuration's production_unit when the item
+    routes there (the unit KOT routing used before it ignored the
+    configuration), otherwise on the first routed unit.
+    """
+    from ury.ury.api.ury_production_context import resolve_production_context
+
+    if not item_code or not branch:
+        return None
+    units = resolve_production_units(item_code=item_code, branch=branch)
+    if not units:
+        return None
+    context = resolve_production_context(item_code, branch)
+    configured = context.get("production_unit") if context else None
+    return configured if configured in units else units[0]
+
+
+def is_production_owner(production_unit, item_code, branch):
+    """False only when the item's production belongs to a different unit's KOT
+    line. Unknown scope, or an item that routes nowhere (for example a KOT
+    created before its Item Group was removed from a unit), keeps production on
+    this line, as before."""
+    if not production_unit or not item_code or not branch:
+        return True
+    owner = production_owner_unit(item_code, branch)
+    return owner is None or owner == production_unit

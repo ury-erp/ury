@@ -6,6 +6,8 @@ from frappe.tests.utils import FrappeTestCase
 from ury.ury.api.ury_kot_routing import (
     ROUTING_NOT_CONFIGURED,
     RoutingError,
+    is_production_owner,
+    production_owner_unit,
     resolve_production_units,
 )
 
@@ -96,3 +98,34 @@ class TestResolveProductionUnits(FrappeTestCase):
         with self.assertRaises(RoutingError) as ctx2:
             resolve_production_units(item_code=ITEM, branch=None)
         self.assertEqual(ctx2.exception.reason_code, ROUTING_NOT_CONFIGURED)
+
+    def _context(self, production_unit):
+        return patch(
+            "ury.ury.api.ury_production_context.resolve_production_context",
+            return_value=frappe._dict(production_unit=production_unit) if production_unit else None,
+        )
+
+    def test_production_owner_is_the_configured_unit_when_routed_there(self):
+        self._unit("_Test Routing Hot Kitchen", BRANCH, [ITEM_GROUP])
+        self._unit("_Test Routing Pastry Unit", BRANCH, [ITEM_GROUP])
+
+        with self._context("_Test Routing Pastry Unit"):
+            self.assertEqual(production_owner_unit(ITEM, BRANCH), "_Test Routing Pastry Unit")
+            self.assertTrue(is_production_owner("_Test Routing Pastry Unit", ITEM, BRANCH))
+            self.assertFalse(is_production_owner("_Test Routing Hot Kitchen", ITEM, BRANCH))
+
+    def test_production_owner_falls_back_to_first_routed_unit(self):
+        self._unit("_Test Routing Hot Kitchen", BRANCH, [ITEM_GROUP])
+        self._unit("_Test Routing Pastry Unit", BRANCH, [ITEM_GROUP])
+
+        for configured in (None, "_Test Routing Unrouted Unit"):
+            with self.subTest(configured=configured), self._context(configured):
+                self.assertEqual(production_owner_unit(ITEM, BRANCH), "_Test Routing Hot Kitchen")
+                self.assertFalse(is_production_owner("_Test Routing Pastry Unit", ITEM, BRANCH))
+
+    def test_unrouted_item_or_unknown_scope_keeps_production_on_the_line(self):
+        with self._context("_Test Routing Pastry Unit"):
+            self.assertIsNone(production_owner_unit(ITEM, BRANCH))
+            self.assertTrue(is_production_owner("_Test Routing Hot Kitchen", ITEM, BRANCH))
+        self.assertTrue(is_production_owner(None, ITEM, BRANCH))
+        self.assertTrue(is_production_owner("_Test Routing Hot Kitchen", ITEM, None))
