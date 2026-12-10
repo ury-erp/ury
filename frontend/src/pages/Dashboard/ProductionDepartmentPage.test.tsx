@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import ProductionDepartmentPage from "./ProductionDepartmentPage";
 import { dashboardService } from "../../services/dashboard";
@@ -156,6 +156,42 @@ describe("ProductionDepartmentPage", () => {
 
     await waitFor(() => {
       expect(dashboardService.getModuleRecords).toHaveBeenCalled();
+    });
+  });
+
+  it("adds a production block from the edit drawer", async () => {
+    const user = userEvent.setup();
+    vi.mocked(call).mockImplementation((async (method: string, args: Record<string, unknown>) => {
+      if (method === "frappe.client.get") return { message: mockDepartments[0] };
+      if (method === "frappe.client.get_list") return { message: [] };
+      if (method === "frappe.client.insert") return { message: args.doc };
+      return {};
+    }) as unknown as typeof call);
+
+    render(<ProductionDepartmentPage />);
+
+    await user.click(await screen.findByText("Indian"));
+    await screen.findByTestId("side-drawer");
+
+    fireEvent.change(await screen.findByLabelText("Block Name"), { target: { value: "Lunch" } });
+    fireEvent.change(screen.getByLabelText("Due Time"), { target: { value: "12:00" } });
+    fireEvent.change(screen.getByLabelText("Sequence"), { target: { value: "1" } });
+
+    await user.click(screen.getByRole("button", { name: "Add Block" }));
+
+    await waitFor(() => {
+      expect(call).toHaveBeenCalledWith(
+        "frappe.client.insert",
+        {
+          doc: expect.objectContaining({
+            doctype: "URY Production Block",
+            department: "Indian",
+            block_name: "Lunch",
+            due_time: "12:00",
+            sequence: 1,
+          }),
+        }
+      );
     });
   });
 });
