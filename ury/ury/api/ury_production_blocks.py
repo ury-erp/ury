@@ -20,6 +20,7 @@ split_by_windows and shares_from_quantities are pure.
 """
 
 import datetime
+import json
 
 import frappe
 from frappe.utils import cint, flt, get_time, getdate
@@ -27,6 +28,13 @@ from frappe.utils import cint, flt, get_time, getdate
 BLOCK_DOCTYPE = "URY Production Block"
 IPC_DOCTYPE = "URY Item Production Configuration"
 ITEM_BLOCK_DOCTYPE = "URY Item Production Block"
+SALES_PLAN_DOCTYPE = "URY Sales Plan"
+PLAN_DOCTYPE = "Production Plan"
+PLAN_ITEM_DOCTYPE = "Production Plan Item"
+#: Same literal as ury_sales_plan_production_plan.PP_BLOCK_FIELD; not imported
+#: because that module imports this one.
+PLAN_BLOCK_FIELD = "custom_ury_production_block"
+PLAN_SALES_PLAN_FIELD = "custom_ury_sales_plan"
 DAY_MINUTES = 24 * 60
 
 
@@ -260,3 +268,66 @@ def _normalise(names: list[str], weights: dict[str, float]) -> dict[str, float]:
 def _minute_of(value: datetime.time) -> int:
 	"""Return minutes since midnight."""
 	return value.hour * 60 + value.minute
+
+
+def decode_snapshot(snapshot) -> dict:
+	"""Return an approval snapshot as a dict; accepts the JSON string form too."""
+	if isinstance(snapshot, str):
+		return json.loads(snapshot)
+	return dict(snapshot or {})
+
+
+def is_block_plan(production_plan) -> bool:
+	"""True when the Production Plan (by name) is the plan of one URY Production Block."""
+	if not production_plan:
+		return False
+	return bool(frappe.db.get_value(PLAN_DOCTYPE, production_plan, PLAN_BLOCK_FIELD))
+
+
+def plan_snapshot(production_plan) -> dict:
+	"""The Sales Plan approval snapshot narrowed to one plan's own quantities.
+
+	Only direct targets have a snapshot row. A pure sub-assembly is absent here
+	and is re-derived by the compiler from its parents.
+	"""
+	plan = frappe.get_doc(PLAN_DOCTYPE, production_plan)
+	snapshot = decode_snapshot(
+		frappe.db.get_value(SALES_PLAN_DOCTYPE, plan.get(PLAN_SALES_PLAN_FIELD), "approval_snapshot")
+	)
+
+	planned = {}
+	for row in plan.get("po_items"):
+		planned[row.item_code] = flt(planned.get(row.item_code)) + flt(row.planned_qty)
+
+	first_row_by_item = {}
+	for row in snapshot.get("items") or []:
+		first_row_by_item.setdefault(row.get("item_code"), row)
+
+	items = [
+		dict(first_row_by_item[item_code], qty=qty)
+		for item_code, qty in planned.items()
+		if item_code in first_row_by_item
+	]
+	return dict(snapshot, items=items)
+
+
+def compile_plan_bucket(sales_plan_doc, department, production_plan, apply_quantities=True):
+	"""One department's bucket for a Production Plan, compiled from its own snapshot.
+
+	Compiled without stock offsets or carried shortfalls: planned_qty is already
+	the final quantity, so subtracting stock again would count it twice.
+	Returns ``(bucket, blockers)`` in the shape of the department bucket helpers.
+	"""
+	# Local imports: the compiler and quantities modules import this package's siblings.
+	from ury.ury.api.ury_production_plan_quantities import apply_production_plan_quantities
+	from ury.ury.api.ury_production_target_compiler import compile_production_targets
+
+	departments, blockers = compile_production_targets(
+		plan_snapshot(production_plan),
+		sales_plan_doc.get("branch"),
+		sales_plan_doc.get("company"),
+	)
+	bucket = departments.get(department) or {"warehouse": None, "targets": [], "external_receipt_targets": []}
+	if apply_quantities:
+		bucket = apply_production_plan_quantities(bucket, production_plan)
+	return bucket, blockers

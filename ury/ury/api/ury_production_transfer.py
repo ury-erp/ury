@@ -128,6 +128,7 @@ from ury.ury.api.ury_production_settings import (
 	get_store_warehouse,
 	purchase_request_warehouse_mode,
 )
+from ury.ury.api.ury_production_blocks import compile_plan_bucket, is_block_plan
 from ury.ury.api.ury_production_plan_quantities import apply_production_plan_quantities
 from ury.ury.api.ury_production_target_compiler import compile_production_targets
 from ury.ury.api.ury_sales_plan_production_plan import (
@@ -244,6 +245,8 @@ def _compile_department_bucket(sales_plan_doc, department, production_plan=None)
 	docstring). Recompiled fresh on every call -- cheap, read-only, and the
 	only way ``execute_store_to_department_transfer`` can revalidate under
 	Bin locks (D17) against the current snapshot rather than a stale one."""
+	if production_plan and is_block_plan(production_plan):
+		return compile_plan_bucket(sales_plan_doc, department, production_plan)
 	snapshot = sales_plan_doc.get("approval_snapshot")
 	if not snapshot:
 		frappe.throw(

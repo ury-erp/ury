@@ -110,6 +110,7 @@ from frappe import _
 from frappe.utils import cint, get_datetime, now_datetime, time_diff_in_seconds
 from frappe.utils.background_jobs import is_job_enqueued
 
+from ury.ury.api.ury_production_blocks import compile_plan_bucket, is_block_plan
 from ury.ury.api.ury_production_plan_auto_work_order import execute_department_targets
 from ury.ury.api.ury_production_plan_quantities import apply_production_plan_quantities
 from ury.ury.api.ury_production_readiness import compute_readiness, store_shortage_blocker
@@ -281,6 +282,8 @@ def _compile_department_bucket(sales_plan_doc, department, production_plan=None)
 	When ``production_plan`` is given, targets are scaled to that plan's own
 	``po_items[].planned_qty`` (see ``ury_production_plan_quantities``), so a
 	quantity edited on a Draft plan is what Prepare Production produces."""
+	if production_plan and is_block_plan(production_plan):
+		return compile_plan_bucket(sales_plan_doc, department, production_plan)
 	snapshot = sales_plan_doc.get("approval_snapshot")
 	if not snapshot:
 		frappe.throw(

@@ -694,7 +694,16 @@ def update_production_quantities(production_plan, rows):
 		frappe.throw(_("Rows {0} do not belong to {1}.").format(", ".join(map(str, unknown)), production_plan), frappe.ValidationError)
 
 	sales_plan_doc = frappe.get_doc(SALES_PLAN_DOCTYPE, plan.get(PP_SALES_PLAN_FIELD))
-	bucket, _blockers = _compile_department_bucket(sales_plan_doc, plan.get(PP_DEPARTMENT_FIELD))
+	# Block plans compile from their own snapshot; the quantities being edited are
+	# the input, so they are not applied to the bucket here.
+	from ury.ury.api.ury_production_blocks import compile_plan_bucket, is_block_plan
+
+	if is_block_plan(plan.name):
+		bucket, _blockers = compile_plan_bucket(
+			sales_plan_doc, plan.get(PP_DEPARTMENT_FIELD), plan.name, apply_quantities=False
+		)
+	else:
+		bucket, _blockers = _compile_department_bucket(sales_plan_doc, plan.get(PP_DEPARTMENT_FIELD))
 	targets = bucket.get("targets") or []
 	target_by_key = {target_key(target): target for target in targets}
 	pure_keys = {key for key, target in target_by_key.items() if is_pure_sub_assembly(target)}
