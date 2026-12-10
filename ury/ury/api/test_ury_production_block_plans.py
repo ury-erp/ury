@@ -126,9 +126,9 @@ class TestBlockPlansAtLock(BlockPlanCase):
 			self.assertEqual(plan.get(PP_BLOCK_FIELD), block)
 
 		self.assertEqual(
-			self.planned(plans[self.block1]), {self.item_a[0]: 40, self.item_b[0]: 50}
+			self.planned(plans[self.block1]), {self.item_a: 40, self.item_b: 50}
 		)
-		self.assertEqual(self.planned(plans[self.block2]), {self.item_a[0]: 60})
+		self.assertEqual(self.planned(plans[self.block2]), {self.item_a: 60})
 		self.assertTrue(plans[self.block1].get(PP_BLOCK_REFRESHED_FIELD))
 		self.assertFalse(plans[self.block2].get(PP_BLOCK_REFRESHED_FIELD))
 
@@ -177,5 +177,5 @@ class TestBlockPlansAtLock(BlockPlanCase):
 		bucket, _blockers = compile_plan_bucket(sales_plan, self.dept, plan2["production_plan"])
 
 		targets = bucket["targets"]
-		self.assertEqual([t["item_code"] for t in targets], [self.item_a[0]])
+		self.assertEqual([t["item_code"] for t in targets], [self.item_a])
 		self.assertAlmostEqual(flt(targets[0]["required_qty"]), 60, places=6)
