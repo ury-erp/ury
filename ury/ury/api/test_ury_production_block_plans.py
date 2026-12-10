@@ -113,7 +113,7 @@ class BlockPlanCase(BatchTestCase):
 
 class TestBlockPlansAtLock(BlockPlanCase):
 	def standard_items(self):
-		return [self.row(self.item_a, 100), self.row(self.item_b, 50)]
+		return [self.row((self.item_a, self.bom_a), 100), self.row((self.item_b, self.bom_b), 50)]
 
 	def test_lock_creates_one_draft_per_block(self):
 		_, result = self.lock(self.standard_items())
