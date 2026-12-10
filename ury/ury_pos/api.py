@@ -1731,13 +1731,6 @@ def _throw_blocked(blocked_by, checklist_type):
     )
 
 
-def _goal_review_pending(goal, branch, period_date):
-    """A goal is pending for THIS user until they have SUBMITTED its
-    checklist. PASS and FAIL both count as submitted; only objectives with
-    no explicit result keep the goal pending."""
-    return not _goal_submitted(goal, branch, period_date, owner=frappe.session.user)
-
-
 def _item_status(state):
     """Resolve a submitted item's explicit status. New frontends send
     status="Passed"/"Failed"; the legacy is_checked contract maps
@@ -1819,13 +1812,6 @@ def _update_goal_review(review, item_states):
 def get_checklist(pos_profile, checklist_type):
     _validate_checklist_branch(pos_profile)
 
-    configured_items = frappe.get_all(
-        "URY Checklist Item",
-        fields=["item_label", "applies_to", "is_mandatory"],
-        filters={"parent": pos_profile, "applies_to": ["in", [checklist_type, "Both"]]},
-        parent_doctype="POS Profile",
-    )
-
     # Role-based sequence (grillax port): Opening runs RM -> Cashier ->
     # Order Taker, Closing the reverse. The gate stays closed -- with a
     # specific blocker message -- until every role before the user's step has
@@ -1849,10 +1835,7 @@ def get_checklist(pos_profile, checklist_type):
         }
     goals = _own_position_goals(rows, user_roles)
     goal_items = []
-    pending_goals = []
     for goal in goals:
-        if _goal_review_pending(goal, branch, period_date):
-            pending_goals.append(goal)
         review = _existing_goal_review(goal, branch, period_date)
         states = (
             {row.objective: row for row in review.reviews or []} if review else {}
@@ -1895,65 +1878,10 @@ def get_checklist(pos_profile, checklist_type):
                 for o in remaining
             ]
 
-    # Nothing to collect (no legacy items and no pending goals for this
-    # user's role) -> the gate is complete for them.
-    if not configured_items and not goal_items:
-        return {
-            "items": [],
-            "log_name": None,
-            "log_status": "Complete",
-            "blocked_by": None,
-        }
-
-    existing_log = frappe.get_all(
-        "URY POS Checklist Log",
-        fields=["name", "status"],
-        filters={
-            "pos_profile": pos_profile,
-            "checklist_type": checklist_type,
-            "shift_date": date.today(),
-        },
-        limit=1,
-    )
-
-    # Prefill legacy items with the user's previously saved result so
-    # reopening an in-progress log restores the last PASS/FAIL selection.
-    if existing_log:
-        log_rows = frappe.get_all(
-            "URY Checklist Log Item",
-            fields=["item_label", "is_checked", "status", "remarks"],
-            filters={"parent": existing_log[0].name},
-        )
-        log_states = {row.item_label: row for row in log_rows}
-        for item in configured_items:
-            saved = log_states.get(item.item_label)
-            if not saved:
-                continue
-            saved_status = saved.status or ("Passed" if saved.is_checked else None)
-            item["status"] = (
-                saved_status if saved_status in ("Passed", "Failed") else None
-            )
-            item["remarks"] = saved.remarks or ""
-
-    items = list(configured_items) + goal_items
-
-    log_name = None
-    log_status = None
-    if existing_log:
-        log_name = existing_log[0].name
-        log_status = existing_log[0].status
-    if not items:
-        log_status = "Complete"
-    elif pending_goals and log_status == "Complete":
-        # Legacy log is complete but role-based goals are still pending --
-        # keep the gate open, otherwise the grillax validations block
-        # opening/closing server-side with no way to clear them from the UI.
-        log_status = None
-
     return {
-        "items": items,
-        "log_name": log_name,
-        "log_status": log_status,
+        "items": goal_items,
+        "log_name": None,
+        "log_status": "Complete" if not goal_items else None,
         "blocked_by": None,
     }
 
@@ -1961,13 +1889,6 @@ def get_checklist(pos_profile, checklist_type):
 @frappe.whitelist()
 def submit_checklist(pos_profile, checklist_type, items, pos_opening_entry=None):
     _validate_checklist_branch(pos_profile)
-
-    configured_items = frappe.get_all(
-        "URY Checklist Item",
-        fields=["item_label", "is_mandatory"],
-        filters={"parent": pos_profile, "applies_to": ["in", [checklist_type, "Both"]]},
-        parent_doctype="POS Profile",
-    )
 
     # Same role-sequence gate as get_checklist, enforced server-side so the
     # order cannot be bypassed by calling the API directly.
@@ -1985,7 +1906,7 @@ def submit_checklist(pos_profile, checklist_type, items, pos_opening_entry=None)
 
     goals = _own_position_goals(rows, user_roles)
 
-    if not configured_items and not goals:
+    if not goals:
         return {
             "status": "Complete",
             "name": None,
@@ -2030,109 +1951,16 @@ def submit_checklist(pos_profile, checklist_type, items, pos_opening_entry=None)
         else:
             _create_goal_review(goal, branch, period_date, item_states)
 
-    existing_log = frappe.get_all(
-        "URY POS Checklist Log",
-        fields=["name", "status"],
-        filters={
-            "pos_profile": pos_profile,
-            "checklist_type": checklist_type,
-            "shift_date": date.today(),
-        },
-        limit=1,
+    # Incomplete only while some objective still has no explicit result.
+    # A submitted checklist -- any PASS/FAIL mix -- is Complete and closes
+    # the gate; the role hierarchy likewise only requires submission.
+    incomplete = any(
+        not _goal_submitted(goal, branch, period_date, owner=frappe.session.user)
+        for goal in goals
     )
-
-    def _goal_submission_status():
-        """Incomplete only while some objective still has no explicit result.
-        A submitted checklist -- any PASS/FAIL mix -- is Complete and closes
-        the gate; the role hierarchy likewise only requires submission."""
-        if any(
-            not _goal_submitted(goal, branch, period_date, owner=frappe.session.user)
-            for goal in goals
-        ):
-            return "In Progress"
-        return None
-
-    if not configured_items:
-        # No legacy items: completion is driven purely by Quality Reviews.
-        if existing_log:
-            return {
-                "status": existing_log[0].status,
-                "name": existing_log[0].name,
-            }
-        return {
-            "status": _goal_submission_status() or "Complete",
-            "name": None,
-        }
-
-    mandatory_by_label = {row.item_label: row.is_mandatory for row in configured_items}
-
-    if existing_log:
-        log_doc = frappe.get_doc("URY POS Checklist Log", existing_log[0].name)
-    else:
-        log_doc = frappe.new_doc("URY POS Checklist Log")
-        log_doc.pos_profile = pos_profile
-        log_doc.branch = branch
-        log_doc.checklist_type = checklist_type
-        log_doc.shift_date = date.today()
-
-    if pos_opening_entry:
-        log_doc.pos_opening_entry = pos_opening_entry
-
-    log_doc.set("items", [])
-    for item in items:
-        status = _item_status(item)
-        log_doc.append(
-            "items",
-            {
-                "item_label": item.get("item_label"),
-                # Dependent Checklist goals are always mandatory; legacy
-                # items keep their own configured flag.
-                "is_mandatory": 1
-                if item.get("item_label") in goals
-                else mandatory_by_label.get(item.get("item_label"), 0),
-                # is_checked is kept in sync with the explicit status so
-                # pre-change consumers (and pre-change rows, read back via
-                # the is_checked fallback below) keep working.
-                "is_checked": 1 if status == "Passed" else 0,
-                "status": status,
-                "remarks": item.get("remarks"),
-            },
-        )
-
-    def _row_answered(row):
-        # Rows written before the status field existed have status=None and
-        # fall back to is_checked.
-        saved = row.status or ("Passed" if row.is_checked else None)
-        return saved in ("Passed", "Failed")
-
-    all_mandatory_answered = all(
-        _row_answered(row) for row in log_doc.items if row.is_mandatory
-    )
-
-    if all_mandatory_answered:
-        # PASS and FAIL are both valid responses: once every mandatory item
-        # has a result the checklist is Complete (submitted). Individual
-        # failures stay recorded on the rows for reporting.
-        log_doc.status = "Complete"
-        log_doc.completed_by = frappe.session.user
-        log_doc.completed_at = frappe.utils.now()
-    else:
-        log_doc.status = "In Progress"
-
-    log_doc.save()
-
-    # Role-based goal states take precedence: pending/failed goals keep the
-    # submission below Complete regardless of the legacy log status.
-    goal_status = _goal_submission_status()
-    if goal_status:
-        return {
-            "status": goal_status,
-            "name": log_doc.name,
-        }
-
     return {
-        "status": log_doc.status,
-        "name": log_doc.name,
+        "status": "In Progress" if incomplete else "Complete",
+        "name": None,
     }
 
 

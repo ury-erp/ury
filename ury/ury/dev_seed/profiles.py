@@ -188,13 +188,6 @@ def _seed_pos_profile(company_name, branch_name):
 
     pos_profile_name = branch_name
 
-    checklist_items = [
-        {"item_label": "Cash Drawer Counted", "applies_to": "Opening", "is_mandatory": 1},
-        {"item_label": "POS Terminal Powered On", "applies_to": "Opening", "is_mandatory": 1},
-        {"item_label": "Closing Cash Reconciled", "applies_to": "Closing", "is_mandatory": 1},
-        {"item_label": "Shift Handover Notes Logged", "applies_to": "Both", "is_mandatory": 0},
-    ]
-
     # MultiSelect table fields on POS Profile require a list of child rows,
     # not a plain string.
     role_permitted_rows = {"role_allowed_for_billing": "URY Cashier", "transfer_role_permissions": "URY Manager"}
@@ -245,10 +238,6 @@ def _seed_pos_profile(company_name, branch_name):
             doc_dict["applicable_for_users"] = [
                 {"doctype": "POS Profile User", "user": email, "default": 0}
                 for email in cashier_emails
-            ]
-        if meta.has_field("custom_checklist_items"):
-            doc_dict["custom_checklist_items"] = [
-                {"doctype": "URY Checklist Item", **row} for row in checklist_items
             ]
         for fieldname, role in role_permitted_rows.items():
             if meta.has_field(fieldname):
@@ -355,10 +344,6 @@ def _seed_pos_profile(company_name, branch_name):
             "applicable_for_users",
             [{"doctype": "POS Profile User", "user": email, "default": 0} for email in cashier_emails],
         )
-        dirty = True
-
-    if meta.has_field("custom_checklist_items") and not pos_doc.get("custom_checklist_items"):
-        pos_doc.set("custom_checklist_items", [{"doctype": "URY Checklist Item", **row} for row in checklist_items])
         dirty = True
 
     if dirty:

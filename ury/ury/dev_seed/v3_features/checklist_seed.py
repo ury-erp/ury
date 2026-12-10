@@ -1,11 +1,8 @@
 """Idempotent demo-data seed for POS opening/closing checklists.
 
-Creates a small set of ``URY Checklist Item`` rows on the demo POS Profile's
-``custom_checklist_items`` child table and a few ``URY POS Checklist Log``
-documents linked to that POS Profile.
-
-``URY Checklist Item`` is a child doctype used inside the POS Profile, so it
-is seeded by patching the profile rather than inserting standalone documents.
+Ensures a demo ``Quality Goal`` is linked on the demo POS Profile's
+``dependent_checklist`` child table for ``URY Cashier`` and creates a
+submitted ``Quality Review`` for the current user.
 
 Usage:
 
@@ -13,17 +10,15 @@ Usage:
 """
 
 import frappe
-from frappe.utils import now_datetime, today
+from frappe.utils import today
 
 
-CHECKLIST_ITEMS = [
-    {"item_label": "Count cash in drawer", "applies_to": "Opening", "is_mandatory": 1},
-    {"item_label": "Verify printer paper", "applies_to": "Opening", "is_mandatory": 1},
-    {"item_label": "Check table reservations", "applies_to": "Opening", "is_mandatory": 0},
-    {"item_label": "Reconcile cash", "applies_to": "Closing", "is_mandatory": 1},
-    {"item_label": "Print Z-report", "applies_to": "Closing", "is_mandatory": 1},
-    {"item_label": "Switch off KDS screens", "applies_to": "Closing", "is_mandatory": 0},
-]
+CHECKLIST_GOAL = "Cashier Opening Checklist"
+CHECKLIST_OBJECTIVES = (
+    "Count cash in drawer",
+    "Verify printer paper",
+    "Check table reservations",
+)
 
 
 def _get_branch_and_pos_profile():
@@ -38,96 +33,81 @@ def _get_branch_and_pos_profile():
     return branch_name, pos_profile
 
 
-def _ensure_checklist_items_on_profile(pos_profile_name):
-    """Add demo checklist items to the POS Profile's custom_checklist_items
-    child table if they are not already present."""
-    pos_doc = frappe.get_doc("POS Profile", pos_profile_name)
-    existing_labels = {row.item_label for row in pos_doc.get("custom_checklist_items", [])}
-
-    added = []
-    for item in CHECKLIST_ITEMS:
-        if item["item_label"] in existing_labels:
-            continue
-        pos_doc.append(
-            "custom_checklist_items",
+def _ensure_quality_goal():
+    if not frappe.db.exists("Quality Goal", CHECKLIST_GOAL):
+        goal = frappe.get_doc(
             {
-                "doctype": "URY Checklist Item",
-                "item_label": item["item_label"],
-                "applies_to": item["applies_to"],
-                "is_mandatory": item["is_mandatory"],
-            },
-        )
-        added.append(item["item_label"])
-
-    if added:
-        pos_doc.save(ignore_permissions=True)
-        print(f"  + Added {len(added)} checklist item(s) to POS Profile {pos_profile_name}")
-    return added
-
-
-def _seed_checklist_log(checklist_type, branch_name, pos_profile_name):
-    if not branch_name or not pos_profile_name:
-        return None
-
-    # Idempotency: one log per (profile, type, date).
-    name = frappe.db.get_value(
-        "URY POS Checklist Log",
-        {"pos_profile": pos_profile_name, "checklist_type": checklist_type, "shift_date": today()},
-        "name",
-    )
-    if name:
-        return None
-
-    pos_doc = frappe.get_doc("POS Profile", pos_profile_name)
-    items = []
-    for row in pos_doc.get("custom_checklist_items", []):
-        if row.applies_to not in (checklist_type, "Both"):
-            continue
-        items.append(
-            {
-                "doctype": "URY Checklist Log Item",
-                "item_label": row.item_label,
-                "is_mandatory": row.is_mandatory,
-                "is_checked": 1 if checklist_type == "Opening" else 0,
-                "remarks": "Demo seed" if checklist_type == "Opening" else "",
+                "doctype": "Quality Goal",
+                "goal": CHECKLIST_GOAL,
+                "frequency": "Daily",
+                "objectives": [{"objective": text} for text in CHECKLIST_OBJECTIVES],
             }
         )
+        goal.insert(ignore_permissions=True)
+        print(f"  + Created Quality Goal: {goal.name}")
+    return CHECKLIST_GOAL
 
-    if not items:
+
+def _ensure_dependent_row(pos_profile_name, goal):
+    pos_doc = frappe.get_doc("POS Profile", pos_profile_name)
+    existing = {
+        (row.quality_checklist, row.role)
+        for row in pos_doc.get("dependent_checklist", [])
+    }
+    if (goal, "URY Cashier") in existing:
+        return False
+
+    pos_doc.append(
+        "dependent_checklist",
+        {
+            "doctype": "Dependent Checklist",
+            "quality_checklist": goal,
+            "select_2": "POS Opening Entry",
+            "role": "URY Cashier",
+        },
+    )
+    pos_doc.save(ignore_permissions=True)
+    print(f"  + Added Dependent Checklist row to POS Profile {pos_profile_name}")
+    return True
+
+
+def _seed_goal_review(goal, branch_name):
+    if frappe.db.exists(
+        "Quality Review",
+        {"goal": goal, "branch": branch_name, "date": today(), "owner": frappe.session.user},
+    ):
         return None
 
-    doc = frappe.get_doc(
-        {
-            "doctype": "URY POS Checklist Log",
-            "pos_profile": pos_profile_name,
-            "branch": branch_name,
-            "checklist_type": checklist_type,
-            "shift_date": today(),
-            "status": "Complete" if checklist_type == "Opening" else "In Progress",
-            "completed_by": frappe.session.user,
-            "completed_at": now_datetime() if checklist_type == "Opening" else None,
-            "items": items,
-        }
-    )
-    doc.insert(ignore_permissions=True)
-    print(f"  + Created URY POS Checklist Log: {doc.name}")
-    return doc.name
+    review = frappe.new_doc("Quality Review")
+    review.goal = goal
+    review.branch = branch_name
+    review.date = today()
+    review.employee = frappe.session.user
+    for objective in frappe.get_doc("Quality Goal", goal).objectives:
+        review.append(
+            "reviews",
+            {
+                "objective": objective.objective,
+                "target": objective.target,
+                "uom": objective.uom,
+                "status": "Passed",
+            },
+        )
+    review.insert(ignore_permissions=True)
+    print(f"  + Created Quality Review: {review.name}")
+    return review.name
 
 
 def seed():
-    """Seed checklist items on the POS Profile and demo opening/closing logs."""
+    """Seed Dependent Checklist configuration and a submitted Quality Review."""
     branch_name, pos_profile = _get_branch_and_pos_profile()
 
     if not pos_profile:
         print("  No POS Profile found — skipping checklist seed.")
         return {"skipped": True}
 
-    added_items = _ensure_checklist_items_on_profile(pos_profile)
+    goal = _ensure_quality_goal()
+    added_row = _ensure_dependent_row(pos_profile, goal)
+    review = _seed_goal_review(goal, branch_name) if branch_name else None
 
-    logs = []
-    for checklist_type in ("Opening", "Closing"):
-        name = _seed_checklist_log(checklist_type, branch_name, pos_profile)
-        if name:
-            logs.append(name)
-
-    return {"added_items": added_items, "logs": logs}
+    return {"goal": goal, "added_dependent_row": added_row, "review": review}
