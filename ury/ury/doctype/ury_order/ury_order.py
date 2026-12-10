@@ -2189,10 +2189,14 @@ def sync_order(
     if order_type:
         invoice.order_type = order_type
 
-    # role_restricted_for_table_order blocks the Dine-In/table-order path
-    # entirely for this role, regardless of ownership/elevated access.
-    if invoice.order_type == "Dine In" and _has_role(
-        user_role, posprofile.role_restricted_for_table_order
+    # role_restricted_for_table_order stops this role from opening a Dine-In
+    # table order (a new order, or converting an order to Dine In). It may
+    # still add items to an existing Dine-In order; removing sent items stays
+    # governed by `remove_items` (see _can_remove_sent_items).
+    if (
+        invoice.order_type == "Dine In"
+        and (not invoice.name or order_type_change)
+        and _has_role(user_role, posprofile.role_restricted_for_table_order)
     ):
         frappe.throw(
             _("You are not permitted to take Dine In table orders."),
