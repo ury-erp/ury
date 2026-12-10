@@ -13,7 +13,7 @@ const getDashboardUrl = (roles: string[]): string => {
     return '/ury/production-board';
   }
 
-  const bootHome = (window as any)?.frappe?.boot?.ury_role_home_page as string | undefined;
+  const bootHome = (window as unknown as { frappe?: { boot?: { ury_role_home_page?: string } } })?.frappe?.boot?.ury_role_home_page;
   if (bootHome && !bootHome.startsWith('/pos')) {
     return bootHome;
   }

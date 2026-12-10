@@ -1,3 +1,4 @@
+import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import POSAccessRestricted from "./POSAccessRestricted";
@@ -11,7 +12,7 @@ vi.mock("../captain/hooks/useCaptainContext", () => ({
 }));
 
 vi.mock("@ury/ui", () => ({
-  Button: ({ children, onClick, variant, ...props }: any) => (
+  Button: ({ children, onClick, variant, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { variant?: string; children: React.ReactNode }) => (
     <button onClick={onClick} data-variant={variant} {...props}>{children}</button>
   ),
 }));
@@ -39,8 +40,12 @@ describe("POSAccessRestricted", () => {
       writable: true,
     });
     window.location.href = "";
-    (window as any).frappe = { boot: {} };
+    (window as unknown as { frappe: { boot: Record<string, unknown> } }).frappe = { boot: {} };
   });
+
+  const setBootHome = (path: string) => {
+    (window as unknown as { frappe: { boot: Record<string, unknown> } }).frappe.boot.ury_role_home_page = path;
+  };
 
   it("renders the restriction message", () => {
     render(<POSAccessRestricted roles={["URY Manager"]} />);
@@ -65,7 +70,7 @@ describe("POSAccessRestricted", () => {
   });
 
   it("uses boot role home page when available and not a POS path", () => {
-    (window as any).frappe.boot.ury_role_home_page = "/ury/production-board";
+    setBootHome("/ury/production-board");
     render(<POSAccessRestricted roles={["Some Role"]} />);
     fireEvent.click(screen.getByText("Back to Dashboard"));
     expect(window.location.href).toBe("/ury/production-board");
@@ -78,7 +83,7 @@ describe("POSAccessRestricted", () => {
   });
 
   it("does not use a POS home page from boot to avoid loops", () => {
-    (window as any).frappe.boot.ury_role_home_page = "/pos/dashboard";
+    setBootHome("/pos/dashboard");
     render(<POSAccessRestricted roles={["Some Role"]} />);
     fireEvent.click(screen.getByText("Back to Dashboard"));
     expect(window.location.href).toBe("/app");

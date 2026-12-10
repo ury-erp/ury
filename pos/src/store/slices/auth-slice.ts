@@ -36,7 +36,7 @@ export const buildLoginRedirectUrl = (pathname: string, search: string): string 
 /** True when the session user is a real authenticated user, not Guest or missing. */
 export const isAuthenticatedUser = (user?: string | null): boolean => Boolean(user && user !== 'Guest');
 
-export const createAuthSlice: StateCreator<AuthSlice> = (set, _get) => ({
+export const createAuthSlice: StateCreator<AuthSlice> = (set) => ({
   ...initialState,
 
   checkAuth: async () => {

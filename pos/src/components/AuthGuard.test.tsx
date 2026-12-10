@@ -1,3 +1,4 @@
+import React from "react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
 import AuthGuard from "./AuthGuard";
@@ -9,8 +10,8 @@ vi.mock("../store/root-store", () => ({
 }));
 
 vi.mock("@ury/ui", () => ({
-  Button: ({ children, ...props }: any) => <button {...props}>{children}</button>,
-  Spinner: ({ message }: any) => <div data-testid="spinner">{message}</div>,
+  Button: ({ children, ...props }: React.ButtonHTMLAttributes<HTMLButtonElement> & { children: React.ReactNode }) => <button {...props}>{children}</button>,
+  Spinner: ({ message }: { message?: React.ReactNode }) => <div data-testid="spinner">{message}</div>,
 }));
 
 vi.mock("lucide-react", () => ({

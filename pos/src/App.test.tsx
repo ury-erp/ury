@@ -101,7 +101,7 @@ vi.mock("./i18n", () => ({
 const mockUseRootStore = vi.fn();
 
 vi.mock("./store/root-store", () => ({
-  useRootStore: (selector?: (s: any) => any) => {
+  useRootStore: (selector?: (s: unknown) => unknown) => {
     const state = mockUseRootStore();
     return selector ? selector(state) : state;
   },
