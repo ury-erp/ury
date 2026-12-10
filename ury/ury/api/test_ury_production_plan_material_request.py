@@ -152,7 +152,8 @@ class TestGeneratePurchaseMaterialRequest(FrappeTestCase):
 		self.plan_docs = {}
 
 	def _run(self, departments, plan_by_department, outstanding_by_item=None, store_warehouse="Store WH - U",
-			 mode="Store", store_first=True, outstanding_by_plan_item=None, bin_qty=None, uom_config=None):
+			 mode="Store", store_first=True, outstanding_by_plan_item=None, bin_qty=None, uom_config=None,
+			 buffer_pcts=None):
 		outstanding_by_item = outstanding_by_item or {}
 		outstanding_by_plan_item = outstanding_by_plan_item or {}
 		# Store mode by default, so existing tests never read the site setting.
@@ -195,6 +196,7 @@ class TestGeneratePurchaseMaterialRequest(FrappeTestCase):
 				patch(f"{MOD}._existing_purchase_qty_by_item", return_value=outstanding_by_item), \
 				patch(f"{MOD}._existing_purchase_qty_by_plan_item", return_value=outstanding_by_plan_item), \
 				patch(f"{MOD}._purchase_uom_config", return_value=uom_config or STOCK_CONFIG), \
+				patch(f"{MOD}.get_item_buffer_percents", return_value=buffer_pcts or {}), \
 				bin_patch:
 			return generate_purchase_material_request_for_sales_plan("SP-0001")
 
@@ -678,6 +680,147 @@ class TestDepartmentWarehouseModes(FrappeTestCase):
 			self.assertEqual(len(blockers), 1)
 			self.assertEqual(blockers[0]["item_code"], "RICE")
 			self.assertEqual(blockers[0]["department"], "Main Kitchen")
+
+
+class TestBufferStockPurchase(FrappeTestCase):
+	"""Item Buffer Stock % on Purchase Material Requests (Store, Department, packets)."""
+
+	_run = TestGeneratePurchaseMaterialRequest._run
+
+	def setUp(self):
+		_FakeMaterialRequestDoc._created = []
+		_FakeChildRow._counter = 0
+		self.plan_docs = {}
+		self.plans = {"Main Kitchen": {"name": "MFG-PP-0001"}}
+		self.pcts = {"RICE": 10.0}
+
+	def test_store_mode_adds_buffer_to_requirement(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 5.0, ("RICE", "Store WH - U"): 2.0}
+		result = self._run(_single_department(required_qty=20.0), self.plans, bin_qty=bin_qty, buffer_pcts=self.pcts)
+		# shortage 15 + buffer 2 (10% of 20) - store 2 = 15.
+		self.assertEqual(result["rows"][0]["qty"], 15.0)
+		plan_row = self.plan_docs["MFG-PP-0001"].mr_items[0].fields
+		self.assertEqual(plan_row["custom_ury_base_demand_qty"], 20.0)
+		self.assertEqual(plan_row["custom_ury_buffer_qty"], 2.0)
+		self.assertEqual(plan_row["quantity"], 15.0)
+		mr_item = _FakeMaterialRequestDoc._created[0].fields["items"][0]
+		self.assertEqual(mr_item["custom_ury_buffer_qty"], 2.0)
+
+	def test_store_mode_buffer_with_no_stock_anywhere(self):
+		result = self._run(_single_department(required_qty=20.0), self.plans, bin_qty={}, buffer_pcts=self.pcts)
+		self.assertEqual(result["rows"][0]["qty"], 22.0)
+
+	def test_store_mode_split_across_departments_includes_buffer(self):
+		rows = [
+			_readiness_row("RICE", "Main Kitchen", department_shortage=15.0, store_shortage=20.0),
+			_readiness_row("RICE", "Tandoor", department_shortage=5.0, store_shortage=20.0),
+		]
+		allocations = _allocate_purchase_requirement(rows, 0.0, buffer_pct=10.0)
+		# 20 shortage + 2 buffer, split 16.5 / 5.5 by shortage + buffer weights.
+		self.assertAlmostEqual(sum(a["qty"] for a in allocations), 22.0)
+		self.assertAlmostEqual(sum(a["buffer_qty"] for a in allocations), 2.0)
+		by_department = {a["department"]: a for a in allocations}
+		self.assertAlmostEqual(by_department["Main Kitchen"]["qty"], 16.5)
+		self.assertAlmostEqual(by_department["Tandoor"]["buffer_qty"], 0.5)
+
+	def test_department_surplus_covering_its_buffer_buys_nothing(self):
+		# demand 10, department stock 12, 20% -> buffer 2 is covered by the surplus.
+		bin_qty = {("RICE", "Main Kitchen - WH"): 12.0, ("RICE", "Store WH - U"): 0.0}
+		result = self._run(
+			_single_department(required_qty=10.0), self.plans, bin_qty=bin_qty, buffer_pcts={"RICE": 20.0}
+		)
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(_FakeMaterialRequestDoc._created, [])
+
+	def test_two_departments_one_surplus_one_short(self):
+		surplus = dict(
+			_readiness_row("RICE", "Main Kitchen", department_shortage=0.0, store_shortage=9.0),
+			required_qty=10.0, department_available=12.0, store_available=3.0,
+		)
+		short = dict(
+			_readiness_row("RICE", "Tandoor", department_shortage=10.0, store_shortage=9.0),
+			required_qty=10.0, department_available=0.0, store_available=3.0,
+		)
+		allocations = _allocate_purchase_requirement([surplus, short], 0.0, buffer_pct=20.0)
+		# Tandoor buffered shortage 12; Main Kitchen's surplus covers its own buffer; Store has 3.
+		self.assertEqual(len(allocations), 1)
+		self.assertEqual(allocations[0]["department"], "Tandoor")
+		self.assertAlmostEqual(allocations[0]["qty"], 9.0)
+		self.assertAlmostEqual(allocations[0]["buffer_qty"], 2.0)
+
+	def test_department_bypass_adds_buffer_per_row(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 5.0, ("RICE", "Store WH - U"): 100.0}
+		result = self._run(
+			_single_department(required_qty=20.0), self.plans, mode="Department", store_first=False,
+			bin_qty=bin_qty, buffer_pcts=self.pcts, outstanding_by_plan_item={("MFG-PP-0001", "RICE"): 4.0},
+		)
+		# max(0, 20 + 2 - 5) - 4 outstanding = 13.
+		self.assertEqual(result["rows"][0]["qty"], 13.0)
+		plan_row = self.plan_docs["MFG-PP-0001"].mr_items[0].fields
+		self.assertEqual(plan_row["custom_ury_buffer_qty"], 2.0)
+
+	def test_buffer_is_applied_before_packet_rounding(self):
+		result = self._run(
+			_single_department(required_qty=20.0), self.plans, bin_qty={}, buffer_pcts=self.pcts,
+			uom_config=_packet_config(5.0),
+		)
+		# 22 Kg -> 5 packets (25 Kg); without buffer it would be 4 packets (20 Kg).
+		self.assertEqual(result["rows"][0]["purchase_qty"], 5.0)
+		self.assertEqual(result["rows"][0]["qty"], 25.0)
+		self.assertEqual(self.plan_docs["MFG-PP-0001"].mr_items[0].fields["custom_ury_buffer_qty"], 2.0)
+
+	def test_stock_covering_demand_plus_buffer_creates_nothing(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 5.0, ("RICE", "Store WH - U"): 17.0}
+		result = self._run(_single_department(required_qty=20.0), self.plans, bin_qty=bin_qty, buffer_pcts=self.pcts)
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(_FakeMaterialRequestDoc._created, [])
+
+	def test_department_stock_covering_demand_plus_buffer_creates_nothing(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 22.0}
+		result = self._run(
+			_single_department(required_qty=20.0), self.plans, mode="Department", store_first=False,
+			bin_qty=bin_qty, buffer_pcts=self.pcts,
+		)
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(_FakeMaterialRequestDoc._created, [])
+
+	def test_zero_or_unset_percent_is_unchanged(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 5.0}
+		for pcts in ({}, {"RICE": 0.0}):
+			_FakeMaterialRequestDoc._created = []
+			self.plan_docs = {}
+			result = self._run(_single_department(required_qty=20.0), self.plans, bin_qty=bin_qty, buffer_pcts=pcts)
+			self.assertEqual(result["rows"][0]["qty"], 15.0)
+			self.assertEqual(self.plan_docs["MFG-PP-0001"].mr_items[0].fields["custom_ury_buffer_qty"], 0.0)
+
+	def test_rerun_with_buffer_is_idempotent(self):
+		# First run requested 22 (20 + 2 buffer); the re-run sees that outstanding.
+		result = self._run(
+			_single_department(required_qty=20.0), self.plans, bin_qty={}, buffer_pcts=self.pcts,
+			outstanding_by_item={"RICE": 22.0},
+		)
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(_FakeMaterialRequestDoc._created, [])
+
+	def test_rerun_bypass_with_buffer_is_idempotent(self):
+		result = self._run(
+			_single_department(required_qty=20.0), self.plans, mode="Department", store_first=False,
+			bin_qty={}, buffer_pcts=self.pcts, outstanding_by_plan_item={("MFG-PP-0001", "RICE"): 22.0},
+		)
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(_FakeMaterialRequestDoc._created, [])
+
+	def test_readiness_output_is_not_changed_by_buffer(self):
+		from ury.ury.api.ury_production_readiness import compute_readiness
+
+		bin_qty = {("RICE", "Main Kitchen - WH"): 5.0, ("RICE", "Store WH - U"): 2.0}
+		with patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", side_effect=_bin_fake(bin_qty)):
+			before = compute_readiness(_single_department(required_qty=20.0), store_warehouse="Store WH - U")
+			self._run(_single_department(required_qty=20.0), self.plans, bin_qty=bin_qty, buffer_pcts=self.pcts)
+			after = compute_readiness(_single_department(required_qty=20.0), store_warehouse="Store WH - U")
+		self.assertEqual(before, after)
+		self.assertEqual(after["rows"][0]["required_qty"], 20.0)
+		self.assertEqual(after["rows"][0]["department_shortage"], 15.0)
 
 
 if __name__ == "__main__":
