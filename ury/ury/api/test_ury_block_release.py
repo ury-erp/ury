@@ -194,6 +194,12 @@ class TestBlockRelease(BatchTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			refresh_block_plan(self.plans[self.block1])
 
+	def test_draft_previous_block_is_not_carried(self):
+		# Block 1 is still Draft: its own plan covers its quantity, so nothing carries.
+		result = refresh_block_plan(self.plans[self.block2])
+		for row in result["rows"]:
+			self.assertEqual(flt(row.get("custom_ury_carried_shortfall")), 0)
+
 	def test_refresh_carries_shortfall(self):
 		self.submit(self.plans[self.block1])
 		row = frappe.get_all(
@@ -238,3 +244,4 @@ class TestSalesRunningAhead(unittest.TestCase):
 
 	def test_hard_never_runs_ahead(self):
 		self.assertEqual(self.run_ahead("Hard", {"A": 40}, {"A": 55}), {})
+

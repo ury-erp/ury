@@ -467,7 +467,10 @@ def refresh_block_plan(production_plan):
 	sales_plan_doc = frappe.get_doc(SALES_PLAN_DOCTYPE, plan.get(PLAN_SALES_PLAN_FIELD))
 	gate = _gate(plan)
 	snapshot = _demand_snapshot(plan)
-	carried = _carried_shortfalls(gate["previous_plan"], plan.get(PLAN_WAREHOUSE_FIELD))
+	# A Draft previous block still plans its own quantity; carrying its whole
+	# plan here would produce it twice. Only a submitted block can fall short.
+	previous = gate["previous_plan"] if not gate["previous_open"] else None
+	carried = _carried_shortfalls(previous, plan.get(PLAN_WAREHOUSE_FIELD))
 	for key, qty in _sales_running_ahead(plan, sales_plan_doc, snapshot, gate["earlier_plans"]).items():
 		carried[key] = flt(carried.get(key)) + qty
 
