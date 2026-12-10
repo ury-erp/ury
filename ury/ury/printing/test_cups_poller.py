@@ -7,6 +7,7 @@ publications, and Redis cleanup behave as specified.
 import time
 from unittest.mock import MagicMock, patch
 
+import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ury.ury.printing.print_job_monitor import (
@@ -411,6 +412,34 @@ class TestCupsPoller(FrappeTestCase):
         self.assertEqual(metadata["status"], PROCESSING)
         self.assertIn(job_id, self.fake.zsets.get(MONITOR_ZSET, {}))
         mock_finalize.assert_not_called()
+
+    @patch("ury.ury.printing.print_job_poller.get_cups_job_attributes")
+    @patch("ury.ury.printing.print_job_poller.frappe.publish_realtime")
+    def test_active_job_is_not_re_enqueued_and_waits_for_its_interval(self, mock_publish, mock_get_attrs):
+        """A still-printing job must not start another poll job (that loops on `default` and ignores
+        the 2-30 s interval); it is rescheduled in the monitor zset for the scheduler tick."""
+        job_id = "PJ-no-loop"
+        register_print_job(self._sample_metadata(job_id, status=PROCESSING))
+        mock_get_attrs.return_value = {
+            "job_state": IPP_JOB_PROCESSING,
+            "job_state_reasons": ["job-printing"],
+            "printer_uri": "ipp://127.0.0.1:631/printers/Printer-A",
+            "time_at_completed": None,
+        }
+
+        before = time.time()
+        # in_test short-circuits the old re-enqueue, so turn it off to exercise the real path.
+        in_test = frappe.flags.in_test
+        frappe.flags.in_test = False
+        try:
+            with patch("ury.ury.printing.print_job_poller.frappe.enqueue") as enqueue:
+                poll_single_print_job(job_id)
+        finally:
+            frappe.flags.in_test = in_test
+
+        enqueue.assert_not_called()
+        self.assertGreater(self.fake.zsets[MONITOR_ZSET][job_id], before)
+        self.assertEqual(get_print_job(job_id)["status"], PROCESSING)
 
     @patch("ury.ury.printing.print_job_poller.finalize_print_job")
     @patch("ury.ury.printing.print_job_poller.frappe.publish_realtime")

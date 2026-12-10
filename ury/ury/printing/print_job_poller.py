@@ -71,8 +71,8 @@ def poll_single_print_job(print_job_id):
     Order of operations:
     1. Always query CUPS first to catch completed/failed transitions.
     2. If terminal state reached -> finalize print job and stop monitoring.
-    3. If non-terminal and monitoring_deadline expired -> trigger still-printing alert & stop monitoring.
-    4. If non-terminal and within deadline -> schedule next check & re-enqueue background worker.
+    3. If non-terminal -> schedule the next check in the monitor zset; the scheduler tick polls it when due.
+       Monitoring has no artificial timeout (see test_active_job_continues_monitoring_without_timeout).
     """
     if not acquire_job_lock(print_job_id):
         return
@@ -184,16 +184,11 @@ def poll_single_print_job(print_job_id):
                 stop_monitoring_print_job(print_job_id)
                 return
 
-            # Non-terminal -> schedule next check & re-enqueue background worker
+            # Non-terminal -> schedule the next check in the monitor zset. The scheduler tick
+            # (`poll_active_print_jobs`) polls it when due. Do NOT re-enqueue this job here:
+            # an immediate re-enqueue ignores the interval and loops on the `default` queue,
+            # and every scheduler tick would start one more loop for the same print.
             schedule_next_check(print_job_id, new_state, retry_count)
-            if not frappe.flags.in_test:
-                frappe.enqueue(
-                    "ury.ury.printing.print_job_poller.poll_single_print_job",
-                    print_job_id=print_job_id,
-                    queue="default",
-                    timeout=60,
-                    enqueue_after_commit=False,
-                )
         except Exception:
             frappe.logger("printing").warning(
                 {"event": "poll_single_print_job_failed", "print_job_id": print_job_id},
