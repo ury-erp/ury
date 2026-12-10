@@ -76,8 +76,10 @@ Submission validity: all mandatory answered + FAIL remarks
   lowest configured rank. Unranked roles are outside the sequence.
 - **Completion storage**: `Quality Review` per user/goal/branch/date; one
   `reviews` row per objective (`Passed`/`Failed` + remark). Resubmits update the
-  same review. Legacy path also writes `URY POS Checklist Log` items (with the
-  `status` Select; `is_checked` kept in sync for backward compatibility).
+  same review.
+- **Removed legacy path**: POS Profile `custom_checklist_items` (`URY Checklist Item`)
+  and its `URY POS Checklist Log` write path have been removed. Historical
+  `URY POS Checklist Log` records are retained for audit only.
 
 ## Scoping
 
