@@ -559,6 +559,10 @@ fixtures = [
                     # complete rather than lossy.
                     "BOM-custom_bom_revision",
                     "Item-custom_opportunity_costs",
+                    "Item-custom_ury_buffer_stock_percent",
+                    "Material Request Plan Item-custom_ury_base_demand_qty",
+                    "Material Request Plan Item-custom_ury_buffer_qty",
+                    "Material Request Item-custom_ury_buffer_qty",
                     "POS Invoice-custom_split_from",
                     "POS Invoice-custom_split_group",
                     "Stock Entry-custom_ury_batch_request",
