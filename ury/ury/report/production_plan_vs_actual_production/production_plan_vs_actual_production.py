@@ -122,8 +122,13 @@ def build_row(line, sequences):
 
 
 def planner_override(approved_qty, suggested_qty):
-	"""Return approved - suggested; None until the plan is submitted."""
-	if approved_qty is None:
+	"""Return approved - suggested; None until the plan is submitted.
+
+	A row with no suggestion (created before batch sizing, or not batch-sized)
+	has nothing to override, so it is None too. A sized row never suggests 0:
+	ERPNext refuses a zero-quantity plan row, so no such row exists.
+	"""
+	if approved_qty is None or flt(suggested_qty) <= 0:
 		return None
 	return flt(approved_qty - suggested_qty, 3)
 

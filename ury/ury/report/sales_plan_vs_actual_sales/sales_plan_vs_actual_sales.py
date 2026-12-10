@@ -206,6 +206,9 @@ def build_rows(planned, actual, departments, item_names, department=None):
 
 		planned_qty = flt(planned.get(key))
 		actual_qty = flt(actual.get(key))
+		if not planned_qty and not actual_qty:
+			# Neither planned nor net sold (e.g. a sale fully returned): no signal.
+			continue
 		variance, variance_pct = variance_of(planned_qty, actual_qty)
 		rows.append({
 			"date": date,

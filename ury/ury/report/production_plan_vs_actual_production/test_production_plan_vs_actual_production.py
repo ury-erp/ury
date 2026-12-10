@@ -35,6 +35,9 @@ class TestVarianceHelpers(unittest.TestCase):
 	def test_planner_override_is_approved_minus_suggested(self):
 		self.assertEqual(planner_override(12, 10), 2.0)
 
+	def test_override_blank_without_suggestion(self):
+		self.assertIsNone(planner_override(2, 0))
+
 	def test_override_and_gap_blank_before_submit(self):
 		self.assertIsNone(planner_override(None, 10))
 		self.assertIsNone(execution_gap(8, None))
