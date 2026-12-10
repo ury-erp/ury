@@ -1,6 +1,14 @@
 import unittest
 
-from ury.ury.api.ury_batch_calc import issue_request_qty, net_demand, production_qty, round_up_to_multiple
+import frappe
+from ury.ury.api.ury_batch_calc import (
+	issue_request_qty,
+	net_demand,
+	production_qty,
+	round_up_to_multiple,
+	size_production,
+	validate_batch_rules,
+)
 
 
 class TestMinimumProductionQty(unittest.TestCase):
@@ -40,3 +48,54 @@ class TestMinimumProductionQty(unittest.TestCase):
 		self.assertEqual(issue_request_qty(7.8, 0, 5), 10)
 		self.assertEqual(issue_request_qty(7.8, 2.8, 5), 5)
 		self.assertEqual(issue_request_qty(7.8, 0, 0), 7.8)
+
+
+class TestSizeProduction(unittest.TestCase):
+	def test_size_production_examples(self):
+		expected = {0: 0, 2: 0, 3: 0, 4: 20, 5: 20, 10: 20, 13: 20, 14: 20, 25: 30, 33: 30, 34: 40}
+		for demand, final in expected.items():
+			result = size_production(demand, 0, 0, 10, 3, 20)
+			self.assertEqual(result["final_qty"], final, f"demand {demand}")
+		self.assertTrue(size_production(5, 0, 0, 10, 3, 20)["minimum_applied"])
+		self.assertFalse(size_production(25, 0, 0, 10, 3, 20)["minimum_applied"])
+
+	def test_size_production_carry_and_stock(self):
+		result = size_production(10, 4, 6, 5, 0, 0)
+		self.assertEqual(result["net_qty"], 8)
+		self.assertEqual(result["rounded_qty"], 10)
+		self.assertEqual(result["final_qty"], 10)
+		result = size_production(3, 0, 5, 5, 0, 0)
+		self.assertEqual(result["net_qty"], 0)
+		self.assertEqual(result["rounded_qty"], 0)
+		self.assertEqual(result["final_qty"], 0)
+
+	def test_size_production_no_batch(self):
+		self.assertEqual(size_production(7.3, 0, 0, 0, 0, 0)["final_qty"], 7.3)
+		self.assertEqual(size_production(7.3, 0, 0, 0, 0, 0, whole_number=True)["final_qty"], 8)
+
+	def test_size_production_minimum_only(self):
+		result = size_production(2, 0, 0, 0, 0, 6)
+		self.assertEqual(result["final_qty"], 6)
+		self.assertTrue(result["minimum_applied"])
+		result = size_production(0, 0, 0, 0, 0, 6)
+		self.assertEqual(result["final_qty"], 0)
+		self.assertFalse(result["minimum_applied"])
+
+	def test_size_production_decimal(self):
+		self.assertEqual(size_production(7.81, 0, 0, 0.1, 0, 0)["final_qty"], 7.9)
+
+
+class TestValidateBatchRules(unittest.TestCase):
+	def test_validate_batch_rules(self):
+		with self.assertRaises(frappe.ValidationError):
+			validate_batch_rules(-10, 3, 20)
+		with self.assertRaises(frappe.ValidationError):
+			validate_batch_rules(10, -3, 20)
+		with self.assertRaises(frappe.ValidationError):
+			validate_batch_rules(0, 3, 20)
+		with self.assertRaises(frappe.ValidationError):
+			validate_batch_rules(10, 10, 20)
+		with self.assertRaises(frappe.ValidationError):
+			validate_batch_rules(2.5, 0, 0, whole_number=True)
+		validate_batch_rules(10, 3, 20)
+		validate_batch_rules(10, 3, 20, whole_number=True)
