@@ -74,6 +74,7 @@ the behavior this documents.
 """
 
 import frappe
+from frappe.query_builder.functions import Sum
 from frappe.utils import now_datetime
 
 from ury.ury.api.ury_reservation_service import (
@@ -108,6 +109,32 @@ def active_ury_reservation_qty(item_code, warehouse, company):
 		fields=["qty"],
 	)
 	return sum(row.get("qty") or 0 for row in rows)
+
+
+def active_ury_reservation_qty_by_item(item_codes, warehouses, company=None):
+	"""Batched `active_ury_reservation_qty`: ``{item_code: qty}`` summed over `warehouses`.
+
+	One grouped query for many items and warehouses, with the same status
+	filter (`ACTIVE_STATUSES`) and field names as `active_ury_reservation_qty`.
+	`company` is optional; when given it scopes the reservations like the
+	per-item helper. Items without active reservations are left out.
+	"""
+	item_codes = list({code for code in (item_codes or []) if code})
+	warehouses = list({wh for wh in (warehouses or []) if wh})
+	if not item_codes or not warehouses:
+		return {}
+	Reservation = frappe.qb.DocType(RESERVATION_DOCTYPE)
+	query = (
+		frappe.qb.from_(Reservation)
+		.select(Reservation.component_item, Sum(Reservation.qty).as_("qty"))
+		.where(Reservation.component_item.isin(item_codes))
+		.where(Reservation.warehouse.isin(warehouses))
+		.where(Reservation.status.isin(list(ACTIVE_STATUSES)))
+		.groupby(Reservation.component_item)
+	)
+	if company:
+		query = query.where(Reservation.company == company)
+	return {row["component_item"]: row["qty"] or 0 for row in query.run(as_dict=True)}
 
 
 def get_allocatable_qty(item_code, warehouse, company):

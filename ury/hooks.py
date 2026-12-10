@@ -272,6 +272,9 @@ doc_events = {
         "on_cancel": "ury.ury.hooks.ury_pos_invoice.on_trash",
         "on_trash": "ury.ury.hooks.ury_pos_invoice.on_trash",
     },
+    "Material Request": {
+        "on_submit": "ury.ury.api.ury_purchase_schedule.on_material_request_submit",
+    },
     "POS Profile": {"validate": "ury.ury.hooks.ury_pos_profile.validate"},
     "Sales Invoice": {
         "validate": "ury.ury.hooks.ury_sales_invoice.validate",
@@ -381,6 +384,7 @@ scheduler_events = {
 	"daily": [
 		"ury.ury.services.yield_check_reminders.notify_overdue_yield_checks",
 		"ury.chairman_jobs.purge_chairman_audio",
+		"ury.ury.api.ury_purchase_schedule.create_due_purchase_cycles",
 	],
 # 	"all": [
 # 		"ury.tasks.all"
@@ -548,6 +552,14 @@ fixtures = [
                     "Material Request Plan Item-custom_ury_base_demand_qty",
                     "Material Request Plan Item-custom_ury_buffer_qty",
                     "Material Request Item-custom_ury_buffer_qty",
+                    "Material Request-custom_ury_purchase_schedule",
+                    "Material Request-custom_ury_cycle_date",
+                    "Material Request Item-custom_ury_purchase_projection_section",
+                    "Material Request Item-custom_ury_avg_daily_consumption",
+                    "Material Request Item-custom_ury_coverage_days",
+                    "Material Request Item-custom_ury_forecast_qty",
+                    "Material Request Item-custom_ury_projected_available",
+                    "Material Request Item-custom_ury_suggested_qty",
                     "POS Invoice-custom_split_from",
                     "POS Invoice-custom_split_group",
                     "Stock Entry-custom_ury_batch_request",
