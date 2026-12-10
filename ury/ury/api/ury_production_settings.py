@@ -50,9 +50,13 @@ def production_job_stale_minutes():
 
 
 def get_max_buffer_stock_percent():
-	"""Upper limit for Item Buffer Stock %; 100 when unset."""
+	"""Upper limit for Item Buffer Stock %; 100 when unset.
+
+	Frappe returns 0.0 (not None) for a Percent single that was never saved, so
+	a falsy value means "not configured", as for the other numeric settings here.
+	"""
 	value = frappe.db.get_single_value("URY Production Settings", "max_buffer_stock_percent")
-	return 100.0 if value is None else float(value)
+	return float(value) if value else 100.0
 
 
 def get_manufacture_trigger_time():
