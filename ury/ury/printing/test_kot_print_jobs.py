@@ -1,14 +1,14 @@
 # Copyright (c) 2026, Tridz Technologies Pvt. Ltd. and contributors
 # See license.txt
 
-"""KOT and waiter-slip printing after commit in one priority job per transaction
+"""KOT and waiter-slip printing after commit in one priority job per order
 (tracks/sa-sync-order-performance, Plan v2). Mock-based, no data written."""
 
 import unittest
 from unittest.mock import MagicMock, patch
 
 import frappe
-from rq.timeouts import JobTimeoutException
+from rq.timeouts import BaseTimeoutException, JobTimeoutException
 
 from ury.ury.doctype.ury_kot import ury_kot
 from ury.ury.printing import kot_print_jobs as jobs
@@ -48,16 +48,15 @@ class _TransactionCase(unittest.TestCase):
 			p.stop()
 		jobs._take()
 
+	def _run_flush(self, queue="pos"):
+		"""Run the after_commit callbacks with the print queue fixed. Returns the frappe.enqueue mock."""
+		with patch(f"{J}.frappe.enqueue") as enqueue, patch(f"{J}.get_print_queue", return_value=queue):
+			self.after_commit.run()
+		return enqueue
+
 
 class TestQueueAndFlush(_TransactionCase):
 	ROUTES = {"P-KITCHEN": [["KOT-1", "Kitchen"], ["KOT-2", "Kitchen"]], "P-BAR": [["KOT-1", "Bar"]]}
-
-	def _flush(self, routes=None, queue="pos", **patches):
-		with patch(f"{J}.frappe.enqueue") as enqueue, patch(f"{J}.get_print_queue", return_value=queue), patch(
-			f"{J}._prints_by_printer", return_value=routes if routes is not None else self.ROUTES
-		) as routing:
-			self.after_commit.run()
-		return enqueue, routing
 
 	def test_on_submit_queues_print_and_does_not_print_inline(self):
 		doc = MagicMock()
@@ -68,42 +67,62 @@ class TestQueueAndFlush(_TransactionCase):
 		doc.print_kot_on_printer.assert_not_called()
 		doc.kotDisplayRealtime.assert_called_once()
 		enqueue.assert_not_called()
-		enqueue, _ = self._flush({"P-1": [["KOT-1", "F"]]})
+		enqueue = self._run_flush()
 		enqueue.assert_called_once()
 
-	def test_one_at_front_pos_job_per_printer_and_waiter_slips_last(self):
+	def test_one_order_enqueues_one_at_front_pos_job_with_items_in_submit_order(self):
 		jobs.queue_kot_print("KOT-1")
 		jobs.queue_kot_print("KOT-2")
 		jobs.queue_kot_print("KOT-1")
-		jobs.queue_waiter_slip("INV-1", ["KOT-1", "KOT-2"], "T1")
+		jobs.queue_kot_print("KOT-3")
+		jobs.queue_waiter_slip("INV-1", ["KOT-1", "KOT-2", "KOT-3"], "T1")
 		self.assertEqual(len(self.after_commit.funcs), 1)
 
-		enqueue, routing = self._flush()
+		enqueue = self._run_flush()
 
-		routing.assert_called_once_with(["KOT-1", "KOT-2"])
-		calls = enqueue.call_args_list
-		# at_front: last enqueued runs first. Slips first (run last), then
-		# printers in reverse (first KOT's printer runs first).
+		enqueue.assert_called_once()
+		self.assertEqual(enqueue.call_args.args[0], jobs.ORDER_PRINT_JOB)
+		self.assertEqual(enqueue.call_args.kwargs["queue"], "pos")
+		self.assertIs(enqueue.call_args.kwargs["at_front"], True)
+		# 3 KOTs x 2 + 1 slip = 7 prints
+		self.assertEqual(enqueue.call_args.kwargs["timeout"], jobs.PRINT_TIMEOUT_SECONDS * 7)
 		self.assertEqual(
-			[(c.args[0], c.kwargs.get("printer")) for c in calls],
-			[(jobs.WAITER_SLIP_JOB, None), (jobs.PRINTER_JOB, "P-BAR"), (jobs.PRINTER_JOB, "P-KITCHEN")],
+			enqueue.call_args.kwargs["items"],
+			[
+				{"type": "kot", "id": "KOT-1"},
+				{"type": "kot", "id": "KOT-2"},
+				{"type": "kot", "id": "KOT-3"},
+				{
+					"type": "waiter_slip",
+					"id": "INV-1",
+					"kot_names": ["KOT-1", "KOT-2", "KOT-3"],
+					"restaurant_table": "T1",
+				},
+			],
 		)
-		self.assertTrue(all(c.kwargs["queue"] == "pos" and c.kwargs["at_front"] for c in calls))
-		self.assertEqual(calls[2].kwargs["prints"], [["KOT-1", "Kitchen"], ["KOT-2", "Kitchen"]])
-		self.assertEqual(
-			calls[0].kwargs["waiter_slips"],
-			[{"invoice_id": "INV-1", "kot_names": ["KOT-1", "KOT-2"], "restaurant_table": "T1"}],
-		)
+
+	def test_flush_does_no_routing_or_doc_loading(self):
+		jobs.queue_kot_print("KOT-1")
+		jobs.queue_waiter_slip("INV-1", ["KOT-1"], "T1")
+
+		with patch(f"{J}._prints_by_printer", return_value=self.ROUTES) as routing, patch(
+			f"{J}.frappe.get_doc"
+		) as get_doc:
+			enqueue = self._run_flush()
+
+		routing.assert_not_called()
+		get_doc.assert_not_called()
+		enqueue.assert_called_once()
 
 	def test_rollback_discards_queue(self):
 		jobs.queue_kot_print("KOT-1")
 		self.after_rollback.run()
-		enqueue, _ = self._flush()
+		enqueue = self._run_flush()
 		enqueue.assert_not_called()
 
 	def test_next_transaction_registers_again(self):
 		jobs.queue_kot_print("KOT-1")
-		self._flush()
+		self._run_flush()
 		jobs.queue_kot_print("KOT-2")
 		self.assertEqual(len(self.after_commit.funcs), 1)
 
@@ -112,37 +131,28 @@ class TestQueueAndFlush(_TransactionCase):
 		jobs.queue_waiter_slip("INV-1", ["KOT-1"], "T1")
 		with patch(f"{J}.frappe.enqueue", side_effect=Exception("redis down")), patch(
 			f"{J}.frappe.log_error"
-		), patch(f"{J}._prints_by_printer", return_value={"P-1": [["KOT-1", "F"]]}), patch(
+		) as log_error, patch(f"{J}._prints_by_printer", return_value={"P-1": [["KOT-1", "F"]]}), patch(
 			f"{J}.print_on_printer"
 		) as on_printer, patch(f"{J}.print_waiter_slips") as slips:
 			self.after_commit.run()
-		on_printer.assert_called_once_with(printer="P-1", prints=[["KOT-1", "F"]])
-		slips.assert_called_once()
-
-	def test_routing_failure_falls_back_to_one_job(self):
-		jobs.queue_kot_print("KOT-1")
-		with patch(f"{J}.frappe.enqueue") as enqueue, patch(f"{J}.get_print_queue", return_value="pos"), patch(
-			f"{J}._prints_by_printer", side_effect=Exception("db")
-		), patch(f"{J}.frappe.log_error"):
-			self.after_commit.run()
-		enqueue.assert_called_once()
-		self.assertEqual(enqueue.call_args.args[0], jobs.PRINT_JOB)
-		self.assertEqual(enqueue.call_args.kwargs["kot_names"], ["KOT-1"])
+		log_error.assert_called_once()
+		on_printer.assert_called_once_with("P-1", [["KOT-1", "F"]])
+		slips.assert_called_once_with([{"invoice_id": "INV-1", "kot_names": ["KOT-1"], "restaurant_table": "T1"}])
 
 	def test_print_flush_registered_after_menu_availability_flush_is_enqueued_last(self):
 		"""Menu availability update is queued during reservation, before KOT submit. after_commit
 		runs in registration order, so on the shared `short` fallback the print
-		jobs are enqueued last and, being at_front too, run first."""
+		job is enqueued last and, being at_front too, runs first."""
 		from ury.ury.api import ury_bom_compiler
 
 		ury_bom_compiler._take_pending_menu_availability_updates()
 		ury_bom_compiler._queue_menu_availability_update("FLOUR", "Branch A", "Company A", top_level_item="MENU-A")
 		jobs.queue_kot_print("KOT-1")
 
-		enqueue, _ = self._flush({"P-1": [["KOT-1", "F"]]}, queue="short")
+		enqueue = self._run_flush(queue="short")
 
 		methods = [c.args[0] for c in enqueue.call_args_list]
-		self.assertEqual(methods, ["ury.ury.api.ury_bom_compiler.publish_pending_menu_availability_updates", jobs.PRINTER_JOB])
+		self.assertEqual(methods, ["ury.ury.api.ury_bom_compiler.publish_pending_menu_availability_updates", jobs.ORDER_PRINT_JOB])
 		self.assertTrue(all(c.kwargs["at_front"] and c.kwargs["queue"] == "short" for c in enqueue.call_args_list))
 
 
@@ -167,6 +177,72 @@ class TestPrintQueue(unittest.TestCase):
 		for conf in (frappe._dict(), frappe._dict(workers={}), frappe._dict(workers={"other": {}})):
 			with patch(f"{J}.frappe.get_conf", return_value=conf):
 				self.assertEqual(jobs.get_print_queue(), "short")
+
+
+class TestPrintOrder(unittest.TestCase):
+	ROUTES = {"P-KITCHEN": [["KOT-1", "Kitchen"], ["KOT-2", "Kitchen"]], "P-BAR": [["KOT-1", "Bar"]]}
+	ITEMS = [
+		{"type": "kot", "id": "KOT-1"},
+		{"type": "kot", "id": "KOT-2"},
+		{"type": "waiter_slip", "id": "INV-1", "kot_names": ["KOT-1", "KOT-2"], "restaurant_table": "T1"},
+	]
+	SLIP = {"invoice_id": "INV-1", "kot_names": ["KOT-1", "KOT-2"], "restaurant_table": "T1"}
+
+	def test_prints_each_printer_in_order_then_waiter_slips_last(self):
+		order = []
+		with patch(f"{J}._prints_by_printer", return_value=self.ROUTES) as routing, patch(
+			f"{J}.print_on_printer", side_effect=lambda printer, prints: order.append(("printer", printer, prints))
+		), patch(f"{J}.print_waiter_slips", side_effect=lambda slips: order.append(("slips", slips))):
+			jobs.print_order(self.ITEMS)
+
+		routing.assert_called_once_with(["KOT-1", "KOT-2"])
+		self.assertEqual(
+			order,
+			[
+				("printer", "P-KITCHEN", [["KOT-1", "Kitchen"], ["KOT-2", "Kitchen"]]),
+				("printer", "P-BAR", [["KOT-1", "Bar"]]),
+				("slips", [self.SLIP]),
+			],
+		)
+
+	def test_routing_failure_prints_everything_via_print_pending_in_the_same_job(self):
+		with patch(f"{J}._prints_by_printer", side_effect=Exception("db")), patch(
+			f"{J}.frappe.log_error"
+		) as log_error, patch(f"{J}.print_pending") as print_pending, patch(f"{J}.print_on_printer") as on_printer, patch(
+			f"{J}.print_waiter_slips"
+		) as slips:
+			jobs.print_order(self.ITEMS)
+
+		log_error.assert_called_once()
+		print_pending.assert_called_once_with(kot_names=["KOT-1", "KOT-2"], waiter_slips=[self.SLIP])
+		on_printer.assert_not_called()
+		slips.assert_not_called()
+
+	def test_routing_timeout_propagates_and_does_not_fall_back(self):
+		with patch(f"{J}._prints_by_printer", side_effect=BaseTimeoutException("timeout")), patch(
+			f"{J}.frappe.log_error"
+		) as log_error, patch(f"{J}.print_pending") as print_pending:
+			with self.assertRaises(BaseTimeoutException):
+				jobs.print_order(self.ITEMS)
+
+		print_pending.assert_not_called()
+		log_error.assert_not_called()
+
+	def test_ignores_unknown_item_types_and_accepts_empty_items(self):
+		items = [{"type": "mystery", "id": "X"}, {"type": "kot", "id": "KOT-1"}]
+		with patch(f"{J}._prints_by_printer", return_value={}) as routing, patch(
+			f"{J}.print_on_printer"
+		) as on_printer, patch(f"{J}.print_waiter_slips") as slips:
+			jobs.print_order(items)
+			routing.assert_called_once_with(["KOT-1"])
+			on_printer.assert_not_called()
+			slips.assert_called_once_with([])
+
+			routing.reset_mock()
+			slips.reset_mock()
+			jobs.print_order([])
+			routing.assert_called_once_with([])
+			slips.assert_called_once_with([])
 
 
 class TestPrintPending(unittest.TestCase):
@@ -261,38 +337,38 @@ class TestJobTimeout(_TransactionCase):
 	JobTimeoutException is an Exception) leaves later prints with no alarm, and RQ then
 	kills the horse: "Work-horse terminated unexpectedly; waitpid returned None"."""
 
-	def test_jobs_get_a_timeout_per_print(self):
+	def test_order_job_gets_a_timeout_per_print(self):
 		jobs.queue_kot_print("KOT-1")
 		jobs.queue_kot_print("KOT-2")
 		jobs.queue_waiter_slip("INV-1", ["KOT-1", "KOT-2"], "T1")
-		routes = {"P-KITCHEN": [["KOT-1", "K"], ["KOT-2", "K"]], "P-BAR": [["KOT-1", "B"]]}
-		with patch(f"{J}.frappe.enqueue") as enqueue, patch(f"{J}.get_print_queue", return_value="pos"), patch(
-			f"{J}._prints_by_printer", return_value=routes
-		):
-			self.after_commit.run()
-		timeouts = {(c.args[0], c.kwargs.get("printer")): c.kwargs["timeout"] for c in enqueue.call_args_list}
+		enqueue = self._run_flush()
 		per_print = jobs.PRINT_TIMEOUT_SECONDS
-		self.assertEqual(timeouts[(jobs.WAITER_SLIP_JOB, None)], per_print)
-		self.assertEqual(timeouts[(jobs.PRINTER_JOB, "P-KITCHEN")], 2 * per_print)
-		self.assertEqual(timeouts[(jobs.PRINTER_JOB, "P-BAR")], per_print)
+		# 2 KOTs x 2 + 1 slip = 5 prints
+		self.assertEqual(enqueue.call_args.kwargs["timeout"], 5 * per_print)
 
-	def test_fallback_job_timeout_covers_kots_and_slips(self):
-		jobs.queue_kot_print("KOT-1")
-		jobs.queue_waiter_slip("INV-1", ["KOT-1"], "T1")
-		with patch(f"{J}.frappe.enqueue") as enqueue, patch(f"{J}.get_print_queue", return_value="pos"), patch(
-			f"{J}._prints_by_printer", side_effect=Exception("routing")
-		), patch(f"{J}.frappe.log_error"):
-			self.after_commit.run()
-		enqueue.assert_called_once()
-		self.assertEqual(enqueue.call_args.kwargs["timeout"], 2 * jobs.PRINT_TIMEOUT_SECONDS)
+	def test_job_timeout_is_at_least_one_print(self):
+		self.assertEqual(jobs._job_timeout(0), jobs.PRINT_TIMEOUT_SECONDS)
 
 	def test_inline_fallback_does_not_pass_timeout_to_the_print_function(self):
 		jobs.queue_kot_print("KOT-1")
 		with patch(f"{J}.frappe.enqueue", side_effect=Exception("redis down")), patch(f"{J}.frappe.log_error"), patch(
-			f"{J}._prints_by_printer", return_value={"P-1": [["KOT-1", "F"]]}
-		), patch(f"{J}.print_on_printer") as on_printer:
+			f"{J}.print_order"
+		) as print_order:
 			self.after_commit.run()
-		on_printer.assert_called_once_with(printer="P-1", prints=[["KOT-1", "F"]])
+		print_order.assert_called_once()
+		self.assertEqual(print_order.call_args.kwargs, {"items": [{"type": "kot", "id": "KOT-1"}]})
+
+	def test_print_order_stops_at_the_timeout_while_printing(self):
+		items = [{"type": "kot", "id": "KOT-1"}, {"type": "waiter_slip", "id": "INV-1", "kot_names": ["KOT-1"], "restaurant_table": "T1"}]
+		routes = {"P-1": [["KOT-1", "F"]], "P-2": [["KOT-1", "G"]]}
+		with patch(f"{J}._prints_by_printer", return_value=routes), patch(
+			f"{J}.print_on_printer", side_effect=JobTimeoutException("timeout")
+		) as on_printer, patch(f"{J}.print_waiter_slips") as slips, patch(f"{J}.frappe.log_error") as log_error:
+			with self.assertRaises(JobTimeoutException):
+				jobs.print_order(items)
+		on_printer.assert_called_once()
+		slips.assert_not_called()
+		log_error.assert_not_called()
 
 	def test_print_on_printer_stops_at_the_timeout(self):
 		kot = MagicMock()
