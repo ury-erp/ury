@@ -27,6 +27,15 @@ const initialState: AuthState = {
   error: null,
 };
 
+/** Build a login URL that returns the user to the current POS path after authentication. */
+export const buildLoginRedirectUrl = (pathname: string, search: string): string => {
+  const returnPath = `${pathname}${search}` || '/pos';
+  return `/login?redirect-to=${encodeURIComponent(returnPath)}`;
+};
+
+/** True when the session user is a real authenticated user, not Guest or missing. */
+export const isAuthenticatedUser = (user?: string | null): boolean => Boolean(user && user !== 'Guest');
+
 export const createAuthSlice: StateCreator<AuthSlice> = (set, _get) => ({
   ...initialState,
 
@@ -34,10 +43,10 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, _get) => ({
     try {
       set({ isLoading: true, error: null });
       const response = await getLoggedUser();
-      
-      if (!response) {
-        // If no user is logged in, redirect to login
-        window.location.href = '/login?redirect-to=%2Fpos';
+
+      if (!isAuthenticatedUser(response)) {
+        // If no user is logged in or the session is Guest, redirect to login
+        window.location.href = buildLoginRedirectUrl(window.location.pathname, window.location.search);
         return;
       }
 
@@ -53,13 +62,13 @@ export const createAuthSlice: StateCreator<AuthSlice> = (set, _get) => ({
         isLoading: false,
       });
     } catch (error) {
-      set({ 
+      set({
         error: (error as Error).message,
         isLoading: false,
         user: null,
       });
-      // Redirect to login on error
-      window.location.href = '/login?redirect-to=%2Fapp';
+      // Redirect to login on error, preserving the current path
+      window.location.href = buildLoginRedirectUrl(window.location.pathname, window.location.search);
     }
   },
 
