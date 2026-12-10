@@ -76,6 +76,16 @@ Appending to ``mr_items`` on an already-submitted Production Plan (D14) uses
 warehouse in both Department modes (the receive location of the Purchase).
 The Purchase destination is therefore always carried by ``warehouse``.
 
+## Block departments (URY Production Blocks)
+
+A department with URY Production Blocks has one Production Plan per block.
+Its Purchase requirement is the whole day: its bucket is the merge of every
+live current-snapshot block plan (``_merge_buckets``), Drafts included.
+Purchase rows link to the department's first block plan (lowest ``sequence``),
+and netting counts outstanding Purchase rows on all of its block plans. Block
+plans exist only from Sales Plan lock, so this Purchase runs at lock although
+nothing is submitted yet.
+
 ## Idempotency (D15)
 
 Each Purchase MR is inserted **and submitted** on creation -- never a draft.
@@ -92,9 +102,11 @@ its demand rows; this module never special-cases ``sourcing_mode``.
 """
 
 import frappe
+
+from ury.ury.api.ury_production_stock_offset import frozen_offsets
 from frappe import _
 from frappe.query_builder.functions import Sum
-from frappe.utils import flt, nowdate
+from frappe.utils import cint, flt, nowdate
 
 from ury.ury.api.ury_production_readiness import compute_readiness
 from ury.ury.api.ury_production_settings import (
@@ -103,10 +115,13 @@ from ury.ury.api.ury_production_settings import (
 	purchase_request_warehouse_mode,
 	use_store_stock_before_purchase,
 )
+from ury.ury.api.ury_production_blocks import compile_plan_bucket
 from ury.ury.api.ury_production_plan_quantities import apply_production_plan_quantities
 from ury.ury.api.ury_production_target_compiler import compile_production_targets
 from ury.ury.api.ury_sales_plan_production_plan import (
+	PP_BLOCK_FIELD,
 	PP_DEPARTMENT_FIELD,
+	PP_HASH_FIELD,
 	get_live_production_plans,
 )
 
@@ -114,6 +129,7 @@ SALES_PLAN_DOCTYPE = "URY Sales Plan"
 PRODUCTION_PLAN_DOCTYPE = "Production Plan"
 MATERIAL_REQUEST_DOCTYPE = "Material Request"
 MATERIAL_REQUEST_TYPE_PURCHASE = "Purchase"
+BLOCK_DOCTYPE = "URY Production Block"
 
 
 @frappe.whitelist(methods=["POST"])
@@ -158,11 +174,17 @@ def generate_purchase_material_request_for_sales_plan(sales_plan):
 
 	branch = sales_plan_doc.get("branch")
 	company = sales_plan_doc.get("company")
-	departments, blockers = compile_production_targets(snapshot, branch, company)
+	departments, blockers = compile_production_targets(
+		snapshot, branch, company,
+		stock_offsets=frozen_offsets(sales_plan, sales_plan_doc.get("approval_snapshot_hash")),
+	)
 	blockers = list(blockers)
 
-	plan_by_department = _live_plan_by_department(sales_plan)
-	departments = _apply_department_plan_quantities(departments, plan_by_department)
+	block_plans = _block_department_plans(sales_plan, sales_plan_doc.get("approval_snapshot_hash"))
+	plan_by_department = _live_plan_by_department(sales_plan, block_plans)
+	departments = _apply_department_plan_quantities(
+		departments, plan_by_department, block_plans, sales_plan_doc
+	)
 
 	mode = purchase_request_warehouse_mode()
 	department_mode = mode == PURCHASE_WAREHOUSE_DEPARTMENT
@@ -177,9 +199,11 @@ def generate_purchase_material_request_for_sales_plan(sales_plan):
 		readiness_blockers = [b for b in readiness_blockers if b["type"] != "store_warehouse_not_configured"]
 	blockers.extend(readiness_blockers)
 
-	department_plan_names = [row["name"] for row in plan_by_department.values()]
+	department_plan_names = _netting_plan_names(plan_by_department, block_plans)
 	if bypass:
-		outstanding_by_plan_item = _existing_purchase_qty_by_plan_item(department_plan_names)
+		outstanding_by_plan_item = _fold_block_outstanding(
+			_existing_purchase_qty_by_plan_item(department_plan_names), block_plans
+		)
 		candidates = _bypass_allocations(readiness["rows"], plan_by_department, outstanding_by_plan_item)
 	else:
 		outstanding_by_item = _existing_purchase_qty_by_item(department_plan_names)
@@ -252,37 +276,98 @@ def generate_purchase_material_request_for_sales_plan(sales_plan):
 # --- department plan resolution ----------------------------------------------
 
 
-def _live_plan_by_department(sales_plan):
-	"""The newest non-cancelled Production Plan per department for
-	``sales_plan``, keyed by department. ``get_live_production_plans`` is
-	already newest-first, so the first row seen per department is kept.
+def _block_department_plans(sales_plan, snapshot_hash):
+	"""Live block plans of the current snapshot, grouped per block department.
+
+	Returns ``{department: [plan row, ...]}``, each list ordered by the block's
+	``sequence`` (first block first). Plans of an older snapshot generation are
+	left out: their quantities are superseded.
+	"""
+	rows = [
+		row
+		for row in get_live_production_plans(sales_plan)
+		if row.get(PP_BLOCK_FIELD) and row.get(PP_HASH_FIELD) == snapshot_hash
+	]
+	sequences = _block_sequences({row[PP_BLOCK_FIELD] for row in rows})
+	by_department = {}
+	for row in rows:
+		by_department.setdefault(row.get(PP_DEPARTMENT_FIELD), []).append(row)
+	for department_rows in by_department.values():
+		# Stable sort: blocks with equal sequence keep the newest-first order.
+		department_rows.sort(key=lambda row: sequences.get(row[PP_BLOCK_FIELD], float("inf")))
+	return by_department
+
+
+def _live_plan_by_department(sales_plan, block_plans_by_department):
+	"""The newest non-cancelled Production Plan per non-block department.
+
+	A block department maps to its first block's plan instead, because its
+	Purchase rows are linked there. ``get_live_production_plans`` is
+	newest-first, so the first non-block row seen per department is kept.
 	"""
 	plan_by_department = {}
 	for row in get_live_production_plans(sales_plan):
 		department = row.get(PP_DEPARTMENT_FIELD)
-		if department not in plan_by_department:
-			plan_by_department[department] = row
+		if row.get(PP_BLOCK_FIELD) or department in plan_by_department:
+			continue
+		plan_by_department[department] = row
+	for department, department_rows in block_plans_by_department.items():
+		plan_by_department[department] = department_rows[0]
 	return plan_by_department
 
 
-def _apply_department_plan_quantities(departments, plan_by_department):
-	"""Scale each department's targets to its Production Plan's own quantities
-	and leave out departments whose plan is still Draft.
+def _apply_department_plan_quantities(departments, plan_by_department, block_plans_by_department, sales_plan_doc):
+	"""Scale each non-block department's targets to its Production Plan's own
+	quantities and leave out departments whose plan is still Draft.
 
 	A Draft plan's quantities may still be edited (Chef UI), so purchasing
 	for it waits until it is submitted; the ``Production Plan`` ``on_submit``
 	hook regenerates requests then, and the netting below creates only the
-	delta.
+	delta. Block departments are never skipped: see ``_block_department_bucket``.
 	"""
 	scaled = {}
 	for department, bucket in departments.items():
+		if department in block_plans_by_department:
+			continue
 		plan_row = plan_by_department.get(department)
 		if plan_row and plan_row.get("docstatus") == 0:
 			continue
 		if plan_row:
 			bucket = apply_production_plan_quantities(bucket, plan_row["name"])
 		scaled[department] = bucket
+	for department, department_rows in block_plans_by_department.items():
+		scaled[department] = _block_department_bucket(sales_plan_doc, department, department_rows)
 	return scaled
+
+
+def _block_department_bucket(sales_plan_doc, department, plan_rows):
+	"""Merge of every block plan's own bucket for one block department.
+
+	Draft and submitted block plans both count: a block's quantities are fixed
+	at lock, so waiting for submit would leave part of the day uncovered.
+	"""
+	buckets = [compile_plan_bucket(sales_plan_doc, department, row["name"])[0] for row in plan_rows]
+	return _merge_buckets(buckets)
+
+
+def _netting_plan_names(plan_by_department, block_plans_by_department):
+	"""Plans whose submitted Purchase rows count as outstanding supply: each
+	department's mapped plan plus every block plan of a block department."""
+	names = [row["name"] for row in plan_by_department.values()]
+	names.extend(row["name"] for rows in block_plans_by_department.values() for row in rows)
+	return list(dict.fromkeys(names))
+
+
+def _block_sequences(block_names):
+	"""``{block name: sequence}`` for URY Production Blocks in ``block_names``."""
+	if not block_names:
+		return {}
+	rows = frappe.get_all(
+		BLOCK_DOCTYPE,
+		filters={"name": ["in", list(block_names)]},
+		fields=["name", "sequence"],
+	)
+	return {row["name"]: cint(row["sequence"]) for row in rows}
 
 
 # --- requirement grouping and allocation --------------------------------------
@@ -403,6 +488,56 @@ def _allocate_purchase_requirement(rows_for_item, outstanding_qty):
 	return allocations
 
 
+# --- block bucket merge -------------------------------------------------------
+
+
+def _merge_buckets(buckets):
+	"""Merge one department's bucket per block plan into a single bucket.
+
+	Targets merge by ``(item_code, bom_no)``: ``required_qty`` sums, and the
+	``component_vector`` / ``raw_material_vector`` rows merge by ``item_code``
+	with ``required_qty`` summed. Other fields come from the first row. External
+	receipt targets merge the same way. The warehouse is the first one set.
+	Inputs are never mutated.
+	"""
+	return {
+		"warehouse": next((bucket.get("warehouse") for bucket in buckets if bucket.get("warehouse")), None),
+		"targets": _merge_target_rows([row for bucket in buckets for row in bucket.get("targets") or []]),
+		"external_receipt_targets": _merge_target_rows(
+			[row for bucket in buckets for row in bucket.get("external_receipt_targets") or []]
+		),
+	}
+
+
+def _merge_target_rows(rows):
+	groups = {}
+	for row in rows:
+		groups.setdefault((row.get("item_code"), row.get("bom_no")), []).append(row)
+	return [_merge_target_group(group) for group in groups.values()]
+
+
+def _merge_target_group(rows):
+	merged = dict(rows[0], required_qty=sum(flt(row.get("required_qty")) for row in rows))
+	for field in ("component_vector", "raw_material_vector"):
+		if any(field in row for row in rows):
+			merged[field] = _merge_vector_rows(
+				[vector_row for row in rows for vector_row in row.get(field) or []]
+			)
+	return merged
+
+
+def _merge_vector_rows(rows):
+	"""Sum ``required_qty`` per ``item_code``; the first row's other fields are kept."""
+	by_item = {}
+	for row in rows:
+		item_code = row.get("item_code")
+		if item_code in by_item:
+			by_item[item_code]["required_qty"] = flt(by_item[item_code].get("required_qty")) + flt(row.get("required_qty"))
+		else:
+			by_item[item_code] = dict(row, required_qty=flt(row.get("required_qty")))
+	return list(by_item.values())
+
+
 # --- outstanding incoming supply (D15 netting) --------------------------------
 
 
@@ -460,6 +595,22 @@ def _existing_purchase_qty_by_plan_item(plan_names):
 		return {}
 	rows = _purchase_qty_rows(plan_names, group_by_plan=True)
 	return {(row["production_plan"], row["item_code"]): flt(row["qty"]) for row in rows}
+
+
+def _fold_block_outstanding(outstanding_by_plan_item, block_plans_by_department):
+	"""Bypass mode: move each block plan's outstanding Purchase qty onto its
+	department's first block plan, the plan ``_live_plan_by_department`` maps to.
+	"""
+	first_plan_of = {
+		row["name"]: rows[0]["name"]
+		for rows in block_plans_by_department.values()
+		for row in rows
+	}
+	folded = {}
+	for (plan_name, item_code), qty in outstanding_by_plan_item.items():
+		key = (first_plan_of.get(plan_name, plan_name), item_code)
+		folded[key] = folded.get(key, 0.0) + qty
+	return folded
 
 
 def department_purchase_qty_by_item(production_plan, department_warehouse):

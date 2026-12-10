@@ -13,12 +13,14 @@ import {
   messageToPlainText,
   Autocomplete,
   Checkbox,
+  Input,
   type AutocompleteOption,
 } from '@ury/ui';
 import { dashboardService } from '../../services/dashboard';
 import { searchLinkOptions, withSelectedOption, type LinkFilter } from '../../services/linkSearch';
 import { call } from '@ury/core';
 import SideDrawer from '../../components/layout/SideDrawer';
+import { MultiSelect, type MultiSelectOption } from '../../components/common/MultiSelect';
 import { __ } from '../../i18n';
 
 interface ItemProductionConfigRecord {
@@ -38,6 +40,16 @@ interface ItemProductionConfigRecord {
   availability_mode?: string;
   direct_retail_warehouse?: string;
   external_receiving_warehouse?: string;
+  batch_size?: number | null;
+  production_cut?: number | null;
+  minimum_production_qty?: number | null;
+  production_blocks?: { production_block: string }[];
+}
+
+interface ProductionBlockOption {
+  name: string;
+  block_name?: string;
+  due_time?: string;
 }
 
 const DEFAULT_PRODUCTION_POLICY_OPTIONS = [
@@ -65,6 +77,10 @@ const emptyForm = {
   availability_mode: '',
   direct_retail_warehouse: '',
   external_receiving_warehouse: '',
+  batch_size: '',
+  production_cut: '',
+  minimum_production_qty: '',
+  production_blocks: [] as string[],
 };
 
 type LinkFieldKey =
@@ -102,6 +118,9 @@ export const ItemProductionConfigPage: React.FC = () => {
   const [productionPolicyOptions, setProductionPolicyOptions] = useState<string[]>(
     DEFAULT_PRODUCTION_POLICY_OPTIONS
   );
+  const [blockOptions, setBlockOptions] = useState<MultiSelectOption[]>([]);
+  // False while an edited config's blocks are unknown; the save then leaves the table untouched.
+  const [blocksLoaded, setBlocksLoaded] = useState<boolean>(true);
 
   useEffect(() => {
     let isMounted = true;
@@ -135,6 +154,47 @@ export const ItemProductionConfigPage: React.FC = () => {
       isMounted = false;
     };
   }, []);
+
+  // Production blocks belong to one department, so the options follow the selected department.
+  useEffect(() => {
+    if (!form.department) {
+      setBlockOptions([]);
+      return;
+    }
+    let cancelled = false;
+    call<unknown>('frappe.client.get_list', {
+      doctype: 'URY Production Block',
+      fields: ['name', 'block_name', 'due_time'],
+      filters: { department: form.department, enabled: 1 },
+      order_by: 'sequence asc',
+      limit_page_length: 500,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        const rows = Array.isArray(res) ? res : (res as { message?: unknown } | undefined)?.message;
+        setBlockOptions(
+          Array.isArray(rows)
+            ? rows.map((block: ProductionBlockOption) => ({
+                value: block.name,
+                label: `${block.block_name || block.name} · ${(block.due_time || '').slice(0, 5)}`,
+              }))
+            : []
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setBlockOptions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [form.department]);
+
+  const blockSelectOptions: MultiSelectOption[] = [
+    ...blockOptions,
+    ...form.production_blocks
+      .filter((name) => !blockOptions.some((opt) => opt.value === name))
+      .map((name) => ({ value: name, label: name })),
+  ];
 
   const displayPolicyOptions = Array.from(
     new Set([...productionPolicyOptions, ...(form.production_policy ? [form.production_policy] : [])])
@@ -254,6 +314,7 @@ export const ItemProductionConfigPage: React.FC = () => {
   const openAddDrawer = () => {
     setEditingConfig(null);
     const branch = activeBranchId !== 'all' ? activeBranchId : '';
+    setBlocksLoaded(true);
     setForm({ ...emptyForm, branch });
     setLinkOptions({
       ...EMPTY_OPTIONS,
@@ -280,8 +341,23 @@ export const ItemProductionConfigPage: React.FC = () => {
       availability_mode: config.availability_mode || '',
       direct_retail_warehouse: config.direct_retail_warehouse || '',
       external_receiving_warehouse: config.external_receiving_warehouse || '',
+      batch_size: config.batch_size != null ? String(config.batch_size) : '',
+      production_cut: config.production_cut != null ? String(config.production_cut) : '',
+      minimum_production_qty: config.minimum_production_qty != null ? String(config.minimum_production_qty) : '',
+      production_blocks: [] as string[],
     };
     setForm(nextForm);
+    // List records omit child tables, so the blocks come from a full document load.
+    setBlocksLoaded(false);
+    call<unknown>('frappe.client.get', { doctype: 'URY Item Production Configuration', name: config.name })
+      .then((res) => {
+        const doc = ((res as { message?: unknown } | undefined)?.message ?? res) as { production_blocks?: unknown } | undefined;
+        const rows = Array.isArray(doc?.production_blocks) ? (doc?.production_blocks as { production_block?: string }[]) : [];
+        const names = rows.map((row) => row.production_block).filter((name): name is string => !!name);
+        setForm((prev) => (prev.item === nextForm.item ? { ...prev, production_blocks: names } : prev));
+        setBlocksLoaded(true);
+      })
+      .catch(() => {});
     setLinkOptions({
       item: nextForm.item ? [{ value: nextForm.item, label: nextForm.item }] : [],
       branch: nextForm.branch ? [{ value: nextForm.branch, label: nextForm.branch }] : [],
@@ -308,6 +384,7 @@ export const ItemProductionConfigPage: React.FC = () => {
     if (!form.item || !form.branch) return;
     setSaving(true);
     try {
+      const isPreProduced = form.production_policy === 'PRE_PRODUCED';
       const payload: Record<string, unknown> = {
         active: form.active ? 1 : 0,
         item: form.item,
@@ -326,7 +403,16 @@ export const ItemProductionConfigPage: React.FC = () => {
         allow_over_plan_sale: form.allow_over_plan_sale ? 1 : 0,
         availability_mode: form.availability_mode || null,
         direct_retail_warehouse: form.direct_retail_warehouse || null,
+        batch_size: isPreProduced ? toOptionalNumber(form.batch_size) : null,
+        production_cut: isPreProduced ? toOptionalNumber(form.production_cut) : null,
+        minimum_production_qty: isPreProduced ? toOptionalNumber(form.minimum_production_qty) : null,
       };
+      // Non-PRE_PRODUCED configs clear the blocks. Skipped when unknown so a failed load cannot wipe them.
+      if (blocksLoaded) {
+        payload.production_blocks = isPreProduced
+          ? form.production_blocks.map((name) => ({ production_block: name }))
+          : [];
+      }
 
       if (editingConfig) {
         await call('frappe.client.set_value', {
@@ -501,7 +587,13 @@ export const ItemProductionConfigPage: React.FC = () => {
             <Autocomplete
               id="department"
               value={form.department}
-              onChange={(val) => setForm((prev) => ({ ...prev, department: val }))}
+              onChange={(val) =>
+                setForm((prev) => ({
+                  ...prev,
+                  department: val,
+                  production_blocks: val === prev.department ? prev.production_blocks : [],
+                }))
+              }
               onSearch={(query) => runLinkSearch('department', query, form)}
               options={linkOptions.department}
               searching={!!linkSearching.department}
@@ -602,6 +694,75 @@ export const ItemProductionConfigPage: React.FC = () => {
                 placeholder={__('Search Warehouse (optional)')}
               />
             </div>
+          )}
+
+          {form.production_policy === 'PRE_PRODUCED' && (
+            <>
+              <div>
+                <label className="block font-semibold text-muted-foreground mb-1" htmlFor="batch_size">
+                  {__('Batch Size')}
+                </label>
+                <Input
+                  id="batch_size"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={form.batch_size}
+                  onChange={(e) => setForm((prev) => ({ ...prev, batch_size: e.target.value }))}
+                />
+              </div>
+
+              <div>
+                <label className="block font-semibold text-muted-foreground mb-1" htmlFor="production_cut">
+                  {__('Production Cut')}
+                </label>
+                <Input
+                  id="production_cut"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={form.production_cut}
+                  onChange={(e) => setForm((prev) => ({ ...prev, production_cut: e.target.value }))}
+                />
+                <p className="text-xs text-text-tertiary mt-1">
+                  {__('Round up to whole batches; a remainder at or below the cut is not produced')}
+                </p>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-muted-foreground mb-1" htmlFor="minimum_production_qty">
+                  {__('Minimum Production')}
+                </label>
+                <Input
+                  id="minimum_production_qty"
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={form.minimum_production_qty}
+                  onChange={(e) => setForm((prev) => ({ ...prev, minimum_production_qty: e.target.value }))}
+                />
+                <p className="text-xs text-text-tertiary mt-1">{__('Never produce less than this')}</p>
+              </div>
+
+              <div>
+                <label className="block font-semibold text-muted-foreground mb-1" htmlFor="production_blocks">
+                  {__('Production Blocks')}
+                </label>
+                <MultiSelect
+                  id="production_blocks"
+                  values={form.production_blocks}
+                  options={blockSelectOptions}
+                  placeholder={form.department ? __('Select blocks (optional)') : __('Select a Department first')}
+                  disabled={!form.department}
+                  onChange={(values) => setForm((prev) => ({ ...prev, production_blocks: values }))}
+                />
+                <p className="text-xs text-text-tertiary mt-1">
+                  {form.department && blockOptions.length === 0
+                    ? __('No enabled production blocks for this department.')
+                    : __("Empty selection produces in the department's first block.")}
+                </p>
+              </div>
+            </>
           )}
 
           <div>
@@ -720,5 +881,9 @@ export const ItemProductionConfigPage: React.FC = () => {
     </Page>
   );
 };
+
+function toOptionalNumber(value: string): number | null {
+  return value === '' ? null : Number(value);
+}
 
 export default ItemProductionConfigPage;

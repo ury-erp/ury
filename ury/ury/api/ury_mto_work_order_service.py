@@ -59,7 +59,9 @@ logged via `frappe.log_error` and recorded in the returned summary's
 """
 
 import frappe
+from erpnext.manufacturing.doctype.work_order.work_order import OverProductionError
 from frappe import _
+from frappe.utils import flt
 
 from ury.ury.api.ury_production_context import resolve_production_context
 
@@ -99,7 +101,7 @@ def _resolve_bom(item_code, configured_bom=None):
     return bom_no
 
 
-def _resolve_production_plan_link(item_code, branch, company, allow_no_work_order_row=False):
+def _resolve_production_plan_link(item_code, branch, company, allow_no_work_order_row=False, qty=None):
     """Return (production_plan_name, production_plan_item_name) or (None, None).
 
     Finds the submitted Production Plan for today that contains `item_code` by
@@ -150,8 +152,16 @@ def _resolve_production_plan_link(item_code, branch, company, allow_no_work_orde
             .where(PPI.planned_start_date == today)
             .where(PP.docstatus == 1)
             .where(PP.company == company)
+            # A finished plan takes no more Work Orders: link only plans that are
+            # still open (the order is then produced unlinked, with its own
+            # Manufacture entry).
+            .where(PP.status.notin(["Completed", "Closed", "Cancelled"]))
             .run(as_dict=True)
         )
+        if qty is not None:
+            # ...and only rows with room left for this Work Order. ERPNext refuses
+            # a Work Order larger than the row's remaining planned quantity.
+            rows = [row for row in rows if _plan_row_has_room(row["pp_item_name"], flt(qty))]
 
         # Filter in Python rather than in the query: an unflagged row must
         # win over a flagged one regardless of ordering, and only an
@@ -168,6 +178,11 @@ def _resolve_production_plan_link(item_code, branch, company, allow_no_work_orde
             message=frappe.get_traceback(),
         )
         return None, None
+
+
+def _plan_row_has_room(pp_item_name, qty):
+    planned, ordered = frappe.db.get_value("Production Plan Item", pp_item_name, ["planned_qty", "ordered_qty"]) or (0, 0)
+    return flt(planned) - flt(ordered) + 1e-9 >= qty
 
 
 def _first_usable_plan_row(rows, allow_no_work_order_row=False):
@@ -335,7 +350,7 @@ def _create_work_order(target_item, target_qty, configured_bom, target_wh, compa
         )
 
     pp_name, pp_item_name = _resolve_production_plan_link(
-        target_item, branch, company, allow_no_work_order_row=True
+        target_item, branch, company, allow_no_work_order_row=True, qty=target_qty
     )
 
     wo_doc = frappe.get_doc(
@@ -382,6 +397,23 @@ def _create_work_order(target_item, target_qty, configured_bom, target_wh, compa
         }
     )
 
+    savepoint = "ury_mto_work_order_link"
+    frappe.db.savepoint(savepoint)
+    try:
+        return _insert_and_submit_work_order(wo_doc)
+    except OverProductionError:
+        # The Production Plan row is the day's planned quantity. An
+        # order-triggered Work Order can exceed what is left on that row;
+        # ERPNext then refuses it. The link is for visibility only, so
+        # produce the order without it rather than leaving the order with
+        # no Work Order.
+        frappe.db.rollback(save_point=savepoint)
+        fields = wo_doc.as_dict(no_default_fields=True)
+        fields.update({"doctype": WORK_ORDER_DOCTYPE, "production_plan": None, "production_plan_item": None})
+        return _insert_and_submit_work_order(frappe.get_doc(fields))
+
+
+def _insert_and_submit_work_order(wo_doc):
     wo_doc.flags.from_mto_kot = True
     wo_doc.insert(ignore_permissions=True)
     wo_doc.flags.ignore_permissions = True

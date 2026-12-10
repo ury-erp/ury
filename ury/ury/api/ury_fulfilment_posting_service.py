@@ -253,6 +253,7 @@ def _reservation_rows(order_ref, item_code, branch, company, reservation_line_ke
 			"warehouse",
 			"top_level_item",
 			"component_item",
+			"batch_no",
 			"qty",
 			"audit_log",
 		],
@@ -314,6 +315,7 @@ def _reservation_snapshot(row, item_code):
 		"top_level_item": context.get("item_code") or item_code,
 		"component_item": component_item,
 		"qty": qty,
+		"batch_no": row.get("batch_no") or context.get("batch_no"),
 		"production_unit": context.get("production_unit"),
 		"department": context.get("department"),
 		"production_configuration": context.get("production_configuration"),
@@ -535,10 +537,13 @@ def _freeze_payload(execution_doc, actor):
 			"item_code": snapshot["component_item"],
 			"qty": flt(snapshot["qty"]) * line_share,
 			"s_warehouse": snapshot["warehouse"],
+			"batch_no": snapshot.get("batch_no"),
 		}
 		for snapshot in active_snapshots
 	]
-	if policy in (PRE_PRODUCED, DIRECT_RETAIL) and len(components) > 1:
+	# A finished-goods reservation is one stock item, possibly split over
+	# several batches (one row per batch), so count distinct items.
+	if policy in (PRE_PRODUCED, DIRECT_RETAIL) and len({c["item_code"] for c in components}) > 1:
 		raise FulfilmentPostingError(
 			"UNEXPECTED_FINISHED_GOODS_RESERVATION",
 			_("{0} fulfilment for KOT item {1} must resolve to one stock row").format(policy, execution_doc.kot_item),
@@ -1167,13 +1172,16 @@ def _stock_entry_items(payload):
 					"the sale deducts it at POS closing. Only BOM components may be consumed here."
 				).format(payload.get("item_code")),
 			)
-		items.append(
-			{
-				"item_code": row["item_code"],
-				"qty": flt(row["qty"]),
-				"s_warehouse": row["s_warehouse"],
-			}
-		)
+		stock_row = {
+			"item_code": row["item_code"],
+			"qty": flt(row["qty"]),
+			"s_warehouse": row["s_warehouse"],
+		}
+		if row.get("batch_no"):
+			# Consume exactly the batch the order reserved. use_serial_batch_fields
+			# makes ERPNext honour the typed batch instead of auto-picking.
+			stock_row.update({"batch_no": row["batch_no"], "use_serial_batch_fields": 1})
+		items.append(stock_row)
 	if payload.get("production_policy") == MADE_TO_ORDER:
 		# The finished good's warehouse is resolved once, at freeze time, from
 		# the order-time production context (`_warehouse_for_context`) and
@@ -1445,11 +1453,26 @@ def _submit_bundle_stock_entries(intent, payload):
 			_post_manufacture(frappe.get_doc("Stock Entry", existing.name), always_available, is_new=False)
 			names.append(existing.name)
 			continue
+		_validate_fg_batch_config(manufacture["fg_item_code"])
 		wo_name, wo_bom_no = _work_order_for_child(payload["kot_item"], manufacture["fg_item_code"])
 		doc = _new_manufacture_doc(intent, child_payload, stock_entry_type, wo_name, wo_bom_no)
 		_post_manufacture(doc, always_available, is_new=True)
 		names.append(doc.name)
 	return names[0] if names else None
+
+
+def _validate_fg_batch_config(fg_item):
+	"""A batch-tracked finished good gets its ERPNext Batch at submit; refuse a
+	misconfigured item with a retryable, classified failure (fixing the Item and
+	letting recovery retry is the expected remedy)."""
+	from ury.ury.api.ury_batch_service import validate_batch_config
+
+	try:
+		validate_batch_config(fg_item)
+	except FulfilmentPostingError:
+		raise
+	except frappe.ValidationError as exc:
+		raise FulfilmentPostingError("BATCH_CONFIGURATION", str(exc)) from exc
 
 
 def _submit_stock_entry(intent, payload):
@@ -1476,6 +1499,8 @@ def _submit_stock_entry(intent, payload):
 		)
 	stock_entry_type = ensure_auto_manufacture_entry_type()
 	wo_name, wo_bom_no = _resolve_work_order_for_item(payload)
+	fg_item = payload.get("fg_item_code") or payload.get("item_code")
+	_validate_fg_batch_config(fg_item)
 	doc = _new_manufacture_doc(intent, payload, stock_entry_type, wo_name, wo_bom_no)
 	_post_manufacture(doc, bool(payload.get("always_available")), is_new=True)
 	return doc.name
@@ -1627,7 +1652,28 @@ def _mark_failed(intent_name, error):
 	doc.leased_until = None
 	with _service_mutation():
 		doc.save(ignore_permissions=False)
+	_notify_posting_failure(doc)
 	return _intent_result(doc.as_dict(), idempotent=False)
+
+
+def _notify_posting_failure(doc):
+	"""Tell the kitchen once: on a configuration problem, or when retries are exhausted."""
+	from ury.ury.api.ury_production_alerts import PRODUCTION_CONFIGURATION_MISSING, PRODUCTION_FAILURE, notify
+
+	if doc.failure_class == "BATCH_CONFIGURATION" and int(doc.attempts or 0) <= 1:
+		notify(
+			PRODUCTION_CONFIGURATION_MISSING,
+			doc.branch,
+			_("Production configuration missing for order {0}").format(doc.order_ref),
+			doc.last_error,
+		)
+	elif not doc.retryable:
+		notify(
+			PRODUCTION_FAILURE,
+			doc.branch,
+			_("Production posting failed for order {0}").format(doc.order_ref),
+			_("Posting intent {0} stopped after {1} attempts: {2}").format(doc.name, doc.attempts, doc.last_error),
+		)
 
 
 def process_posting_intent(intent_name):

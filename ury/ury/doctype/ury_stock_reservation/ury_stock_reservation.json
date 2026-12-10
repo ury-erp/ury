@@ -20,6 +20,7 @@
   "column_break_scope",
   "top_level_item",
   "component_item",
+  "batch_no",
   "qty",
   "section_break_lifecycle",
   "expires_at",
@@ -125,6 +126,15 @@
    "search_index": 1
   },
   {
+   "description": "ERPNext Batch reserved, for batch-tracked items. Empty for non-batch items.",
+   "fieldname": "batch_no",
+   "fieldtype": "Link",
+   "label": "Batch No",
+   "options": "Batch",
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
    "fieldname": "qty",
    "fieldtype": "Float",
    "in_list_view": 1,
@@ -166,7 +176,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-22 18:00:00.000000",
+ "modified": "2026-11-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Stock Reservation",
@@ -228,11 +238,11 @@
    "write": 1
   },
   {
-   "role": "URY Manager",
+   "export": 1,
+   "print": 1,
    "read": 1,
    "report": 1,
-   "export": 1,
-   "print": 1
+   "role": "URY Manager"
   }
  ],
  "row_format": "Dynamic",

@@ -35,9 +35,18 @@ link and creates nothing new for any department the first already covered.
 """
 
 import frappe
-from frappe import _
-from frappe.utils import nowdate
 
+from ury.ury.api.ury_production_stock_offset import FIELD as STOCK_OFFSET_FIELD
+from ury.ury.api.ury_production_stock_offset import encode as encode_offsets
+from ury.ury.api.ury_production_stock_offset import frozen_offsets, measure_offsets
+from frappe import _
+from frappe.utils import flt, now_datetime, nowdate
+
+from ury.ury.api.ury_production_blocks import (
+	decode_snapshot,
+	get_block_shares_for_items,
+	get_department_blocks,
+)
 from ury.ury.api.ury_production_plan_quantities import (
 	derive_plan_quantities,
 	get_warehouse_stock,
@@ -59,6 +68,19 @@ PP_STATE_FIELD = "custom_ury_production_state"
 #: ury_work_order_hooks is the actual server-side guard; see its module
 #: docstring.
 PP_ITEM_NO_WORK_ORDER_FIELD = "custom_ury_no_work_order"
+#: Production Plan Item (child) batch sizing breakdown, written only for a
+#: target sized by Pre-Produced batch rules (see compiler ``sizing``).
+PP_SUGGESTED_QTY_FIELD = "custom_ury_suggested_qty"
+PP_BLOCK_DEMAND_FIELD = "custom_ury_block_demand"
+PP_CARRIED_SHORTFALL_FIELD = "custom_ury_carried_shortfall"
+PP_USABLE_STOCK_FIELD = "custom_ury_usable_stock"
+PP_NET_QTY_FIELD = "custom_ury_net_qty"
+PP_ROUNDED_QTY_FIELD = "custom_ury_rounded_qty"
+PP_MINIMUM_APPLIED_FIELD = "custom_ury_minimum_applied"
+#: Set on a block department's plan only: the URY Production Block it covers.
+PP_BLOCK_FIELD = "custom_ury_production_block"
+#: Set on the first block's plan only (WP8 refreshes the later blocks at release).
+PP_BLOCK_REFRESHED_FIELD = "custom_ury_block_refreshed_at"
 
 #: Only "Locked for Production" carries live department Production Plans
 #: (D14) -- creation moved off the "Approved" transition, so an Approved plan
@@ -81,17 +103,19 @@ _PRODUCTION_PLAN_ITEM_FIELDS = ("item_code", "bom_no", "stock_uom", "warehouse")
 def get_live_production_plans(sales_plan):
 	"""Every non-cancelled Production Plan created from ``sales_plan``.
 
-	One row per department under normal operation, but this can legitimately
-	return more than one row for the same department if the Sales Plan was
-	returned to Draft and re-approved/re-locked with a changed snapshot --
-	each (department, snapshot hash) pair is its own identity (see module
-	docstring), so an older generation's plan is not implicitly superseded.
-	Newest first.
+	One row per department without blocks, one per (department, block) for a
+	block department. This can legitimately return more than one row for the
+	same key if the Sales Plan was returned to Draft and re-approved/re-locked
+	with a changed snapshot -- each (department, block, snapshot hash) is its
+	own identity (see module docstring), so an older generation's plan is not
+	implicitly superseded. Newest first.
 	"""
 	return frappe.get_all(
 		PRODUCTION_PLAN,
 		filters={PP_SALES_PLAN_FIELD: sales_plan, "docstatus": ["<", 2]},
-		fields=["name", "docstatus", "status", PP_DEPARTMENT_FIELD, PP_HASH_FIELD, PP_STATE_FIELD],
+		fields=[
+			"name", "docstatus", "status", PP_DEPARTMENT_FIELD, PP_HASH_FIELD, PP_STATE_FIELD, PP_BLOCK_FIELD,
+		],
 		order_by="creation desc",
 	)
 
@@ -132,6 +156,15 @@ def _target_to_production_plan_item(target, plan_date, planned_qty=None):
 	# executor's own skip -- ury_work_order_hooks is what actually refuses a
 	# Work Order for it, server side, regardless of who tries to create one.
 	row[PP_ITEM_NO_WORK_ORDER_FIELD] = 1 if target.get("skip_work_order") else 0
+	sizing = target.get("sizing")
+	if sizing:
+		row[PP_SUGGESTED_QTY_FIELD] = sizing["final_qty"]
+		row[PP_BLOCK_DEMAND_FIELD] = sizing["demand"]
+		row[PP_CARRIED_SHORTFALL_FIELD] = sizing["carried_shortfall"]
+		row[PP_USABLE_STOCK_FIELD] = sizing["usable_stock"]
+		row[PP_NET_QTY_FIELD] = sizing["net_qty"]
+		row[PP_ROUNDED_QTY_FIELD] = sizing["rounded_qty"]
+		row[PP_MINIMUM_APPLIED_FIELD] = 1 if sizing["minimum_applied"] else 0
 	return row
 
 
@@ -196,10 +229,18 @@ def create_or_get_department_production_plans(sales_plan_doc, submit=False):
 	link, once the first's transaction commits. Never commits itself -- the
 	caller's own request transaction holds the lock and persists the insert.
 
-	Idempotent per department on ``(sales_plan, department, snapshot hash)``:
-	a department whose live plan already carries the Sales Plan's current
-	``approval_snapshot_hash`` is left alone and reported with
-	``created: False``. A department with no compiled targets and no
+	A department with URY Production Blocks gets one Draft plan per block (see
+	``_create_block_plans``), never submitted here: the block's release gate
+	decides when it runs. Its plan sizes only the block's share of each
+	Pre-Produced item; the other items live in the first block's plan. Such a
+	result row also carries ``production_block``. Its Purchase requests are
+	raised at lock, Drafts included, so the whole day is covered (see
+	``_generate_material_requests``).
+
+	Idempotent per department on ``(sales_plan, department, snapshot hash)``
+	(per ``(department, block)`` for a block department): a live plan that
+	already carries the Sales Plan's current ``approval_snapshot_hash`` is left
+	alone and reported with ``created: False``. A department with no compiled targets and no
 	EXTERNAL_RECEIPT demand at all (nothing to produce, receive or buy for
 	it) gets no plan. A MADE_TO_ORDER item is itself a target now (see the
 	target compiler's "MADE_TO_ORDER items" section), so a department whose
@@ -222,19 +263,37 @@ def create_or_get_department_production_plans(sales_plan_doc, submit=False):
 
 	branch = sales_plan_doc.get("branch")
 	company = sales_plan_doc.get("company")
-	departments, blockers = compile_production_targets(snapshot, branch, company)
-
 	snapshot_hash = sales_plan_doc.get("approval_snapshot_hash")
-	existing_by_department = {row[PP_DEPARTMENT_FIELD]: row for row in get_live_production_plans(sales_plan_doc.name)}
+
+	# Pre-Produced: usable prepared stock is measured now, at Production Plan
+	# creation, subtracted before Minimum Production Qty rounding, and frozen
+	# on each plan so later compiles reuse it (track
+	# sa-batch-production-release-1). Plans already created for this snapshot
+	# keep the quantities they froze.
+	discovered, _discovery_blockers = compile_production_targets(snapshot, branch, company)
+	stock_offsets = measure_offsets(discovered, company)
+	stock_offsets.update(frozen_offsets(sales_plan_doc.name, snapshot_hash))
+	departments, blockers = compile_production_targets(snapshot, branch, company, stock_offsets=stock_offsets)
+	existing_by_key = {
+		(row[PP_DEPARTMENT_FIELD], row.get(PP_BLOCK_FIELD) or None): row
+		for row in get_live_production_plans(sales_plan_doc.name)
+	}
 
 	results = []
 	for department, bucket in departments.items():
+		blocks = get_department_blocks(department)
+		if blocks:
+			results.extend(
+				_create_block_plans(sales_plan_doc, department, blocks, snapshot, snapshot_hash, existing_by_key)
+			)
+			continue
+
 		if not (bucket.get("targets") or bucket.get("external_receipt_targets")):
 			# Genuinely empty -- nothing to produce, receive or buy for this
 			# department.
 			continue
 
-		existing = existing_by_department.get(department)
+		existing = existing_by_key.get((department, None))
 		if existing and existing.get(PP_HASH_FIELD) == snapshot_hash:
 			results.append({
 				"department": department,
@@ -246,6 +305,7 @@ def create_or_get_department_production_plans(sales_plan_doc, submit=False):
 			continue
 
 		plan_dict = _build_department_plan_dict(sales_plan_doc, department, bucket, snapshot_hash)
+		plan_dict[STOCK_OFFSET_FIELD] = encode_offsets(stock_offsets, warehouse=bucket.get("warehouse"))
 		doc = frappe.get_doc(plan_dict)
 		doc.insert()
 		if submit:
@@ -264,7 +324,10 @@ def create_or_get_department_production_plans(sales_plan_doc, submit=False):
 	# A Draft plan's quantities may still be edited (Chef UI), so its
 	# requests are generated when it is submitted (on_submit_generate_material_requests).
 	submitted_results = [row for row in results if int(row.get("docstatus") or 0) == 1]
-	if submitted_results:
+	# Block plans are Drafts, yet their Purchase must cover the whole day now.
+	# Only submitted rows get Transfers, so a block-only batch runs Purchase alone.
+	has_block_results = any(row.get("production_block") for row in results)
+	if submitted_results or has_block_results:
 		material_requests = _generate_material_requests(sales_plan_doc.name, submitted_results)
 	else:
 		material_requests = {"purchases": [], "transfers": [], "errors": []}
@@ -277,8 +340,124 @@ def create_or_get_department_production_plans(sales_plan_doc, submit=False):
 	}
 
 
-def _generate_material_requests(sales_plan, results):
+def _create_block_plans(sales_plan_doc, department, blocks, snapshot, snapshot_hash, existing_by_key):
+	"""Draft plans for one block department: one per block that has demand.
+
+	Each block's plan is compiled from its own slice of the snapshot, so its
+	quantities are that block's share only. Pre-Produced parts that belong to
+	another department are not sized here; that department's own plan covers
+	them. Block plans are never submitted: the release gate decides when a
+	block runs.
+	"""
+	snapshot = decode_snapshot(snapshot)
+	pre, other = _split_department_rows(snapshot, department)
+	shares = get_block_shares_for_items(
+		sales_plan_doc.get("branch"),
+		department,
+		[row.get("item_code") for row in pre],
+		sales_plan_doc.get("plan_date"),
+		sales_plan_doc.get("company"),
+	)
+
+	results = []
+	for index, block in enumerate(blocks):
+		# Non-batch rows live only in the first block's plan, so the MTO Work
+		# Order link finds exactly one plan row.
+		block_rows = _block_rows(pre, other if index == 0 else [], shares, block["name"])
+		if not block_rows:
+			continue
+
+		# Checked before compiling: a live plan for this snapshot is reused as is,
+		# and its frozen stock offsets must not be re-measured.
+		existing = existing_by_key.get((department, block["name"]))
+		if existing and existing.get(PP_HASH_FIELD) == snapshot_hash:
+			results.append(_block_plan_result(
+				department, block, existing["name"], existing.get(PP_STATE_FIELD), existing.get("docstatus"), False,
+			))
+			continue
+
+		doc = _insert_block_plan(sales_plan_doc, department, block, block_rows, snapshot, snapshot_hash, index == 0)
+		if doc:
+			results.append(_block_plan_result(department, block, doc.name, doc.get(PP_STATE_FIELD), 0, True))
+	return results
+
+
+def _insert_block_plan(sales_plan_doc, department, block, block_rows, snapshot, snapshot_hash, first):
+	"""Compile one block's slice and insert it as a Draft; None when nothing is left to produce."""
+	branch = sales_plan_doc.get("branch")
+	company = sales_plan_doc.get("company")
+	block_snapshot = dict(snapshot, items=block_rows)
+
+	# Only the first block measures usable stock now. Later blocks are indicative
+	# until their release refresh (WP8) measures them.
+	offsets = {}
+	if first:
+		discovered, _blockers = compile_production_targets(block_snapshot, branch, company)
+		offsets = measure_offsets(discovered, company)
+	departments, _blockers = compile_production_targets(
+		block_snapshot, branch, company, stock_offsets=offsets
+	)
+	bucket = departments.get(department) or {}
+	if not (bucket.get("targets") or bucket.get("external_receipt_targets")):
+		return None
+
+	plan_dict = _build_department_plan_dict(sales_plan_doc, department, bucket, snapshot_hash)
+	plan_dict.update({
+		PP_BLOCK_FIELD: block["name"],
+		STOCK_OFFSET_FIELD: encode_offsets(offsets, warehouse=bucket.get("warehouse")),
+		PP_BLOCK_REFRESHED_FIELD: now_datetime() if first else None,
+	})
+	doc = frappe.get_doc(plan_dict)
+	doc.insert()
+	return doc
+
+
+def _block_plan_result(department, block, name, state, docstatus, created):
+	return {
+		"department": department,
+		"production_block": block["name"],
+		"production_plan": name,
+		"state": state,
+		"created": created,
+		"docstatus": int(docstatus or 0),
+	}
+
+
+def _split_department_rows(snapshot, department):
+	"""(Pre-Produced rows, other rows) of one department with a positive quantity."""
+	rows = [
+		row for row in snapshot.get("items") or []
+		if row.get("department") == department and flt(row.get("qty")) > 0
+	]
+	pre = [row for row in rows if row.get("production_policy") == "PRE_PRODUCED"]
+	other = [row for row in rows if row.get("production_policy") != "PRE_PRODUCED"]
+	return pre, other
+
+
+def _block_rows(pre, other, shares, block_name):
+	"""This block's share of each Pre-Produced row, then ``other`` unchanged.
+
+	Shares come from get_block_shares_for_items. A slice of 1e-9 or less is
+	dropped, so no zero-quantity row reaches the compiler.
+	"""
+	rows = []
+	for row in pre:
+		share = _share_of(shares.get(row.get("item_code")) or [], block_name)
+		qty = flt(row.get("qty")) * share
+		if qty > 1e-9:
+			rows.append(dict(row, qty=qty))
+	return rows + list(other)
+
+
+def _share_of(item_shares, block_name):
+	return next((flt(entry["share"]) for entry in item_shares if entry["block"] == block_name), 0.0)
+
+
+def _generate_material_requests(sales_plan, transfers_for):
 	"""Raise the Purchase and Transfer requests for the plans just created.
+
+	``transfers_for`` lists the plan rows that get a Transfer request. Purchase
+	always runs once for the Sales Plan, so an empty list means Purchase only.
 
 	Without this the workflow has no procurement step at all: plans exist,
 	nothing requests materials, and Prepare Production later finds no
@@ -314,7 +493,7 @@ def _generate_material_requests(sales_plan, results):
 	generated = {"purchases": [], "transfers": [], "errors": []}
 
 	def run_transfers():
-		for row in results:
+		for row in transfers_for:
 			try:
 				transfer = generate_transfer_material_request_for_production_plan(row["production_plan"])
 			except Exception as exc:

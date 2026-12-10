@@ -110,6 +110,10 @@ native mapper, and it is what keeps Material Request progress
 """
 
 import frappe
+
+from ury.ury.api.ury_production_stock_offset import frozen_offsets
+
+from ury.ury.api.ury_batch_calc import round_up_to_multiple
 from frappe import _
 from frappe.utils import flt, nowdate
 
@@ -124,6 +128,7 @@ from ury.ury.api.ury_production_settings import (
 	get_store_warehouse,
 	purchase_request_warehouse_mode,
 )
+from ury.ury.api.ury_production_blocks import compile_plan_bucket, is_block_plan
 from ury.ury.api.ury_production_plan_quantities import apply_production_plan_quantities
 from ury.ury.api.ury_production_target_compiler import compile_production_targets
 from ury.ury.api.ury_sales_plan_production_plan import (
@@ -209,6 +214,10 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 	# Same raw material shared by multiple finished goods in this department
 	# must become one Transfer MR row with summed qty (e.g. lemon 0.1 + 0.1 → 0.2).
 	allocations = _consolidate_allocations_by_item_code(allocations)
+	# Store issue multiple (Item.custom_ury_issue_multiple): the request is
+	# rounded up so the store issues whole packs; the excess is carried in the
+	# department and nets off the next request (track sa-batch-production-release-1).
+	allocations = apply_issue_multiples(allocations)
 
 	if not allocations:
 		return {"production_plan": production_plan, "material_request": None, "rows": [], "blockers": blockers}
@@ -236,6 +245,8 @@ def _compile_department_bucket(sales_plan_doc, department, production_plan=None)
 	docstring). Recompiled fresh on every call -- cheap, read-only, and the
 	only way ``execute_store_to_department_transfer`` can revalidate under
 	Bin locks (D17) against the current snapshot rather than a stale one."""
+	if production_plan and is_block_plan(production_plan):
+		return compile_plan_bucket(sales_plan_doc, department, production_plan)
 	snapshot = sales_plan_doc.get("approval_snapshot")
 	if not snapshot:
 		frappe.throw(
@@ -246,7 +257,10 @@ def _compile_department_bucket(sales_plan_doc, department, production_plan=None)
 		)
 	branch = sales_plan_doc.get("branch")
 	company = sales_plan_doc.get("company")
-	departments, blockers = compile_production_targets(snapshot, branch, company)
+	departments, blockers = compile_production_targets(
+		snapshot, branch, company,
+		stock_offsets=frozen_offsets(sales_plan_doc.name, sales_plan_doc.get("approval_snapshot_hash")),
+	)
 	bucket = departments.get(department) or {
 		"warehouse": None,
 		"targets": [],
@@ -287,6 +301,14 @@ def _existing_transfer_qty_by_item(production_plan_names):
 		.groupby(MaterialRequestItem.item_code)
 	).run(as_dict=True)
 	return {row["item_code"]: flt(row["qty"]) for row in rows}
+
+
+def apply_issue_multiples(allocations):
+	"""Round each transfer request up to its Item.custom_ury_issue_multiple (0 = as is)."""
+	for allocation in allocations:
+		multiple = flt(frappe.get_cached_value("Item", allocation["item_code"], "custom_ury_issue_multiple"))
+		allocation["qty"] = round_up_to_multiple(allocation["qty"], multiple)
+	return allocations
 
 
 def _consolidate_allocations_by_item_code(allocations):
