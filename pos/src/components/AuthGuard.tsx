@@ -3,7 +3,9 @@ import { useRootStore } from '../store/root-store';
 import { Button } from '@ury/ui';
 import { Spinner } from '@ury/ui';
 import { RefreshCw } from 'lucide-react';
-import { t } from '../i18n'
+import { t } from '../i18n';
+import { hasPOSCashierRole } from '../lib/roles';
+import POSAccessRestricted from './POSAccessRestricted';
 
 interface Props {
   children: React.ReactNode;
@@ -31,15 +33,17 @@ const AuthGuard: React.FC<Props> = ({ children }) => {
     checkAuth();
   }, [checkAuth]);
 
-  // Once we have a user, fetch POS profile
+  // Only cashiers may proceed into the POS; fetch profile only for authorized users.
   useEffect(() => {
-    if (user) {
+    if (user && hasPOSCashierRole(user.roles)) {
       fetchPosProfile();
     }
   }, [user, fetchPosProfile]);
 
+  const isCashier = user ? hasPOSCashierRole(user.roles) : false;
+
   // Show loading state while either auth or config is loading
-  if (authLoading || (user && configLoading) || isRechecking) {
+  if (authLoading || (isCashier && configLoading) || isRechecking) {
     return (
       <div className="min-h-screen">
         <Spinner  message={t('common.loading')} />
@@ -47,13 +51,13 @@ const AuthGuard: React.FC<Props> = ({ children }) => {
     );
   }
 
-  if (authError || configError) {
+  if (authError) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="text-center">
           <div className="text-red-600 text-xl mb-4">⚠️</div>
           <h2 className="text-xl font-semibold text-gray-800 mb-2">{t('auth.access_denied')}</h2>
-          <p className="text-gray-600">{authError || configError}</p>
+          <p className="text-gray-600">{authError}</p>
         </div>
       </div>
     );
@@ -62,6 +66,22 @@ const AuthGuard: React.FC<Props> = ({ children }) => {
   if (!user) {
     // The checkAuth function will handle the redirect to login
     return null;
+  }
+
+  if (!isCashier) {
+    return <POSAccessRestricted roles={user.roles} />;
+  }
+
+  if (configError) {
+    return (
+      <div className="flex items-center justify-center min-h-screen">
+        <div className="text-center">
+          <div className="text-red-600 text-xl mb-4">⚠️</div>
+          <h2 className="text-xl font-semibold text-gray-800 mb-2">{t('auth.access_denied')}</h2>
+          <p className="text-gray-600">{configError}</p>
+        </div>
+      </div>
+    );
   }
 
   if (!posProfile) {
