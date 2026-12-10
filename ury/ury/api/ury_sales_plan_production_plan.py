@@ -63,6 +63,15 @@ PP_STATE_FIELD = "custom_ury_production_state"
 #: ury_work_order_hooks is the actual server-side guard; see its module
 #: docstring.
 PP_ITEM_NO_WORK_ORDER_FIELD = "custom_ury_no_work_order"
+#: Production Plan Item (child) batch sizing breakdown, written only for a
+#: target sized by Pre-Produced batch rules (see compiler ``sizing``).
+PP_SUGGESTED_QTY_FIELD = "custom_ury_suggested_qty"
+PP_BLOCK_DEMAND_FIELD = "custom_ury_block_demand"
+PP_CARRIED_SHORTFALL_FIELD = "custom_ury_carried_shortfall"
+PP_USABLE_STOCK_FIELD = "custom_ury_usable_stock"
+PP_NET_QTY_FIELD = "custom_ury_net_qty"
+PP_ROUNDED_QTY_FIELD = "custom_ury_rounded_qty"
+PP_MINIMUM_APPLIED_FIELD = "custom_ury_minimum_applied"
 
 #: Only "Locked for Production" carries live department Production Plans
 #: (D14) -- creation moved off the "Approved" transition, so an Approved plan
@@ -136,6 +145,15 @@ def _target_to_production_plan_item(target, plan_date, planned_qty=None):
 	# executor's own skip -- ury_work_order_hooks is what actually refuses a
 	# Work Order for it, server side, regardless of who tries to create one.
 	row[PP_ITEM_NO_WORK_ORDER_FIELD] = 1 if target.get("skip_work_order") else 0
+	sizing = target.get("sizing")
+	if sizing:
+		row[PP_SUGGESTED_QTY_FIELD] = sizing["final_qty"]
+		row[PP_BLOCK_DEMAND_FIELD] = sizing["demand"]
+		row[PP_CARRIED_SHORTFALL_FIELD] = sizing["carried_shortfall"]
+		row[PP_USABLE_STOCK_FIELD] = sizing["usable_stock"]
+		row[PP_NET_QTY_FIELD] = sizing["net_qty"]
+		row[PP_ROUNDED_QTY_FIELD] = sizing["rounded_qty"]
+		row[PP_MINIMUM_APPLIED_FIELD] = 1 if sizing["minimum_applied"] else 0
 	return row
 
 

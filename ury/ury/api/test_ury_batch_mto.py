@@ -83,7 +83,7 @@ class TestMtoExactOrderQuantity(MtoCase):
 		return created[0]["qty"]
 
 
-class TestPreProducedMinimumRounding(BatchTestCase):
+class TestPreProducedBatchRounding(BatchTestCase):
 	def test_in_house_target_rounds_up_and_mto_target_does_not(self):
 		from ury.ury.api.ury_production_target_compiler import SOURCING_IN_HOUSE, _TargetGraph
 
@@ -93,7 +93,7 @@ class TestPreProducedMinimumRounding(BatchTestCase):
 		raw = fx.make_item("PPRAW").name
 		item = fx.make_item("GRAVY").name
 		bom = fx.make_bom(item, [(raw, 1)])
-		fx.make_config(item, "PRE_PRODUCED", bom.name, dept, unit, minimum=10)
+		fx.make_config(item, "PRE_PRODUCED", bom.name, dept, unit, batch_size=10)
 
 		graph = _TargetGraph(branch=fx.BRANCH)
 		key = graph.ensure_target(department=dept, item_code=item, bom_no=bom.name, warehouse=dept_wh, sourcing_mode=SOURCING_IN_HOUSE)

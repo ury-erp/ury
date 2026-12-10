@@ -5,6 +5,8 @@ import frappe
 from frappe.model.document import Document
 from frappe import _
 
+from ury.ury.api.ury_batch_calc import validate_batch_rules
+
 
 class URYItemProductionConfiguration(Document):
     def validate(self):
@@ -12,7 +14,24 @@ class URYItemProductionConfiguration(Document):
         self._validate_made_to_order_bom()
         self._validate_bundle_config()
         self._validate_production_blocks()
+        self._validate_batch_rules()
         # self.validate_no_cross_department_bom_components()
+
+    def _validate_batch_rules(self):
+        """Pre-Produced batch rules: cut below batch, whole numbers for whole-number UOMs.
+
+        Non-Pre-Produced rows keep their values; the batch fields are hidden for them.
+        """
+        if self.production_policy != "PRE_PRODUCED":
+            return
+        stock_uom = frappe.db.get_value("Item", self.item, "stock_uom")
+        whole_number = bool(stock_uom and frappe.db.get_value("UOM", stock_uom, "must_be_whole_number"))
+        validate_batch_rules(
+            self.batch_size,
+            self.production_cut,
+            self.minimum_production_qty,
+            whole_number=whole_number,
+        )
 
     def validate_link_ownership(self):
         branch_company = self._get_branch_company()

@@ -24,10 +24,11 @@ class PreProducedCase(BatchTestCase):
 		self.raw = fx.make_item("KRAW").name
 		fx.receive(self.raw, 500, self.wh)
 
-	def gravy(self, code="GRAVY", batch=False, minimum=10):
+	def gravy(self, code="GRAVY", batch=False, batch_size=10):
+		# Batch Size 10 with no cut: demand rounds up to a whole batch. Minimum stays 0.
 		item = fx.make_item(code, batch=batch, expiry=batch, shelf_life=2 if batch else 0).name
 		bom = fx.make_bom(item, [(self.raw, 1)]).name
-		fx.make_config(item, "PRE_PRODUCED", bom, self.dept, self.unit, minimum=minimum)
+		fx.make_config(item, "PRE_PRODUCED", bom, self.dept, self.unit, batch_size=batch_size, production_cut=0)
 		return item, bom
 
 	def snapshot(self, item, bom, qty):

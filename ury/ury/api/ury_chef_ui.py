@@ -29,12 +29,13 @@ Access (decisions D1, D2):
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 
 import frappe
 from frappe import _
 from frappe.query_builder import Order
 from frappe.query_builder.functions import Sum
-from frappe.utils import add_days, cint, flt, getdate, nowdate
+from frappe.utils import add_days, cint, escape_html, flt, getdate, nowdate
 from pypika.terms import CustomFunction
 
 from ury.ury.api.ury_prepare_production import (
@@ -700,6 +701,7 @@ def update_production_quantities(production_plan, rows):
 
 	direct_updates = {}  # po row name -> qty
 	sub_updates = {}  # (item_code, bom_no) -> qty
+	edited = []  # (item_code, qty) per edited row, for batch-rule warnings
 	for row in rows or []:
 		qty = flt(row.get("production_qty"))
 		po_row = by_name.get(row.get("row_name")) if row.get("row_name") else None
@@ -720,6 +722,7 @@ def update_production_quantities(production_plan, rows):
 			if qty <= 0:
 				frappe.throw(_("Production quantity must be greater than 0."), frappe.ValidationError)
 			direct_updates[po_row.name] = qty
+		edited.append((key[0], qty))
 
 	changes = []
 	direct = {}
@@ -762,7 +765,7 @@ def update_production_quantities(production_plan, rows):
 		row.idx = index
 
 	if not changes:
-		return {"production_plan": production_plan, "changed": 0}
+		return {"production_plan": production_plan, "changed": 0, "warnings": []}
 
 	planned = {}
 	for row in plan.get("po_items"):
@@ -771,6 +774,8 @@ def update_production_quantities(production_plan, rows):
 	scaled_targets = apply_quantities_to_bucket(bucket, planned, "zero")["targets"]
 	_validate_sub_assembly_cover(scaled_targets, pure_keys, planned, stock)
 	validate_dependency_quantities(scaled_targets)
+	# Batch rules never block a save; they only warn the chef.
+	warnings = _batch_rule_warnings(edited, sales_plan_doc.get("branch"))
 
 	plan.save()
 	_audit(
@@ -779,7 +784,62 @@ def update_production_quantities(production_plan, rows):
 			"; ".join(f"{code} {frappe.format(old)} -> {frappe.format(new)}" for code, old, new in changes)
 		),
 	)
-	return {"production_plan": production_plan, "changed": len(changes)}
+	if warnings:
+		frappe.msgprint("<br>".join(warnings), indicator="orange", title=_("Batch rules"))
+	return {"production_plan": production_plan, "changed": len(changes), "warnings": warnings}
+
+
+def _batch_rule_warnings(edited, branch):
+	"""Non-blocking notes for Pre-Produced quantities that break their batch rules.
+
+	``edited`` is a list of ``(item_code, qty)``. Only items with a Pre-Produced
+	configuration in ``branch`` are checked.
+	"""
+	rules = _pre_produced_batch_rules({item_code for item_code, _qty in edited}, branch)
+	warnings = []
+	for item_code, qty in edited:
+		if item_code not in rules or qty <= 0:
+			continue
+		batch_size, minimum = rules[item_code]
+		label = escape_html(item_code)
+		if batch_size > 0 and not _is_multiple(qty, batch_size):
+			warnings.append(
+				_("{0}: {1} is not a multiple of Batch Size {2}").format(
+					label, frappe.format(qty), frappe.format(batch_size)
+				)
+			)
+		if qty < minimum:
+			warnings.append(
+				_("{0}: {1} is below Minimum Production {2}").format(
+					label, frappe.format(qty), frappe.format(minimum)
+				)
+			)
+	return warnings
+
+
+def _pre_produced_batch_rules(item_codes, branch):
+	"""``{item_code: (batch_size, minimum_production_qty)}`` for Pre-Produced configs in ``branch``."""
+	if not item_codes:
+		return {}
+	rows = frappe.get_all(
+		"URY Item Production Configuration",
+		filters={
+			"item": ["in", list(item_codes)],
+			"branch": branch,
+			"active": 1,
+			"production_policy": "PRE_PRODUCED",
+		},
+		fields=["item", "batch_size", "minimum_production_qty"],
+		ignore_permissions=True,
+	)
+	return {row["item"]: (flt(row["batch_size"]), flt(row["minimum_production_qty"])) for row in rows}
+
+
+def _is_multiple(qty, batch_size):
+	"""True when ``qty`` is a whole multiple of ``batch_size``, ignoring float dust below 1e-9."""
+	batch = Decimal(str(batch_size))
+	remainder = Decimal(str(qty)) % batch
+	return min(remainder, batch - remainder) < Decimal("1e-9")
 
 
 def _validate_sub_assembly_cover(scaled_targets, pure_keys, planned, stock):
