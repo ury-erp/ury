@@ -49,6 +49,12 @@ def production_job_stale_minutes():
 	return int(value) if value else 30
 
 
+def get_max_buffer_stock_percent():
+	"""Upper limit for Item Buffer Stock %; 100 when unset."""
+	value = frappe.db.get_single_value("URY Production Settings", "max_buffer_stock_percent")
+	return 100.0 if value is None else float(value)
+
+
 def get_manufacture_trigger_time():
 	"""Returns the configured manufacture trigger time:
 	'On KOT Serve' (default), 'On KOT Create', or 'On Bill Print'.

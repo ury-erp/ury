@@ -83,6 +83,14 @@ Transfer qty. Store therefore transfers only what is not being purchased into
 the department. In bypass mode the Purchase rows cover the whole
 ``department_shortage``, so no Transfer MR is created. Store mode is unchanged.
 
+## Item Buffer Stock %
+
+An item's ``custom_ury_buffer_stock_percent`` adds ``buffer = required_qty * pct / 100``
+to the department demand: transfer requirement is
+``max(0, required_qty + buffer - department_stock)`` (unchanged
+``department_shortage`` when no buffer), before netting outstanding qty.
+Readiness itself is not changed.
+
 ## Reuse / skip already-transferred quantity
 
 Deliberately **not** hand-tracked. ``erpnext...material_request.make_stock_entry``
@@ -118,6 +126,11 @@ from erpnext.stock.doctype.material_request.material_request import (
 )
 from frappe.query_builder.functions import Sum
 
+from ury.ury.api.ury_buffer_stock import (
+	buffered_department_shortage,
+	get_item_buffer_percents,
+	with_buffered_rows,
+)
 from ury.ury.api.ury_production_readiness import compute_readiness, store_shortage_blocker
 from ury.ury.api.ury_production_settings import (
 	PURCHASE_WAREHOUSE_DEPARTMENT,
@@ -196,15 +209,19 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 			for item_code in set(outstanding_by_item) | set(purchase_by_item)
 		}
 
+	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in readiness["rows"]})
 	allocations = []
 	for row in readiness["rows"]:
-		requirement = max(0.0, flt(row["department_shortage"]) - outstanding_by_item.get(row["item_code"], 0.0))
+		shortage, buffer_qty = buffered_department_shortage(row, buffer_pcts.get(row["item_code"]))
+		requirement = max(0.0, shortage - outstanding_by_item.get(row["item_code"], 0.0))
 		if requirement <= 0:
 			continue
 		allocations.append({
 			"item_code": row["item_code"],
 			"stock_uom": row["stock_uom"],
 			"qty": requirement,
+			"base_demand_qty": flt(row.get("required_qty")),
+			"buffer_qty": buffer_qty,
 		})
 	# Same raw material shared by multiple finished goods in this department
 	# must become one Transfer MR row with summed qty (e.g. lemon 0.1 + 0.1 → 0.2).
@@ -304,6 +321,8 @@ def _consolidate_allocations_by_item_code(allocations):
 		existing = merged.get(item_code)
 		if existing:
 			existing["qty"] = flt(existing["qty"]) + flt(allocation["qty"])
+			existing["base_demand_qty"] = flt(existing.get("base_demand_qty")) + flt(allocation.get("base_demand_qty"))
+			existing["buffer_qty"] = flt(existing.get("buffer_qty")) + flt(allocation.get("buffer_qty"))
 			continue
 		merged[item_code] = dict(allocation)
 		order.append(item_code)
@@ -325,6 +344,8 @@ def _append_mr_items_and_assign_names(plan_doc, allocations, department_warehous
 				"quantity": allocation["qty"],
 				"uom": allocation["stock_uom"],
 				"schedule_date": nowdate(),
+				"custom_ury_base_demand_qty": flt(allocation.get("base_demand_qty")),
+				"custom_ury_buffer_qty": flt(allocation.get("buffer_qty")),
 			},
 		)
 		for allocation in allocations
@@ -348,6 +369,7 @@ def _create_and_submit_transfer_material_request(company, store_warehouse, depar
 			"schedule_date": nowdate(),
 			"production_plan": production_plan,
 			"material_request_plan_item": allocation["material_request_plan_item"],
+			"custom_ury_buffer_qty": flt(allocation.get("buffer_qty")),
 		}
 		for allocation in allocations
 	]
@@ -430,6 +452,8 @@ def execute_store_to_department_transfer(production_plan):
 	# its own, but still worth doing first so an already-known shortage never
 	# pays for a lock it will not use).
 	blockers, rows = _run_readiness(sales_plan_doc, department, store_warehouse, production_plan)
+	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in rows})
+	rows = with_buffered_rows(rows, buffer_pcts)
 	shortage_rows = [row for row in rows if row["store_shortage"] > 0]
 	if shortage_rows:
 		return {
@@ -449,6 +473,7 @@ def execute_store_to_department_transfer(production_plan):
 	# 3. Revalidate under the locks (D17). A picture that changed since step 1
 	# aborts here, still before any write.
 	blockers, rows = _run_readiness(sales_plan_doc, department, store_warehouse, production_plan)
+	rows = with_buffered_rows(rows, buffer_pcts)
 	shortage_rows = [row for row in rows if row["store_shortage"] > 0]
 	if shortage_rows:
 		return {

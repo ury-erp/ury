@@ -29,6 +29,16 @@ The first three terms are ``ury_production_readiness.compute_readiness``'s
 is netted here: the sum of ``qty`` on non-cancelled linked Purchase Material
 Request rows for that item (see ``_existing_purchase_qty_by_item``).
 
+## Item Buffer Stock %
+
+Items with ``custom_ury_buffer_stock_percent`` add ``buffer_qty = demand * pct / 100``
+(per department row) on top of the readiness numbers, in this module only
+(``ury_buffer_stock``). Per row ``buffered_shortage = max(0, demand + buffer -
+department_stock)``. Store mode: ``max(0, sum(buffered_shortage) - store_stock) -
+outstanding``; Department bypass, per row: ``buffered_shortage - outstanding``.
+It is applied before packet-UOM rounding. Items with no percent behave exactly as
+before, and readiness itself is unchanged.
+
 ## Shared Store shortfall, separate documents
 
 Per item, once Store-wide demand exceeds Store stock and outstanding supply,
@@ -99,6 +109,11 @@ from frappe import _
 from frappe.query_builder.functions import Sum
 from frappe.utils import flt, nowdate
 
+from ury.ury.api.ury_buffer_stock import (
+	buffered_department_shortage,
+	buffered_store_shortage,
+	get_item_buffer_percents,
+)
 from ury.ury.api.ury_production_readiness import compute_readiness
 from ury.ury.api.ury_production_settings import (
 	PURCHASE_WAREHOUSE_DEPARTMENT,
@@ -181,15 +196,22 @@ def generate_purchase_material_request_for_sales_plan(sales_plan):
 	blockers.extend(readiness_blockers)
 
 	department_plan_names = [row["name"] for row in plan_by_department.values()]
+	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in readiness["rows"]})
 	if bypass:
 		outstanding_by_plan_item = _existing_purchase_qty_by_plan_item(department_plan_names)
-		candidates = _bypass_allocations(readiness["rows"], plan_by_department, outstanding_by_plan_item)
+		candidates = _bypass_allocations(
+			readiness["rows"], plan_by_department, outstanding_by_plan_item, buffer_pcts
+		)
 	else:
 		outstanding_by_item = _existing_purchase_qty_by_item(department_plan_names)
 		candidates = []
 		for item_code, rows_for_item in _group_rows_by_item(readiness["rows"]).items():
 			outstanding = outstanding_by_item.get(item_code, 0.0)
-			candidates.extend(_allocate_purchase_requirement(rows_for_item, outstanding))
+			candidates.extend(
+				_allocate_purchase_requirement(
+					rows_for_item, outstanding, buffer_pcts.get(item_code, 0.0)
+				)
+			)
 
 	allocations = []
 	for allocation in candidates:
@@ -323,27 +345,35 @@ def _consolidate_allocations_by_item_and_plan(allocations):
 		existing = merged.get(key)
 		if existing:
 			existing["qty"] = flt(existing["qty"]) + flt(allocation["qty"])
+			for field in ("base_demand_qty", "buffer_qty"):
+				existing[field] = flt(existing.get(field)) + flt(allocation.get(field))
 			continue
 		merged[key] = dict(allocation)
 		order.append(key)
 	return [merged[key] for key in order]
 
 
-def _bypass_allocations(readiness_rows, plan_by_department, outstanding_by_plan_item):
+def _bypass_allocations(readiness_rows, plan_by_department, outstanding_by_plan_item, buffer_pcts=None):
 	"""Department-warehouse bypass mode (Store ignored).
 
-	Per readiness row, the requirement is the department's own shortage minus
-	the outstanding Purchase qty already on that department's Production Plan
-	for that item. ``store_shortage`` is not read. A department without a live
-	plan nets nothing here and is then reported by the caller's plan check.
+	Per readiness row, the requirement is the department's own shortage (plus
+	its Buffer Stock %, see below) minus the outstanding Purchase qty already
+	on that department's Production Plan for that item. ``store_shortage`` is
+	not read. A department without a live plan nets nothing here and is then
+	reported by the caller's plan check.
+
+	With a buffer: ``max(0, required_qty + buffer - department_available)``;
+	without one this is exactly ``department_shortage``.
 	"""
+	buffer_pcts = buffer_pcts or {}
 	allocations = []
 	for row in readiness_rows:
-		if flt(row["department_shortage"]) <= 0:
+		shortage, buffer_qty = buffered_department_shortage(row, buffer_pcts.get(row["item_code"]))
+		if shortage <= 0:
 			continue
 		plan_row = plan_by_department.get(row["department"]) or {}
 		outstanding = outstanding_by_plan_item.get((plan_row.get("name"), row["item_code"]), 0.0)
-		qty = max(0.0, flt(row["department_shortage"]) - outstanding)
+		qty = max(0.0, shortage - outstanding)
 		if qty <= 0:
 			continue
 		allocations.append(
@@ -353,12 +383,14 @@ def _bypass_allocations(readiness_rows, plan_by_department, outstanding_by_plan_
 				"department_warehouse": row["department_warehouse"],
 				"stock_uom": row["stock_uom"],
 				"qty": qty,
+				"base_demand_qty": flt(row.get("required_qty")),
+				"buffer_qty": buffer_qty,
 			}
 		)
 	return allocations
 
 
-def _allocate_purchase_requirement(rows_for_item, outstanding_qty):
+def _allocate_purchase_requirement(rows_for_item, outstanding_qty, buffer_pct=0.0):
 	"""Split one item's not-yet-requested Purchase requirement across the
 	departments that contributed to it.
 
@@ -368,21 +400,31 @@ def _allocate_purchase_requirement(rows_for_item, outstanding_qty):
 
 	    max(0, store_shortage - outstanding_qty)
 
-	Otherwise the requirement is split proportional to each department's own
-	``department_shortage``, with the last contributing department absorbing
+	With ``buffer_pct`` (Item Buffer Stock %), ``store_shortage`` becomes
+	``max(0, sum(buffered_shortage) - store_available)`` with
+	``buffered_shortage = max(0, required_qty + buffer - department_available)``
+	per department (see ``ury_buffer_stock``).
+
+	The requirement is split proportional to each department's buffered
+	shortage, with the last contributing department absorbing
 	any float remainder so the allocations always sum to exactly the
 	requirement. Each department's share lands on that plan's own Purchase MR.
 	"""
 	if not rows_for_item:
 		return []
 
-	store_shortage = rows_for_item[0]["store_shortage"]
+	results = [buffered_department_shortage(row, buffer_pct) for row in rows_for_item]
+	store_shortage = buffered_store_shortage(rows_for_item, buffer_pct)
 	requirement = max(0.0, flt(store_shortage) - flt(outstanding_qty))
 	if requirement <= 0:
 		return []
 
-	contributing = [row for row in rows_for_item if row["department_shortage"] > 0]
-	total_department_shortage = sum(row["department_shortage"] for row in contributing)
+	# Weight = buffered department shortage (== department_shortage with no buffer).
+	weighted = [(row, buffer, shortage) for row, (shortage, buffer) in zip(rows_for_item, results)]
+	weighted = [entry for entry in weighted if entry[2] > 0]
+	contributing = [entry[0] for entry in weighted]
+	weights = [entry[2] for entry in weighted]
+	total_department_shortage = sum(weights)
 	if total_department_shortage <= 0:
 		return []
 
@@ -391,22 +433,22 @@ def _allocate_purchase_requirement(rows_for_item, outstanding_qty):
 		# Round once for the whole Store requirement, then hand out whole
 		# packets: rounding each department's share would over-buy.
 		packets = _distribute_packets(
-			_to_purchase_qty(requirement, config), [row["department_shortage"] for row in contributing]
+			_to_purchase_qty(requirement, config), weights
 		)
 		shares = [flt(count * config["conversion_factor"]) for count in packets]
 	else:
 		shares = []
 		remaining = requirement
-		for index, row in enumerate(contributing):
+		for index, weight in enumerate(weights):
 			if index == len(contributing) - 1:
 				qty = remaining
 			else:
-				qty = flt(requirement * row["department_shortage"] / total_department_shortage)
+				qty = flt(requirement * weight / total_department_shortage)
 				remaining -= qty
 			shares.append(qty)
 
 	allocations = []
-	for row, qty in zip(contributing, shares):
+	for (row, buffer_qty, _weight), qty in zip(weighted, shares):
 		if qty <= 0:
 			continue
 		allocations.append(
@@ -416,6 +458,8 @@ def _allocate_purchase_requirement(rows_for_item, outstanding_qty):
 				"department_warehouse": row["department_warehouse"],
 				"stock_uom": row["stock_uom"],
 				"qty": qty,
+				"base_demand_qty": flt(row.get("required_qty")),
+				"buffer_qty": buffer_qty,
 			}
 		)
 	return allocations
@@ -630,6 +674,8 @@ def _append_mr_items_and_assign_names(allocations):
 					"uom": allocation["purchase_uom"],
 					"conversion_factor": allocation["conversion_factor"],
 					"schedule_date": nowdate(),
+					"custom_ury_base_demand_qty": flt(allocation.get("base_demand_qty")),
+					"custom_ury_buffer_qty": flt(allocation.get("buffer_qty")),
 				},
 			)
 			for allocation in plan_allocations
@@ -654,6 +700,7 @@ def _create_and_submit_purchase_material_request(company, allocations):
 			"schedule_date": nowdate(),
 			"production_plan": allocation["production_plan"],
 			"material_request_plan_item": allocation["material_request_plan_item"],
+			"custom_ury_buffer_qty": flt(allocation.get("buffer_qty")),
 		}
 		for allocation in allocations
 	]
