@@ -8,6 +8,17 @@ from ury.ury_pos.default_customer import get_default_customer_config
 from ury.ury.utils.branch_settings import get_branch_menu
 
 
+def _require_ury_cashier():
+    """Fail closed unless the current session holds the URY Cashier role.
+
+    This enforces the business rule that the standalone POS registration and
+    opening-entry workflows are only available to cashier users, independently
+    of DocType permissions or POS Profile assignment.
+    """
+    if "URY Cashier" not in frappe.get_roles():
+        frappe.throw(_("URY Cashier role is required to access POS registration."), frappe.PermissionError)
+
+
 #GetTable  decripted temporarily
 # @frappe.whitelist()
 # def getTable(room):
@@ -1310,6 +1321,8 @@ def create_pos_opening_entry(pos_profile: str, company: str = None, balance_deta
     ``balance_details`` may be a JSON string (legacy Desk shape) or a list of
     ``{"mode_of_payment": ..., "opening_amount": ...}`` dicts.
     """
+    _require_ury_cashier()
+
     if not frappe.has_permission("POS Opening Entry", "create"):
         frappe.throw(_("Not permitted to create POS Opening Entry"), frappe.PermissionError)
 
@@ -1366,11 +1379,9 @@ def get_pos_opening_screen_data() -> dict:
     payment modes seeded with an opening amount of zero, the daily-close
     pre-check status, create/submit permission flags, and any existing open
     POS Opening Entry for the current user.
-
-    The method does not create or mutate any document; submit-time
-    validations (payment accounts, duplicate entries, multi-cashier rules)
-    remain on the server.
     """
+    _require_ury_cashier()
+
     user = frappe.session.user
 
     # Company resolution: user default first, then global default.

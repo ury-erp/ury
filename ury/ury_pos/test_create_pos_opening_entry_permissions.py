@@ -31,8 +31,15 @@ def _make_pos_profile():
 
 
 class TestCreatePosOpeningEntryPermissions(FrappeTestCase):
+    def test_rejected_without_ury_cashier_role(self):
+        import frappe
+        with patch(f"{MODULE}.frappe.get_roles", return_value=["URY Manager"]):
+            with self.assertRaises(frappe.PermissionError):
+                pos_api.create_pos_opening_entry("Test Profile")
+
     def test_rejected_when_create_permission_missing(self):
-        with patch(f"{MODULE}.frappe.has_permission", return_value=False) as mock_perm:
+        with patch(f"{MODULE}.frappe.get_roles", return_value=["URY Cashier"]), \
+            patch(f"{MODULE}.frappe.has_permission", return_value=False) as mock_perm:
             with self.assertRaises(Exception) as ctx:
                 pos_api.create_pos_opening_entry("Test Profile")
         # frappe.throw with frappe.PermissionError raises that exact class.
@@ -50,7 +57,8 @@ class TestCreatePosOpeningEntryPermissions(FrappeTestCase):
                 return False
             return True
 
-        with patch(f"{MODULE}.frappe.has_permission", side_effect=has_permission_side_effect):
+        with patch(f"{MODULE}.frappe.get_roles", return_value=["URY Cashier"]), \
+            patch(f"{MODULE}.frappe.has_permission", side_effect=has_permission_side_effect):
             import frappe
             with self.assertRaises(frappe.PermissionError):
                 pos_api.create_pos_opening_entry("Test Profile")
@@ -60,7 +68,8 @@ class TestCreatePosOpeningEntryPermissions(FrappeTestCase):
         pos_profile_doc = _make_pos_profile()
         pos_profile_doc.branch = None
 
-        with patch(f"{MODULE}.frappe.has_permission", return_value=True), \
+        with patch(f"{MODULE}.frappe.get_roles", return_value=["URY Cashier"]), \
+            patch(f"{MODULE}.frappe.has_permission", return_value=True), \
             patch(f"{MODULE}.frappe.get_doc", return_value=pos_profile_doc):
             import frappe
             with self.assertRaises(frappe.ValidationError) as ctx:
@@ -77,7 +86,8 @@ class TestCreatePosOpeningEntryPermissions(FrappeTestCase):
                 return False
             return True
 
-        with patch(f"{MODULE}.frappe.has_permission", side_effect=has_permission_side_effect), \
+        with patch(f"{MODULE}.frappe.get_roles", return_value=["URY Cashier"]), \
+            patch(f"{MODULE}.frappe.has_permission", side_effect=has_permission_side_effect), \
             patch(f"{MODULE}.frappe.get_doc", return_value=pos_profile_doc):
             import frappe
             with self.assertRaises(frappe.PermissionError):
@@ -93,12 +103,13 @@ class TestCreatePosOpeningEntryPermissions(FrappeTestCase):
                 return pos_profile_doc
             return opening_doc
 
-        with patch(f"{MODULE}.frappe.has_permission", return_value=True), \
+        with patch(f"{MODULE}.frappe.get_roles", return_value=["URY Cashier"]), \
+            patch(f"{MODULE}.frappe.has_permission", return_value=True), \
             patch(f"{MODULE}.frappe.get_doc", side_effect=get_doc_side_effect), \
             patch(f"{MODULE}.frappe.session") as mock_session, \
             patch(f"{MODULE}.frappe.utils.get_datetime", return_value="2026-01-01 00:00:00"), \
             patch(f"{MODULE}.frappe.utils.getdate", return_value="2026-01-01"):
-            mock_session.user = "manager@ury.test"
+            mock_session.user = "cashier@ury.test"
             result = pos_api.create_pos_opening_entry("Test Profile")
 
         self.assertEqual(result["name"], "POS-OPN-0001")
