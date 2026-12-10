@@ -1158,7 +1158,7 @@ class TestDependentChecklistBridge(FrappeTestCase):
         mock_get_branch.return_value = "Branch A"
         mock_get_roles.return_value = ["Cashier", "All"]
         mock_db_exists.return_value = None  # nothing Passed yet
-        mock_get_all.side_effect = [self._sequence_rows()]
+        mock_get_all.side_effect = [self._sequence_rows(), []]
 
         result = get_checklist("POS-Profile-001", "Opening")
 
@@ -1217,7 +1217,7 @@ class TestDependentChecklistBridge(FrappeTestCase):
         mock_get_branch.return_value = "Branch A"
         mock_get_roles.return_value = ["Cashier", "All"]
         mock_db_exists.return_value = None
-        mock_get_all.side_effect = [self._sequence_rows()]
+        mock_get_all.side_effect = [self._sequence_rows(), []]
 
         items = json.dumps([
             {"item_label": "Objective 1", "status": "Passed", "remarks": ""},
