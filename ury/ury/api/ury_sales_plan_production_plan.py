@@ -233,7 +233,9 @@ def create_or_get_department_production_plans(sales_plan_doc, submit=False):
 	``_create_block_plans``), never submitted here: the block's release gate
 	decides when it runs. Its plan sizes only the block's share of each
 	Pre-Produced item; the other items live in the first block's plan. Such a
-	result row also carries ``production_block``.
+	result row also carries ``production_block``. Its Purchase requests are
+	raised at lock, Drafts included, so the whole day is covered (see
+	``_generate_material_requests``).
 
 	Idempotent per department on ``(sales_plan, department, snapshot hash)``
 	(per ``(department, block)`` for a block department): a live plan that
@@ -322,7 +324,10 @@ def create_or_get_department_production_plans(sales_plan_doc, submit=False):
 	# A Draft plan's quantities may still be edited (Chef UI), so its
 	# requests are generated when it is submitted (on_submit_generate_material_requests).
 	submitted_results = [row for row in results if int(row.get("docstatus") or 0) == 1]
-	if submitted_results:
+	# Block plans are Drafts, yet their Purchase must cover the whole day now.
+	# Only submitted rows get Transfers, so a block-only batch runs Purchase alone.
+	has_block_results = any(row.get("production_block") for row in results)
+	if submitted_results or has_block_results:
 		material_requests = _generate_material_requests(sales_plan_doc.name, submitted_results)
 	else:
 		material_requests = {"purchases": [], "transfers": [], "errors": []}
@@ -448,8 +453,11 @@ def _share_of(item_shares, block_name):
 	return next((flt(entry["share"]) for entry in item_shares if entry["block"] == block_name), 0.0)
 
 
-def _generate_material_requests(sales_plan, results):
+def _generate_material_requests(sales_plan, transfers_for):
 	"""Raise the Purchase and Transfer requests for the plans just created.
+
+	``transfers_for`` lists the plan rows that get a Transfer request. Purchase
+	always runs once for the Sales Plan, so an empty list means Purchase only.
 
 	Without this the workflow has no procurement step at all: plans exist,
 	nothing requests materials, and Prepare Production later finds no
@@ -485,7 +493,7 @@ def _generate_material_requests(sales_plan, results):
 	generated = {"purchases": [], "transfers": [], "errors": []}
 
 	def run_transfers():
-		for row in results:
+		for row in transfers_for:
 			try:
 				transfer = generate_transfer_material_request_for_production_plan(row["production_plan"])
 			except Exception as exc:
