@@ -45,6 +45,17 @@ from ury.ury.api.ury_prepare_production import (
 	_compile_department_bucket,
 	prepare_production,
 )
+from ury.ury.api.ury_production_blocks import (
+	PLAN_BLOCK_FIELD,
+	PLAN_HASH_FIELD,
+	PLAN_ITEM_DEMAND_FIELD,
+	PLAN_OVERRIDE_FIELD,
+	PLAN_REFRESHED_FIELD,
+	PLAN_SALES_PLAN_FIELD,
+	compile_plan_bucket,
+	get_department_blocks,
+	release_status,
+)
 from ury.ury.api.ury_production_plan_quantities import (
 	apply_quantities_to_bucket,
 	consumption_by_item,
@@ -96,6 +107,17 @@ HISTORY_LOOKBACK_DAYS = 371
 
 FIELD_RESULT = "custom_ury_production_result"
 
+#: Production Plan Item quantity breakdown: payload key -> custom field.
+SIZING_FIELDS = {
+	"suggested_qty": "custom_ury_suggested_qty",
+	"block_demand": "custom_ury_block_demand",
+	"carried_shortfall": "custom_ury_carried_shortfall",
+	"usable_stock": "custom_ury_usable_stock",
+	"net_qty": "custom_ury_net_qty",
+	"rounded_qty": "custom_ury_rounded_qty",
+	"minimum_applied": "custom_ury_minimum_applied",
+}
+
 _WEEKDAY = CustomFunction("WEEKDAY", ["date"])
 
 
@@ -119,14 +141,24 @@ def get_production_queue(plan_date=None, branch=None):
 		            "blockers": [...],
 		            "totals": {"items", "planned_qty", "production_qty"},
 		            "items": [
-		                {"row_name", "item_code", "item_name", "stock_uom", "planned_qty",
-		                 "production_qty", "is_sub_assembly", "made_to_order",
-		                 "last_weekday_qty", "last_weekday_date", "produced_qty"}
+		                {"row_name", "item_code", "item_name", "stock_uom", "production_policy",
+		                 "planned_qty", "production_qty", "is_sub_assembly", "derived_qty",
+		                 "last_weekday_qty", "last_weekday_date", "produced_qty",
+		                 "sizing": {"suggested_qty", "block_demand", "carried_shortfall",
+		                            "usable_stock", "net_qty", "rounded_qty", "minimum_applied"} | None}
 		            ],
+		            "blocks": [],
 		        }
 		    ],
 		    "totals": {"items_to_prepare", "items_prepared", "production_qty", "material_shortages"},
 		}
+
+	A block department has one block payload per block plan in ``blocks``, in
+	sequence order. Each carries the keys above plus ``production_block``,
+	``block_name``, ``due_time``, ``sequence``, ``release_at``, ``releasable``,
+	``release_reasons``, ``indicative``, ``refreshed_at`` and ``override_reason``.
+	The top-level keys mirror its first Draft block (the last block when all are
+	submitted). Other departments have ``blocks == []``.
 	"""
 	require_chef_ui_access()
 	plan_date = str(getdate(plan_date or nowdate()))
@@ -176,10 +208,14 @@ def get_production_queue(plan_date=None, branch=None):
 	plan_items = _plan_items([plan["name"] for plan in plans])
 	department_rows = _departments(set(snapshot_departments) | {plan["department"] for plan in plans})
 
-	buckets = _compile_buckets(sales_plan, branch) if plans else {}
+	buckets = _plan_buckets(sales_plan, branch, plans)
 	rows_by_plan = {
 		plan["name"]: _queue_rows(
-			plan["department"], plan_items.get(plan["name"], []), buckets.get(plan["department"]), planned_by_item
+			plan["department"],
+			plan_items.get(plan["name"], []),
+			buckets.get(_bucket_key(plan)),
+			planned_by_item,
+			block_plan=bool(plan.get("production_block")),
 		)
 		for plan in plans
 	}
@@ -188,27 +224,24 @@ def get_production_queue(plan_date=None, branch=None):
 	policies = _item_policies(item_codes, branch)
 	produced = _produced_by_plan_item([plan["name"] for plan in plans])
 
-	plans_by_department = {plan["department"]: plan for plan in plans}
+	plans_by_department = _plans_by_department(plans)
 	for department in sorted(department_rows):
 		department_row = department_rows[department]
-		plan = plans_by_department.get(department)
-		if not plan:
-			if department not in snapshot_departments:
-				continue
-			response["departments"].append(_empty_department(department_row))
+		department_plans = plans_by_department.get(department)
+		if not department_plans:
+			if department in snapshot_departments:
+				response["departments"].append(_empty_department(department_row))
 			continue
-
-		plan_rows = rows_by_plan.get(plan["name"], [])
 		history = _last_same_weekday_production(
-			[row["item_code"] for row in plan_rows],
+			[row["item_code"] for plan in department_plans for row in rows_by_plan[plan["name"]]],
 			department_row.get("department_warehouse"),
 			plan_date,
 		)
 		response["departments"].append(
-			_department_payload(
+			_queue_department(
 				department_row,
-				plan,
-				plan_rows,
+				department_plans,
+				rows_by_plan,
 				item_names,
 				policies,
 				history,
@@ -223,6 +256,139 @@ def get_production_queue(plan_date=None, branch=None):
 	return response
 
 
+def _plan_buckets(sales_plan, branch, plans):
+	"""Compiled buckets keyed by department (plain plans) or block plan name.
+
+	A block plan gets its own block bucket. The whole-day bucket is never used
+	for it, so its rows show only the block's demand.
+	"""
+	buckets = {}
+	if any(not plan.get("production_block") for plan in plans):
+		buckets.update(_compile_buckets(sales_plan, branch))
+	for plan in plans:
+		if plan.get("production_block"):
+			buckets[plan["name"]] = _compile_block_bucket(sales_plan, plan)
+	return buckets
+
+
+def _compile_block_bucket(sales_plan, plan):
+	"""The block's own bucket (its demand, no stock offsets), or None if the compile fails."""
+	try:
+		bucket, _blockers = compile_plan_bucket(
+			sales_plan, plan["department"], plan["name"], apply_quantities=False
+		)
+	except Exception:
+		frappe.log_error(title="Production Board: block compile failed", message=frappe.get_traceback())
+		return None
+	return bucket
+
+
+def _bucket_key(plan):
+	"""Key of a plan's bucket in ``_plan_buckets``."""
+	return plan["name"] if plan.get("production_block") else plan["department"]
+
+
+def _plans_by_department(plans):
+	grouped = {}
+	for plan in plans:
+		grouped.setdefault(plan["department"], []).append(plan)
+	return grouped
+
+
+def _queue_department(department_row, plans, rows_by_plan, item_names, policies, history, produced, snapshot_hash):
+	"""Payload of one department: its plain plan, or its block plans."""
+	if not plans[0].get("production_block"):
+		payload = _department_payload(
+			department_row,
+			plans[0],
+			rows_by_plan[plans[0]["name"]],
+			item_names,
+			policies,
+			history,
+			produced,
+			snapshot_hash,
+		)
+		return dict(payload, blocks=[])
+	return _block_department_payload(
+		department_row, plans, rows_by_plan, item_names, policies, history, produced, snapshot_hash
+	)
+
+
+def _block_department_payload(department_row, plans, rows_by_plan, item_names, policies, history, produced, snapshot_hash):
+	"""One payload per block plan in sequence order, with the top level mirroring one of them.
+
+	The top level mirrors the first Draft block, or the last block when all are
+	submitted, so clients that read one plan per department keep working.
+	"""
+	blocks = {block["name"]: block for block in get_department_blocks(department_row["name"])}
+	ordered = sorted(
+		(plan for plan in plans if plan.get("production_block") in blocks),
+		key=lambda plan: blocks[plan["production_block"]]["sequence"],
+	)
+	docstatus_by_name = {plan["name"]: cint(plan["docstatus"]) for plan in ordered}
+	payloads = []
+	for plan in ordered:
+		status = release_status(_gate_doc(plan))
+		payload = _department_payload(
+			department_row,
+			plan,
+			rows_by_plan.get(plan["name"], []),
+			item_names,
+			policies,
+			history,
+			produced,
+			snapshot_hash,
+		)
+		payload.update(_block_fields(blocks[plan["production_block"]], plan, status))
+		payload["can_submit"] = payload["can_submit"] and not _previous_open(status, docstatus_by_name)
+		payloads.append(payload)
+	if not payloads:
+		return _empty_department(department_row)
+	mirror = next((payload for payload in payloads if payload["docstatus"] == 0), payloads[-1])
+	return dict(mirror, blocks=payloads)
+
+
+def _previous_open(status, docstatus_by_name):
+	"""True when the previous block plan exists and is not submitted.
+
+	A previous plan missing from ``docstatus_by_name`` counts as open.
+	"""
+	previous = status["previous_plan"]
+	return previous is not None and docstatus_by_name.get(previous, 0) != 1
+
+
+def _gate_doc(plan):
+	"""The plan fields ``release_status`` reads."""
+	return frappe._dict(
+		{
+			"name": plan["name"],
+			PLAN_BLOCK_FIELD: plan["production_block"],
+			PLAN_SALES_PLAN_FIELD: plan["sales_plan"],
+			PLAN_HASH_FIELD: plan["snapshot_hash"],
+		}
+	)
+
+
+def _block_fields(block, plan, status):
+	"""Block keys added to a block payload. ``indicative`` until the plan is refreshed at release."""
+	return {
+		"production_block": plan["production_block"],
+		"block_name": block["block_name"],
+		"due_time": block["due_time"].strftime("%H:%M"),
+		"sequence": block["sequence"],
+		"release_at": status["release_at"].isoformat(),
+		"releasable": status["releasable"],
+		"release_reasons": status["reasons"],
+		"indicative": not plan.get("refreshed_at"),
+		"refreshed_at": _iso(plan.get("refreshed_at")),
+		"override_reason": plan.get("override_reason"),
+	}
+
+
+def _iso(value):
+	return value.isoformat() if value else None
+
+
 def _page_totals(departments, plans, plan_items, buckets, company):
 	"""Totals for the cards at the top of the page.
 
@@ -233,26 +399,32 @@ def _page_totals(departments, plans, plan_items, buckets, company):
 	- ``material_shortages``: distinct raw materials short in the department or
 	  the Store (the same test as the raw-materials popup), for departments that
 	  still have production to prepare.
+
+	A block department counts each block payload, never its mirrored top level,
+	so no block is counted twice.
 	"""
 	to_prepare = prepared = 0
+	production_qty = 0.0
 	for dept in departments:
-		count = sum(1 for row in dept["items"] if row["production_qty"] > 0)
-		to_prepare += count
-		if dept.get("production_state") == STATE_COMPLETED:
-			prepared += count
+		for payload in dept.get("blocks") or [dept]:
+			count = sum(1 for row in payload["items"] if row["production_qty"] > 0)
+			to_prepare += count
+			if payload.get("production_state") == STATE_COMPLETED:
+				prepared += count
+			production_qty += payload["totals"]["production_qty"]
 
 	short = set()
 	if buckets:
 		store_warehouse = get_store_warehouse(company)
 		for plan in plans:
-			bucket = buckets.get(plan["department"])
+			bucket = buckets.get(_bucket_key(plan))
 			if bucket and plan.get("production_state") not in (STATE_COMPLETED, STATE_PROCESSING):
 				short |= _short_raw_materials(plan["department"], bucket, plan_items.get(plan["name"], []), store_warehouse)
 
 	return {
 		"items_to_prepare": to_prepare,
 		"items_prepared": prepared,
-		"production_qty": sum(dept["totals"]["production_qty"] for dept in departments),
+		"production_qty": production_qty,
 		"material_shortages": len(short),
 	}
 
@@ -294,7 +466,7 @@ def _find_sales_plan(branch, plan_date):
 			"docstatus": 1,
 			"status": ["in", list(QUEUE_STATUSES)],
 		},
-		fields=["name", "status", "company", "approval_snapshot", "approval_snapshot_hash"],
+		fields=["name", "status", "company", "branch", "approval_snapshot", "approval_snapshot_hash"],
 		order_by="modified desc",
 		limit=1,
 		ignore_permissions=True,
@@ -303,8 +475,11 @@ def _find_sales_plan(branch, plan_date):
 
 
 def _department_plans(sales_plan, allowed):
-	"""Newest non-cancelled Production Plan per department for ``sales_plan``,
-	limited to ``allowed`` departments in the query itself."""
+	"""Newest non-cancelled Production Plan per department, and per block for block departments.
+
+	A department that has block plans drops its plain plan, left from before
+	blocks were set up for it. ``allowed`` limits the departments in the query.
+	"""
 	plan = frappe.qb.DocType(PRODUCTION_PLAN_DOCTYPE)
 	query = (
 		frappe.qb.from_(plan)
@@ -317,6 +492,10 @@ def _department_plans(sales_plan, allowed):
 			plan[PP_HASH_FIELD].as_("snapshot_hash"),
 			plan[PP_STATE_FIELD].as_("production_state"),
 			plan[FIELD_RESULT].as_("result"),
+			plan[PLAN_BLOCK_FIELD].as_("production_block"),
+			plan[PLAN_SALES_PLAN_FIELD].as_("sales_plan"),
+			plan[PLAN_OVERRIDE_FIELD].as_("override_reason"),
+			plan[PLAN_REFRESHED_FIELD].as_("refreshed_at"),
 		)
 		.where(plan[PP_SALES_PLAN_FIELD] == sales_plan)
 		.where(plan.docstatus < 2)
@@ -326,8 +505,13 @@ def _department_plans(sales_plan, allowed):
 		query = query.where(plan[PP_DEPARTMENT_FIELD].isin(allowed))
 	newest = {}
 	for row in query.run(as_dict=True):
-		newest.setdefault(row["department"], row)
-	return list(newest.values())
+		newest.setdefault((row["department"], row["production_block"] or None), row)
+	block_departments = {department for department, block in newest if block}
+	return [
+		row
+		for (department, block), row in newest.items()
+		if block or department not in block_departments
+	]
 
 
 def _plan_items(plan_names):
@@ -336,7 +520,17 @@ def _plan_items(plan_names):
 	rows = frappe.get_all(
 		PRODUCTION_PLAN_ITEM_DOCTYPE,
 		filters={"parent": ["in", plan_names], "parenttype": PRODUCTION_PLAN_DOCTYPE},
-		fields=["name", "parent", "idx", "item_code", "bom_no", "planned_qty", "stock_uom", PP_ITEM_NO_WORK_ORDER_FIELD],
+		fields=[
+			"name",
+			"parent",
+			"idx",
+			"item_code",
+			"bom_no",
+			"planned_qty",
+			"stock_uom",
+			PP_ITEM_NO_WORK_ORDER_FIELD,
+			*SIZING_FIELDS.values(),
+		],
 		order_by="idx asc",
 		ignore_permissions=True,
 	)
@@ -448,15 +642,15 @@ def _compile_buckets(sales_plan, branch):
 		return {}
 
 
-def _queue_rows(department, plan_items, bucket, planned_by_item):
+def _queue_rows(department, plan_items, bucket, planned_by_item, block_plan=False):
 	"""Display rows for one department Production Plan.
 
-	Planned Qty: a directly planned item shows its Sales Plan quantity. A pure
-	sub-assembly (needed only by other items) shows what its parents consume,
-	at the Production Plan's quantities. Production Qty is the Production Plan
-	row's quantity; a sub-assembly that stock already covers has no row and
-	shows 0. Its quantity is derived from its parents, so ``derived_qty`` rows
-	are read-only.
+	Planned Qty: a directly planned item shows its Sales Plan quantity, or on a
+	block plan the block's demand. A pure sub-assembly (needed only by other
+	items) shows what its parents consume, at the Production Plan's quantities.
+	Production Qty is the Production Plan row's quantity; a sub-assembly that
+	stock already covers has no row and shows 0. Its quantity is derived from its
+	parents, so ``derived_qty`` rows are read-only.
 	"""
 	by_key = {}
 	for row in plan_items:
@@ -485,10 +679,13 @@ def _queue_rows(department, plan_items, bucket, planned_by_item):
 				"row_key": row["name"] if row else f"item:{code}",
 				"item_code": code,
 				"stock_uom": (row or target).get("stock_uom"),
-				"planned_qty": flt(demand.get(code)) if pure else flt(planned_by_item.get((department, code))),
+				"planned_qty": flt(demand.get(code))
+				if pure
+				else _planned_qty(row, department, code, planned_by_item, block_plan),
 				"production_qty": flt(row["planned_qty"]) if row else 0.0,
 				"is_sub_assembly": pure,
 				"derived_qty": pure,
+				"sizing": _sizing(row) if row else None,
 			}
 		)
 	for row in plan_items:
@@ -501,13 +698,29 @@ def _queue_rows(department, plan_items, bucket, planned_by_item):
 				"row_key": row["name"],
 				"item_code": code,
 				"stock_uom": row.get("stock_uom"),
-				"planned_qty": flt(planned_by_item.get((department, code))),
+				"planned_qty": _planned_qty(row, department, code, planned_by_item, block_plan),
 				"production_qty": flt(row["planned_qty"]),
 				"is_sub_assembly": (department, code) not in planned_by_item,
 				"derived_qty": False,
+				"sizing": _sizing(row),
 			}
 		)
 	return rows
+
+
+def _planned_qty(row, department, code, planned_by_item, block_plan):
+	"""Planned Qty of a directly planned row: the block's demand on a block plan, else the Sales Plan quantity."""
+	if not block_plan:
+		return flt(planned_by_item.get((department, code)))
+	block_demand = flt(row.get(PLAN_ITEM_DEMAND_FIELD))
+	return block_demand if block_demand > 0 else flt(row["planned_qty"])
+
+
+def _sizing(row):
+	"""Quantity breakdown of a Production Plan Item, under the payload's key names."""
+	sizing = {key: flt(row.get(field)) for key, field in SIZING_FIELDS.items()}
+	sizing["minimum_applied"] = cint(row.get(SIZING_FIELDS["minimum_applied"]))
+	return sizing
 
 
 def _item_policies(item_codes, branch):
@@ -553,6 +766,7 @@ def _department_payload(department_row, plan, plan_rows, item_names, policies, h
 				"produced_qty": (flt(produced.get(row["row_name"])) if row["row_name"] else 0.0)
 				if docstatus == 1
 				else None,
+				"sizing": row.get("sizing"),
 			}
 		)
 
@@ -596,6 +810,7 @@ def _empty_department(department_row):
 		"blockers": [],
 		"totals": {"items": 0, "planned_qty": 0.0, "production_qty": 0.0},
 		"items": [],
+		"blocks": [],
 	}
 
 
