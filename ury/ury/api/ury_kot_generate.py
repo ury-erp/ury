@@ -6,7 +6,7 @@ from frappe.utils import flt
 
 from ury.ury.utils.branch_settings import get_branch_menu, get_branch_room_menu
 from ury.ury.api.ury_kot_routing import resolve_production_units
-from ury.ury.api.ury_production_context import request_doc, resolve_production_context
+from ury.ury.api.ury_production_context import request_doc
 # Reuse the reservation service's stable per-line key derivation instead of
 # inventing a second concept. `_line_ref` prefers an explicit client-supplied
 # identifier (reservation_line_key/name/etc.); `_line_context` falls back to
@@ -304,29 +304,10 @@ def process_items_for_kot(
     # Build a map of production unit -> items for that unit using the unified resolver
     production_items_map = {}
     for item in kot_items:
-        item_code = item["item_code"]
-        # Resolve this item's configured production_policy (if any) so
-        # DIRECT_RETAIL items -- which have no production routing
-        # requirement -- are correctly exempted from routing instead of
-        # being silently forced through the legacy item-group fallback.
-        production_config = resolve_production_context(
-            item_code, pos_profile.branch, company=pos_invoice.company
-        )
-        production_policy = production_config.production_policy if production_config else None
-
-        # Resolve production units for this item using the unified routing
-        # logic. A RoutingError here means a controlled item's routing is
-        # missing/ambiguous/disabled -- that must fail the whole KOT batch
-        # closed (not be silently skipped) so a customer is never charged
-        # for an item the kitchen never sees. See sa-post-373-review-fixes
-        # Blocker 2. DIRECT_RETAIL items never raise here (see
-        # resolve_production_units); they simply resolve to no production
-        # unit.
+        # Routing follows the production units' Item Groups only; an item
+        # in no unit's Item Groups gets no KOT and the warning below.
         resolved_units = resolve_production_units(
-            item_code=item_code,
-            company=pos_invoice.company,
-            branch=pos_profile.branch,
-            production_policy=production_policy,
+            item_code=item["item_code"], branch=pos_profile.branch
         )
         for production_unit in resolved_units:
             if production_unit not in production_items_map:
@@ -405,26 +386,14 @@ def process_items_for_cancel_kot(
 
     kot_items = create_order_items(items)
     pos_profile = pos_profile or frappe.get_doc("POS Profile", pos_profile_id)
-    pos_invoice = pos_invoice or frappe.get_doc("POS Invoice", invoice_id)
 
     created_kot_names = []
 
     # Build a map of production unit -> items for that unit using the unified resolver
     production_items_map = {}
     for item in kot_items:
-        item_code = item["item_code"]
-        # See process_items_for_kot() above for why production_policy is
-        # resolved and why a RoutingError is left to propagate.
-        production_config = resolve_production_context(
-            item_code, pos_profile.branch, company=pos_invoice.company
-        )
-        production_policy = production_config.production_policy if production_config else None
-
         resolved_units = resolve_production_units(
-            item_code=item_code,
-            company=pos_invoice.company,
-            branch=pos_profile.branch,
-            production_policy=production_policy,
+            item_code=item["item_code"], branch=pos_profile.branch
         )
         for production_unit in resolved_units:
             if production_unit not in production_items_map:

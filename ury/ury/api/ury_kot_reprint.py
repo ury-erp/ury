@@ -20,7 +20,6 @@ from frappe import _
 from frappe.utils import cint
 
 from ury.ury.api.ury_kot_routing import RoutingError, resolve_production_units
-from ury.ury.api.ury_production_context import resolve_production_context
 from ury.ury_pos.api import getBranch
 from ury.ury.doctype.ury_order.ury_order import _order_ownership_flags
 
@@ -163,7 +162,7 @@ def _production_unit_jobs(pos_invoice, items, branch):
         return []
 
     units_by_item = {
-        item_code: _resolve_units(item_code, branch, pos_invoice.company)
+        item_code: _resolve_units(item_code, branch)
         for item_code in {item.item_code for item in items}
     }
 
@@ -180,20 +179,14 @@ def _production_unit_jobs(pos_invoice, items, branch):
     ]
 
 
-def _resolve_units(item_code, branch, company):
+def _resolve_units(item_code, branch):
     """Production units for an item, using the live KOT resolver.
 
     An item whose routing cannot be resolved is left out of unit tickets (it still
     appears on the full ticket) instead of failing the whole reprint.
     """
     try:
-        context = resolve_production_context(item_code, branch, company=company)
-        return resolve_production_units(
-            item_code=item_code,
-            company=company,
-            branch=branch,
-            production_policy=context.production_policy if context else None,
-        )
+        return resolve_production_units(item_code=item_code, branch=branch)
     except RoutingError as e:
         frappe.logger("printing").info(
             {"event": "kot_reprint_item_not_routed", "item_code": item_code, "reason": e.reason_code}
