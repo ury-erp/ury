@@ -196,6 +196,13 @@ class TestCreateCycle(FrappeTestCase):
 		self.assertEqual(len(m["get_doc"].call_args.args[0]["items"]), 1)
 		m["comment"].assert_called_once_with("MR-1", "SCH-1", result["skipped"])
 
+	def test_existing_is_returned_even_when_no_rows_are_left(self):
+		# Manual run drops items already on a draft MR; a second click must still return that MR.
+		result, m = self.run_cycle([], existing="MR-OLD", rows=[])
+		self.assertEqual(result, {"material_request": "MR-OLD", "skipped": [], "existing": True})
+		m["build"].assert_not_called()
+		m["set_value"].assert_not_called()
+
 	def test_no_rows_no_mr(self):
 		result, m = self.run_cycle([], rows=[])
 		self.assertEqual(result, {"material_request": None, "skipped": [], "existing": False})

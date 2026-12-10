@@ -135,15 +135,19 @@ def _create_cycle(schedule_doc, cycle_date, rows):
 	``{"material_request": name | None, "skipped": [...], "existing": bool}``."""
 	cycle_date = getdate(cycle_date)
 	rows = list(rows or [])
-	if not rows:
-		return {"material_request": None, "skipped": [], "existing": False}
 
 	# Row lock serialises concurrent runs (scheduler vs manual) for the duplicate guard.
 	frappe.db.get_value(SCHEDULE, schedule_doc.name, "name", for_update=True)
 
+	# The duplicate guard runs before the empty-rows check: the manual run drops items that
+	# are already on a draft request, so a second click would otherwise find no rows and
+	# return nothing instead of the request this cycle already created.
 	existing = _existing_cycle_material_request(schedule_doc.name, cycle_date)
 	if existing:
 		return {"material_request": existing, "skipped": [], "existing": True}
+
+	if not rows:
+		return {"material_request": None, "skipped": [], "existing": False}
 
 	projection = build_projection(schedule_doc, cycle_date, rows)
 	today = getdate(nowdate())
