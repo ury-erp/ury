@@ -340,7 +340,11 @@ def _block_department_payload(department_row, plans, rows_by_plan, item_names, p
 			snapshot_hash,
 		)
 		payload.update(_block_fields(blocks[plan["production_block"]], plan, status))
-		payload["can_submit"] = payload["can_submit"] and not _previous_open(status, docstatus_by_name)
+		# A later block submits only after its refresh (which needs the previous block submitted).
+		needs_refresh = bool(status["previous_plan"]) and not plan.get("refreshed_at")
+		payload["can_submit"] = (
+			payload["can_submit"] and not _previous_open(status, docstatus_by_name) and not needs_refresh
+		)
 		payloads.append(payload)
 	if not payloads:
 		return _empty_department(department_row)
@@ -365,6 +369,7 @@ def _gate_doc(plan):
 			PLAN_BLOCK_FIELD: plan["production_block"],
 			PLAN_SALES_PLAN_FIELD: plan["sales_plan"],
 			PLAN_HASH_FIELD: plan["snapshot_hash"],
+			PLAN_REFRESHED_FIELD: plan.get("refreshed_at"),
 		}
 	)
 

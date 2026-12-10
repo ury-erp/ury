@@ -406,6 +406,8 @@ def release_status(plan_doc, now=None):
 	reasons = []
 	if gate["previous_open"]:
 		reasons.append(_("Previous block plan {0} is not submitted.").format(previous.name))
+	elif _needs_refresh(plan_doc, previous):
+		reasons.append(_("Refresh quantities before submitting."))
 	if gate["too_early"]:
 		reasons.append(_("Not released before {0}.").format(format_datetime(gate["release_at"])))
 	return {
@@ -414,6 +416,13 @@ def release_status(plan_doc, now=None):
 		"release_at": gate["release_at"],
 		"previous_plan": previous.name if previous else None,
 	}
+
+
+def _needs_refresh(plan_doc, previous):
+	"""A later block must be refreshed before submit; refresh needs the previous
+	block submitted, so a refreshed later block always carries its real result.
+	The first block (no previous plan) is sized at lock."""
+	return previous is not None and not plan_doc.get(PLAN_REFRESHED_FIELD)
 
 
 def check_block_release(doc, method=None):
@@ -430,6 +439,13 @@ def check_block_release(doc, method=None):
 		frappe.throw(
 			_("Block plan {0} is refused: previous block plan {1} is not submitted.").format(
 				doc.name, gate["previous_plan"].name
+			),
+			frappe.ValidationError,
+		)
+	if _needs_refresh(doc, gate["previous_plan"]):
+		frappe.throw(
+			_("Block plan {0} is refused: refresh its quantities first, so they include the previous block's result.").format(
+				doc.name
 			),
 			frappe.ValidationError,
 		)
@@ -466,11 +482,17 @@ def refresh_block_plan(production_plan):
 
 	sales_plan_doc = frappe.get_doc(SALES_PLAN_DOCTYPE, plan.get(PLAN_SALES_PLAN_FIELD))
 	gate = _gate(plan)
+	# The carried shortfall is only known once the previous block is submitted;
+	# refreshing earlier would freeze an incomplete picture.
+	if gate["previous_open"]:
+		frappe.throw(
+			_("Submit previous block plan {0} before refreshing {1}.").format(
+				gate["previous_plan"].name, production_plan
+			),
+			frappe.ValidationError,
+		)
 	snapshot = _demand_snapshot(plan)
-	# A Draft previous block still plans its own quantity; carrying its whole
-	# plan here would produce it twice. Only a submitted block can fall short.
-	previous = gate["previous_plan"] if not gate["previous_open"] else None
-	carried = _carried_shortfalls(previous, plan.get(PLAN_WAREHOUSE_FIELD))
+	carried = _carried_shortfalls(gate["previous_plan"], plan.get(PLAN_WAREHOUSE_FIELD))
 	for key, qty in _sales_running_ahead(plan, sales_plan_doc, snapshot, gate["earlier_plans"]).items():
 		carried[key] = flt(carried.get(key)) + qty
 

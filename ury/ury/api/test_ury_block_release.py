@@ -158,6 +158,7 @@ class TestBlockRelease(BatchTestCase):
 
 	def test_block2_refused_before_release_time_without_override(self):
 		self.submit(self.plans[self.block1])
+		refresh_block_plan(self.plans[self.block2])
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			self.submit(self.plans[self.block2])
 		self.assertIn("override reason", str(ctx.exception))
@@ -165,6 +166,7 @@ class TestBlockRelease(BatchTestCase):
 
 	def test_override_reason_allows_early_release(self):
 		self.submit(self.plans[self.block1])
+		refresh_block_plan(self.plans[self.block2])
 		doc = frappe.get_doc(PLAN, self.plans[self.block2])
 		doc.custom_ury_release_override_reason = "Dinner prep starts early"
 		doc.flags.ury_defer_material_requests = True
@@ -194,11 +196,20 @@ class TestBlockRelease(BatchTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			refresh_block_plan(self.plans[self.block1])
 
-	def test_draft_previous_block_is_not_carried(self):
-		# Block 1 is still Draft: its own plan covers its quantity, so nothing carries.
-		result = refresh_block_plan(self.plans[self.block2])
-		for row in result["rows"]:
-			self.assertEqual(flt(row.get("custom_ury_carried_shortfall")), 0)
+	def test_refresh_refused_while_previous_block_is_draft(self):
+		# Block 1 is still Draft: its shortfall is unknown, so block 2 cannot be refreshed yet.
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			refresh_block_plan(self.plans[self.block2])
+		self.assertIn("before refreshing", str(ctx.exception))
+
+	def test_unrefreshed_later_block_refused(self):
+		self.submit(self.plans[self.block1])
+		doc = frappe.get_doc(PLAN, self.plans[self.block2])
+		doc.custom_ury_release_override_reason = "Early"
+		doc.flags.ury_defer_material_requests = True
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			doc.submit()
+		self.assertIn("refresh its quantities", str(ctx.exception))
 
 	def test_refresh_carries_shortfall(self):
 		self.submit(self.plans[self.block1])

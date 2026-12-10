@@ -79,8 +79,13 @@ class TestBlockQueue(BlockQueueCase):
 		self.assertFalse(second["can_submit"])
 		self.assertTrue(any("is not submitted" in reason for reason in second["release_reasons"]))
 
-		# Submitting block 1 releases block 2 from the order rule.
+		# Submitting block 1 releases block 2 from the order rule; it still needs a refresh.
 		frappe.db.set_value(PLAN, first["production_plan"], "docstatus", 1)
+		second = self.queue_department()["blocks"][1]
+		self.assertFalse(second["can_submit"])
+		self.assertTrue(any("Refresh" in reason for reason in second["release_reasons"]))
+
+		frappe.db.set_value(PLAN, second["production_plan"], "custom_ury_block_refreshed_at", frappe.utils.now_datetime())
 		second = self.queue_department()["blocks"][1]
 		self.assertTrue(second["can_submit"])
 

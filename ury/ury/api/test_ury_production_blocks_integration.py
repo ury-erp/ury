@@ -241,6 +241,7 @@ class TestBlockOrderingAndIdempotency(IntegrationCase):
 		self.assertIn("previous block plan", str(ctx.exception))
 
 		self.submit(plans[self.block1])
+		refresh_block_plan(plans[self.block2])
 
 		with self.assertRaises(frappe.ValidationError) as ctx:
 			self.submit(plans[self.block2])
