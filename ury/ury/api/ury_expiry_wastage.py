@@ -22,6 +22,7 @@ Rules:
 
 import frappe
 from frappe import _
+from frappe.query_builder.functions import Coalesce, Sum
 from frappe.utils import flt, getdate, today
 
 from ury.ury.api.ury_production_alerts import EXPIRED_STOCK, notify
@@ -29,32 +30,39 @@ from ury.ury.api.ury_production_alerts import EXPIRED_STOCK, notify
 SOURCE = "Batch Expiry"
 QTY_TOLERANCE = 1e-6
 
-_EXPIRED_STOCK_SQL = """
-	SELECT
-		sle.item_code AS item_code,
-		sle.warehouse AS warehouse,
-		sle.company AS company,
-		sbe.batch_no AS batch_no,
-		batch.expiry_date AS expiry_date,
-		SUM(sbe.qty) AS qty
-	FROM `tabStock Ledger Entry` sle
-	INNER JOIN `tabSerial and Batch Entry` sbe ON sbe.parent = sle.serial_and_batch_bundle
-	INNER JOIN `tabBatch` batch ON batch.name = sbe.batch_no
-	WHERE sle.is_cancelled = 0
-	  AND sle.docstatus < 2
-	  AND batch.expiry_date IS NOT NULL
-	  AND batch.expiry_date < %(on_date)s
-	GROUP BY sle.item_code, sle.warehouse, sle.company, sbe.batch_no, batch.expiry_date
-	HAVING SUM(sbe.qty) > 0
-	ORDER BY sle.warehouse, batch.expiry_date, sbe.batch_no
-"""
+
+def _expired_stock_query(on_date):
+	"""Batch stock per (item, warehouse, company, batch) already past expiry on `on_date`."""
+	SLE = frappe.qb.DocType("Stock Ledger Entry")
+	SBE = frappe.qb.DocType("Serial and Batch Entry")
+	Batch = frappe.qb.DocType("Batch")
+	return (
+		frappe.qb.from_(SLE)
+		.inner_join(SBE).on(SBE.parent == SLE.serial_and_batch_bundle)
+		.inner_join(Batch).on(Batch.name == SBE.batch_no)
+		.select(
+			SLE.item_code.as_("item_code"),
+			SLE.warehouse.as_("warehouse"),
+			SLE.company.as_("company"),
+			SBE.batch_no.as_("batch_no"),
+			Batch.expiry_date.as_("expiry_date"),
+			Sum(SBE.qty).as_("qty"),
+		)
+		.where(SLE.is_cancelled == 0)
+		.where(SLE.docstatus < 2)
+		.where(Batch.expiry_date.isnotnull())
+		.where(Batch.expiry_date < on_date)
+		.groupby(SLE.item_code, SLE.warehouse, SLE.company, SBE.batch_no, Batch.expiry_date)
+		.having(Sum(SBE.qty) > 0)
+		.orderby(SLE.warehouse, Batch.expiry_date, SBE.batch_no)
+	)
 
 
 def run(on_date=None):
 	"""Scheduler entry point. Returns the names of the Draft wastage created."""
 	on_date = getdate(on_date or today())
 	by_warehouse = {}
-	for row in frappe.db.sql(_EXPIRED_STOCK_SQL, {"on_date": on_date}, as_dict=True):
+	for row in _expired_stock_query(on_date).run(as_dict=True):
 		by_warehouse.setdefault((row.warehouse, row.company), []).append(row)
 
 	created = []
@@ -83,7 +91,7 @@ def _raise_for_warehouse(warehouse, company, rows, on_date):
 
 	batches = sorted({row.batch_no for row in rows})
 	# Serialise concurrent or repeated runs over the same batches.
-	frappe.db.sql("SELECT name FROM `tabBatch` WHERE name IN %(names)s FOR UPDATE", {"names": batches})
+	_lock_batches(batches)
 
 	items = []
 	for row in rows:
@@ -132,36 +140,38 @@ def _raise_for_warehouse(warehouse, company, rows, on_date):
 	return doc.name
 
 
+def _lock_batches(batches):
+	Batch = frappe.qb.DocType("Batch")
+	frappe.qb.from_(Batch).select(Batch.name).where(Batch.name.isin(batches)).for_update().run()
+
+
 def _open_draft_qty(batch_no, warehouse):
-	return flt(
-		frappe.db.sql(
-			"""
-			SELECT COALESCE(SUM(wi.qty), 0)
-			FROM `tabWastage Item` wi
-			INNER JOIN `tabURY Wastage` w ON w.name = wi.parent AND wi.parenttype = 'URY Wastage'
-			WHERE wi.batch_no = %(batch_no)s
-			  AND w.warehouse = %(warehouse)s
-			  AND w.docstatus = 0
-			  AND w.status = 'Draft'
-			""",
-			{"batch_no": batch_no, "warehouse": warehouse},
-		)[0][0]
-	)
+	WI = frappe.qb.DocType("Wastage Item")
+	W = frappe.qb.DocType("URY Wastage")
+	total = (
+		frappe.qb.from_(WI)
+		.inner_join(W).on((W.name == WI.parent) & (WI.parenttype == "URY Wastage"))
+		.select(Coalesce(Sum(WI.qty), 0))
+		.where(WI.batch_no == batch_no)
+		.where(W.warehouse == warehouse)
+		.where(W.docstatus == 0)
+		.where(W.status == "Draft")
+	).run()
+	return flt(total[0][0])
 
 
 def _rejected_for_same_qty(batch_no, warehouse, ledger_qty):
-	rejected = frappe.db.sql(
-		"""
-		SELECT wi.qty
-		FROM `tabWastage Item` wi
-		INNER JOIN `tabURY Wastage` w ON w.name = wi.parent AND wi.parenttype = 'URY Wastage'
-		WHERE wi.batch_no = %(batch_no)s
-		  AND w.warehouse = %(warehouse)s
-		  AND w.status = 'Rejected'
-		  AND w.wastage_source = %(source)s
-		""",
-		{"batch_no": batch_no, "warehouse": warehouse, "source": SOURCE},
-	)
+	WI = frappe.qb.DocType("Wastage Item")
+	W = frappe.qb.DocType("URY Wastage")
+	rejected = (
+		frappe.qb.from_(WI)
+		.inner_join(W).on((W.name == WI.parent) & (WI.parenttype == "URY Wastage"))
+		.select(WI.qty)
+		.where(WI.batch_no == batch_no)
+		.where(W.warehouse == warehouse)
+		.where(W.status == "Rejected")
+		.where(W.wastage_source == SOURCE)
+	).run()
 	return any(abs(flt(qty) - flt(ledger_qty)) <= QTY_TOLERANCE for (qty,) in rejected)
 
 

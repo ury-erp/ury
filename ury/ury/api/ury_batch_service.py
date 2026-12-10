@@ -18,35 +18,11 @@ This module provides:
 
 import frappe
 from frappe import _
+from frappe.query_builder.terms import EscapedValueWrapper
 from frappe.utils import flt, getdate, today
 
 BATCH_FIELDS = ("has_batch_no", "create_new_batch", "has_expiry_date", "shelf_life_in_days")
 QTY_TOLERANCE = 1e-6
-
-# Batch quantity per (batch, warehouse) from the stock ledger. Mirrors how ERPNext
-# derives batch stock: Serial and Batch Entry rows of bundles referenced by
-# non-cancelled Stock Ledger Entries. POS Invoice bundles have no SLE and do not
-# count here (they are stock-neutral until consolidation).
-_BATCH_LEDGER_SQL = """
-	SELECT
-		sle.name AS sle,
-		sbe.batch_no AS batch_no,
-		sbe.qty AS qty,
-		batch.expiry_date AS expiry_date,
-		batch.manufacturing_date AS manufacturing_date,
-		batch.creation AS batch_creation
-	FROM `tabStock Ledger Entry` sle
-	INNER JOIN `tabSerial and Batch Entry` sbe ON sbe.parent = sle.serial_and_batch_bundle
-	INNER JOIN `tabBatch` batch ON batch.name = sbe.batch_no
-	WHERE sle.item_code = %(item_code)s
-	  AND sle.warehouse = %(warehouse)s
-	  AND sle.is_cancelled = 0
-	  AND sle.docstatus < 2
-	  AND batch.disabled = 0
-"""
-
-_SLE_EXISTS_SQL = "SELECT name FROM `tabStock Ledger Entry` WHERE name IN %(names)s"
-
 
 def get_item_batch_flags(item_code) -> frappe._dict:
 	values = frappe.get_cached_value("Item", item_code, list(BATCH_FIELDS), as_dict=True) or {}
@@ -101,17 +77,61 @@ def _ledger_rows(item_code, warehouse, conn=None):
 	this transaction but absent from the committed database is our own
 	uncommitted insert. Without `conn`, the request's own view.
 	"""
-	params = {"item_code": item_code, "warehouse": warehouse}
+	query = _batch_ledger_query(item_code, warehouse)
 	if conn is None:
-		return frappe.db.sql(_BATCH_LEDGER_SQL, params, as_dict=True)
-	committed = conn.sql(_BATCH_LEDGER_SQL, params, as_dict=True)
+		return query.run(as_dict=True)
+	# The committed-read connection takes SQL text, not a query object.
+	committed = conn.sql(_sql_text(query), as_dict=True)
 	committed_names = {row["sle"] for row in committed}
-	own = frappe.db.sql(_BATCH_LEDGER_SQL, params, as_dict=True)
+	own = query.run(as_dict=True)
 	own_only = sorted({row["sle"] for row in own} - committed_names)
 	if own_only:
-		exists = {r["name"] for r in conn.sql(_SLE_EXISTS_SQL, {"names": own_only}, as_dict=True)}
+		exists_sql = _sql_text(_sle_exists_query(own_only))
+		exists = {r["name"] for r in conn.sql(exists_sql, as_dict=True)}
 		committed = committed + [row for row in own if row["sle"] in own_only and row["sle"] not in exists]
 	return committed
+
+
+def _batch_ledger_query(item_code, warehouse):
+	"""Query behind `_ledger_rows`: one row per Serial and Batch Entry.
+
+	Batch quantity per (batch, warehouse) from the stock ledger. Mirrors how ERPNext
+	derives batch stock: Serial and Batch Entry rows of bundles referenced by
+	non-cancelled Stock Ledger Entries. POS Invoice bundles have no SLE and do not
+	count here (they are stock-neutral until consolidation).
+	"""
+	SLE = frappe.qb.DocType("Stock Ledger Entry")
+	SBE = frappe.qb.DocType("Serial and Batch Entry")
+	Batch = frappe.qb.DocType("Batch")
+	return (
+		frappe.qb.from_(SLE)
+		.inner_join(SBE).on(SBE.parent == SLE.serial_and_batch_bundle)
+		.inner_join(Batch).on(Batch.name == SBE.batch_no)
+		.select(
+			SLE.name.as_("sle"),
+			SBE.batch_no.as_("batch_no"),
+			SBE.qty.as_("qty"),
+			Batch.expiry_date.as_("expiry_date"),
+			Batch.manufacturing_date.as_("manufacturing_date"),
+			Batch.creation.as_("batch_creation"),
+		)
+		.where(SLE.item_code == item_code)
+		.where(SLE.warehouse == warehouse)
+		.where(SLE.is_cancelled == 0)
+		.where(SLE.docstatus < 2)
+		.where(Batch.disabled == 0)
+	)
+
+
+def _sle_exists_query(names):
+	SLE = frappe.qb.DocType("Stock Ledger Entry")
+	return frappe.qb.from_(SLE).select(SLE.name).where(SLE.name.isin(names))
+
+
+def _sql_text(query):
+	# frappe's escaped wrapper, not pypika's quote doubling: a backslash in a value
+	# would otherwise break out of the string literal on MariaDB.
+	return query.get_sql(param_wrapper=EscapedValueWrapper())
 
 
 def get_batch_balances(item_code, warehouse, conn=None, include_expired=False, on_date=None):
