@@ -611,5 +611,17 @@
     "eta_holds": "En attente",
     "session_ago_mins": "il y a {{m}} min",
     "session_ago_hours": "il y a {{h}} h {{m}} min"
+  },
+  "auth": {
+    "access_denied": "Access Denied",
+    "configuration_error": "Configuration Error",
+    "profile_not_found": "POS Profile not found or not configured.",
+    "permission_required": "Permission Required",
+    "no_permission": "You do not have permission to access this application.",
+    "required_roles": "Required roles: {{roles}}",
+    "recheck": "Recheck Permissions",
+    "pos_access_restricted_message": "You don't have permission to access the POS. POS access is restricted to authorized Cashier users. Please navigate to your respective workspace.",
+    "back_to_dashboard": "Back to Dashboard",
+    "go_to_ury_serve": "Go to URY Serve"
   }
 }
