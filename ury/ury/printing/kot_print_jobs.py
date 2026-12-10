@@ -21,17 +21,14 @@ background job instead:
   order's prints never interleave.
 - If routing fails inside `print_order`, the same KOTs and slips are printed by
   `print_pending` in that same job.
-- A site without a `pos` worker configured falls back to `short`, because a job
-  on a queue no worker listens to would never print.
+- The `pos` queue is the only queue involved. The site must run a `pos` worker
+  (`workers.pos` in common_site_config.json); there is no fallback queue.
 - A rollback discards the queue, so a rolled-back order never prints.
 - If the enqueue itself fails (Redis down), the flush prints inline so a KOT is
   never silently left unprinted.
 
-The menu availability update job (`ury_bom_compiler`) stays `at_front` on `short`.
-On the `short` fallback the print job still runs first: the menu availability update flush is
-registered earlier in the order transaction (during reservation), and
-`after_commit` callbacks run in order of registration, so the print job is
-enqueued last and sits ahead of it.
+The menu availability update job (`ury_bom_compiler`) is not part of printing and stays
+`at_front` on `short`.
 
 See tracks/sa-sync-order-performance (Plan v2).
 """
@@ -40,7 +37,6 @@ import frappe
 from rq.timeouts import BaseTimeoutException
 
 PRINT_QUEUE = "pos"
-FALLBACK_QUEUE = "short"
 # Seconds a job may spend per print (PDF render + CUPS submit take 1-6 s; the rest is
 # headroom for a slow Chromium start). A job gets this per print so one stuck print frees the
 # worker in about a minute instead of the queue default (300 s) plus the 60 s RQ kill delay.
@@ -95,12 +91,6 @@ def _discard():
 	_take()
 
 
-def get_print_queue():
-	"""`pos` when the site has a `pos` worker configured, else `short`."""
-	workers = frappe.get_conf().get("workers") or {}
-	return PRINT_QUEUE if PRINT_QUEUE in workers else FALLBACK_QUEUE
-
-
 def _flush():
 	pending = _take()
 	if not pending or not (pending["kots"] or pending["waiter_slips"]):
@@ -119,7 +109,7 @@ def _flush():
 	]
 	_enqueue_or_run(
 		ORDER_PRINT_JOB,
-		get_print_queue(),
+		PRINT_QUEUE,
 		print_order,
 		_job_timeout(len(kot_names) * 2 + len(waiter_slips)),
 		items=items,

@@ -48,9 +48,9 @@ class _TransactionCase(unittest.TestCase):
 			p.stop()
 		jobs._take()
 
-	def _run_flush(self, queue="pos"):
-		"""Run the after_commit callbacks with the print queue fixed. Returns the frappe.enqueue mock."""
-		with patch(f"{J}.frappe.enqueue") as enqueue, patch(f"{J}.get_print_queue", return_value=queue):
+	def _run_flush(self):
+		"""Run the after_commit callbacks. Returns the frappe.enqueue mock."""
+		with patch(f"{J}.frappe.enqueue") as enqueue:
 			self.after_commit.run()
 		return enqueue
 
@@ -141,19 +141,20 @@ class TestQueueAndFlush(_TransactionCase):
 
 	def test_print_flush_registered_after_menu_availability_flush_is_enqueued_last(self):
 		"""Menu availability update is queued during reservation, before KOT submit. after_commit
-		runs in registration order, so on the shared `short` fallback the print
-		job is enqueued last and, being at_front too, runs first."""
+		runs in registration order. Printing always goes to `pos`, never `short`."""
 		from ury.ury.api import ury_bom_compiler
 
 		ury_bom_compiler._take_pending_menu_availability_updates()
 		ury_bom_compiler._queue_menu_availability_update("FLOUR", "Branch A", "Company A", top_level_item="MENU-A")
 		jobs.queue_kot_print("KOT-1")
 
-		enqueue = self._run_flush(queue="short")
+		enqueue = self._run_flush()
 
 		methods = [c.args[0] for c in enqueue.call_args_list]
 		self.assertEqual(methods, ["ury.ury.api.ury_bom_compiler.publish_pending_menu_availability_updates", jobs.ORDER_PRINT_JOB])
-		self.assertTrue(all(c.kwargs["at_front"] and c.kwargs["queue"] == "short" for c in enqueue.call_args_list))
+		queues = {c.args[0]: c.kwargs["queue"] for c in enqueue.call_args_list}
+		self.assertEqual(queues[jobs.ORDER_PRINT_JOB], "pos")
+		self.assertTrue(all(c.kwargs["at_front"] for c in enqueue.call_args_list))
 
 
 class TestPrintOnPrinter(unittest.TestCase):
@@ -166,17 +167,6 @@ class TestPrintOnPrinter(unittest.TestCase):
 			jobs.print_on_printer("P-1", [["KOT-1", "A"], ["KOT-2", "A"], ["KOT-1", "B"]])
 		self.assertEqual(order, [("KOT-1", "A"), ("KOT-2", "A"), ("KOT-1", "B")])
 		self.assertEqual(get_doc.call_count, 2)
-
-
-class TestPrintQueue(unittest.TestCase):
-	def test_pos_when_configured(self):
-		with patch(f"{J}.frappe.get_conf", return_value=frappe._dict(workers={"pos": {"background_workers": 2}})):
-			self.assertEqual(jobs.get_print_queue(), "pos")
-
-	def test_short_when_no_pos_worker(self):
-		for conf in (frappe._dict(), frappe._dict(workers={}), frappe._dict(workers={"other": {}})):
-			with patch(f"{J}.frappe.get_conf", return_value=conf):
-				self.assertEqual(jobs.get_print_queue(), "short")
 
 
 class TestPrintOrder(unittest.TestCase):
