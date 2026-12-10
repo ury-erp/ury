@@ -598,8 +598,17 @@ def _sales_running_ahead(plan_doc, sales_plan_doc, snapshot, earlier_plans):
 	"""
 	if (sales_plan_doc.get("enforcement_mode") or HARD_ENFORCEMENT) == HARD_ENFORCEMENT:
 		return {}
-	codes = list(dict.fromkeys(row.get("item_code") for row in snapshot.get("items") or []))
-	sold = _pos_sold_by_item(
+	planned = _earlier_demand(earlier_plans)
+	# Only items an earlier block planned have a baseline to run ahead of; the
+	# first block, or an item new to this block, would otherwise count every sale.
+	codes = [
+		code
+		for code in dict.fromkeys(row.get("item_code") for row in snapshot.get("items") or [])
+		if flt(planned.get(code)) > 0
+	]
+	if not codes:
+		return {}
+	sold =_pos_sold_by_item(
 		sales_plan_doc.get("branch"), sales_plan_doc.get("company"), sales_plan_doc.get("plan_date"), codes
 	)
 	warehouse = plan_doc.get(PLAN_WAREHOUSE_FIELD)

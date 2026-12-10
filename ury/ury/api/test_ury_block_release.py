@@ -212,3 +212,29 @@ class TestBlockRelease(BatchTestCase):
 		self.assertAlmostEqual(flt(item_row.planned_qty), 70, places=6)
 		self.assertTrue(plan.custom_ury_block_refreshed_at)
 		self.assertEqual(result["production_plan"], self.plans[self.block2])
+
+
+class TestSalesRunningAhead(unittest.TestCase):
+	"""Only items an earlier block planned can run ahead; Hard plans never do."""
+
+	def run_ahead(self, mode, earlier, sold, items=("A", "B")):
+		from unittest import mock
+
+		from ury.ury.api import ury_production_blocks as blocks
+
+		plan = frappe._dict({"custom_ury_department_warehouse": "WH"})
+		sales_plan = frappe._dict({"enforcement_mode": mode, "branch": "B1", "company": "C", "plan_date": "2026-12-10"})
+		snapshot = {"items": [{"item_code": code} for code in items]}
+		with mock.patch.object(blocks, "_earlier_demand", return_value=earlier), mock.patch.object(
+			blocks, "_pos_sold_by_item", return_value=sold
+		):
+			return blocks._sales_running_ahead(plan, sales_plan, snapshot, [object()])
+
+	def test_soft_counts_only_items_planned_earlier(self):
+		self.assertEqual(self.run_ahead("Soft", {"A": 40}, {"A": 55, "B": 30}), {("A", "WH"): 15})
+
+	def test_no_earlier_plan_means_nothing_ahead(self):
+		self.assertEqual(self.run_ahead("Soft", {}, {"A": 55}), {})
+
+	def test_hard_never_runs_ahead(self):
+		self.assertEqual(self.run_ahead("Hard", {"A": 40}, {"A": 55}), {})
