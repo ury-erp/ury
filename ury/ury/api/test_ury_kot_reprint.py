@@ -233,7 +233,7 @@ class TestReprintRouting(FrappeTestCase):
             return {p: available[p] for p in parents if p in available}
 
         with patch(f"{MODULE}._is_takeaway", return_value=takeaway), patch(
-            f"{MODULE}._resolve_units", side_effect=lambda code, branch: units.get(code, [])
+            f"{MODULE}._resolve_units", side_effect=lambda code, branch, company=None: units.get(code, [])
         ), patch(f"{MODULE}._reprint_rows", side_effect=fake_rows), patch(
             f"{MODULE}.frappe.db.get_value", return_value=room
         ), patch(f"{MODULE}.print_kot", side_effect=fake_print), patch(f"{MODULE}.frappe.log_error"):
@@ -348,8 +348,8 @@ class TestReprintHelpers(FrappeTestCase):
 
     @patch(f"{MODULE}.resolve_production_units", return_value=["Grill"])
     def test_resolve_units_uses_live_kot_resolver(self, mock_units):
-        self.assertEqual(reprint._resolve_units("BURGER", "Test Branch"), ["Grill"])
-        mock_units.assert_called_once_with(item_code="BURGER", branch="Test Branch")
+        self.assertEqual(reprint._resolve_units("BURGER", "Test Branch", "Test Company"), ["Grill"])
+        mock_units.assert_called_once_with(item_code="BURGER", branch="Test Branch", company="Test Company")
 
     def test_is_takeaway(self):
         self.assertTrue(reprint._is_takeaway(frappe._dict(restaurant_table=None)))

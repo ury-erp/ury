@@ -304,10 +304,11 @@ def process_items_for_kot(
     # Build a map of production unit -> items for that unit using the unified resolver
     production_items_map = {}
     for item in kot_items:
-        # Routing follows the production units' Item Groups only; an item
-        # in no unit's Item Groups gets no KOT and the warning below.
+        # Routing follows the production units' Item Groups; an item in no
+        # unit's Item Groups goes to its configured production unit, else it
+        # gets no KOT and the warning below.
         resolved_units = resolve_production_units(
-            item_code=item["item_code"], branch=pos_profile.branch
+            item_code=item["item_code"], branch=pos_profile.branch, company=pos_invoice.company
         )
         for production_unit in resolved_units:
             if production_unit not in production_items_map:
@@ -393,7 +394,7 @@ def process_items_for_cancel_kot(
     production_items_map = {}
     for item in kot_items:
         resolved_units = resolve_production_units(
-            item_code=item["item_code"], branch=pos_profile.branch
+            item_code=item["item_code"], branch=pos_profile.branch, company=pos_profile.company
         )
         for production_unit in resolved_units:
             if production_unit not in production_items_map:

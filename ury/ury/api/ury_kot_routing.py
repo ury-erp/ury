@@ -4,13 +4,15 @@
 # KOT reprints.
 #
 # An item routes to every `URY Production Unit` in the branch whose
-# `item_groups` table contains the item's Item Group. `URY Item Production
-# Configuration` is not consulted: an item configuration pinned to one unit used
-# to override the Item Group match, so an Item Group listed on two units
-# produced only one KOT.
+# `item_groups` table contains the item's Item Group. The `URY Item Production
+# Configuration` unit is used only when no unit lists the Item Group: it used to
+# override the Item Group match, so an Item Group listed on two units produced
+# only one KOT.
 
 import frappe
 from frappe.query_builder import DocType
+
+from ury.ury.api.ury_production_context import resolve_production_context
 
 PRODUCTION_UNIT_DOCTYPE = "URY Production Unit"
 PRODUCTION_ITEM_GROUPS_DOCTYPE = "URY Production Item Groups"
@@ -31,12 +33,14 @@ class RoutingError(Exception):
         super().__init__(message or reason_code)
 
 
-def resolve_production_units(item_code, branch):
+def resolve_production_units(item_code, branch, company=None):
     """Names of the branch's Production Units whose Item Groups contain the
     item's Item Group, in name order.
 
-    Returns an empty list when no unit lists the Item Group; the caller decides
-    how to treat an unrouted item.
+    When no unit lists the Item Group, falls back to the production_unit on the
+    item's active URY Item Production Configuration for the branch. Returns an
+    empty list when neither applies; the caller decides how to treat an
+    unrouted item.
     """
     if not item_code:
         raise RoutingError(ROUTING_NOT_CONFIGURED, "item_code is required to resolve routing")
@@ -45,7 +49,7 @@ def resolve_production_units(item_code, branch):
 
     item_group = frappe.db.get_value("Item", item_code, "item_group")
     if not item_group:
-        return []
+        return _configured_unit(item_code, branch, company)
 
     unit = DocType(PRODUCTION_UNIT_DOCTYPE)
     unit_group = DocType(PRODUCTION_ITEM_GROUPS_DOCTYPE)
@@ -59,7 +63,16 @@ def resolve_production_units(item_code, branch):
         .where(unit_group.item_group == item_group)
         .orderby(unit.name)
     ).run(as_dict=True)
-    return [row.name for row in rows]
+    return [row.name for row in rows] or _configured_unit(item_code, branch, company)
+
+
+def _configured_unit(item_code, branch, company=None):
+    """Fallback for an item whose Item Group is on no unit. Inside sync_order
+    pricing and reservation have already resolved the configuration under the
+    same (item, branch, company) key, so this adds no query there."""
+    context = resolve_production_context(item_code, branch, company=company)
+    unit = context.get("production_unit") if context else None
+    return [unit] if unit else []
 
 
 def production_owner_unit(item_code, branch):
@@ -72,8 +85,6 @@ def production_owner_unit(item_code, branch):
     routes there (the unit KOT routing used before it ignored the
     configuration), otherwise on the first routed unit.
     """
-    from ury.ury.api.ury_production_context import resolve_production_context
-
     if not item_code or not branch:
         return None
     units = resolve_production_units(item_code=item_code, branch=branch)

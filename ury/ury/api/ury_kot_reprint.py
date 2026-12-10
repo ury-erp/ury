@@ -162,7 +162,7 @@ def _production_unit_jobs(pos_invoice, items, branch):
         return []
 
     units_by_item = {
-        item_code: _resolve_units(item_code, branch)
+        item_code: _resolve_units(item_code, branch, pos_invoice.company)
         for item_code in {item.item_code for item in items}
     }
 
@@ -179,14 +179,14 @@ def _production_unit_jobs(pos_invoice, items, branch):
     ]
 
 
-def _resolve_units(item_code, branch):
+def _resolve_units(item_code, branch, company=None):
     """Production units for an item, using the live KOT resolver.
 
     An item whose routing cannot be resolved is left out of unit tickets (it still
     appears on the full ticket) instead of failing the whole reprint.
     """
     try:
-        return resolve_production_units(item_code=item_code, branch=branch)
+        return resolve_production_units(item_code=item_code, branch=branch, company=company)
     except RoutingError as e:
         frappe.logger("printing").info(
             {"event": "kot_reprint_item_not_routed", "item_code": item_code, "reason": e.reason_code}

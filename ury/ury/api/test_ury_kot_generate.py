@@ -565,10 +565,10 @@ class TestProcessItemsForKot(FrappeTestCase):
         # Verify resolver was called for each item
         self.assertEqual(mock_resolve.call_count, 2)
         mock_resolve.assert_any_call(
-            item_code="ITEM-1", branch="Main Branch"
+            item_code="ITEM-1", branch="Main Branch", company="URY Co"
         )
         mock_resolve.assert_any_call(
-            item_code="ITEM-2", branch="Main Branch"
+            item_code="ITEM-2", branch="Main Branch", company="URY Co"
         )
 
         # Verify KOTs were created: one for Unit A (with both items), one for Unit B (with Item 2)
@@ -639,7 +639,7 @@ class TestProcessItemsForKot(FrappeTestCase):
         )
 
         mock_resolve.assert_called_once_with(
-            item_code="ITEM-1", branch="Main Branch"
+            item_code="ITEM-1", branch="Main Branch", company="URY Co"
         )
         self.assertEqual(mock_create_kot.call_count, 0)
         self.assertEqual(result, [])
@@ -800,10 +800,10 @@ class TestProcessItemsForCancelKot(FrappeTestCase):
         # Verify resolver was called for each item
         self.assertEqual(mock_resolve.call_count, 2)
         mock_resolve.assert_any_call(
-            item_code="ITEM-1", branch="Main Branch"
+            item_code="ITEM-1", branch="Main Branch", company="URY Co"
         )
         mock_resolve.assert_any_call(
-            item_code="ITEM-2", branch="Main Branch"
+            item_code="ITEM-2", branch="Main Branch", company="URY Co"
         )
 
         # Verify cancel KOTs were created
