@@ -1505,6 +1505,59 @@ class TestSyncOrderHardening(FrappeTestCase):
             )
         self.assertIn("not permitted to take Dine In table orders", str(context.exception))
 
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value", return_value=0)
+    @patch("ury.ury.doctype.ury_order.ury_order._resolve_order_type_change", return_value=None)
+    @patch("ury.ury.doctype.ury_order.ury_order.get_order_invoice")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_roles")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.session")
+    def test_restricted_role_may_modify_existing_dine_in_order(
+        self, mock_session, mock_get_roles, mock_get_doc, mock_has_permission, mock_get_order_invoice, _mock_resolve, _mock_db_get_value
+    ):
+        """A restricted role is blocked from opening a Dine In order but may
+        add items to an existing one: sync_order must get past the role check
+        (it then stops at the Customer lookup, which we make raise)."""
+
+        class PastRoleCheck(Exception):
+            pass
+
+        mock_invoice = MagicMock()
+        mock_invoice.name = "POS-INV-1"
+        mock_invoice.waiter = "cashier@example.com"
+        mock_invoice.invoice_printed = 0
+        mock_invoice.order_type = "Dine In"
+        mock_invoice.modified = "2026-12-10 10:00:00"
+        mock_get_order_invoice.return_value = mock_invoice
+
+        mock_pos_profile = _make_pos_profile(role_restricted_for_table_order=["URY Cashier"])
+
+        def get_doc_side_effect(doctype, name=None, *args, **kwargs):
+            if doctype == "Customer":
+                raise PastRoleCheck()
+            return mock_pos_profile
+
+        mock_get_doc.side_effect = get_doc_side_effect
+        mock_get_roles.return_value = ["URY Cashier"]
+        mock_session.user = "cashier@example.com"
+        mock_has_permission.return_value = True
+
+        with self.assertRaises(PastRoleCheck):
+            sync_order(
+                items="[]",
+                cashier="fake_cashier",
+                owner="fake_owner",
+                mode_of_payment="Cash",
+                customer="Test Customer",
+                no_of_pax=2,
+                last_invoice="POS-INV-1",
+                waiter="fake_waiter",
+                pos_profile="Test Profile",
+                order_type="Dine In",
+                invoice="POS-INV-1",
+                last_modified_time="2026-12-10 10:00:00",
+            )
+
     @patch("ury.ury.doctype.ury_order.ury_order.get_order_invoice")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
