@@ -15,13 +15,23 @@ class TestApprovalScreenshotMatrix(IntegrationTestCase):
 		super().setUp()
 		frappe.set_user("Administrator")
 		self.addCleanup(lambda: frappe.set_user("Administrator"))
-		self.company = (
-			"_Test Company"
-			if frappe.db.exists(
+		if (
+			frappe.db.exists("Company", "_Test Company")
+			and frappe.db.exists(
 				"Account", {"company": "_Test Company", "root_type": "Expense", "is_group": 0}
 			)
-			else frappe.db.get_value("Account", {"root_type": "Expense", "is_group": 0}, "company")
-		)
+		):
+			self.company = "_Test Company"
+		else:
+			self.company = frappe.db.get_value(
+				"Account",
+				{
+					"root_type": "Expense",
+					"is_group": 0,
+					"company": ["!=", "_Test Company"],
+				},
+				"company",
+			)
 		self.branch = make_branch(
 			branch=f"URY Screenshot {random_string(8)}",
 			company=self.company,

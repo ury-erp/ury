@@ -1668,6 +1668,7 @@ class TestApprovalControls(IntegrationTestCase):
 		frappe.set_user(doc.owner)
 		decide_approval(request.name, "approve")
 		frappe.set_user("Administrator")
+		request.reload()
 		self.assertEqual(request.status, "Approved")
 		self.assertEqual(request.current_level, 1)
 
@@ -3561,6 +3562,8 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def test_expense_budget_summary_unauthorized_user(self):
 		self._configure("expense")
+		self.branch.custom_ury_expense_up_to_budget_approval = "Finance Head"
+		self.branch.save(ignore_permissions=True)
 		self._budget(budget_amount=10000, distribution_frequency="Yearly")
 		frappe.set_user(self.requester.name)
 		doc = self._persisted_advance(4000)
