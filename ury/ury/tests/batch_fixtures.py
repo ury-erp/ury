@@ -12,7 +12,17 @@ PREFIX = "ZZ-BATCH-TEST"
 
 
 def company():
-	return frappe.defaults.get_global_default("company") or frappe.get_all("Company", pluck="name", limit=1)[0]
+	"""The test branch's company, so departments and units always match it.
+
+	The global default company can point at a company that owns no branch
+	(other test suites change it), so it is only the fallback.
+	"""
+	branch_company = frappe.db.get_value("Branch", BRANCH, "company") if BRANCH else None
+	return (
+		branch_company
+		or frappe.defaults.get_global_default("company")
+		or frappe.get_all("Company", pluck="name", limit=1)[0]
+	)
 
 
 def warehouse(label):
