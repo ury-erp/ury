@@ -556,6 +556,16 @@ fixtures = [
                     "POS Invoice-custom_merged_tables",
                     "Production Plan Item-custom_ury_department",
                     "Production Plan Item-custom_ury_no_work_order",
+                    "Production Plan-custom_ury_production_block",
+                    "Production Plan-custom_ury_block_refreshed_at",
+                    "Production Plan-custom_ury_release_override_reason",
+                    "Production Plan Item-custom_ury_suggested_qty",
+                    "Production Plan Item-custom_ury_block_demand",
+                    "Production Plan Item-custom_ury_carried_shortfall",
+                    "Production Plan Item-custom_ury_usable_stock",
+                    "Production Plan Item-custom_ury_net_qty",
+                    "Production Plan Item-custom_ury_rounded_qty",
+                    "Production Plan Item-custom_ury_minimum_applied",
                     # Present on site and in the shipped fixture, but absent
                     # from this filter, so every `bench export-fixtures` dropped
                     # them from custom_field.json. Listed here so the export is

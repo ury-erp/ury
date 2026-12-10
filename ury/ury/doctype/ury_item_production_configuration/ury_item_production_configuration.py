@@ -11,6 +11,7 @@ class URYItemProductionConfiguration(Document):
         self.validate_link_ownership()
         self._validate_made_to_order_bom()
         self._validate_bundle_config()
+        self._validate_production_blocks()
         # self.validate_no_cross_department_bom_components()
 
     def validate_link_ownership(self):
@@ -88,6 +89,51 @@ class URYItemProductionConfiguration(Document):
                 ),
                 frappe.ValidationError,
             )
+
+    def _validate_production_blocks(self):
+        """Blocks must be enabled and belong to this department. Duplicate rows are dropped."""
+        self._remove_duplicate_production_blocks()
+        if not self.production_blocks:
+            return
+
+        blocks = self._get_production_blocks()
+        for row in self.production_blocks:
+            block = blocks.get(row.production_block)
+            if not block:
+                frappe.throw(
+                    _("Production Block {0} does not exist").format(row.production_block),
+                    frappe.ValidationError,
+                )
+            if not block.enabled:
+                frappe.throw(
+                    _("Production Block {0} is disabled").format(row.production_block),
+                    frappe.ValidationError,
+                )
+            if block.department != self.department:
+                frappe.throw(
+                    _("Production Block {0} belongs to Department {1}, not {2}").format(
+                        row.production_block, block.department, self.department
+                    ),
+                    frappe.ValidationError,
+                )
+
+    def _remove_duplicate_production_blocks(self):
+        seen = set()
+        for row in list(self.production_blocks or []):
+            if row.production_block in seen:
+                self.remove(row)
+            seen.add(row.production_block)
+
+    def _get_production_blocks(self):
+        names = [row.production_block for row in self.production_blocks if row.production_block]
+        if not names:
+            return {}
+        rows = frappe.get_all(
+            "URY Production Block",
+            filters={"name": ("in", names)},
+            fields=["name", "department", "enabled"],
+        )
+        return {row.name: row for row in rows}
 
     def _get_branch_company(self):
         if not self.branch:

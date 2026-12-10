@@ -25,6 +25,9 @@
   "sourcing_mode",
   "product_bundle",
   "minimum_production_qty",
+  "batch_size",
+  "production_cut",
+  "production_blocks",
   "warehouses_section",
   "direct_retail_warehouse",
   "warehouses_column",
@@ -136,11 +139,36 @@
    "options": "Product Bundle"
   },
   {
-   "description": "Production is rounded up to a multiple of this quantity whenever production is required (Made to Order and Pre-Produced). Leave empty or 0 to produce the exact net demand. In the item's stock UOM.",
+   "depends_on": "eval:doc.production_policy==\"PRE_PRODUCED\"",
+   "description": "Pre-Produced only. When production is needed, it is never less than this quantity. 0 means no floor. In the item's stock UOM.",
    "fieldname": "minimum_production_qty",
    "fieldtype": "Float",
    "label": "Minimum Production Qty",
    "non_negative": 1
+  },
+  {
+   "depends_on": "eval:doc.production_policy==\"PRE_PRODUCED\"",
+   "description": "Pre-Produced only. Production is a multiple of this quantity. 0 means no rounding. In the item's stock UOM.",
+   "fieldname": "batch_size",
+   "fieldtype": "Float",
+   "label": "Batch Size",
+   "non_negative": 1
+  },
+  {
+   "depends_on": "eval:doc.production_policy==\"PRE_PRODUCED\"",
+   "description": "Pre-Produced only. A partial batch at or below this quantity is not produced; above it a full batch is produced. 0 means any partial batch is rounded up. Must be less than Batch Size.",
+   "fieldname": "production_cut",
+   "fieldtype": "Float",
+   "label": "Production Cut",
+   "non_negative": 1
+  },
+  {
+   "depends_on": "eval:doc.production_policy==\"PRE_PRODUCED\"",
+   "description": "Pre-Produced only. The department's production blocks this item is produced in. Empty means the department's first block.",
+   "fieldname": "production_blocks",
+   "fieldtype": "Table MultiSelect",
+   "label": "Production Blocks",
+   "options": "URY Item Production Block"
   },
   {
    "depends_on": "eval:doc.production_policy==\"DIRECT_RETAIL\" || doc.sourcing_mode==\"EXTERNAL_RECEIPT\"",
