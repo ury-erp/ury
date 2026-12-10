@@ -66,6 +66,8 @@ def _component(item_code, required_qty, stock_uom="Kg"):
 
 def _bin_fake(bin_qty_by_key):
 	def _fake_get_value(doctype, filters, fieldname=None):
+		if doctype == "Production Plan":
+			return None  # is_block_plan lookup: these plans are not block plans
 		if doctype == "Bin":
 			return bin_qty_by_key.get((filters.get("item_code"), filters.get("warehouse")), 0.0)
 		raise AssertionError(f"Unexpected frappe.db.get_value call: {doctype} {filters}")
@@ -561,6 +563,8 @@ class TestRevalidationUnderLock(FrappeTestCase):
 		call_tracker = {"n": 0}
 
 		def sequenced_get_value(doctype, filters, fieldname=None):
+			if doctype == "Production Plan":
+				return None  # is_block_plan lookup: not a block plan
 			generation = 0 if call_tracker["n"] < 2 else 1
 			call_tracker["n"] += 1
 			item_code = filters.get("item_code")

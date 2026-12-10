@@ -71,6 +71,11 @@ def _new_doc_recorder():
             doc.flags = frappe._dict()
             doc.insert = MagicMock()
             doc.submit = MagicMock()
+            doc.as_dict = lambda no_default_fields=False, _doc=doc: {
+                key: value
+                for key, value in _doc.items()
+                if key not in ("name", "flags", "insert", "submit", "as_dict")
+            }
             created.append(doc)
             return doc
         raise AssertionError("unexpected frappe.get_doc(name) call in this test")
