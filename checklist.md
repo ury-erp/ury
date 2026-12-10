@@ -93,7 +93,7 @@ other phase's checklist never satisfies anything.
 | --- | --- |
 | Gate/status API | `ury/ury_pos/api.py` — `get_checklist`, `submit_checklist`, `_checklist_blocker`, `_goal_submitted`, `_own_position_goals`, `_phase_dependent_rows`, `_role_rank` |
 | POS Opening Entry hook | `ury/ury/hooks/pos_opening.py` (requires the FULL opening hierarchy submitted: RM + Cashier + Order Taker) |
-| POS Closing Entry hook | `ury/ury/hooks/pos_closing.py` (requires the FULL closing hierarchy submitted: Order Taker + Cashier + RM) |
+| POS Closing Entry hook | `ury/ury/hooks/ury_pos_closing_entry.py` — `validate_daily_checklists` (requires the FULL closing hierarchy submitted: Order Taker + Cashier + RM) |
 | Desk URY Order form gate | `ury/ury/hooks/order_taking.py` (`ordertaker_checklist`) |
 | Option values | `ury/ury/doctype/dependent_checklist/dependent_checklist.json` |
 | Dialogs (PASS/FAIL radios) | `pos/src/components/ChecklistGateDialog.tsx`, `frontend/src/pages/Pos/components/ChecklistGateDialog.tsx`, `serve/src/operations/components/OpeningChecklist.tsx` |

@@ -1444,8 +1444,8 @@ class TestPhaseHierarchyHooks(FrappeTestCase):
 
 	# -- Closing hook ------------------------------------------------------
 
-	@patch("ury.ury.hooks.pos_closing.frappe.get_doc")
-	@patch("ury.ury.hooks.pos_closing._phase_dependent_rows")
+	@patch("ury.ury.hooks.ury_pos_closing_entry.frappe.get_doc")
+	@patch("ury.ury.hooks.ury_pos_closing_entry._phase_dependent_rows")
 	@patch("ury.ury_pos.api.frappe.get_all")
 	def test_closing_blocked_until_cashier_and_rm_submitted(
 		self, mock_get_all, mock_rows, mock_get_doc
@@ -1453,7 +1453,7 @@ class TestPhaseHierarchyHooks(FrappeTestCase):
 		"""Order Taker submitted is no longer enough: the Cashier AND the
 		RM closing steps must be submitted before the POS Closing Entry
 		validates."""
-		from ury.ury.hooks.pos_closing import validate_daily_checklists
+		from ury.ury.hooks.ury_pos_closing_entry import validate_daily_checklists
 
 		mock_get_doc.return_value = frappe._dict(branch="Branch A")
 		mock_rows.return_value = self.CLOSING_ROWS
@@ -1466,13 +1466,13 @@ class TestPhaseHierarchyHooks(FrappeTestCase):
 		self.assertIn("Cashier Closing Checklist", str(cm.exception))
 		self.assertIn("RM Closing Checklist", str(cm.exception))
 
-	@patch("ury.ury.hooks.pos_closing.frappe.get_doc")
-	@patch("ury.ury.hooks.pos_closing._phase_dependent_rows")
+	@patch("ury.ury.hooks.ury_pos_closing_entry.frappe.get_doc")
+	@patch("ury.ury.hooks.ury_pos_closing_entry._phase_dependent_rows")
 	@patch("ury.ury_pos.api.frappe.get_all")
 	def test_closing_blocked_until_rm_submitted(
 		self, mock_get_all, mock_rows, mock_get_doc
 	):
-		from ury.ury.hooks.pos_closing import validate_daily_checklists
+		from ury.ury.hooks.ury_pos_closing_entry import validate_daily_checklists
 
 		mock_get_doc.return_value = frappe._dict(branch="Branch A")
 		mock_rows.return_value = self.CLOSING_ROWS
@@ -1484,8 +1484,8 @@ class TestPhaseHierarchyHooks(FrappeTestCase):
 			validate_daily_checklists(doc, None)
 		self.assertIn("RM Closing Checklist", str(cm.exception))
 
-	@patch("ury.ury.hooks.pos_closing.frappe.get_doc")
-	@patch("ury.ury.hooks.pos_closing._phase_dependent_rows")
+	@patch("ury.ury.hooks.ury_pos_closing_entry.frappe.get_doc")
+	@patch("ury.ury.hooks.ury_pos_closing_entry._phase_dependent_rows")
 	@patch("ury.ury_pos.api.frappe.get_all")
 	def test_closing_passes_when_full_hierarchy_submitted(
 		self, mock_get_all, mock_rows, mock_get_doc
@@ -1493,7 +1493,7 @@ class TestPhaseHierarchyHooks(FrappeTestCase):
 		"""OT + Cashier + RM submitted -> the shift can close. Submitted
 		goals are recorded on the document; unranked roles stay outside
 		the sequence."""
-		from ury.ury.hooks.pos_closing import validate_daily_checklists
+		from ury.ury.hooks.ury_pos_closing_entry import validate_daily_checklists
 
 		mock_get_doc.return_value = frappe._dict(branch="Branch A")
 		mock_rows.return_value = self.CLOSING_ROWS
