@@ -55,8 +55,10 @@ class TestMaxBufferStockAccessor(FrappeTestCase):
 	def test_configured_value(self):
 		self.assertEqual(self._get(40), 40)
 
-	def test_zero_is_respected(self):
-		self.assertEqual(self._get(0), 0)
+	def test_zero_means_unset(self):
+		# Frappe reads a never-saved Percent single as 0.0, not None.
+		self.assertEqual(self._get(0), 100)
+		self.assertEqual(self._get(0.0), 100)
 
 
 class TestComputeBufferQty(FrappeTestCase):
