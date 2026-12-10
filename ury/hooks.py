@@ -646,7 +646,6 @@ fixtures = [
                     "POS Profile-show_image",
                     "POS Profile-custom_daily_pos_close",
                     "POS Profile-validate_outdated_pos_opening",
-                    "POS Profile-custom_checklist_items",
                     "POS Profile-section_break_wp1tv",
                     "POS Profile-dependent_checklist",
                     "POS Profile-paid_limit",
