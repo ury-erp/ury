@@ -65,7 +65,10 @@ export default function OrderPage() {
   const user = useRootStore((s: RootState) => s.user)
   const isDelivery = useLocation().pathname === '/delivery'
   const isTakeaway = !table || table === 'takeaway' || isDelivery
-  const { capabilities } = useCaptainContext()
+  const {
+    capabilities,
+    context: captainContext,
+  } = useCaptainContext()
   const canTakeawayOrder = Boolean(capabilities?.canTakeawayOrder)
 
   const {
@@ -216,8 +219,9 @@ export default function OrderPage() {
   const isInteractionDisabled = isOrderInteractionDisabled() || submitting || needsReconcile
   const canView = isTakeaway ? canTakeawayOrder : (permissions?.view ?? false)
   const canModify = isTakeaway ? canTakeawayOrder : (permissions?.modify ?? false)
-  // Whoever can modify the order may reduce or remove sent lines.
-  const canReduce = isTakeaway ? canTakeawayOrder : (permissions?.reduce_items ?? false)
+  const profileAllowsRemove = Boolean(captainContext?.pos_profile?.remove_items)
+  const canReduce = isTakeaway ? profileAllowsRemove : (permissions?.reduce_items ?? false)
+  const canRemove = isTakeaway ? profileAllowsRemove : (permissions?.remove_items ?? false)
   const invoiceId = orderId ?? context?.order?.name ?? null
   const splitServerItems = context?.order?.items ?? []
   const splitEligible =
@@ -516,8 +520,9 @@ export default function OrderPage() {
               disabled={isInteractionDisabled}
               imageUrl={lineImageUrl(line.id)}
               onIncrement={canModify ? () => updateQuantity(line.uniqueId, line.curQty + 1) : undefined}
-              onDecrement={canModify ? () => updateQuantity(line.uniqueId, line.curQty - 1) : undefined}
-              onRemove={canModify ? () => removeFromOrder(line.uniqueId) : undefined}
+              onDecrement={canModify && canReduce ? () => updateQuantity(line.uniqueId, Math.max(canRemove ? 0 : 1, line.curQty - 1)) : undefined}
+              onRemove={canModify && canRemove ? () => removeFromOrder(line.uniqueId) : undefined}
+              removeBlocked={canModify && !canRemove}
               onEditNote={canModify ? () => setNoteLine(line) : undefined}
             />
           ))}
@@ -744,10 +749,7 @@ export default function OrderPage() {
           search dropdown at the footer edge. */}
       <div className="flex min-h-0 flex-1 flex-col lg:hidden">
         {canModify && mode === 'menu' ? (
-          <ServeMenu
-            canAddItems={canModify && !isInteractionDisabled}
-            canReduce={canReduce}
-          />
+          <ServeMenu canAddItems={canModify && !isInteractionDisabled} canReduce={canReduce} canRemove={canRemove} />
         ) : (
           <>
             {canModify && (
@@ -774,10 +776,7 @@ export default function OrderPage() {
         <div className="flex min-h-0 flex-1 gap-4 overflow-hidden p-3">
           {canModify && (
             <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border bg-white">
-              <ServeMenu
-                canAddItems={canModify && !isInteractionDisabled}
-                canReduce={canReduce}
-              />
+              <ServeMenu canAddItems={canModify && !isInteractionDisabled} canReduce={canReduce} canRemove={canRemove} />
             </div>
           )}
           <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border border-border bg-white">

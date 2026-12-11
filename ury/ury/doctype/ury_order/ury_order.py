@@ -1191,17 +1191,17 @@ def _can_remove_sent_items(pos_profile, invoice=None, pos_profile_name=None):
     """Whether the acting user may reduce or remove an already-sent line.
 
     The POS Profile `remove_items` flag grants this to everyone on the
-    profile. Managers - the elevated roles named in
-    `transfer_role_permissions`, the same set that gates table and captain
-    transfer - may also remove sent items without that flag, since they are
-    the people who correct a mis-keyed order on the floor.
+    profile. Without it, two groups may still correct a sent order:
+    managers (the elevated roles named in `transfer_role_permissions`, the
+    same set that gates table and captain transfer) and captains, meaning
+    users without the billing role. Billing users (cashiers) need the flag.
     """
     if bool(pos_profile.remove_items):
         return True
     if invoice is None:
         return False
     flags = _order_ownership_flags(invoice, pos_profile_name or pos_profile.name)
-    return bool(flags["has_elevated_access"])
+    return bool(flags["has_elevated_access"]) or not bool(flags.get("is_billing_user"))
 
 
 def _enforce_order_access(invoice, pos_profile_name=None, require_modify=False, deny_message=None):
@@ -1599,10 +1599,15 @@ def get_table_order_context(table):
     invoice_billed = bool(order) and order.get("invoice_printed") == 1
     can_modify = can_view and (not order or not invoice_billed or is_billing_user)
 
-    # Captains may reduce or fully remove sent items whenever they can modify
-    # the order; POS Profile `remove_items` no longer gates this.
-    can_reduce_items = can_modify
-    can_remove_items = can_modify
+    # Managers (elevated roles) and captains (users without the billing role)
+    # may correct a sent order even when the profile withholds `remove_items`.
+    # Billing users (cashiers) need the flag. Same rule as
+    # _can_remove_sent_items(), which sync_order enforces.
+    may_remove_sent = (
+        bool(pos_profile.remove_items) or has_elevated_access or not is_billing_user
+    )
+    can_reduce_items = can_modify and may_remove_sent
+    can_remove_items = can_modify and may_remove_sent
 
     can_transfer_table = can_modify and has_elevated_access
 
@@ -2190,8 +2195,8 @@ def sync_order(
 
     # role_restricted_for_table_order stops this role from opening a Dine-In
     # table order (a new order, or converting an order to Dine In). It may
-    # still add items to an existing Dine-In order and reduce or remove sent
-    # items on it.
+    # still add items to an existing Dine-In order; removing sent items stays
+    # governed by `remove_items` (see _can_remove_sent_items).
     if (
         invoice.order_type == "Dine In"
         and (not invoice.name or order_type_change)
@@ -2290,6 +2295,37 @@ def sync_order(
     # line instead of diffing as remove+add (B02b).
     items = _normalize_current_line_keys(items)
     past_item = _backfill_previous_line_keys(past_item, items)
+
+    # Reduction/removal permission: gate any decrease in a previously-sent
+    # item's quantity (including full removal) by POS Profile `remove_items`,
+    # matching Phase 2's can_reduce_items/can_remove_items derivation. Managers
+    # (elevated roles) and non-billing users (captains) may still correct a sent
+    # order even when the profile withholds this from billing users (cashiers)
+    # — see _can_remove_sent_items().
+    if past_item and not _can_remove_sent_items(posprofile, invoice=invoice, pos_profile_name=pos_profile):
+        requested_qty_by_item = {}
+        for d in items:
+            requested_qty_by_item[d.get("item")] = requested_qty_by_item.get(
+                d.get("item"), 0
+            ) + flt(d.get("qty"))
+
+        # Aggregate previous qty per item too: a restaurant order can carry
+        # the same item_code across multiple lines (different comments/
+        # courses), so comparing the requested aggregate against each
+        # previous LINE individually would let a real reduction slip through
+        # as long as no single previous line's qty dropped on its own.
+        previous_qty_by_item = {}
+        for prev in past_item:
+            previous_qty_by_item[prev["item_code"]] = previous_qty_by_item.get(
+                prev["item_code"], 0
+            ) + flt(prev["qty"])
+
+        for item_code, prev_qty in previous_qty_by_item.items():
+            if requested_qty_by_item.get(item_code, 0) < prev_qty:
+                frappe.throw(
+                    _("You are not permitted to reduce or remove items from this order."),
+                    frappe.PermissionError,
+                )
 
     # Reject newly-added lines that are disabled or off the active menu
     # before pricing runs; historic lines already on the invoice are exempt

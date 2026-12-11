@@ -9,6 +9,8 @@ export interface ServeMenuProps {
   canAddItems: boolean
   /** When false, confirmed (invoice) lines cannot be reduced from the menu. */
   canReduce?: boolean
+  /** When false, confirmed lines cannot be removed (qty cannot go below 1). */
+  canRemove?: boolean
 }
 
 function isPositiveQty(value: string): boolean {
@@ -24,18 +26,26 @@ function linesForItem(orders: OrderItem[], itemCode: string): OrderItem[] {
   return orders.filter((row) => row.item === itemCode && row.uniqueId)
 }
 
-/** Prefer reducing the newest draft line; fall back to confirmed lines when reduce is allowed. */
-function canDecrementItem(orders: OrderItem[], itemCode: string, canReduce: boolean): boolean {
+/** Prefer reducing the newest draft line; fall back to confirmed when allowed. */
+function canDecrementItem(
+  orders: OrderItem[],
+  itemCode: string,
+  canReduce: boolean,
+  canRemove: boolean
+): boolean {
   const lines = linesForItem(orders, itemCode)
   if (lines.length === 0) return false
   const draft = lines.filter((row) => !row.invoiceItemName)
   if (draft.length > 0) return true
-  return canReduce
+  if (!canReduce) return false
+  const confirmedQty = lines.reduce((sum, row) => sum + row.quantity, 0)
+  return confirmedQty > 1 || canRemove
 }
 
 export default function ServeMenu({
   canAddItems,
   canReduce = false,
+  canRemove = false,
 }: ServeMenuProps) {
   const {
     menuItems,
@@ -150,7 +160,7 @@ export default function ServeMenu({
   const handleDecrement = useCallback(
     (item: MenuItem) => {
       if (disabled || item.disabled) return
-      if (!canDecrementItem(activeOrders, item.item, canReduce)) return
+      if (!canDecrementItem(activeOrders, item.item, canReduce, canRemove)) return
 
       const lines = linesForItem(activeOrders, item.item)
       const draft = lines.filter((row) => !row.invoiceItemName)
@@ -159,12 +169,14 @@ export default function ServeMenu({
 
       const nextQty = target.quantity - 1
       if (nextQty <= 0) {
+        const isConfirmed = Boolean(target.invoiceItemName)
+        if (isConfirmed && !canRemove) return
         void removeFromOrder(target.uniqueId)
         return
       }
       void updateQuantity(target.uniqueId, nextQty)
     },
-    [activeOrders, canReduce, disabled, removeFromOrder, updateQuantity]
+    [activeOrders, canReduce, canRemove, disabled, removeFromOrder, updateQuantity]
   )
 
   const handleSubmit = useCallback(() => {
@@ -267,7 +279,9 @@ export default function ServeMenu({
               onIncrement={() => handleQuickAdd(item)}
               onDecrement={() => handleDecrement(item)}
               incrementDisabled={disabled}
-              decrementDisabled={disabled || !canDecrementItem(activeOrders, item.item, canReduce)}
+              decrementDisabled={
+                disabled || !canDecrementItem(activeOrders, item.item, canReduce, canRemove)
+              }
             />
           )
         })}

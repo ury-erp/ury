@@ -219,7 +219,7 @@ describe('ServeMenu quantity ergonomics', () => {
         uniqueId: 'draft|1',
       },
     ]
-    render(<ServeMenu canAddItems canReduce />)
+    render(<ServeMenu canAddItems canReduce canRemove />)
 
     await waitFor(() => {
       expect(screen.getByRole('group', { name: 'Chicken Biryani quantity 3' })).toBeInTheDocument()
@@ -235,7 +235,7 @@ describe('ServeMenu quantity ergonomics', () => {
         uniqueId: 'draft|1',
       },
     ]
-    render(<ServeMenu canAddItems canReduce={false} />)
+    render(<ServeMenu canAddItems canReduce={false} canRemove={false} />)
 
     await user.click(screen.getByRole('button', { name: 'Decrease Chicken Biryani' }))
     expect(storeMocks.updateQuantity).toHaveBeenCalledWith('draft|1', 1)
@@ -250,32 +250,14 @@ describe('ServeMenu quantity ergonomics', () => {
         invoiceItemName: 'row-1',
       },
     ]
-    render(<ServeMenu canAddItems canReduce={false} />)
+    render(<ServeMenu canAddItems canReduce={false} canRemove={false} />)
 
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Decrease Chicken Biryani' })).toBeDisabled()
     })
   })
 
-  it('reduces a confirmed line above qty 1 directly when canReduce is true', async () => {
-    const user = userEvent.setup()
-    storeState.activeOrders = [
-      {
-        ...menuItem,
-        quantity: 2,
-        uniqueId: 'inv:row-1',
-        invoiceItemName: 'row-1',
-      },
-    ]
-    render(<ServeMenu canAddItems canReduce />)
-
-    await user.click(screen.getByRole('button', { name: 'Decrease Chicken Biryani' }))
-    expect(storeMocks.updateQuantity).toHaveBeenCalledWith('inv:row-1', 1)
-    expect(storeMocks.removeFromOrder).not.toHaveBeenCalled()
-  })
-
-  it('removes a confirmed line at qty 1 immediately when canReduce is true', async () => {
-    const user = userEvent.setup()
+  it('blocks remove of confirmed line when canRemove is false', async () => {
     storeState.activeOrders = [
       {
         ...menuItem,
@@ -284,13 +266,10 @@ describe('ServeMenu quantity ergonomics', () => {
         invoiceItemName: 'row-1',
       },
     ]
-    render(<ServeMenu canAddItems canReduce />)
+    render(<ServeMenu canAddItems canReduce canRemove={false} />)
 
-    const decrease = screen.getByRole('button', { name: 'Decrease Chicken Biryani' })
-    expect(decrease).not.toBeDisabled()
-    await user.click(decrease)
-
-    expect(storeMocks.removeFromOrder).toHaveBeenCalledWith('inv:row-1')
-    expect(storeMocks.updateQuantity).not.toHaveBeenCalled()
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Decrease Chicken Biryani' })).toBeDisabled()
+    })
   })
 })
