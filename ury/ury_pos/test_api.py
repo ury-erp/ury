@@ -468,8 +468,10 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
     @patch("ury.ury_pos.api.frappe.db.get_default")
     @patch("ury.ury_pos.api.frappe.defaults.get_user_default")
     @patch("ury.ury_pos.api.frappe.session")
+    @patch("ury.ury_pos.api.frappe.get_roles")
     def test_returns_full_context(
         self,
+        mock_get_roles,
         mock_session,
         mock_user_default,
         mock_global_default,
@@ -481,6 +483,7 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
     ):
         from ury.ury_pos.api import get_pos_opening_screen_data
 
+        mock_get_roles.return_value = ["URY Cashier"]
         mock_session.user = "cashier@example.com"
         mock_user_default.return_value = "Test Co"
         mock_global_default.return_value = None
@@ -548,8 +551,10 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
     @patch("ury.ury_pos.api.frappe.db.get_default")
     @patch("ury.ury_pos.api.frappe.defaults.get_user_default")
     @patch("ury.ury_pos.api.frappe.session")
+    @patch("ury.ury_pos.api.frappe.get_roles")
     def test_handles_missing_company_and_profile_gracefully(
         self,
+        mock_get_roles,
         mock_session,
         mock_user_default,
         mock_global_default,
@@ -560,6 +565,7 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
     ):
         from ury.ury_pos.api import get_pos_opening_screen_data
 
+        mock_get_roles.return_value = ["URY Cashier"]
         mock_session.user = "cashier@example.com"
         mock_user_default.return_value = None
         mock_global_default.return_value = None
@@ -577,6 +583,25 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
         self.assertFalse(result["permissions"]["create"])
         self.assertFalse(result["permissions"]["submit"])
         self.assertEqual(result["open_entries"], [])
+
+    @patch("ury.ury_pos.api.frappe.get_doc")
+    @patch("ury.ury_pos.api.getPosProfile")
+    @patch("ury.ury_pos.api.frappe.get_roles")
+    def test_rejects_users_without_pos_access_before_reading_context(
+        self, mock_get_roles, mock_get_pos_profile, mock_get_doc
+    ):
+        import frappe
+        from ury.ury_pos.api import get_pos_opening_screen_data
+
+        mock_get_roles.return_value = ["Some Other Role"]
+        mock_get_pos_profile.return_value = {"pos_profile": "POS-Profile-1"}
+        mock_profile = MagicMock()
+        mock_profile.applicable_for_users = []
+        mock_profile.role_allowed_for_billing = []
+        mock_get_doc.return_value = mock_profile
+
+        with self.assertRaises(frappe.PermissionError):
+            get_pos_opening_screen_data()
 
 class TestSubmitChecklistSEC10(FrappeTestCase):
     """Test cases for submit_checklist function."""

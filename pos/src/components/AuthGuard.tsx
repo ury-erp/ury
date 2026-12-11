@@ -1,9 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect } from 'react';
 import { useRootStore } from '../store/root-store';
-import { Button } from '@ury/ui';
 import { Spinner } from '@ury/ui';
-import { RefreshCw } from 'lucide-react';
-import { t } from '../i18n'
+import { t } from '../i18n';
+import POSAccessRestricted from './POSAccessRestricted';
 
 interface Props {
   children: React.ReactNode;
@@ -20,18 +19,14 @@ const AuthGuard: React.FC<Props> = ({ children }) => {
     isLoading: configLoading,
     error: configError,
     hasAccess,
-    allowedRoles,
   } = useRootStore();
-
-  // State to track if we're rechecking permissions
-  const [isRechecking, setIsRechecking] = useState(false);
 
   useEffect(() => {
     // Start auth check
     checkAuth();
   }, [checkAuth]);
 
-  // Once we have a user, fetch POS profile
+  // Once we have a user, fetch POS profile so role/user access can be resolved.
   useEffect(() => {
     if (user) {
       fetchPosProfile();
@@ -39,7 +34,7 @@ const AuthGuard: React.FC<Props> = ({ children }) => {
   }, [user, fetchPosProfile]);
 
   // Show loading state while either auth or config is loading
-  if (authLoading || (user && configLoading) || isRechecking) {
+  if (authLoading || (user && configLoading)) {
     return (
       <div className="min-h-screen">
         <Spinner  message={t('common.loading')} />
@@ -77,31 +72,7 @@ const AuthGuard: React.FC<Props> = ({ children }) => {
   }
 
   if (!hasAccess) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <div className="text-center">
-          <div className="text-amber-600 text-xl mb-4">🔒</div>
-          <h2 className="text-xl font-semibold text-gray-800 mb-2">{t('auth.permission_required')}</h2>
-          <p className="text-gray-600">{t('auth.no_permission')}</p>
-          <p className="text-sm text-gray-500 mt-2">{t('auth.required_roles', { roles: allowedRoles.join(', ') })}</p>
-          <Button 
-            variant="outline"
-            className="mt-4"
-            onClick={async () => {
-              setIsRechecking(true);
-              try {
-                await fetchPosProfile(true); // Force refresh the POS profile
-              } finally {
-                setIsRechecking(false);
-              }
-            }}
-          >
-            <RefreshCw className="w-4 h-4 me-2" />
-            {t('auth.recheck')}
-          </Button>
-        </div>
-      </div>
-    );
+    return <POSAccessRestricted roles={user.roles} />;
   }
 
   return <>{children}</>;

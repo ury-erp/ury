@@ -98,6 +98,15 @@ vi.mock("./i18n", () => ({
   getActiveDirection: () => i18nState.dir,
 }));
 
+const mockUseRootStore = vi.fn();
+
+vi.mock("./store/root-store", () => ({
+  useRootStore: (selector?: (s: unknown) => unknown) => {
+    const state = mockUseRootStore();
+    return selector ? selector(state) : state;
+  },
+}));
+
 vi.mock("./store/pos-store", () => ({
   usePOSStore: () => ({
     initializeApp: vi.fn(),
@@ -114,10 +123,21 @@ vi.mock("@ury/core", () => ({
   call: mockCall,
 }));
 
+const authorizedCashierState = {
+  user: { name: "cashier1", roles: ["URY Cashier"] },
+  hasAccess: true,
+};
+
+const unauthorizedManagerState = {
+  user: { name: "manager1", roles: ["URY Manager"] },
+  hasAccess: false,
+};
+
 describe("App", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockCall.get.mockResolvedValue({ message: { enabled: false } });
+    mockUseRootStore.mockReturnValue(authorizedCashierState);
   });
 
   it("renders toast provider", () => {
@@ -130,9 +150,38 @@ describe("App", () => {
     expect(screen.getByTestId("auth-guard")).toBeInTheDocument();
   });
 
-  it("renders app layout", () => {
+  it("renders the full app layout for an authorized cashier", () => {
     render(<App />);
     expect(screen.getByTestId("app-layout")).toBeInTheDocument();
+    expect(screen.getByTestId("pos-opening-provider")).toBeInTheDocument();
+    expect(screen.getByTestId("screen-size-provider")).toBeInTheDocument();
+  });
+
+  it("does not render app layout for a non-cashier user", () => {
+    mockUseRootStore.mockReturnValue(unauthorizedManagerState);
+    render(<App />);
+    expect(screen.queryByTestId("app-layout")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("pos-opening-provider")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("screen-size-provider")).not.toBeInTheDocument();
+  });
+
+  it("does not render app layout when access is not granted", () => {
+    mockUseRootStore.mockReturnValue({
+      user: { name: "cashier1", roles: ["URY Cashier"] },
+      hasAccess: false,
+    });
+    render(<App />);
+    expect(screen.queryByTestId("app-layout")).not.toBeInTheDocument();
+  });
+
+  it("renders the full app layout for an authorized non-cashier user configured on the POS Profile", () => {
+    mockUseRootStore.mockReturnValue({
+      user: { name: "billingclerk1", roles: ["Billing Clerk"] },
+      hasAccess: true,
+    });
+    render(<App />);
+    expect(screen.getByTestId("app-layout")).toBeInTheDocument();
+    expect(screen.getByTestId("pos-opening-provider")).toBeInTheDocument();
   });
 
   it("sets dir=rtl and lang=ar on the document for an RTL locale, ltr for English", () => {

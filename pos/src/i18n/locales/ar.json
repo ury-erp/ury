@@ -696,7 +696,10 @@
     "permission_required": "الصلاحية مطلوبة",
     "no_permission": "ليس لديك صلاحية للوصول إلى هذا التطبيق.",
     "required_roles": "الأدوار المطلوبة: {{roles}}",
-    "recheck": "إعادة فحص الصلاحيات"
+    "recheck": "إعادة فحص الصلاحيات",
+    "pos_access_restricted_message": "You don't have permission to access the POS. POS access is restricted to authorized Cashier users. Please navigate to your respective workspace.",
+    "back_to_dashboard": "Back to Dashboard",
+    "go_to_ury_serve": "Go to URY Serve"
   },
   "spotlight": {
     "hint": "استخدم ↑↓ للتنقل وEnter للاختيار"

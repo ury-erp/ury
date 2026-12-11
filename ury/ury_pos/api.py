@@ -8,6 +8,49 @@ from ury.ury_pos.default_customer import get_default_customer_config
 from ury.ury.utils.branch_settings import get_branch_menu
 
 
+def _require_pos_access(pos_profile=None):
+    """Fail closed unless the user may access the POS registration workflow.
+
+    Access is granted to:
+      - fixed URY POS roles (URY Cashier, URY Manager, URY Captain);
+      - users explicitly listed in ``POS Profile.applicable_for_users``; and
+      - users holding any role in ``POS Profile.role_allowed_for_billing``.
+
+    When ``pos_profile`` is provided (e.g. opening-entry creation), that
+    specific profile is checked. Otherwise the current branch's POS Profile
+    is resolved for the opening-screen context check.
+    """
+    user = frappe.session.user
+    roles = set(frappe.get_roles())
+
+    if roles & {"URY Cashier", "URY Manager", "URY Captain"}:
+        return
+
+    profile = pos_profile
+    if profile is None:
+        try:
+            branch_profile = getPosProfile()
+            profile_name = branch_profile.get("pos_profile")
+            if profile_name:
+                profile = frappe.get_doc("POS Profile", profile_name)
+        except Exception:
+            profile = None
+
+    if profile:
+        applicable_users = {row.user for row in profile.applicable_for_users}
+        if user in applicable_users:
+            return
+
+        billing_roles = {row.role for row in profile.role_allowed_for_billing}
+        if billing_roles & roles:
+            return
+
+    frappe.throw(
+        _("URY Cashier role or POS Profile access is required to access POS registration."),
+        frappe.PermissionError,
+    )
+
+
 #GetTable  decripted temporarily
 # @frappe.whitelist()
 # def getTable(room):
@@ -876,6 +919,7 @@ def getPosProfileFull(pos_profile):
         "role_restricted_for_table_order": [row.as_dict() for row in profile.role_restricted_for_table_order],
         "transfer_role_permissions": [row.as_dict() for row in profile.transfer_role_permissions],
         "role_masked_for_amounts": [row.as_dict() for row in (profile.get("role_masked_for_amounts") or [])],
+        "applicable_for_users": [row.as_dict() for row in profile.applicable_for_users],
         "view_all_status": profile.get("view_all_status"),
         "custom_daily_pos_close": profile.get("custom_daily_pos_close"),
         "print_format": profile.print_format,
@@ -1321,6 +1365,8 @@ def create_pos_opening_entry(pos_profile: str, company: str = None, balance_deta
 
     pos_profile_doc = frappe.get_doc("POS Profile", pos_profile)
 
+    _require_pos_access(pos_profile_doc)
+
     if not pos_profile_doc.branch:
         frappe.throw(_("POS Profile {0} has no Branch").format(pos_profile_doc.name))
     if not pos_profile_doc.company:
@@ -1366,11 +1412,9 @@ def get_pos_opening_screen_data() -> dict:
     payment modes seeded with an opening amount of zero, the daily-close
     pre-check status, create/submit permission flags, and any existing open
     POS Opening Entry for the current user.
-
-    The method does not create or mutate any document; submit-time
-    validations (payment accounts, duplicate entries, multi-cashier rules)
-    remain on the server.
     """
+    _require_pos_access()
+
     user = frappe.session.user
 
     # Company resolution: user default first, then global default.
