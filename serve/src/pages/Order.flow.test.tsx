@@ -25,7 +25,7 @@ const {
   type ServeMenuProps = {
     canAddItems: boolean
     canReduce?: boolean
-    canRemove?: boolean
+    hasConfirmDrop?: boolean
   }
 
   const navigate = vi.fn()
@@ -222,13 +222,20 @@ vi.mock('@ury/ui', async () => {
     ConfirmDialog: (props: {
       open: boolean
       title?: string
+      description?: string
+      confirmLabel?: string
       onConfirm?: () => void | Promise<void>
+      onOpenChange?: (open: boolean) => void
     }) =>
       props.open ? (
         <div data-testid="confirm-dialog">
           <p>{props.title}</p>
+          <p>{props.description}</p>
+          <button type="button" onClick={() => props.onOpenChange?.(false)}>
+            Cancel
+          </button>
           <button type="button" onClick={() => void props.onConfirm?.()}>
-            Confirm cancel
+            {props.confirmLabel ?? 'Confirm cancel'}
           </button>
         </div>
       ) : null,
@@ -286,18 +293,18 @@ vi.mock('../components/ServeMenu', () => ({
   default: (props: ComponentProps<'div'> & {
     canAddItems: boolean
     canReduce?: boolean
-    canRemove?: boolean
+    onConfirmDrop?: unknown
   }) => {
     serveMenuCalls.push({
       canAddItems: props.canAddItems,
       canReduce: props.canReduce,
-      canRemove: props.canRemove,
+      hasConfirmDrop: typeof props.onConfirmDrop === 'function',
     })
     return (
       <div
         data-testid="serve-menu"
         data-can-reduce={String(Boolean(props.canReduce))}
-        data-can-remove={String(Boolean(props.canRemove))}
+        data-has-confirm-drop={String(typeof props.onConfirmDrop === 'function')}
       />
     )
   },
@@ -692,7 +699,7 @@ describe('Order page flow', () => {
     expect(syncOrder.mock.calls[0][0].no_of_pax).toBe(2)
   })
 
-  it('passes table quantity role flags into ServeMenu', () => {
+  it('passes reduce flag and confirm-drop handler into ServeMenu', () => {
     resetFixtures({
       existingOrder: false,
       withCart: true,
@@ -703,29 +710,28 @@ describe('Order page flow', () => {
 
     expect(serveMenuCalls.length).toBeGreaterThan(0)
     expect(serveMenuCalls.every((c) => c.canReduce === true)).toBe(true)
-    expect(serveMenuCalls.every((c) => c.canRemove === false)).toBe(true)
+    expect(serveMenuCalls.every((c) => c.hasConfirmDrop === true)).toBe(true)
 
     const menus = screen.getAllByTestId('serve-menu')
     expect(menus.length).toBeGreaterThan(0)
     for (const menu of menus) {
       expect(menu).toHaveAttribute('data-can-reduce', 'true')
-      expect(menu).toHaveAttribute('data-can-remove', 'false')
+      expect(menu).toHaveAttribute('data-has-confirm-drop', 'true')
     }
   })
 
-  it('passes remove permission when table context allows remove_items', () => {
+  it('does not gate the menu reduce flag on remove_items', () => {
     resetFixtures({
       existingOrder: true,
       withCart: true,
-      reduceItems: true,
+      reduceItems: false,
       removeItems: true,
     })
     render(<OrderPage />)
 
-    expect(serveMenuCalls.some((c) => c.canReduce === true && c.canRemove === true)).toBe(true)
+    expect(serveMenuCalls.some((c) => c.canReduce === false)).toBe(true)
     for (const menu of screen.getAllByTestId('serve-menu')) {
-      expect(menu).toHaveAttribute('data-can-reduce', 'true')
-      expect(menu).toHaveAttribute('data-can-remove', 'true')
+      expect(menu).toHaveAttribute('data-can-reduce', 'false')
     }
   })
 
@@ -1044,43 +1050,110 @@ describe('Order page flow', () => {
     expect(store.updateQuantity).toHaveBeenCalledWith('confirmed|1', 3)
   })
 
-  it('shows remove control disabled without remove_items on confirmed lines', () => {
+  it('shows minus and trash on confirmed lines whenever canModify, regardless of reduce/remove flags', () => {
     resetFixtures({
       existingOrder: true,
       withCart: true,
       confirmedLines: true,
-      reduceItems: true,
+      reduceItems: false,
       removeItems: false,
     })
     render(<OrderPage />)
 
-    const removeBtns = screen.getAllByRole('button', { name: 'Remove item (not permitted)' })
-    expect(removeBtns.length).toBeGreaterThan(0)
-    for (const removeBtn of removeBtns) {
-      expect(removeBtn).toBeDisabled()
-      expect(removeBtn).toHaveAttribute(
-        'title',
-        'Removing a sent item is not permitted for this profile'
-      )
-    }
-    expect(store.removeFromOrder).not.toHaveBeenCalled()
+    const minusBtns = screen.getAllByRole('button', { name: 'Reduce quantity' })
+    const trashBtns = screen.getAllByRole('button', { name: 'Remove item' })
+    expect(minusBtns[0]).not.toBeDisabled()
+    expect(trashBtns[0]).not.toBeDisabled()
+    expect(screen.queryByRole('button', { name: 'Remove item (not permitted)' })).not.toBeInTheDocument()
   })
 
-  it('allows remove on confirmed lines when remove_items is granted', async () => {
+  it('reduces a confirmed line above qty 1 directly without a dialog', async () => {
     const user = userEvent.setup()
     resetFixtures({
       existingOrder: true,
       withCart: true,
       confirmedLines: true,
       reduceItems: true,
-      removeItems: true,
     })
     render(<OrderPage />)
 
-    const removeBtns = screen.getAllByRole('button', { name: 'Remove item' })
-    expect(removeBtns[0]).not.toBeDisabled()
-    await user.click(removeBtns[0])
+    await user.click(screen.getAllByRole('button', { name: 'Reduce quantity' })[0])
+
+    expect(store.updateQuantity).toHaveBeenCalledWith('confirmed|1', 1)
+    expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()
+    expect(store.removeFromOrder).not.toHaveBeenCalled()
+  })
+
+  it('confirms before dropping a sent line to zero via minus at qty 1; Cancel keeps it', async () => {
+    const user = userEvent.setup()
+    resetFixtures({ existingOrder: true, withCart: true, confirmedLines: true })
+    contextState.alreadyOrderedLines = [
+      { uniqueId: 'confirmed|1', id: 'ITEM-1', name: 'Soup', price: 120, baseQty: 1, curQty: 1, delta: 0, confirmedQty: 1 },
+    ]
+    render(<OrderPage />)
+
+    await user.click(screen.getAllByRole('button', { name: 'Reduce quantity' })[0])
+
+    const dialog = screen.getByTestId('confirm-dialog')
+    expect(within(dialog).getByText('Remove item?')).toBeInTheDocument()
+    expect(
+      within(dialog).getByText('Remove Soup from the order? It was already sent to the kitchen.')
+    ).toBeInTheDocument()
+    expect(store.updateQuantity).not.toHaveBeenCalled()
+    expect(store.removeFromOrder).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+
+    expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()
+    expect(store.removeFromOrder).not.toHaveBeenCalled()
+    expect(store.updateQuantity).not.toHaveBeenCalled()
+  })
+
+  it('removes a sent line only after confirming the trash action', async () => {
+    const user = userEvent.setup()
+    resetFixtures({ existingOrder: true, withCart: true, confirmedLines: true })
+    render(<OrderPage />)
+
+    await user.click(screen.getAllByRole('button', { name: 'Remove item' })[0])
+
+    const dialog = screen.getByTestId('confirm-dialog')
+    expect(within(dialog).getByText('Remove item?')).toBeInTheDocument()
+    expect(store.removeFromOrder).not.toHaveBeenCalled()
+
+    await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
+
     expect(store.removeFromOrder).toHaveBeenCalledWith('confirmed|1')
+    expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()
+  })
+
+  it('removes a new unsent delta line via trash without a dialog', async () => {
+    const user = userEvent.setup()
+    resetFixtures({ existingOrder: true, withCart: true })
+    contextState.newOrChangedLines = [
+      { uniqueId: 'draft|9', id: 'ITEM-1', name: 'Soup', price: 120, baseQty: 0, curQty: 1, delta: 1, confirmedQty: 0 },
+    ]
+    render(<OrderPage />)
+
+    await user.click(screen.getAllByRole('button', { name: 'Remove item' })[0])
+
+    expect(store.removeFromOrder).toHaveBeenCalledWith('draft|9')
+    expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()
+    expect(store.updateQuantity).not.toHaveBeenCalled()
+  })
+
+  it('reverts only the unsent increase when trash is used on an increased sent line', async () => {
+    const user = userEvent.setup()
+    resetFixtures({ existingOrder: true, withCart: true })
+    contextState.newOrChangedLines = [
+      { uniqueId: 'confirmed|2', id: 'ITEM-1', name: 'Soup', price: 120, baseQty: 2, curQty: 4, delta: 2, confirmedQty: 2 },
+    ]
+    render(<OrderPage />)
+
+    await user.click(screen.getAllByRole('button', { name: 'Remove item' })[0])
+
+    expect(store.updateQuantity).toHaveBeenCalledWith('confirmed|2', 2)
+    expect(store.removeFromOrder).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()
   })
 
   it('exposes Split from the actions menu and keeps unsent-draft guard', async () => {
@@ -1107,7 +1180,8 @@ describe('Order page flow', () => {
     })
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(screen.getByTestId('confirm-dialog')).toBeInTheDocument()
-    expect(screen.getByText('Cancel order')).toBeInTheDocument()
+    // Title and confirm button both read "Cancel order" in the dialog mock.
+    expect(screen.getAllByText('Cancel order').length).toBeGreaterThan(0)
   })
 
   it('hides Cancel when cancel_check is true but table permissions.cancel is false', async () => {

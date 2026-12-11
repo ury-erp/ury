@@ -1264,6 +1264,25 @@ class TestGetTableOrderContext(FrappeTestCase):
         self.assertFalse(result["permissions"]["settle"])
         self.assertFalse(result["permissions"]["cancel"])
 
+    def test_captain_may_reduce_and_remove_sent_items_without_profile_flag(self):
+        """remove_items=0 on the POS Profile no longer withholds reduce/remove
+        from a non-elevated captain who can modify the order."""
+        table_doc = self._table_doc()
+        invoice_doc = self._invoice_doc(waiter="captain@example.com")
+        pos_profile = _make_pos_profile(remove_items=0)
+
+        result = self._run(
+            session_user="captain@example.com",
+            table_doc=table_doc,
+            invoice_doc=invoice_doc,
+            pos_profile=pos_profile,
+            user_roles=["URY Captain"],
+        )
+
+        self.assertTrue(result["permissions"]["modify"])
+        self.assertTrue(result["permissions"]["reduce_items"])
+        self.assertTrue(result["permissions"]["remove_items"])
+
     def test_other_captains_order_without_elevated_access_denied(self):
         """Captain A viewing Captain B's table with no transfer/billing access:
         every permission must be false (the ported V1 ownership check)."""
@@ -1658,7 +1677,7 @@ class TestSyncOrderHardening(FrappeTestCase):
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_roles")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.session")
-    def test_denies_item_reduction_without_remove_items_permission(
+    def test_allows_item_reduction_and_full_removal_without_remove_items_permission(
         self,
         mock_session,
         mock_get_roles,
@@ -1668,10 +1687,18 @@ class TestSyncOrderHardening(FrappeTestCase):
         mock_get_order_invoice,
         mock_reconcile,
     ):
+        """A non-elevated captain on a profile with remove_items=0 may reduce a
+        sent line (3 -> 1) and fully drop it (-> none). The reduction gate is
+        gone, so sync_order proceeds past it to menu validation; the sentinel
+        raised there marks that point."""
+
+        class _ReachedMenuValidation(Exception):
+            pass
+
         existing_item = MagicMock()
         existing_item.item_code = "ITEM-1"
         existing_item.item_name = "Item One"
-        existing_item.qty = 2
+        existing_item.qty = 3
 
         mock_invoice = MagicMock()
         mock_invoice.name = "POS-INV-001"
@@ -1680,51 +1707,42 @@ class TestSyncOrderHardening(FrappeTestCase):
         mock_invoice.invoice_printed = 0
         mock_invoice.items = [existing_item]
         mock_invoice.waiter = "captain@example.com"
-        # Matches last_modified_time below exactly (same string, both
-        # parsed identically) so the pre-existing stale-write guard
-        # (last_invoice + last_modified_time branch, not Phase-3 code)
-        # doesn't short-circuit before reaching the item-reduction check.
+        # Matches last_modified_time below exactly so the pre-existing
+        # stale-write guard does not short-circuit the call.
         mock_invoice.modified = "2024-01-01 10:00:00.123456"
         mock_get_order_invoice.return_value = mock_invoice
 
-        mock_pos_profile = _make_pos_profile(remove_items=0)
-        mock_get_doc.return_value = mock_pos_profile
-
+        mock_get_doc.return_value = _make_pos_profile(remove_items=0)
         mock_get_roles.return_value = ["URY Captain"]
         mock_session.user = "captain@example.com"  # is_mine True: ownership check passes
         mock_has_permission.return_value = True
         mock_db_get_value.return_value = None
 
-        # _require_open_cashier_session() (a fail-closed POS-open check run
-        # before the item-reduction permission check this test targets)
-        # wasn't mocked here, so it threw "POS is closed" first, masking
-        # the frappe.PermissionError this test actually expects.
-        with patch("ury.ury.doctype.ury_order.ury_order.frappe.db.sql", return_value=[]), \
-             patch("ury.ury.doctype.ury_order.ury_order.frappe.db.exists", return_value=True):
-            with self.assertRaises(frappe.PermissionError) as context:
-                sync_order(
-                    items=json.dumps([{"item": "ITEM-1", "qty": 1}]),  # 2 -> 1: a reduction
-                    cashier="fake_cashier",
-                    owner="fake_owner",
-                    mode_of_payment="Cash",
-                    customer="Test Customer",
-                    no_of_pax=2,
-                    # Must match mock_invoice.name/.modified — without a
-                    # matching last_invoice + last_modified_time pair,
-                    # sync_order's pre-existing (not Phase-3-added)
-                    # stale-write/"table occupied" guards return
-                    # {"status": "Failure"} before ever reaching the
-                    # item-reduction check this test is targeting, silently
-                    # short-circuiting this test regardless of the
-                    # reduction logic under test.
-                    last_invoice="POS-INV-001",
-                    last_modified_time="2024-01-01 10:00:00.123456",
-                    waiter="fake_waiter",
-                    pos_profile="Test Profile",
-                )
-        self.assertIn(
-            "not permitted to reduce or remove items", str(context.exception)
-        )
+        for requested in (
+            [{"item": "ITEM-1", "qty": 1}],  # 3 -> 1
+            [],  # full line drop
+        ):
+            with self.subTest(requested=requested), \
+                 patch("ury.ury.doctype.ury_order.ury_order.frappe.db.sql", return_value=[]), \
+                 patch("ury.ury.doctype.ury_order.ury_order.frappe.db.exists", return_value=True), \
+                 patch(
+                     "ury.ury.doctype.ury_order.ury_order._validate_sync_items_against_menu",
+                     side_effect=_ReachedMenuValidation,
+                 ) as mock_validate:
+                with self.assertRaises(_ReachedMenuValidation):
+                    sync_order(
+                        items=json.dumps(requested),
+                        cashier="fake_cashier",
+                        owner="fake_owner",
+                        mode_of_payment="Cash",
+                        customer="Test Customer",
+                        no_of_pax=2,
+                        last_invoice="POS-INV-001",
+                        last_modified_time="2024-01-01 10:00:00.123456",
+                        waiter="fake_waiter",
+                        pos_profile="Test Profile",
+                    )
+                mock_validate.assert_called_once()
 
 
 class TestGetOrderInvoiceOwnership(FrappeTestCase):

@@ -257,7 +257,28 @@ describe('ServeMenu quantity ergonomics', () => {
     })
   })
 
-  it('blocks remove of confirmed line when canRemove is false', async () => {
+  it('reduces a confirmed line above qty 1 directly when canReduce is true', async () => {
+    const user = userEvent.setup()
+    const onConfirmDrop = vi.fn()
+    storeState.activeOrders = [
+      {
+        ...menuItem,
+        quantity: 2,
+        uniqueId: 'inv:row-1',
+        invoiceItemName: 'row-1',
+      },
+    ]
+    render(<ServeMenu canAddItems canReduce onConfirmDrop={onConfirmDrop} />)
+
+    await user.click(screen.getByRole('button', { name: 'Decrease Chicken Biryani' }))
+    expect(storeMocks.updateQuantity).toHaveBeenCalledWith('inv:row-1', 1)
+    expect(onConfirmDrop).not.toHaveBeenCalled()
+    expect(storeMocks.removeFromOrder).not.toHaveBeenCalled()
+  })
+
+  it('asks via onConfirmDrop instead of removing a confirmed line at qty 1', async () => {
+    const user = userEvent.setup()
+    const onConfirmDrop = vi.fn()
     storeState.activeOrders = [
       {
         ...menuItem,
@@ -266,10 +287,38 @@ describe('ServeMenu quantity ergonomics', () => {
         invoiceItemName: 'row-1',
       },
     ]
-    render(<ServeMenu canAddItems canReduce canRemove={false} />)
+    render(<ServeMenu canAddItems canReduce onConfirmDrop={onConfirmDrop} />)
 
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Decrease Chicken Biryani' })).toBeDisabled()
+    const decrease = screen.getByRole('button', { name: 'Decrease Chicken Biryani' })
+    expect(decrease).not.toBeDisabled()
+    await user.click(decrease)
+
+    expect(onConfirmDrop).toHaveBeenCalledWith({
+      uniqueId: 'inv:row-1',
+      name: 'Chicken Biryani',
     })
+    expect(storeMocks.removeFromOrder).not.toHaveBeenCalled()
+    expect(storeMocks.updateQuantity).not.toHaveBeenCalled()
+  })
+
+  it('keeps the legacy canRemove gate when no onConfirmDrop is passed', async () => {
+    const user = userEvent.setup()
+    storeState.activeOrders = [
+      {
+        ...menuItem,
+        quantity: 1,
+        uniqueId: 'inv:row-1',
+        invoiceItemName: 'row-1',
+      },
+    ]
+    const { unmount } = render(<ServeMenu canAddItems canReduce canRemove={false} />)
+
+    await user.click(screen.getByRole('button', { name: 'Decrease Chicken Biryani' }))
+    expect(storeMocks.removeFromOrder).not.toHaveBeenCalled()
+    unmount()
+
+    render(<ServeMenu canAddItems canReduce canRemove />)
+    await user.click(screen.getByRole('button', { name: 'Decrease Chicken Biryani' }))
+    expect(storeMocks.removeFromOrder).toHaveBeenCalledWith('inv:row-1')
   })
 })

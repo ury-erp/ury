@@ -13,12 +13,8 @@ interface CaptainOrderLineProps {
   imageUrl?: string | null;
   onIncrement?: () => void;
   onDecrement?: () => void;
+  /** Trash control for confirmed and delta rows. Omit to hide it. */
   onRemove?: () => void;
-  /**
-   * Show the remove control disabled (permission missing). Does not bypass
-   * `remove_items` — the control stays non-interactive.
-   */
-  removeBlocked?: boolean;
   onRestore?: () => void;
   onEditNote?: () => void;
 }
@@ -36,7 +32,6 @@ const CaptainOrderLine: FC<CaptainOrderLineProps> = ({
   onIncrement,
   onDecrement,
   onRemove,
-  removeBlocked,
   onRestore,
   onEditNote,
 }) => {
@@ -44,11 +39,8 @@ const CaptainOrderLine: FC<CaptainOrderLineProps> = ({
   const showImage = Boolean(imageUrl) && !imageFailed;
   const displayQty = variant === 'confirmed' ? line.confirmedQty : variant === 'reduction' ? Math.abs(line.delta) : line.delta;
   const sign = variant === 'delta' ? '+' : variant === 'reduction' ? '−' : '';
-  const showRemove = Boolean(onRemove) || Boolean(removeBlocked);
-  const removeDisabled = Boolean(disabled) || Boolean(removeBlocked) || !onRemove;
-  const removeTitle = removeBlocked
-    ? 'Removing a sent item is not permitted for this profile'
-    : 'Remove item';
+  const showRemove = variant !== 'reduction' && Boolean(onRemove);
+  const removeDisabled = Boolean(disabled) || !onRemove;
 
   useEffect(() => {
     setImageFailed(false);
@@ -160,14 +152,14 @@ const CaptainOrderLine: FC<CaptainOrderLineProps> = ({
           </button>
         )}
 
-        {variant === 'confirmed' && showRemove && (
+        {showRemove && (
           <button
             type="button"
             onClick={onRemove}
             disabled={removeDisabled}
             className="w-9 h-9 rounded-full border border-red-200 text-red-600 flex items-center justify-center disabled:opacity-40"
-            aria-label={removeBlocked ? 'Remove item (not permitted)' : 'Remove item'}
-            title={removeTitle}
+            aria-label="Remove item"
+            title="Remove item"
           >
             <Trash2 className="w-4 h-4" />
           </button>
