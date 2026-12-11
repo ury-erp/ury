@@ -10,7 +10,11 @@
 
 <body>
   <div id="app"></div>
-  <script>window.csrf_token = '{{ frappe.session.csrf_token }}';</script>
+  <script>
+    window.csrf_token = '{{ frappe.session.csrf_token }}';
+    window.dev_server = {{ dev_server or 0 }};
+    window.frappe = { boot: { socketio_port: {{ frappe.socketio_port or 'null' }} } };
+  </script>
   <script type="module" src="/src/main.js"></script>
 </body>
 

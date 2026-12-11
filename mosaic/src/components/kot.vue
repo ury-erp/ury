@@ -295,6 +295,7 @@
 import { FrappeApp } from "frappe-js-sdk";
 import Masonry from "masonry-layout";
 import io from "socket.io-client";
+import { getRealtimeSocketUrl } from "../../../packages/core/src/realtime";
 import { t, isRTL } from "../i18n";
 
 let host = window.location.hostname;
@@ -330,9 +331,10 @@ async function fetchAndSetSiteName() {
 async function initializeSocket() {
     await fetchAndSetSiteName();
     if (window.globalSiteName) {
-        let site = window.globalSiteName;
-        let site_url = `${url}/${site}`;
-        socket = io(site_url,{ withCredentials: true });
+        // Same URL rule as Desk and URY POS: socketio_port on the dev server, same origin otherwise.
+        window.frappe = window.frappe || { boot: {} };
+        window.frappe.boot.sitename = window.globalSiteName;
+        socket = io(getRealtimeSocketUrl(), { withCredentials: true });
         console.log("socket == >",socket)
         socket.on('connect_error', (err) => {
             console.error("Socket connection error:", err);
