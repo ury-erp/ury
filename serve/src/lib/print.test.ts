@@ -87,4 +87,42 @@ describe('printOrder transports', () => {
     )
     expect(() => assertNetworkPrintSuccess('Success')).not.toThrow()
   })
+
+  it('assertNetworkPrintSuccess accepts the print engine Success result object', () => {
+    // Real network_printing response: a status object with no `message` key.
+    expect(() =>
+      assertNetworkPrintSuccess({
+        status: 'Success',
+        cups_job_id: 12,
+        print_job_id: 'PJ-1',
+        printer: 'Bill Printer',
+        invoice: 'INV-1',
+      })
+    ).not.toThrow()
+  })
+
+  it('assertNetworkPrintSuccess reports the message of a Failure result object', () => {
+    expect(() =>
+      assertNetworkPrintSuccess({ status: 'Failure', message: 'Print failed: printer offline' })
+    ).toThrow('Print failed: printer offline')
+    expect(() => assertNetworkPrintSuccess({ status: 'Failure' })).toThrow('Failure')
+  })
+
+  it('assertNetworkPrintSuccess never throws "[object Object]"', () => {
+    for (const result of [{}, { foo: 1 }, { status: 'Failure', message: { nested: true } }]) {
+      let error: Error | undefined
+      try {
+        assertNetworkPrintSuccess(result)
+      } catch (e) {
+        error = e as Error
+      }
+      expect(error?.message).toBeTruthy()
+      expect(error?.message).not.toContain('[object Object]')
+    }
+  })
+
+  it('assertNetworkPrintSuccess keeps the legacy { message } envelope working', () => {
+    expect(() => assertNetworkPrintSuccess({ message: 'Success' })).not.toThrow()
+    expect(() => assertNetworkPrintSuccess({ message: 'Printer down' })).toThrow('Printer down')
+  })
 })
