@@ -41,35 +41,28 @@ vi.mock("../captain/hooks/useCaptainContext", () => ({
 
 const cashierUser = { name: "cashier1", roles: ["URY Cashier"] };
 const managerUser = { name: "manager1", roles: ["URY Manager"] };
+const customRoleUser = { name: "custom1", roles: ["Billing Clerk"] };
+const noAccessUser = { name: "guestuser", roles: ["Some Role"] };
+
+const baseState = {
+  checkAuth: vi.fn(),
+  user: null,
+  isLoading: false,
+  error: null,
+  fetchPosProfile: vi.fn(),
+  posProfile: null,
+  hasAccess: false,
+};
 
 describe("AuthGuard", () => {
   beforeEach(() => {
-    mockUseRootStore.mockReturnValue({
-      checkAuth: vi.fn(),
-      user: null,
-      isLoading: false,
-      error: null,
-      fetchPosProfile: vi.fn(),
-      posProfile: null,
-      configLoading: false,
-      configError: null,
-      hasAccess: false,
-      allowedRoles: ["POS User"],
-    });
+    mockUseRootStore.mockReturnValue({ ...baseState });
   });
 
   it("shows loading state while auth is loading", () => {
     mockUseRootStore.mockReturnValue({
-      checkAuth: vi.fn(),
-      user: null,
+      ...baseState,
       isLoading: true,
-      error: null,
-      fetchPosProfile: vi.fn(),
-      posProfile: null,
-      configLoading: false,
-      configError: null,
-      hasAccess: false,
-      allowedRoles: ["POS User"],
     });
 
     render(<AuthGuard><div>Content</div></AuthGuard>);
@@ -79,16 +72,8 @@ describe("AuthGuard", () => {
 
   it("shows error message when auth error occurs", () => {
     mockUseRootStore.mockReturnValue({
-      checkAuth: vi.fn(),
-      user: null,
-      isLoading: false,
+      ...baseState,
       error: "Auth failed",
-      fetchPosProfile: vi.fn(),
-      posProfile: null,
-      configLoading: false,
-      configError: null,
-      hasAccess: false,
-      allowedRoles: ["POS User"],
     });
 
     render(<AuthGuard><div>Content</div></AuthGuard>);
@@ -97,18 +82,11 @@ describe("AuthGuard", () => {
     expect(screen.getByText("Auth failed")).toBeInTheDocument();
   });
 
-  it("shows POS profile configuration error for cashier", () => {
+  it("shows POS profile configuration error when no profile is found", () => {
     mockUseRootStore.mockReturnValue({
-      checkAuth: vi.fn(),
+      ...baseState,
       user: cashierUser,
-      isLoading: false,
-      error: null,
-      fetchPosProfile: vi.fn(),
-      posProfile: null,
-      configLoading: false,
-      configError: null,
       hasAccess: true,
-      allowedRoles: ["POS User"],
     });
 
     render(<AuthGuard><div>Content</div></AuthGuard>);
@@ -116,38 +94,27 @@ describe("AuthGuard", () => {
     expect(screen.getByText("auth.configuration_error")).toBeInTheDocument();
   });
 
-  it("shows permission denied when cashier does not have access", () => {
+  it("shows permission denied when user is authenticated but not authorized", () => {
     mockUseRootStore.mockReturnValue({
-      checkAuth: vi.fn(),
-      user: cashierUser,
-      isLoading: false,
-      error: null,
-      fetchPosProfile: vi.fn(),
+      ...baseState,
+      user: noAccessUser,
       posProfile: { name: "pos1" },
-      configLoading: false,
-      configError: null,
       hasAccess: false,
-      allowedRoles: ["POS User"],
     });
 
     render(<AuthGuard><div>Content</div></AuthGuard>);
 
     expect(screen.getByText("auth.permission_required")).toBeInTheDocument();
-    expect(screen.getByText(/POS User/)).toBeInTheDocument();
+    expect(screen.getByText("auth.pos_access_restricted_message")).toBeInTheDocument();
+    expect(screen.queryByText("Content")).not.toBeInTheDocument();
   });
 
   it("renders children when cashier is authenticated and authorized", () => {
     mockUseRootStore.mockReturnValue({
-      checkAuth: vi.fn(),
+      ...baseState,
       user: cashierUser,
-      isLoading: false,
-      error: null,
-      fetchPosProfile: vi.fn(),
       posProfile: { name: "pos1" },
-      configLoading: false,
-      configError: null,
       hasAccess: true,
-      allowedRoles: ["POS User"],
     });
 
     render(<AuthGuard><div>Protected Content</div></AuthGuard>);
@@ -155,79 +122,64 @@ describe("AuthGuard", () => {
     expect(screen.getByText("Protected Content")).toBeInTheDocument();
   });
 
-  it("renders restriction screen for non-cashier authenticated users", () => {
+  it("renders children when a non-cashier user is granted access via POS Profile config", () => {
     mockUseRootStore.mockReturnValue({
-      checkAuth: vi.fn(),
+      ...baseState,
+      user: customRoleUser,
+      posProfile: { name: "pos1" },
+      hasAccess: true,
+    });
+
+    render(<AuthGuard><div>Protected Content</div></AuthGuard>);
+
+    expect(screen.getByText("Protected Content")).toBeInTheDocument();
+  });
+
+  it("renders restriction screen for non-cashier authenticated users without access", () => {
+    mockUseRootStore.mockReturnValue({
+      ...baseState,
       user: managerUser,
-      isLoading: false,
-      error: null,
-      fetchPosProfile: vi.fn(),
-      posProfile: null,
-      configLoading: false,
-      configError: null,
+      posProfile: { name: "pos1" },
       hasAccess: false,
-      allowedRoles: ["POS User"],
     });
 
     render(<AuthGuard><div>Content</div></AuthGuard>);
 
     expect(screen.getByText("auth.permission_required")).toBeInTheDocument();
     expect(screen.getByText("auth.pos_access_restricted_message")).toBeInTheDocument();
-    expect(screen.queryByText("Protected Content")).not.toBeInTheDocument();
+    expect(screen.queryByText("Content")).not.toBeInTheDocument();
   });
 
-  it("does not fetch POS profile for non-cashier users", () => {
+  it("fetches POS profile for all authenticated users", () => {
     const fetchPosProfile = vi.fn();
     mockUseRootStore.mockReturnValue({
-      checkAuth: vi.fn(),
+      ...baseState,
       user: managerUser,
-      isLoading: false,
-      error: null,
       fetchPosProfile,
-      posProfile: null,
-      configLoading: false,
-      configError: null,
-      hasAccess: false,
-      allowedRoles: ["POS User"],
     });
 
     render(<AuthGuard><div>Content</div></AuthGuard>);
 
-    expect(fetchPosProfile).not.toHaveBeenCalled();
+    expect(fetchPosProfile).toHaveBeenCalled();
   });
 
-  it("does not show config loading spinner for non-cashier users", () => {
+  it("shows config loading spinner for all authenticated users while profile resolves", () => {
     mockUseRootStore.mockReturnValue({
-      checkAuth: vi.fn(),
+      ...baseState,
       user: managerUser,
-      isLoading: false,
-      error: null,
-      fetchPosProfile: vi.fn(),
-      posProfile: null,
-      configLoading: true,
-      configError: null,
-      hasAccess: false,
-      allowedRoles: ["POS User"],
+      isLoading: true,
     });
 
     render(<AuthGuard><div>Content</div></AuthGuard>);
 
-    expect(screen.queryByTestId("spinner")).not.toBeInTheDocument();
+    expect(screen.getByTestId("spinner")).toBeInTheDocument();
   });
 
   it("calls checkAuth on mount", () => {
     const checkAuth = vi.fn();
     mockUseRootStore.mockReturnValue({
+      ...baseState,
       checkAuth,
-      user: null,
-      isLoading: false,
-      error: null,
-      fetchPosProfile: vi.fn(),
-      posProfile: null,
-      configLoading: false,
-      configError: null,
-      hasAccess: false,
-      allowedRoles: ["POS User"],
     });
 
     render(<AuthGuard><div>Content</div></AuthGuard>);
@@ -235,19 +187,12 @@ describe("AuthGuard", () => {
     expect(checkAuth).toHaveBeenCalled();
   });
 
-  it("calls fetchPosProfile when cashier user becomes available", () => {
+  it("calls fetchPosProfile when any authenticated user becomes available", () => {
     const fetchPosProfile = vi.fn();
     mockUseRootStore.mockReturnValue({
-      checkAuth: vi.fn(),
+      ...baseState,
       user: cashierUser,
-      isLoading: false,
-      error: null,
       fetchPosProfile,
-      posProfile: null,
-      configLoading: false,
-      configError: null,
-      hasAccess: true,
-      allowedRoles: ["POS User"],
     });
 
     render(<AuthGuard><div>Content</div></AuthGuard>);
@@ -257,16 +202,10 @@ describe("AuthGuard", () => {
 
   it("allows dual Manager + Cashier users", () => {
     mockUseRootStore.mockReturnValue({
-      checkAuth: vi.fn(),
+      ...baseState,
       user: { name: "dual1", roles: ["URY Manager", "URY Cashier"] },
-      isLoading: false,
-      error: null,
-      fetchPosProfile: vi.fn(),
       posProfile: { name: "pos1" },
-      configLoading: false,
-      configError: null,
       hasAccess: true,
-      allowedRoles: ["POS User"],
     });
 
     render(<AuthGuard><div>Protected Content</div></AuthGuard>);

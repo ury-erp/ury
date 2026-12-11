@@ -113,10 +113,6 @@ vi.mock("./store/pos-store", () => ({
   }),
 }));
 
-vi.mock("./lib/roles", () => ({
-  hasPOSCashierRole: (roles?: string[]) => Boolean(roles?.includes("URY Cashier")),
-}));
-
 const { mockCall } = vi.hoisted(() => ({
   mockCall: {
     get: vi.fn().mockResolvedValue({ message: { enabled: false } }),
@@ -176,6 +172,16 @@ describe("App", () => {
     });
     render(<App />);
     expect(screen.queryByTestId("app-layout")).not.toBeInTheDocument();
+  });
+
+  it("renders the full app layout for an authorized non-cashier user configured on the POS Profile", () => {
+    mockUseRootStore.mockReturnValue({
+      user: { name: "billingclerk1", roles: ["Billing Clerk"] },
+      hasAccess: true,
+    });
+    render(<App />);
+    expect(screen.getByTestId("app-layout")).toBeInTheDocument();
+    expect(screen.getByTestId("pos-opening-provider")).toBeInTheDocument();
   });
 
   it("sets dir=rtl and lang=ar on the document for an RTL locale, ltr for English", () => {

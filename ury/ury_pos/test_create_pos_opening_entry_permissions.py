@@ -27,15 +27,66 @@ def _make_pos_profile():
     doc = MagicMock()
     doc.branch = "Test Branch"
     doc.company = "Test Company"
+    doc.applicable_for_users = []
+    doc.role_allowed_for_billing = []
     return doc
 
 
 class TestCreatePosOpeningEntryPermissions(FrappeTestCase):
-    def test_rejected_without_ury_cashier_role(self):
+    def test_rejected_without_pos_access(self):
         import frappe
-        with patch(f"{MODULE}.frappe.get_roles", return_value=["URY Manager"]):
+        pos_profile_doc = _make_pos_profile()
+        with patch(f"{MODULE}.frappe.get_roles", return_value=["Some Other Role"]), \
+            patch(f"{MODULE}.frappe.has_permission", return_value=True), \
+            patch(f"{MODULE}.frappe.get_doc", return_value=pos_profile_doc):
             with self.assertRaises(frappe.PermissionError):
                 pos_api.create_pos_opening_entry("Test Profile")
+
+    def test_allowed_via_applicable_for_users(self):
+        pos_profile_doc = _make_pos_profile()
+        pos_profile_doc.applicable_for_users = [MagicMock(user="rm@ury.test")]
+        pos_profile_doc.role_allowed_for_billing = []
+        opening_doc = MagicMock()
+        opening_doc.as_dict.return_value = {"name": "POS-OPN-0002"}
+
+        def get_doc_side_effect(arg, *a, **k):
+            if arg == "POS Profile":
+                return pos_profile_doc
+            return opening_doc
+
+        with patch(f"{MODULE}.frappe.get_roles", return_value=["Some Other Role"]), \
+            patch(f"{MODULE}.frappe.has_permission", return_value=True), \
+            patch(f"{MODULE}.frappe.get_doc", side_effect=get_doc_side_effect), \
+            patch(f"{MODULE}.frappe.session") as mock_session, \
+            patch(f"{MODULE}.frappe.utils.get_datetime", return_value="2026-01-01 00:00:00"), \
+            patch(f"{MODULE}.frappe.utils.getdate", return_value="2026-01-01"):
+            mock_session.user = "rm@ury.test"
+            result = pos_api.create_pos_opening_entry("Test Profile")
+
+        self.assertEqual(result["name"], "POS-OPN-0002")
+
+    def test_allowed_via_role_allowed_for_billing(self):
+        pos_profile_doc = _make_pos_profile()
+        pos_profile_doc.applicable_for_users = []
+        pos_profile_doc.role_allowed_for_billing = [MagicMock(role="Billing Role")]
+        opening_doc = MagicMock()
+        opening_doc.as_dict.return_value = {"name": "POS-OPN-0003"}
+
+        def get_doc_side_effect(arg, *a, **k):
+            if arg == "POS Profile":
+                return pos_profile_doc
+            return opening_doc
+
+        with patch(f"{MODULE}.frappe.get_roles", return_value=["Billing Role", "Desk User"]), \
+            patch(f"{MODULE}.frappe.has_permission", return_value=True), \
+            patch(f"{MODULE}.frappe.get_doc", side_effect=get_doc_side_effect), \
+            patch(f"{MODULE}.frappe.session") as mock_session, \
+            patch(f"{MODULE}.frappe.utils.get_datetime", return_value="2026-01-01 00:00:00"), \
+            patch(f"{MODULE}.frappe.utils.getdate", return_value="2026-01-01"):
+            mock_session.user = "billing@ury.test"
+            result = pos_api.create_pos_opening_entry("Test Profile")
+
+        self.assertEqual(result["name"], "POS-OPN-0003")
 
     def test_rejected_when_create_permission_missing(self):
         with patch(f"{MODULE}.frappe.get_roles", return_value=["URY Cashier"]), \

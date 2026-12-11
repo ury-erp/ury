@@ -51,6 +51,21 @@ interface RolePermission {
   doctype: string;
 }
 
+interface ApplicableUser {
+  name: string;
+  owner: string;
+  creation: string;
+  modified: string;
+  modified_by: string;
+  docstatus: number;
+  idx: number;
+  user: string;
+  parent: string;
+  parentfield: string;
+  parenttype: string;
+  doctype: string;
+}
+
 // Full POS Profile response
 export interface PosProfileFull {
   name: string;
@@ -76,6 +91,7 @@ export interface PosProfileFull {
   /** Roles that must not see grand/net total and expected amounts (POS Profile config). */
   role_masked_for_amounts?: RolePermission[];
   transfer_role_permissions?: RolePermission[];
+  applicable_for_users?: ApplicableUser[];
   paid_limit?: number;
   /** Per-order-type default customer (POS Profile "Order Type Default Customers"), keyed by order type. */
   order_type_customer_map?: Record<string, DefaultCustomerEntry>;
@@ -149,7 +165,7 @@ export async function getCombinedPosProfile(): Promise<PosProfileCombined> {
 
   const enablePaymentWithoutPrinting = Number(
     limitedProfile.enable_payment_without_printing ??
-    (limitedProfile as any).custom_enable_payment_without_printing ??
+    limitedProfile.custom_enable_payment_without_printing ??
     fullProfile.enable_payment_without_printing ??
     fullProfile.custom_enable_payment_without_printing ??
     0

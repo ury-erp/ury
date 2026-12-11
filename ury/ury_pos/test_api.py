@@ -584,12 +584,22 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
         self.assertFalse(result["permissions"]["submit"])
         self.assertEqual(result["open_entries"], [])
 
+    @patch("ury.ury_pos.api.frappe.get_doc")
+    @patch("ury.ury_pos.api.getPosProfile")
     @patch("ury.ury_pos.api.frappe.get_roles")
-    def test_rejects_non_cashier_before_reading_context(self, mock_get_roles):
+    def test_rejects_users_without_pos_access_before_reading_context(
+        self, mock_get_roles, mock_get_pos_profile, mock_get_doc
+    ):
         import frappe
         from ury.ury_pos.api import get_pos_opening_screen_data
 
-        mock_get_roles.return_value = ["URY Manager"]
+        mock_get_roles.return_value = ["Some Other Role"]
+        mock_get_pos_profile.return_value = {"pos_profile": "POS-Profile-1"}
+        mock_profile = MagicMock()
+        mock_profile.applicable_for_users = []
+        mock_profile.role_allowed_for_billing = []
+        mock_get_doc.return_value = mock_profile
+
         with self.assertRaises(frappe.PermissionError):
             get_pos_opening_screen_data()
 

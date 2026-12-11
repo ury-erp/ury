@@ -26,7 +26,6 @@ import ChatWidget, {
   AiEnabledProvider,
   type ChatWidgetHandle,
 } from './components/chat/ChatWidget';
-import { hasPOSCashierRole } from './lib/roles';
 
 function useAiSettings() {
   // Fail-closed: no AI surface renders until the backend explicitly says
@@ -139,9 +138,7 @@ function App() {
   const user = useRootStore((s) => s.user);
   const hasAccess = useRootStore((s) => s.hasAccess);
 
-  const isAuthorized = Boolean(
-    user && hasPOSCashierRole(user.roles) && hasAccess
-  );
+  const isAuthorized = Boolean(user && hasAccess);
 
   useEffect(() => {
     const lang = getActiveLanguage();
