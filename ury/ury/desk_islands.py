@@ -8,6 +8,7 @@ Insights dashboard can render INSIDE the desk. This module wires that up:
 - Module Def "URY Analytics"
 - a `Sidebar` "URY Analytics" with one Dashboard link per row
 - one `Dock Item` in the `Dock` "frappe"
+- the site's arrangement of that dock, hiding every Frappe entry except Analytics
 
 Everything is idempotent (get-or-create, update only changed fields, never
 delete) and does nothing on Frappe 16 or on a site without Insights. It never
@@ -51,41 +52,46 @@ DASHBOARD_ICONS = {
 	"ury-db14-data-quality": "database-zap",
 	"ury-db15-leakage": "octagon-alert",
 	"ury-db16-chairman-crosscheck": "shield-check",
+	"ury-db17-customer-analysis": "user-round-check",
 }
 
 # (desk_name, sidebar label, Insights dashboard title, description)
+# The order here is the order of the sidebar: the first six are the owner's reading order (set 2026-12-01),
+# the rest follow in any order. Labels carry the position, not the DBnn code of the YAML file.
 _ROWS = [
-	("ury-owner-overview", "DB01 Owner overview", "Owner overview",
+	("ury-owner-overview", "01 Owner overview", "Owner overview",
 		"Sales, bills, average bill value and covers for the owner across branches."),
-	("ury-branch-daily", "DB02 Branch daily", "Branch daily",
-		"One branch, one day: sales, bills, hourly pattern and service mix."),
-	("ury-db03-sales-deep-dive", "DB03 Sales deep-dive", "Sales deep-dive",
+	("ury-db03-sales-deep-dive", "02 Sales deep-dive", "Sales deep-dive",
 		"Sales by order type, hour, weekday and waiter."),
-	("ury-db04-menu-category", "DB04 Menu & category", "Menu and category",
-		"Item and category sales, mix and trends."),
-	("ury-db05-department-production", "DB05 Department & production", "Kitchen stations and production",
-		"Production volumes per kitchen station and department."),
-	("ury-db06-kitchen-timing", "DB06 Kitchen timing", "Kitchen timing",
-		"KOT preparation and serving times."),
-	("ury-db07-table-floor", "DB07 Tables & floor", "Tables and floor",
-		"Table turnover, occupancy and floor performance."),
-	("ury-db08-employee-performance", "DB08 Staff performance", "Staff performance",
-		"Sales and service performance by staff member."),
-	("ury-db09-payments-cashup", "DB09 Payments & cash-up", "Payments and cash-up",
-		"Payment modes and cash-up differences."),
-	("ury-db10-margin-cost", "DB10 Margin & cost", "Margin and cost",
+	("ury-db10-margin-cost", "03 Margin & cost", "Margin and cost",
 		"Daily margin and cost of goods."),
-	("ury-db11-wastage-shrinkage", "DB11 Wastage & shrinkage", "Stock count and wastage",
-		"Stock count corrections, wastage and shrinkage."),
-	("ury-db12-yield-recipe", "DB12 Yield & recipe", "Yield and recipe",
-		"Recipe yield versus actual consumption."),
-	("ury-db13-production-planning", "DB13 Production planning", "Production planning",
-		"Sales plan items against production."),
-	("ury-db14-data-quality", "DB14 Data readiness", "Data readiness",
+	("ury-db08-employee-performance", "04 Staff performance", "Staff performance",
+		"Sales and service performance by staff member."),
+	("ury-db17-customer-analysis", "05 Customer analysis", "Customer analysis",
+		"Guest retention, new versus repeat customers and phone data collection."),
+	("ury-db14-data-quality", "06 Data readiness", "Data readiness",
 		"Which dashboards have enough data to be trusted."),
-	("ury-db15-leakage", "DB15 Leakage", "Leakage",
+	("ury-branch-daily", "07 Branch daily", "Branch daily",
+		"One branch, one day: sales, bills, hourly pattern and service mix."),
+	("ury-db04-menu-category", "08 Menu & category", "Menu and category",
+		"Item and category sales, mix and trends."),
+	("ury-db05-department-production", "09 Department & production", "Kitchen stations and production",
+		"Production volumes per kitchen station and department."),
+	("ury-db06-kitchen-timing", "10 Kitchen timing", "Kitchen timing",
+		"KOT preparation and serving times."),
+	("ury-db07-table-floor", "11 Tables & floor", "Tables and floor",
+		"Table turnover, occupancy and floor performance."),
+	("ury-db09-payments-cashup", "12 Payments & cash-up", "Payments and cash-up",
+		"Payment modes and cash-up differences."),
+	("ury-db11-wastage-shrinkage", "13 Wastage & shrinkage", "Stock count and wastage",
+		"Stock count corrections, wastage and shrinkage."),
+	("ury-db12-yield-recipe", "14 Yield & recipe", "Yield and recipe",
+		"Recipe yield versus actual consumption."),
+	("ury-db13-production-planning", "15 Production planning", "Production planning",
+		"Sales plan items against production."),
+	("ury-db15-leakage", "16 Leakage", "Leakage",
 		"Cancellations, discounts, returns and other revenue leakage."),
-	("ury-db16-chairman-crosscheck", "DB16 Owner cross-check", "Owner brief check",
+	("ury-db16-chairman-crosscheck", "17 Owner cross-check", "Owner brief check",
 		"Cross-check of the chairman brief figures against POS data."),
 ]
 
@@ -195,6 +201,16 @@ def _setup_sidebar(rows, summary):
 		created = True
 	changed = created
 	changed |= _apply(doc, {"header_icon": ICON})
+	# one row per dashboard: a second row for the same link (left by a restore or an older run) is dropped
+	seen = set()
+	for i in list(doc.get("items") or []):
+		if i.get("link_type") != "Dashboard":
+			continue
+		if i.get("link_to") in seen:
+			doc.remove(i)
+			changed = True
+		else:
+			seen.add(i.get("link_to"))
 	existing = {i.get("link_to"): i for i in (doc.get("items") or []) if i.get("link_type") == "Dashboard"}
 	for row in rows:
 		values = {
@@ -211,6 +227,17 @@ def _setup_sidebar(rows, summary):
 			changed = True
 		elif _apply(item, values):
 			changed = True
+	# keep the sidebar in the order of `rows` (links not in `rows` stay at the end, in their own order)
+	position = {row["desk_name"]: n for n, row in enumerate(rows)}
+	current = list(doc.get("items") or [])
+	wanted = sorted(current, key=lambda i: position.get(i.get("link_to"), len(position)))
+	if [i.get("name") for i in current] != [i.get("name") for i in wanted] or any(
+		i.get("idx") != n for n, i in enumerate(wanted, 1)
+	):
+		doc.set("items", wanted)
+		for n, item in enumerate(doc.get("items"), 1):
+			item.set("idx", n)  # a row that already has an idx keeps it unless it is set here
+		changed = True
 	if changed:
 		if created:
 			doc.insert(ignore_permissions=True)
@@ -245,6 +272,49 @@ def _setup_dock(summary):
 		summary["dock"] = "unchanged"
 
 
+def _is_analytics_entry(entry):
+	return entry.get("link_type") == "Sidebar" and entry.get("link_to") == SIDEBAR
+
+
+def _setup_site_dock(summary):
+	"""Show only Analytics on the Frappe Framework rail (Website, Data, Build, ... are hidden).
+
+	Written as the site's arrangement of the `frappe` dock (a `Dock` with app=frappe, user="",
+	standard=0), not by editing frappe's own dock, so nothing in the frappe app changes and a
+	Workspace Manager can bring an entry back from Manage Dock > Hidden.
+
+	The layer is created once. On later runs an existing arrangement is respected: only the
+	Analytics entry is put back (and unhidden) if someone removed it.
+	"""
+	frappe = _frappe()
+	try:
+		from frappe.desk.doctype.dock import dock as dock_api
+	except ImportError:
+		summary["site_dock"] = "unsupported"
+		return
+
+	existing = dock_api.get_site_dock(DOCK)
+	if not existing:
+		base = dock_api.resolve_app_dock(DOCK, upto="app", gated=False)
+		if not any(_is_analytics_entry(e) for e in base):
+			summary["site_dock"] = "analytics entry missing; left alone"
+			return
+		rows = [{**e, "hidden": 0 if _is_analytics_entry(e) else 1} for e in base]
+		state = "created"
+	else:
+		analytics = next((r for r in existing if _is_analytics_entry(r)), None)
+		if analytics and not analytics.get("hidden"):
+			summary["site_dock"] = "unchanged"
+			return
+		rows = [r for r in existing if not _is_analytics_entry(r)]
+		rows.insert(0, {"link_type": "Sidebar", "link_to": SIDEBAR, "hidden": 0})
+		state = "analytics restored"
+
+	dock_api._save_layer(DOCK, rows, user=None, require_visible=False)
+	frappe.cache.delete_key("bootinfo")
+	summary["site_dock"] = state
+
+
 def setup():
 	"""Create/refresh the island wiring. Idempotent; returns a summary dict."""
 	summary = {
@@ -255,6 +325,7 @@ def setup():
 		"module_def_created": False,
 		"sidebar": None,
 		"dock": None,
+		"site_dock": None,
 	}
 	if not islands_supported():
 		_log("desk islands not supported on this site (needs Frappe island support + Insights); skipped")
@@ -280,6 +351,7 @@ def setup():
 	_setup_module_def(summary)
 	_setup_sidebar(resolved, summary)
 	_setup_dock(summary)
+	_setup_site_dock(summary)
 	_log(f"done: {summary}")
 	return summary
 
