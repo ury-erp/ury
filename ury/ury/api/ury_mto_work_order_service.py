@@ -61,6 +61,7 @@ logged via `frappe.log_error` and recorded in the returned summary's
 import frappe
 from frappe import _
 
+from ury.ury.api.ury_kot_routing import is_production_owner
 from ury.ury.api.ury_production_context import resolve_production_context
 
 KOT_DOCTYPE = "URY KOT"
@@ -232,6 +233,12 @@ def create_work_orders_for_kot(kot_name):
                     "work_order": row.get(WORK_ORDER_LINK_FIELD),
                 }
             )
+            continue
+
+        # The item can sit on several units' KOTs (one Item Group on many
+        # units); only the production owner's line gets a Work Order.
+        if not is_production_owner(kot.get("production"), item_code, branch):
+            result["skipped"].append({"item_code": item_code, "reason": "NOT_PRODUCTION_OWNER"})
             continue
 
         savepoint = f"ury_mto_wo_{row.name or item_code}"

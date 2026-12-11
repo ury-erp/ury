@@ -15,11 +15,10 @@ Grounded in the URY app source (sa-brochure-shots bench):
   active, submitted BOM of the same item/company; DIRECT_RETAIL needs
   ``direct_retail_warehouse`` and must NOT have a BOM.  Config docs are named
   ``UIPC-{item}-{branch}``; only one *active* config per item+branch.
-* KDS/KOT routing -- ``ury_kot_routing.resolve_production_units``: an exact
-  active config's ``production_unit`` wins (DIRECT_RETAIL without a unit
-  routes nowhere, i.e. no KOT).  So units here do NOT get ``item_groups``
-  rows (that table is only the legacy fallback and would double-route other
-  seeds' items in the same Item Groups).
+* KDS/KOT routing -- ``ury_kot_routing.resolve_production_units`` routes by
+  ``URY Production Unit.item_groups`` only; the config's ``production_unit``
+  is not used.  Units here have no ``item_groups`` rows, so these demo items
+  get no KOT until their Item Groups are added to a unit.
 * Category icons -- POS ``getMenuCourses`` (ury_pos/api.py) returns
   ``URY Menu Course.icon`` (Data) and the POS Sidebar renders it through
   ``pos/src/lib/category-icons.tsx`` (a lucide-react icon *name*, e.g.

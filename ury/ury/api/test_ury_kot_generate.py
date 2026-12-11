@@ -501,8 +501,8 @@ class TestProcessItemsForKot(FrappeTestCase):
     1. The resolver is called for each item with correct company/branch
     2. Items are grouped by resolved production units
     3. One KOT is created per production unit
-    4. RoutingErrors are handled gracefully (not breaking the batch)
-    5. Legacy behavior is preserved for unmapped items (skip silently)
+    4. A RoutingError (missing item code or branch) fails the batch
+    5. Items in no production unit get no KOT and a warning
     """
 
     def _make_pos_profile(self, branch="Main Branch", company="URY Co"):
@@ -525,13 +525,12 @@ class TestProcessItemsForKot(FrappeTestCase):
             )
         return items
 
-    @patch(f"{MODULE}.resolve_production_context")
     @patch(f"{MODULE}.create_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_all")
     def test_items_routed_via_resolver_to_correct_production_units(
-        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot, mock_context
+        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot
     ):
         """Verify resolver is called and items grouped correctly by production unit."""
         # Setup
@@ -543,7 +542,6 @@ class TestProcessItemsForKot(FrappeTestCase):
             self._make_pos_profile(),
             self._make_pos_invoice(),
         ]
-        mock_context.return_value = None
         # Item 1 routes to Unit A, Item 2 routes to both Unit A and Unit B
         mock_resolve.side_effect = [
             ["Unit A"],  # ITEM-1
@@ -567,34 +565,30 @@ class TestProcessItemsForKot(FrappeTestCase):
         # Verify resolver was called for each item
         self.assertEqual(mock_resolve.call_count, 2)
         mock_resolve.assert_any_call(
-            item_code="ITEM-1", company="URY Co", branch="Main Branch", production_policy=None
+            item_code="ITEM-1", branch="Main Branch", company="URY Co"
         )
         mock_resolve.assert_any_call(
-            item_code="ITEM-2", company="URY Co", branch="Main Branch", production_policy=None
+            item_code="ITEM-2", branch="Main Branch", company="URY Co"
         )
 
         # Verify KOTs were created: one for Unit A (with both items), one for Unit B (with Item 2)
         self.assertEqual(mock_create_kot.call_count, 2)
         self.assertEqual(result, ["KOT-1", "KOT-2"])
 
-    @patch(f"{MODULE}.resolve_production_context")
     @patch(f"{MODULE}.create_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_all")
     def test_routing_not_configured_error_fails_the_batch(
-        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot, mock_context
+        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot
     ):
-        """ROUTING_NOT_CONFIGURED for a controlled item must fail the whole KOT
-        batch closed (sa-post-373-review-fixes Blocker 2), not be silently
-        skipped -- a customer must never be charged for an item the kitchen
-        never sees."""
+        """A RoutingError (missing item code or branch) propagates and fails
+        the whole KOT batch."""
         mock_db_get_all.return_value = [{"name": "Unit A"}]
         mock_get_doc.side_effect = [
             self._make_pos_profile(),
             self._make_pos_invoice(),
         ]
-        mock_context.return_value = None
         # Item 1 routes OK, Item 2 raises ROUTING_NOT_CONFIGURED
         mock_resolve.side_effect = [
             ["Unit A"],
@@ -616,23 +610,20 @@ class TestProcessItemsForKot(FrappeTestCase):
                 kot_type="New Order",
             )
 
-    @patch(f"{MODULE}.resolve_production_context")
     @patch(f"{MODULE}.create_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_all")
-    def test_direct_retail_item_is_exempt_without_raising(
-        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot, mock_context
+    def test_item_in_no_production_unit_gets_no_kot_without_raising(
+        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot
     ):
-        """A DIRECT_RETAIL item (resolve_production_units returning []) does not
-        raise and does not get a KOT -- it genuinely has no production routing
-        requirement."""
+        """An item whose Item Group is in no production unit (resolver returns
+        []) does not raise and does not get a KOT."""
         mock_db_get_all.return_value = [{"name": "Unit A"}]
         mock_get_doc.side_effect = [
             self._make_pos_profile(),
             self._make_pos_invoice(),
         ]
-        mock_context.return_value = real_frappe._dict({"production_policy": "DIRECT_RETAIL"})
         mock_resolve.return_value = []
 
         order_items = self._make_order_items([("ITEM-1", "Item 1")])
@@ -648,18 +639,17 @@ class TestProcessItemsForKot(FrappeTestCase):
         )
 
         mock_resolve.assert_called_once_with(
-            item_code="ITEM-1", company="URY Co", branch="Main Branch", production_policy="DIRECT_RETAIL"
+            item_code="ITEM-1", branch="Main Branch", company="URY Co"
         )
         self.assertEqual(mock_create_kot.call_count, 0)
         self.assertEqual(result, [])
 
-    @patch(f"{MODULE}.resolve_production_context")
     @patch(f"{MODULE}.create_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_all")
     def test_validation_dedup_key_set_for_first_kot_only(
-        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot, mock_context
+        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot
     ):
         """validation_dedup_key is only set for the first KOT per invoice+production."""
         mock_db_get_all.return_value = [{"name": "Unit A"}]
@@ -667,7 +657,6 @@ class TestProcessItemsForKot(FrappeTestCase):
             self._make_pos_profile(),
             self._make_pos_invoice(),
         ]
-        mock_context.return_value = None
         mock_resolve.return_value = ["Unit A"]
 
         # First KOT doesn't exist yet
@@ -690,13 +679,12 @@ class TestProcessItemsForKot(FrappeTestCase):
             call_args = mock_create_kot.call_args
             self.assertEqual(call_args.kwargs.get("validation_dedup_key"), "INV-001::Unit A")
 
-    @patch(f"{MODULE}.resolve_production_context")
     @patch(f"{MODULE}.create_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_all")
     def test_existing_kot_uses_order_modified_type(
-        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot, mock_context
+        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot
     ):
         """When KOT already exists, subsequent KOTs use 'Order Modified' type."""
         mock_db_get_all.return_value = [{"name": "Unit A"}]
@@ -704,7 +692,6 @@ class TestProcessItemsForKot(FrappeTestCase):
             self._make_pos_profile(),
             self._make_pos_invoice(),
         ]
-        mock_context.return_value = None
         mock_resolve.return_value = ["Unit A"]
 
         # KOT already exists
@@ -777,19 +764,17 @@ class TestProcessItemsForCancelKot(FrappeTestCase):
             )
         return items
 
-    @patch(f"{MODULE}.resolve_production_context")
     @patch(f"{MODULE}.create_cancel_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")
     @patch(f"{MODULE}.frappe.get_doc")
     def test_cancel_items_routed_via_resolver(
-        self, mock_get_doc, mock_resolve, mock_create_cancel_kot, mock_context
+        self, mock_get_doc, mock_resolve, mock_create_cancel_kot
     ):
         """Verify resolver is called for cancel items and KOTs are created."""
         mock_get_doc.side_effect = [
             self._make_pos_profile(),
             self._make_pos_invoice(),
         ]
-        mock_context.return_value = None
         # Item 1 routes to Unit A, Item 2 routes to both
         mock_resolve.side_effect = [
             ["Unit A"],
@@ -815,31 +800,27 @@ class TestProcessItemsForCancelKot(FrappeTestCase):
         # Verify resolver was called for each item
         self.assertEqual(mock_resolve.call_count, 2)
         mock_resolve.assert_any_call(
-            item_code="ITEM-1", company="URY Co", branch="Main Branch", production_policy=None
+            item_code="ITEM-1", branch="Main Branch", company="URY Co"
         )
         mock_resolve.assert_any_call(
-            item_code="ITEM-2", company="URY Co", branch="Main Branch", production_policy=None
+            item_code="ITEM-2", branch="Main Branch", company="URY Co"
         )
 
         # Verify cancel KOTs were created
         self.assertEqual(mock_create_cancel_kot.call_count, 2)
         self.assertEqual(result, ["CNCL-KOT-1", "CNCL-KOT-2"])
 
-    @patch(f"{MODULE}.resolve_production_context")
     @patch(f"{MODULE}.create_cancel_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")
     @patch(f"{MODULE}.frappe.get_doc")
     def test_cancel_routing_not_configured_fails_the_batch(
-        self, mock_get_doc, mock_resolve, mock_create_cancel_kot, mock_context
+        self, mock_get_doc, mock_resolve, mock_create_cancel_kot
     ):
-        """ROUTING_NOT_CONFIGURED for a controlled cancel item must fail closed
-        too, for the same reason as the New/Modified path (sa-post-373-review-
-        fixes Blocker 2)."""
+        """A RoutingError propagates on the cancel path too."""
         mock_get_doc.side_effect = [
             self._make_pos_profile(),
             self._make_pos_invoice(),
         ]
-        mock_context.return_value = None
         mock_resolve.side_effect = [
             ["Unit A"],
             RoutingError(ROUTING_NOT_CONFIGURED, "No mapping"),
