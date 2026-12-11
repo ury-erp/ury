@@ -114,8 +114,6 @@ export default function OrderPage() {
   const [mode, setMode] = useState<Mode>('order')
   const initializedTable = useRef<string | null>(null)
   const [noteLine, setNoteLine] = useState<OrderDeltaLine | null>(null)
-  /** Sent line awaiting confirmation before it is dropped to zero. */
-  const [pendingDrop, setPendingDrop] = useState<{ uniqueId: string; name: string } | null>(null)
   const [isActionsOpen, setIsActionsOpen] = useState(false)
   const [isReprintingKot, setIsReprintingKot] = useState(false)
   const [isPrintingBill, setIsPrintingBill] = useState(false)
@@ -218,8 +216,7 @@ export default function OrderPage() {
   const isInteractionDisabled = isOrderInteractionDisabled() || submitting || needsReconcile
   const canView = isTakeaway ? canTakeawayOrder : (permissions?.view ?? false)
   const canModify = isTakeaway ? canTakeawayOrder : (permissions?.modify ?? false)
-  // Sent lines may always be reduced by whoever can modify the order; dropping
-  // one to zero is confirmed in the UI (pendingDrop).
+  // Whoever can modify the order may reduce or remove sent lines.
   const canReduce = isTakeaway ? canTakeawayOrder : (permissions?.reduce_items ?? false)
   const invoiceId = orderId ?? context?.order?.name ?? null
   const splitServerItems = context?.order?.items ?? []
@@ -519,20 +516,8 @@ export default function OrderPage() {
               disabled={isInteractionDisabled}
               imageUrl={lineImageUrl(line.id)}
               onIncrement={canModify ? () => updateQuantity(line.uniqueId, line.curQty + 1) : undefined}
-              onDecrement={
-                canModify
-                  ? () => {
-                      // Dropping a sent line to zero needs confirmation.
-                      if (line.curQty <= 1) setPendingDrop({ uniqueId: line.uniqueId, name: line.name })
-                      else updateQuantity(line.uniqueId, line.curQty - 1)
-                    }
-                  : undefined
-              }
-              onRemove={
-                canModify
-                  ? () => setPendingDrop({ uniqueId: line.uniqueId, name: line.name })
-                  : undefined
-              }
+              onDecrement={canModify ? () => updateQuantity(line.uniqueId, line.curQty - 1) : undefined}
+              onRemove={canModify ? () => removeFromOrder(line.uniqueId) : undefined}
               onEditNote={canModify ? () => setNoteLine(line) : undefined}
             />
           ))}
@@ -762,7 +747,6 @@ export default function OrderPage() {
           <ServeMenu
             canAddItems={canModify && !isInteractionDisabled}
             canReduce={canReduce}
-            onConfirmDrop={(line) => setPendingDrop({ uniqueId: line.uniqueId, name: line.name })}
           />
         ) : (
           <>
@@ -793,7 +777,6 @@ export default function OrderPage() {
               <ServeMenu
                 canAddItems={canModify && !isInteractionDisabled}
                 canReduce={canReduce}
-                onConfirmDrop={(line) => setPendingDrop({ uniqueId: line.uniqueId, name: line.name })}
               />
             </div>
           )}
@@ -977,22 +960,6 @@ export default function OrderPage() {
           cancel: 'Cancel',
           confirm: 'Transfer',
           loading: 'Loading…',
-        }}
-      />
-
-      <ConfirmDialog
-        open={pendingDrop !== null}
-        onOpenChange={(open) => {
-          if (!open) setPendingDrop(null)
-        }}
-        title="Remove item?"
-        description={`Remove ${pendingDrop?.name ?? 'this item'} from the order? It was already sent to the kitchen.`}
-        confirmVariant="danger"
-        confirmLabel="Remove"
-        onConfirm={() => {
-          if (!pendingDrop) return
-          removeFromOrder(pendingDrop.uniqueId)
-          setPendingDrop(null)
         }}
       />
 

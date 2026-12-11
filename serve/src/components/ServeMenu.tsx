@@ -9,16 +9,6 @@ export interface ServeMenuProps {
   canAddItems: boolean
   /** When false, confirmed (invoice) lines cannot be reduced from the menu. */
   canReduce?: boolean
-  /**
-   * Legacy gate for dropping a confirmed line to zero when no `onConfirmDrop`
-   * is passed. With `onConfirmDrop`, the caller's confirmation governs removal.
-   */
-  canRemove?: boolean
-  /**
-   * Called instead of removing when a confirmed (already sent) line would drop
-   * to zero, so the caller can ask for confirmation first.
-   */
-  onConfirmDrop?: (line: { uniqueId: string; name: string }) => void
 }
 
 function isPositiveQty(value: string): boolean {
@@ -34,11 +24,7 @@ function linesForItem(orders: OrderItem[], itemCode: string): OrderItem[] {
   return orders.filter((row) => row.item === itemCode && row.uniqueId)
 }
 
-/**
- * Prefer reducing the newest draft line; fall back to confirmed lines when
- * reduce is allowed. Reaching zero on a confirmed line is guarded by the
- * caller's confirmation, so it is not gated here.
- */
+/** Prefer reducing the newest draft line; fall back to confirmed lines when reduce is allowed. */
 function canDecrementItem(orders: OrderItem[], itemCode: string, canReduce: boolean): boolean {
   const lines = linesForItem(orders, itemCode)
   if (lines.length === 0) return false
@@ -50,8 +36,6 @@ function canDecrementItem(orders: OrderItem[], itemCode: string, canReduce: bool
 export default function ServeMenu({
   canAddItems,
   canReduce = false,
-  canRemove = false,
-  onConfirmDrop,
 }: ServeMenuProps) {
   const {
     menuItems,
@@ -175,18 +159,12 @@ export default function ServeMenu({
 
       const nextQty = target.quantity - 1
       if (nextQty <= 0) {
-        const isConfirmed = Boolean(target.invoiceItemName)
-        if (isConfirmed && onConfirmDrop) {
-          onConfirmDrop({ uniqueId: target.uniqueId, name: target.name })
-          return
-        }
-        if (isConfirmed && !canRemove) return
         void removeFromOrder(target.uniqueId)
         return
       }
       void updateQuantity(target.uniqueId, nextQty)
     },
-    [activeOrders, canReduce, canRemove, onConfirmDrop, disabled, removeFromOrder, updateQuantity]
+    [activeOrders, canReduce, disabled, removeFromOrder, updateQuantity]
   )
 
   const handleSubmit = useCallback(() => {

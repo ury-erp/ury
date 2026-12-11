@@ -25,7 +25,6 @@ const {
   type ServeMenuProps = {
     canAddItems: boolean
     canReduce?: boolean
-    hasConfirmDrop?: boolean
   }
 
   const navigate = vi.fn()
@@ -293,18 +292,15 @@ vi.mock('../components/ServeMenu', () => ({
   default: (props: ComponentProps<'div'> & {
     canAddItems: boolean
     canReduce?: boolean
-    onConfirmDrop?: unknown
   }) => {
     serveMenuCalls.push({
       canAddItems: props.canAddItems,
       canReduce: props.canReduce,
-      hasConfirmDrop: typeof props.onConfirmDrop === 'function',
     })
     return (
       <div
         data-testid="serve-menu"
         data-can-reduce={String(Boolean(props.canReduce))}
-        data-has-confirm-drop={String(typeof props.onConfirmDrop === 'function')}
       />
     )
   },
@@ -699,7 +695,7 @@ describe('Order page flow', () => {
     expect(syncOrder.mock.calls[0][0].no_of_pax).toBe(2)
   })
 
-  it('passes reduce flag and confirm-drop handler into ServeMenu', () => {
+  it('passes the reduce flag into ServeMenu', () => {
     resetFixtures({
       existingOrder: false,
       withCart: true,
@@ -710,13 +706,11 @@ describe('Order page flow', () => {
 
     expect(serveMenuCalls.length).toBeGreaterThan(0)
     expect(serveMenuCalls.every((c) => c.canReduce === true)).toBe(true)
-    expect(serveMenuCalls.every((c) => c.hasConfirmDrop === true)).toBe(true)
 
     const menus = screen.getAllByTestId('serve-menu')
     expect(menus.length).toBeGreaterThan(0)
     for (const menu of menus) {
       expect(menu).toHaveAttribute('data-can-reduce', 'true')
-      expect(menu).toHaveAttribute('data-has-confirm-drop', 'true')
     }
   })
 
@@ -1084,7 +1078,7 @@ describe('Order page flow', () => {
     expect(store.removeFromOrder).not.toHaveBeenCalled()
   })
 
-  it('confirms before dropping a sent line to zero via minus at qty 1; Cancel keeps it', async () => {
+  it('removes a sent line at qty 1 immediately via minus, without a dialog', async () => {
     const user = userEvent.setup()
     resetFixtures({ existingOrder: true, withCart: true, confirmedLines: true })
     contextState.alreadyOrderedLines = [
@@ -1094,33 +1088,16 @@ describe('Order page flow', () => {
 
     await user.click(screen.getAllByRole('button', { name: 'Reduce quantity' })[0])
 
-    const dialog = screen.getByTestId('confirm-dialog')
-    expect(within(dialog).getByText('Remove item?')).toBeInTheDocument()
-    expect(
-      within(dialog).getByText('Remove Soup from the order? It was already sent to the kitchen.')
-    ).toBeInTheDocument()
-    expect(store.updateQuantity).not.toHaveBeenCalled()
-    expect(store.removeFromOrder).not.toHaveBeenCalled()
-
-    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }))
-
+    expect(store.updateQuantity).toHaveBeenCalledWith('confirmed|1', 0)
     expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()
-    expect(store.removeFromOrder).not.toHaveBeenCalled()
-    expect(store.updateQuantity).not.toHaveBeenCalled()
   })
 
-  it('removes a sent line only after confirming the trash action', async () => {
+  it('removes a sent line immediately via trash, without a dialog', async () => {
     const user = userEvent.setup()
     resetFixtures({ existingOrder: true, withCart: true, confirmedLines: true })
     render(<OrderPage />)
 
     await user.click(screen.getAllByRole('button', { name: 'Remove item' })[0])
-
-    const dialog = screen.getByTestId('confirm-dialog')
-    expect(within(dialog).getByText('Remove item?')).toBeInTheDocument()
-    expect(store.removeFromOrder).not.toHaveBeenCalled()
-
-    await user.click(within(dialog).getByRole('button', { name: 'Remove' }))
 
     expect(store.removeFromOrder).toHaveBeenCalledWith('confirmed|1')
     expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()

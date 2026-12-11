@@ -63,7 +63,7 @@ describe('cart -> menu quantity sync (real zustand store + ServeMenu)', () => {
     await store.addToOrder({ ...menuItem, quantity: 2 })
     const uniqueId = useServeStore.getState().activeOrders[0].uniqueId
 
-    const { rerender } = render(<ServeMenu canAddItems canReduce canRemove />)
+    const { rerender } = render(<ServeMenu canAddItems canReduce />)
     expect(stepperQty()).toBe(2)
 
     await act(async () => {
@@ -72,7 +72,7 @@ describe('cart -> menu quantity sync (real zustand store + ServeMenu)', () => {
     expect(stepperQty()).toBe(1)
 
     // Same mounted tree: no remount happened between the two reads.
-    rerender(<ServeMenu canAddItems canReduce canRemove />)
+    rerender(<ServeMenu canAddItems canReduce />)
     expect(stepperQty()).toBe(1)
 
     await act(async () => {
@@ -97,7 +97,7 @@ describe('cart -> menu quantity sync (real zustand store + ServeMenu)', () => {
     const draft = useServeStore.getState().activeOrders.find((r) => !r.invoiceItemName)!
     expect(draft.uniqueId).not.toBe('RES-KEY-1')
 
-    render(<ServeMenu canAddItems canReduce canRemove />)
+    render(<ServeMenu canAddItems canReduce />)
     expect(stepperQty()).toBe(3)
 
     await act(async () => {
