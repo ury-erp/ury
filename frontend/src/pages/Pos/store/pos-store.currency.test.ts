@@ -31,14 +31,14 @@ describe('POS store currency symbol', () => {
     expect(localStorage.getItem('currencySymbolCode')).toBe('OMR');
   });
 
-  it('reuses the cached symbol for the same currency', async () => {
+  it('revalidates metadata even with a cached symbol for the same currency', async () => {
     localStorage.setItem('currencySymbol', 'د.إ');
     localStorage.setItem('currencySymbolCode', 'AED');
 
     usePOSStore.setState({ currency: 'AED', currencySymbol: null });
     await usePOSStore.getState().ensureCurrencySymbol();
 
-    expect(getCurrencyInfo).not.toHaveBeenCalled();
+    expect(getCurrencyInfo).toHaveBeenCalledWith('AED');
     expect(usePOSStore.getState().currencySymbol).toBe('د.إ');
   });
 

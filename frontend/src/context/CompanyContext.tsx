@@ -122,13 +122,13 @@ export const CompanyProvider: React.FC<{ children: React.ReactNode }> = ({ child
           try {
             const currencyRes = await call<unknown>('frappe.client.get_list', {
               doctype: 'Currency',
-              fields: ['name', 'symbol'],
+              fields: ['name', 'symbol', 'symbol_on_right', 'number_format'],
               filters: [['name', 'in', codes]],
               limit_page_length: 0,
             });
             const map: Record<string, CurrencyInfo> = {};
-            for (const row of unwrapList<{ name: string; symbol?: string }>(currencyRes)) {
-              map[row.name] = { code: row.name, symbol: row.symbol || null };
+            for (const row of unwrapList<Omit<CurrencyInfo, 'code'> & { name: string }>(currencyRes)) {
+              map[row.name] = { ...row, code: row.name, symbol: row.symbol || null };
             }
             setCurrencies(map);
           } catch {

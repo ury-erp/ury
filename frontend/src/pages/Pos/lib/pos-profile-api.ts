@@ -109,6 +109,7 @@ export interface PosProfileCombined extends PosProfileFull {
 }
 
 export interface Currency {
+  symbol_on_right?: boolean | number | string;
   name: string;
   symbol: string;
   fraction: string;
