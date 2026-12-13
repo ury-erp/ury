@@ -834,8 +834,8 @@
     "applied": "{{points}} points used: -{{amount}}",
     "applied_toast": "{{points}} points used: -{{amount}}",
     "discount_line": "Loyalty points",
-    "debited": "Loyalty: {{points}} points taken from the member.",
-    "debit_failed": "Loyalty: the points could not be taken ({{status}}). Ask a manager to check this bill.",
+    "debited": "Loyalty: {{points}} points taken from the member for {{invoice}}.",
+    "debit_failed": "Loyalty: the points could not be taken for {{invoice}} ({{status}}). Ask a manager to check this bill.",
     "err": {
       "generic": "Loyalty is not available right now.",
       "points_invalid": "Enter a whole number of points within the limits shown.",
@@ -863,7 +863,10 @@
       "INSUFFICIENT_POINTS": "The member does not have enough points.",
       "BELOW_MINIMUM": "That is below the minimum points that can be used.",
       "STACKING_BLOCKED": "Remove the other discount on this bill first; points cannot be combined with it.",
-      "STACKING_PERCENT": "Remove the discount percentage first; points cannot be combined with it."
-    }
+      "STACKING_PERCENT": "Remove the discount percentage first; points cannot be combined with it.",
+      "CASHIER_LOOKUP_REQUIRED": "Look the member up by mobile number first.",
+      "CASHIER_HOLD_RELEASED": "Those points were already released. Apply them again."
+    },
+    "no_percentage": "A discount percentage cannot be combined with loyalty points. Remove the points first."
   }
 }

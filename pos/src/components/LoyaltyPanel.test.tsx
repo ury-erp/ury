@@ -43,11 +43,13 @@ const MEMBER = {
   rewards: [{ reward: 'R1', name: 'Free coffee', points_cost: 100, affordable: true }],
 };
 
+const { found: _found, ...CARD } = MEMBER;
 const preview = (over: Record<string, unknown> = {}) =>
   ({
     invoice: 'POS-1',
     total: 900,
     enrolled: true,
+    card: CARD,
     earn: { points: 9, eligible: true, reason: '' },
     redeem: { active: true, balance: 500, min_points: 50, max_points: 450, step: 10, paise_per_point: 50 },
     applied: { hold: null, points: 0, discount: 0 },
@@ -58,7 +60,7 @@ function setup(props: Partial<React.ComponentProps<typeof LoyaltyPanel>> = {}) {
   const onDiscountChange = vi.fn();
   const onCustomerChange = vi.fn();
   render(
-    <LoyaltyPanel invoice="POS-1" customer="CUST-1" company="Co" onDiscountChange={onDiscountChange} onCustomerChange={onCustomerChange} {...props} />,
+    <LoyaltyPanel invoice="POS-1" onDiscountChange={onDiscountChange} onCustomerChange={onCustomerChange} {...props} />,
   );
   return { onDiscountChange, onCustomerChange };
 }
@@ -74,14 +76,14 @@ beforeEach(() => {
 describe('LoyaltyPanel visibility', () => {
   it('renders nothing and calls nothing when Happiol is not installed', () => {
     m.isHappiolInstalled.mockReturnValue(false);
-    const { container } = render(<LoyaltyPanel invoice="POS-1" customer="C" onDiscountChange={vi.fn()} onCustomerChange={vi.fn()} />);
+    const { container } = render(<LoyaltyPanel invoice="POS-1" onDiscountChange={vi.fn()} onCustomerChange={vi.fn()} />);
     expect(container).toBeEmptyDOMElement();
     expect(m.getPanelAccess).not.toHaveBeenCalled();
   });
 
   it('renders nothing for a user the server does not allow', async () => {
     m.getPanelAccess.mockResolvedValue({ allowed: false, redeem: false });
-    const { container } = render(<LoyaltyPanel invoice="POS-1" customer="C" onDiscountChange={vi.fn()} onCustomerChange={vi.fn()} />);
+    const { container } = render(<LoyaltyPanel invoice="POS-1" onDiscountChange={vi.fn()} onCustomerChange={vi.fn()} />);
     await waitFor(() => expect(m.getPanelAccess).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
     expect(m.previewBill).not.toHaveBeenCalled();
@@ -96,13 +98,13 @@ describe('LoyaltyPanel member and preview', () => {
     expect(screen.getByTestId('loyalty-balance')).toHaveTextContent('500');
     expect(screen.getByTestId('loyalty-earn')).toHaveTextContent('"points":9');
     expect(onDiscountChange).toHaveBeenCalledWith({ discount: 0, roundedTotal: null, initial: true });
-    expect(m.lookupMember).toHaveBeenCalledWith('CUST-1', 'Co', 'POS-1');
+    expect(m.lookupMember).not.toHaveBeenCalled(); // the bill's own member comes from preview: no search, no audit row
   });
 
   it('searches by phone and offers to put the member on the bill', async () => {
-    m.previewBill.mockResolvedValue(preview({ enrolled: false, redeem: null }));
+    m.previewBill.mockResolvedValue(preview({ enrolled: false, card: undefined, redeem: null }));
     const user = userEvent.setup();
-    const { onCustomerChange } = setup({ customer: 'GUEST' });
+    const { onCustomerChange } = setup();
     await screen.findByLabelText('loyalty.search_placeholder');
     m.lookupMember.mockResolvedValue({ ...MEMBER, member: 'LA-MEM-9', on_bill: false });
     m.attachMember.mockResolvedValue({ attached: true, member: 'LA-MEM-9' });
@@ -110,7 +112,7 @@ describe('LoyaltyPanel member and preview', () => {
     await user.type(screen.getByLabelText('loyalty.search_placeholder'), '9876544321');
     await user.click(screen.getByRole('button', { name: /loyalty.find/ }));
     expect(await screen.findByTestId('loyalty-member-name')).toHaveTextContent('Anita R.');
-    expect(m.lookupMember).toHaveBeenLastCalledWith('9876544321', 'Co', 'POS-1');
+    expect(m.lookupMember).toHaveBeenLastCalledWith('9876544321', 'POS-1');
     expect(screen.queryByTestId('loyalty-redeem')).not.toBeInTheDocument(); // not on the bill yet: no redeem controls
     m.previewBill.mockResolvedValue(preview());
     await user.click(screen.getByRole('button', { name: 'loyalty.use_member' }));
@@ -120,9 +122,9 @@ describe('LoyaltyPanel member and preview', () => {
   });
 
   it('explains why a member cannot be put on a bill that carries another member\'s points', async () => {
-    m.previewBill.mockResolvedValue(preview({ enrolled: false, redeem: null }));
+    m.previewBill.mockResolvedValue(preview({ enrolled: false, card: undefined, redeem: null }));
     const user = userEvent.setup();
-    setup({ customer: 'GUEST' });
+    setup();
     await screen.findByLabelText('loyalty.search_placeholder');
     m.lookupMember.mockResolvedValue({ ...MEMBER, on_bill: false });
     m.attachMember.mockRejectedValue('CASHIER_ATTACH_BLOCKED: Remove the points from this bill before changing the member.');
@@ -133,9 +135,9 @@ describe('LoyaltyPanel member and preview', () => {
   });
 
   it('says so when no member matches', async () => {
-    m.previewBill.mockResolvedValue(preview({ enrolled: false, redeem: null }));
+    m.previewBill.mockResolvedValue(preview({ enrolled: false, card: undefined, redeem: null }));
     const user = userEvent.setup();
-    setup({ customer: 'GUEST' });
+    setup();
     await screen.findByLabelText('loyalty.search_placeholder');
     m.lookupMember.mockResolvedValue({ found: false });
     await user.type(screen.getByLabelText('loyalty.search_placeholder'), '9000000001');
@@ -144,9 +146,9 @@ describe('LoyaltyPanel member and preview', () => {
   });
 
   it('shows a clear error for a known server code', async () => {
-    m.previewBill.mockResolvedValue(preview({ enrolled: false, redeem: null }));
+    m.previewBill.mockResolvedValue(preview({ enrolled: false, card: undefined, redeem: null }));
     const user = userEvent.setup();
-    setup({ customer: 'GUEST' });
+    setup();
     await screen.findByLabelText('loyalty.search_placeholder');
     m.lookupMember.mockRejectedValue('CASHIER_RATE_LIMITED: Too many requests. Wait a moment and try again.');
     await user.type(screen.getByLabelText('loyalty.search_placeholder'), '9876544321');
@@ -195,6 +197,19 @@ describe('LoyaltyPanel redeem', () => {
     await user.click(screen.getByRole('button', { name: 'loyalty.apply' }));
     await waitFor(() => expect(m.redeemOnBill).toHaveBeenCalledTimes(2));
     expect(m.redeemOnBill.mock.calls[1][0].requestId).toBe(m.redeemOnBill.mock.calls[0][0].requestId);
+  });
+
+  it('clears the member card code after an error too', async () => {
+    m.redeemOnBill.mockRejectedValue('REDEEM_TOKEN_INVALID: nope');
+    const user = userEvent.setup();
+    setup();
+    await screen.findByTestId('loyalty-redeem');
+    await user.click(screen.getByRole('button', { name: 'loyalty.auth_card' }));
+    await user.type(screen.getByLabelText(/loyalty.points_placeholder/), '100');
+    await user.type(screen.getByLabelText('loyalty.token_placeholder'), 'secret-token');
+    await user.click(screen.getByRole('button', { name: 'loyalty.apply' }));
+    expect(await screen.findByTestId('loyalty-error')).toHaveTextContent('loyalty.err.REDEEM_TOKEN_INVALID');
+    expect(screen.getByLabelText('loyalty.token_placeholder')).toHaveValue('');
   });
 
   it('does not call the server without an authorisation', async () => {

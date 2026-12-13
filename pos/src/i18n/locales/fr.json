@@ -642,8 +642,8 @@
     "applied": "{{points}} points utilisés : -{{amount}}",
     "applied_toast": "{{points}} points utilisés : -{{amount}}",
     "discount_line": "Points fidélité",
-    "debited": "Fidélité : {{points}} points débités du membre.",
-    "debit_failed": "Fidélité : les points n'ont pas pu être débités ({{status}}). Demandez à un manager de vérifier cette addition.",
+    "debited": "Fidélité : {{points}} points débités du membre pour {{invoice}}.",
+    "debit_failed": "Fidélité : les points n'ont pas pu être débités pour {{invoice}} ({{status}}). Demandez à un manager de vérifier cette addition.",
     "err": {
       "generic": "La fidélité n'est pas disponible pour le moment.",
       "points_invalid": "Saisissez un nombre entier de points dans les limites affichées.",
@@ -671,7 +671,10 @@
       "INSUFFICIENT_POINTS": "Le membre n'a pas assez de points.",
       "BELOW_MINIMUM": "C'est en dessous du minimum de points utilisables.",
       "STACKING_BLOCKED": "Retirez d'abord l'autre remise de l'addition ; elle ne se cumule pas avec les points.",
-      "STACKING_PERCENT": "Retirez d'abord le pourcentage de remise ; il ne se cumule pas avec les points."
-    }
+      "STACKING_PERCENT": "Retirez d'abord le pourcentage de remise ; il ne se cumule pas avec les points.",
+      "CASHIER_LOOKUP_REQUIRED": "Cherchez d'abord le membre par son mobile.",
+      "CASHIER_HOLD_RELEASED": "Ces points ont déjà été libérés. Appliquez-les à nouveau."
+    },
+    "no_percentage": "Un pourcentage de remise ne se cumule pas avec les points. Retirez d'abord les points."
   }
 }

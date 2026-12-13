@@ -163,8 +163,9 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
   // The points are debited right after the bill commits; tell the cashier if that did not work so a manager can fix it.
   const reportLoyaltyOutcome = async (name: string) => {
     const out = await waitForLoyaltyOutcome(name);
-    if (out.failed) showToast.error(t('loyalty.debit_failed', { status: out.status || '' }));
-    else if (out.status === 'Confirmed') showToast.success(t('loyalty.debited', { points: out.points ?? 0 }));
+    // Named by bill: the poll runs after the dialog closes and must not read as news about the next order.
+    if (out.failed) showToast.error(t('loyalty.debit_failed', { status: out.status || '', invoice: name }));
+    else if (out.status === 'Confirmed') showToast.success(t('loyalty.debited', { points: out.points ?? 0, invoice: name }));
   };
 
   const handleLoyaltyChange = ({ discount, roundedTotal, initial }: LoyaltyDiscountChange) => {
@@ -275,8 +276,6 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
           {isHappiolInstalled() && (
             <LoyaltyPanel
               invoice={invoice}
-              customer={billCustomer}
-              company={storePosProfile?.company}
               disabled={isProcessing}
               onDiscountChange={handleLoyaltyChange}
               onCustomerChange={setBillCustomer}
@@ -298,11 +297,14 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                   placeholder={t('payment.discount_placeholder')}
                   size="sm"
                   className="flex-1"
+                  disabled={loyaltyDiscount > 0}
+                  title={loyaltyDiscount > 0 ? t('loyalty.no_percentage') : undefined}
                 />
                 <Button
                   onClick={handleApplyDiscount}
                   variant="default"
                   size="sm"
+                  disabled={loyaltyDiscount > 0}
                 >
                   {t('common.apply')}
                 </Button>

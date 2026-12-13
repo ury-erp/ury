@@ -90,6 +90,16 @@ describe('PaymentDialog with the loyalty panel', () => {
     expect(screen.getByRole('button', { name: /payment.pay_button.*Rs. 900.00/ })).toBeInTheDocument();
   });
 
+  it('the percentage discount is disabled while points are on the bill and comes back when they are removed', () => {
+    renderDialog();
+    const pct = () => screen.getByPlaceholderText('payment.discount_placeholder');
+    expect(pct()).not.toBeDisabled();
+    fireEvent.click(screen.getByText('report-applied'));
+    expect(pct()).toBeDisabled();
+    fireEvent.click(screen.getByText('report-removed'));
+    expect(pct()).not.toBeDisabled();
+  });
+
   it('removing the points restores the total', () => {
     renderDialog();
     fireEvent.click(screen.getByText('report-applied'));

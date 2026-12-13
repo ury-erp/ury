@@ -649,8 +649,8 @@
     "applied": "{{points}} puntos usados: -{{amount}}",
     "applied_toast": "{{points}} puntos usados: -{{amount}}",
     "discount_line": "Puntos de fidelidad",
-    "debited": "Fidelidad: se descontaron {{points}} puntos al socio.",
-    "debit_failed": "Fidelidad: no se pudieron descontar los puntos ({{status}}). Pida a un gerente que revise esta cuenta.",
+    "debited": "Fidelidad: se descontaron {{points}} puntos al socio para {{invoice}}.",
+    "debit_failed": "Fidelidad: no se pudieron descontar los puntos de {{invoice}} ({{status}}). Pida a un gerente que revise esta cuenta.",
     "err": {
       "generic": "La fidelidad no está disponible ahora.",
       "points_invalid": "Introduzca un número entero de puntos dentro de los límites.",
@@ -678,7 +678,10 @@
       "INSUFFICIENT_POINTS": "El socio no tiene puntos suficientes.",
       "BELOW_MINIMUM": "Está por debajo del mínimo de puntos.",
       "STACKING_BLOCKED": "Quite primero el otro descuento; no se combina con puntos.",
-      "STACKING_PERCENT": "Quite primero el porcentaje de descuento; no se combina con puntos."
-    }
+      "STACKING_PERCENT": "Quite primero el porcentaje de descuento; no se combina con puntos.",
+      "CASHIER_LOOKUP_REQUIRED": "Busque primero al socio por su móvil.",
+      "CASHIER_HOLD_RELEASED": "Esos puntos ya se liberaron. Aplíquelos de nuevo."
+    },
+    "no_percentage": "Un porcentaje de descuento no se combina con puntos. Quite primero los puntos."
   }
 }

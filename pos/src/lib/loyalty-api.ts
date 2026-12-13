@@ -49,6 +49,8 @@ export interface LoyaltyPreview {
   invoice: string;
   total: number;
   enrolled: boolean;
+  /** Masked card of the member already on the bill (present when enrolled). */
+  card?: Omit<LoyaltyMember, 'found'>;
   earn: { points: number; eligible: boolean; reason: string };
   redeem: RedeemLimits | null;
   applied: { hold: string | null; points: number; discount: number };
@@ -100,8 +102,8 @@ export async function getPanelAccess(): Promise<{ allowed: boolean; redeem: bool
   }
 }
 
-export const lookupMember = (query: string, company?: string, invoice?: string) =>
-  post<LoyaltyMember>('lookup', { query, company, invoice });
+/** Find a member by mobile number. The bill decides the programme and company (the server never takes them from the browser). */
+export const lookupMember = (query: string, invoice: string) => post<LoyaltyMember>('lookup', { query, invoice });
 
 export const previewBill = (invoice: string) => post<LoyaltyPreview>('preview', { invoice });
 
@@ -158,6 +160,8 @@ export const KNOWN_ERROR_CODES = [
   'CASHIER_NOT_ENROLLED',
   'CASHIER_INVOICE_NOT_DRAFT',
   'CASHIER_ATTACH_BLOCKED',
+  'CASHIER_LOOKUP_REQUIRED',
+  'CASHIER_HOLD_RELEASED',
   'CASHIER_QUERY_INVALID',
   'CASHIER_NO_PROGRAM',
   'CASHIER_DISABLED',

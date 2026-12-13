@@ -32,9 +32,6 @@ export interface LoyaltyDiscountChange {
 
 interface LoyaltyPanelProps {
   invoice: string;
-  /** The customer currently on the bill. */
-  customer: string;
-  company?: string;
   disabled?: boolean;
   onDiscountChange: (change: LoyaltyDiscountChange) => void;
   /** The cashier chose another member for the bill. */
@@ -54,7 +51,7 @@ function describeError(err: unknown): string {
  * Loyalty at the bill: find a member by phone, see balance / earn preview, take points off the bill, remove them again.
  * Renders nothing unless Happiol is installed and this user's roles are allowed to use it (checked on the server).
  */
-const LoyaltyPanel: React.FC<LoyaltyPanelProps> = ({ invoice, customer, company, disabled, onDiscountChange, onCustomerChange }) => {
+const LoyaltyPanel: React.FC<LoyaltyPanelProps> = ({ invoice, disabled, onDiscountChange, onCustomerChange }) => {
   const installed = isHappiolInstalled();
   const [allowed, setAllowed] = useState<boolean | null>(null);
   const [query, setQuery] = useState('');
@@ -101,10 +98,7 @@ const LoyaltyPanel: React.FC<LoyaltyPanelProps> = ({ invoice, customer, company,
         const p = await refreshPreview();
         if (cancelled) return;
         report(p.applied.discount, null);
-        if (p.enrolled) {
-          const m = await lookupMember(customer, company, invoice);
-          if (!cancelled && m.found) setMember(m);
-        }
+        if (p.enrolled && p.card) setMember({ found: true, ...p.card }); // the bill's own member, from preview: no search, no audit row
       } catch (e) {
         if (!cancelled) setError(describeError(e));
       }
@@ -129,7 +123,7 @@ const LoyaltyPanel: React.FC<LoyaltyPanelProps> = ({ invoice, customer, company,
     setError(null);
     setNotFound(false);
     try {
-      const m = await lookupMember(q, company, invoice);
+      const m = await lookupMember(q, invoice);
       if (!m.found) {
         setMember(null);
         setNotFound(true);
@@ -204,6 +198,7 @@ const LoyaltyPanel: React.FC<LoyaltyPanelProps> = ({ invoice, customer, company,
       await refreshPreview();
     } catch (e) {
       setPin('');
+      setToken('');
       setError(describeError(e));
     } finally {
       setBusy(null);
