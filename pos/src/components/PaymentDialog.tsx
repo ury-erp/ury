@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, Percent, Coins, Printer } from 'lucide-react';
 import { usePOSStore } from '../store/pos-store';
 import { formatCurrency, parseFrappeError } from '@ury/core';
@@ -8,6 +8,8 @@ import { DEFAULT_PAYMENT_MODE } from '../data/order-types';
 import { t } from '../i18n';
 import { printOrder } from '../lib/print';
 import { resolvePrintFormat, type POSInvoice } from '../lib/invoice-api';
+import LoyaltyPanel, { type LoyaltyDiscountChange } from './LoyaltyPanel';
+import { isHappiolInstalled, waitForLoyaltyOutcome } from '../lib/loyalty-api';
 
 
 interface PaymentDialogProps {
@@ -65,6 +67,12 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
   const [discountValue, setDiscountValue] = useState<string>(effectivePercentage > 0 ? String(effectivePercentage) : '');
   const [appliedDiscount, setAppliedDiscount] = useState<number>(discountAmount || 0); // Only tracking transaction discount!
   const [paymentInputs, setPaymentInputs] = useState<{ [mode: string]: string }>({});
+  // Loyalty (Happiol): points taken off this bill. Its discount is part of the invoice's discount_amount, so it is kept apart
+  // from the cashier's own percentage discount (the two cannot be combined; a percentage would be refused by the server).
+  const [loyaltyDiscount, setLoyaltyDiscount] = useState(0);
+  const [loyaltyRounded, setLoyaltyRounded] = useState<number | null>(null);
+  const [billCustomer, setBillCustomer] = useState(customer);
+  const loyaltyHandled = useRef(false);
 
   useEffect(() => {
     fetchPaymentModes();
@@ -93,10 +101,15 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
   const adjustment = roundedTotal - grandTotal;
   const roundedAdjustment = Math.round(adjustment * 100) / 100;
   const showAdjustment = Math.abs(roundedAdjustment) > 0.001;
-  const totalDiscount = appliedDiscount;
+  const totalDiscount = appliedDiscount + loyaltyDiscount;
   const discountedTotal = Math.max(0, subtotal - totalDiscount);
-  // If discount is applied, round up; else, round normally
-  const finalTotal = appliedDiscount > 0 ? Math.ceil(discountedTotal) : Math.round(discountedTotal);
+  // If discount is applied, round up; else, round normally. With points only, the server's rounded total is authoritative.
+  const finalTotal =
+    loyaltyDiscount > 0 && appliedDiscount === 0 && loyaltyRounded !== null
+      ? loyaltyRounded
+      : totalDiscount > 0
+        ? Math.ceil(discountedTotal)
+        : Math.round(discountedTotal);
 
   // Calculate split payment total
   const payments = paymentModes
@@ -147,6 +160,27 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
     });
   };
 
+  // The points are debited right after the bill commits; tell the cashier if that did not work so a manager can fix it.
+  const reportLoyaltyOutcome = async (name: string) => {
+    const out = await waitForLoyaltyOutcome(name);
+    if (out.failed) showToast.error(t('loyalty.debit_failed', { status: out.status || '' }));
+    else if (out.status === 'Confirmed') showToast.success(t('loyalty.debited', { points: out.points ?? 0 }));
+  };
+
+  const handleLoyaltyChange = ({ discount, roundedTotal, initial }: LoyaltyDiscountChange) => {
+    if (initial && !loyaltyHandled.current) {
+      loyaltyHandled.current = true;
+      if (discount > 0) {
+        // The bill already carries points: the invoice-level discount is theirs, not a percentage the cashier typed.
+        const manual = Math.max(0, (discountAmount || 0) - discount);
+        setAppliedDiscount(manual);
+        setDiscountValue(manual > 0 && baseTotal > 0 ? String((manual / baseTotal) * 100) : '');
+      }
+    }
+    setLoyaltyDiscount(discount);
+    setLoyaltyRounded(discount > 0 ? roundedTotal : null);
+  };
+
   const handlePayment = async () => {
     setIsProcessing(true);
     setError(null);
@@ -164,7 +198,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
         await call.post('ury.ury.doctype.ury_order.ury_order.make_invoice', {
           additionalDiscount: discountValue ? parseFloat(discountValue) : null,
           cashier,
-          customer,
+          customer: billCustomer,
           invoice,
           owner,
           payments,
@@ -199,7 +233,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
         await call.post('ury.ury.doctype.ury_order.ury_order.make_invoice', {
           additionalDiscount: discountValue ? parseFloat(discountValue) : null,
           cashier,
-          customer,
+          customer: billCustomer,
           invoice,
           owner,
           payments,
@@ -209,6 +243,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
         });
       }
       showToast.success(t('payment.success', { amount: formatCurrency(paymentsTotal) }));
+      if (loyaltyDiscount > 0) void reportLoyaltyOutcome(invoice);
       onClose();
       clearSelectedOrder();
       await fetchOrders();
@@ -236,6 +271,17 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
               <X className="w-5 h-5" />
             </Button>
           </div>
+
+          {isHappiolInstalled() && (
+            <LoyaltyPanel
+              invoice={invoice}
+              customer={billCustomer}
+              company={storePosProfile?.company}
+              disabled={isProcessing}
+              onDiscountChange={handleLoyaltyChange}
+              onCustomerChange={setBillCustomer}
+            />
+          )}
 
           {/* Discount Section (conditional) */}
           {storePosProfile?.enable_discount === 1 && (
@@ -343,6 +389,13 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                 <div className="flex justify-between text-green-600">
                   <span>{t('payment.discount')}</span>
                   <span>-{formatCurrency(appliedDiscount)}</span>
+                </div>
+              )}
+              {/* Loyalty points taken off the bill */}
+              {loyaltyDiscount > 0 && (
+                <div className="flex justify-between text-green-600" data-testid="payment-loyalty-discount">
+                  <span>{t('loyalty.discount_line')}</span>
+                  <span>-{formatCurrency(loyaltyDiscount)}</span>
                 </div>
               )}
               {/* Adjustment (if any) */}

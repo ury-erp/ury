@@ -32,6 +32,8 @@ def get_context(context):
 	else:
 		enabled = True
 	boot["server_script_enabled"] = enabled
+	# The POS shows its loyalty panel only when the Happiol app is installed on this site.
+	boot["happiol_installed"] = "happiol" in frappe.get_installed_apps()
 
 	boot_json = frappe.as_json(boot, indent=None, separators=(",", ":"))
 	boot_json = SCRIPT_TAG_PATTERN.sub("", boot_json)
@@ -66,6 +68,7 @@ def get_boot():
 		raise frappe.SessionBootFailed from e
 
 	boot["push_relay_server_url"] = frappe.conf.get("push_relay_server_url")
+	boot["happiol_installed"] = "happiol" in frappe.get_installed_apps()
 	boot_json = frappe.as_json(boot, indent=None, separators=(",", ":"))
 	boot_json = SCRIPT_TAG_PATTERN.sub("", boot_json)
 
