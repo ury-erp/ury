@@ -832,6 +832,7 @@ def getPosProfile():
         "enable_payment_without_printing":enable_payment_without_printing,
         "custom_disable_print_status_tracking":disable_print_status_tracking,
         "custom_disable_cart_kot_status":disable_cart_kot_status,
+        "show_image": pos_profiles.get("show_image") or 0,
         **get_default_customer_config(pos_profiles),
     }
 
@@ -881,6 +882,7 @@ def getPosProfileFull(pos_profile):
         "print_format": profile.print_format,
         "enable_payment_without_printing": profile.get("custom_enable_payment_without_printing") or 0,
         "custom_enable_payment_without_printing": profile.get("custom_enable_payment_without_printing") or 0,
+        "show_image": profile.get("show_image") or 0,
         **get_default_customer_config(profile),
     }
 
