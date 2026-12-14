@@ -2,14 +2,14 @@ import { call, parseFrappeError } from '@ury/core';
 
 /**
  * Loyalty panel API: thin wrappers over the masked cashier endpoints of the optional Happiol app
- * (`happiol.api.pos_cashier`). Nothing here runs unless the server says Happiol is installed
+ * (`happiol.integrations.ury.cashier_api`). Nothing here runs unless the server says Happiol is installed
  * (`frappe.boot.happiol_installed`, set by `ury/www/pos.py`).
  *
  * The endpoints return only a first name + initial, the last four phone digits, the tier, the points balance and reward
  * names. The panel never receives (and so never shows) a full name, a full number or a ledger.
  */
 
-const BASE = 'happiol.api.pos_cashier';
+const BASE = 'happiol.integrations.ury.cashier_api';
 
 export interface LoyaltyReward {
   reward: string;

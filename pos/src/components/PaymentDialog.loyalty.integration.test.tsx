@@ -29,7 +29,7 @@ vi.mock('@ury/core', () => ({
     post: vi.fn(async (method: string, args: any) => {
       calls.push({ method, args });
       const m = method.split('.').pop();
-      if (method.startsWith('happiol.api.pos_cashier')) {
+      if (method.startsWith('happiol.integrations.ury.cashier_api')) {
         if (m === 'panel_access') return { message: { allowed: true, redeem: true } };
         if (m === 'preview')
           return {
@@ -106,10 +106,10 @@ describe('PaymentDialog + LoyaltyPanel (network mocked only)', () => {
     // the dialog now shows the points on their own line and the total after them; the cashier's % input is off
     expect(screen.getByTestId('payment-loyalty-discount')).toHaveTextContent('-Rs. 50.00');
     expect(screen.getByPlaceholderText('payment.discount_placeholder')).toBeDisabled();
-    const redeem = calls.find((c) => c.method.endsWith('pos_cashier.redeem'))!;
+    const redeem = calls.find((c) => c.method.endsWith('cashier_api.redeem'))!;
     expect(redeem.args).toMatchObject({ invoice: 'INV001', points: 100 });
     expect(JSON.parse(redeem.args.auth)).toEqual({ method: 'manager_pin', manager: 'MGR-1', pin: '1234' });
-    expect(calls.find((c) => c.method.endsWith('pos_cashier.lookup'))!.args).toEqual({ query: '9847011122', invoice: 'INV001' });
+    expect(calls.find((c) => c.method.endsWith('cashier_api.lookup'))!.args).toEqual({ query: '9847011122', invoice: 'INV001' });
 
     fireEvent.change(screen.getAllByPlaceholderText('payment.amount_placeholder')[0], { target: { value: '150' } });
     fireEvent.click(screen.getByRole('button', { name: /^payment.pay_button/ }));

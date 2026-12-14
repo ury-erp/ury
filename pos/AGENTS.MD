@@ -88,7 +88,7 @@ pos/
 │   │   ├── order-api.ts      # syncOrder, cancelOrder, getTableOrder
 │   │   ├── payment-api.ts    # getPaymentModes
 │   │   ├── invoice-api.ts    # printInvoice, makePayment
-│   │   ├── loyalty-api.ts    # happiol.api.pos_cashier wrappers + pure helpers (used only when frappe.boot.happiol_installed)
+│   │   ├── loyalty-api.ts    # happiol.integrations.ury.cashier_api wrappers + pure helpers (used only when frappe.boot.happiol_installed)
 │   │   ├── pos-profile-api.ts# getCombinedPosProfile, getCurrencyInfo
 │   │   ├── pos-opening-api.ts# checkPOSOpening
 │   │   ├── customer-api.ts   # searchCustomers, addCustomer
