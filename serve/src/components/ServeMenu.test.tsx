@@ -14,10 +14,46 @@ const { menuItem, storeState, storeMocks } = vi.hoisted(() => {
     course_label: 'Main',
     special_dish: 0 as const,
   }
+  const storeState = {
+    activeOrders: [] as Array<
+      typeof menuItem & { quantity: number; uniqueId: string; invoiceItemName?: string; comment?: string }
+    >,
+    selectedItem: null as typeof menuItem | null,
+  }
   const storeMocks = {
-    addToOrder: vi.fn(),
-    removeFromOrder: vi.fn(),
-    updateQuantity: vi.fn(),
+    addToOrder: vi.fn((item: typeof menuItem & { quantity: number; comment?: string }) => {
+      const existing = storeState.activeOrders.find(
+        (row) =>
+          row.item === item.item &&
+          !row.invoiceItemName &&
+          (row.comment || '') === (item.comment || '')
+      )
+      if (existing) {
+        storeState.activeOrders = storeState.activeOrders.map((row) =>
+          row.uniqueId === existing.uniqueId
+            ? { ...row, quantity: row.quantity + item.quantity }
+            : row
+        )
+      } else {
+        storeState.activeOrders = [
+          ...storeState.activeOrders,
+          { ...item, uniqueId: `draft|${storeState.activeOrders.length}` },
+        ]
+      }
+    }),
+    removeFromOrder: vi.fn((uniqueId: string) => {
+      storeState.activeOrders = storeState.activeOrders.filter((row) => row.uniqueId !== uniqueId)
+    }),
+    updateQuantity: vi.fn((uniqueId: string, quantity: number) => {
+      storeState.activeOrders = storeState.activeOrders.map((row) =>
+        row.uniqueId === uniqueId ? { ...row, quantity } : row
+      )
+    }),
+    updateItemComment: vi.fn((uniqueId: string, comment: string) => {
+      storeState.activeOrders = storeState.activeOrders.map((row) =>
+        row.uniqueId === uniqueId ? { ...row, comment } : row
+      )
+    }),
     fetchMenuItems: vi.fn(),
     setSelectedItem: vi.fn((item: typeof menuItem | null) => {
       storeState.selectedItem = item
@@ -26,40 +62,37 @@ const { menuItem, storeState, storeMocks } = vi.hoisted(() => {
     setSearchQuery: vi.fn(),
     setQuickFilter: vi.fn(),
   }
-  const storeState = {
-    activeOrders: [] as Array<
-      typeof menuItem & { quantity: number; uniqueId: string; invoiceItemName?: string }
-    >,
-    selectedItem: null as typeof menuItem | null,
-  }
   return { menuItem, storeState, storeMocks }
 })
 
+const storeMock = {
+  menuItems: [menuItem],
+  menuLoading: false,
+  selectedCategory: '',
+  setSelectedCategory: storeMocks.setSelectedCategory,
+  searchQuery: '',
+  setSearchQuery: storeMocks.setSearchQuery,
+  categories: [{ name: 'Main', label: 'Main' }],
+  fetchMenuItems: storeMocks.fetchMenuItems,
+  addToOrder: storeMocks.addToOrder,
+  removeFromOrder: storeMocks.removeFromOrder,
+  updateQuantity: storeMocks.updateQuantity,
+  updateItemComment: storeMocks.updateItemComment,
+  get activeOrders() {
+    return storeState.activeOrders
+  },
+  setSelectedItem: storeMocks.setSelectedItem,
+  get selectedItem() {
+    return storeState.selectedItem
+  },
+  isOrderInteractionDisabled: () => false,
+  quickFilter: 'all',
+  setQuickFilter: storeMocks.setQuickFilter,
+  posProfile: { show_image: 0, branch: 'BR', company: 'CO' },
+}
+
 vi.mock('../store/serve-store', () => ({
-  useServeStore: () => ({
-    menuItems: [menuItem],
-    menuLoading: false,
-    selectedCategory: '',
-    setSelectedCategory: storeMocks.setSelectedCategory,
-    searchQuery: '',
-    setSearchQuery: storeMocks.setSearchQuery,
-    categories: [{ name: 'Main', label: 'Main' }],
-    fetchMenuItems: storeMocks.fetchMenuItems,
-    addToOrder: storeMocks.addToOrder,
-    removeFromOrder: storeMocks.removeFromOrder,
-    updateQuantity: storeMocks.updateQuantity,
-    get activeOrders() {
-      return storeState.activeOrders
-    },
-    setSelectedItem: storeMocks.setSelectedItem,
-    get selectedItem() {
-      return storeState.selectedItem
-    },
-    isOrderInteractionDisabled: () => false,
-    quickFilter: 'all',
-    setQuickFilter: storeMocks.setQuickFilter,
-    posProfile: { show_image: 0, branch: 'BR', company: 'CO' },
-  }),
+  useServeStore: Object.assign(() => storeMock, { getState: () => storeMock }),
 }))
 
 vi.mock('../lib/availability-api', () => ({
@@ -79,7 +112,7 @@ vi.mock('@ury/core', async () => {
 import ServeMenu from './ServeMenu'
 
 function getCard() {
-  return screen.getByRole('button', { name: /Chicken Biryani/ })
+  return screen.getByRole('button', { name: /Chicken Biryani\. Options available/ })
 }
 
 /** jsdom lacks PointerEvent and createEvent drops clientX — synthesize both. */
@@ -107,6 +140,7 @@ describe('ServeMenu quantity ergonomics', () => {
     storeMocks.addToOrder.mockReset()
     storeMocks.removeFromOrder.mockReset()
     storeMocks.updateQuantity.mockReset()
+    storeMocks.updateItemComment.mockReset()
     storeMocks.fetchMenuItems.mockReset()
     storeMocks.setSelectedItem.mockClear()
   })
@@ -130,12 +164,15 @@ describe('ServeMenu quantity ergonomics', () => {
     expect(getCard()).toHaveAttribute('aria-keyshortcuts', 'Shift+Enter')
   })
 
-  it('double-click opens the configurator without a second quick-add', async () => {
+  it('double-click opens the configurator and rolls back the accidental quick-add', async () => {
     const user = userEvent.setup()
     const { rerender } = render(<ServeMenu canAddItems />)
 
     await user.dblClick(getCard())
+    // The first click of a double-click quick-adds one item; the dialog open then
+    // rolls that accidental add back so the cart is unchanged.
     expect(storeMocks.addToOrder).toHaveBeenCalledTimes(1)
+    expect(storeMocks.removeFromOrder).toHaveBeenCalledTimes(1)
     expect(storeMocks.setSelectedItem).toHaveBeenCalledWith(
       expect.objectContaining({ item: 'ITEM-BIR' })
     )
@@ -144,6 +181,32 @@ describe('ServeMenu quantity ergonomics', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Add to order' })).toBeInTheDocument()
     })
+    expect(screen.getByRole('spinbutton', { name: 'Quantity' })).toHaveValue(1)
+  })
+
+  it('pre-fills the configurator with the current draft quantity and updates the existing line', async () => {
+    const user = userEvent.setup()
+    storeState.activeOrders = [
+      { ...menuItem, quantity: 2, uniqueId: 'draft|1', comment: '' },
+    ]
+    const { rerender } = render(<ServeMenu canAddItems />)
+
+    await user.dblClick(getCard())
+    // The first click of the double-click quick-adds one item, then the dialog
+    // rolls it back by decrementing the existing line.
+    expect(storeMocks.addToOrder).toHaveBeenCalledTimes(1)
+    expect(storeMocks.updateQuantity).toHaveBeenCalledWith('draft|1', 2)
+
+    rerender(<ServeMenu canAddItems />)
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Add to order' })).toBeInTheDocument()
+    })
+    expect(screen.getByRole('spinbutton', { name: 'Quantity' })).toHaveValue(2)
+
+    await user.type(screen.getByPlaceholderText('Notes for kitchen…'), 'No salt')
+    await user.click(screen.getByRole('button', { name: 'Add to order' }))
+    expect(storeMocks.updateQuantity).toHaveBeenLastCalledWith('draft|1', 2)
+    expect(storeMocks.updateItemComment).toHaveBeenCalledWith('draft|1', 'No salt')
   })
 
   it('long-press opens the configurator without quick-add', async () => {
