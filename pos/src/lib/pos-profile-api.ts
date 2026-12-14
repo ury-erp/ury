@@ -30,6 +30,7 @@ export interface PosProfileLimited {
   custom_enable_payment_without_printing?: number;
   custom_disable_print_status_tracking?: number | boolean;
   custom_disable_cart_kot_status?: number | boolean;
+  show_image?: number;
 }
 
 export interface PosProfileLimitedResponse {
@@ -83,6 +84,7 @@ export interface PosProfileFull {
   default_customer?: DefaultCustomerEntry | null;
   enable_payment_without_printing?: number;
   custom_enable_payment_without_printing?: number;
+  show_image?: number;
 }
 
 // Combined POS Profile with both limited and full fields
@@ -110,6 +112,7 @@ export interface PosProfileCombined extends PosProfileFull {
   custom_enable_payment_without_printing?: number;
   custom_disable_print_status_tracking?: number | boolean;
   custom_disable_cart_kot_status?: number | boolean;
+  show_image?: number;
 }
 
 export interface Currency {
@@ -179,6 +182,7 @@ export async function getCombinedPosProfile(): Promise<PosProfileCombined> {
     custom_enable_payment_without_printing: enablePaymentWithoutPrinting,
     custom_disable_print_status_tracking: limitedProfile.custom_disable_print_status_tracking ?? 0,
     custom_disable_cart_kot_status: limitedProfile.custom_disable_cart_kot_status ?? 0,
+    show_image: limitedProfile.show_image ?? fullProfile.show_image ?? 0,
   };
 
   return combinedProfile;

@@ -1581,3 +1581,41 @@ class TestPhaseHierarchyHooks(FrappeTestCase):
 			self.assertIn(
 				"ury.ury.hooks.pos_opening.update_daily_checklists", wired
 			)
+
+
+class TestGetPosProfileFull(unittest.TestCase):
+	"""getPosProfileFull() must expose the POS Profile show_image flag
+	so that URY Serve can decide whether to render menu item images."""
+
+	@patch("ury.ury_pos.api.getBranch")
+	@patch("ury.ury_pos.api.frappe.get_doc")
+	def test_getPosProfileFull_includes_show_image(self, mock_get_doc, mock_getBranch):
+		from ury.ury_pos.api import getPosProfileFull
+
+		mock_getBranch.return_value = "Branch A"
+
+		mock_profile = MagicMock()
+		mock_profile.name = "POS-A"
+		mock_profile.branch = "Branch A"
+		mock_profile.company = "Company A"
+		mock_profile.currency = "USD"
+		mock_profile.warehouse = "Warehouse A"
+		mock_profile.disabled = 0
+		mock_profile.paid_limit = 10
+		mock_profile.print_format = None
+		mock_profile.get.side_effect = lambda key, default=0: {
+			"show_image": 1,
+			"custom_enable_payment_without_printing": 0,
+			"custom_daily_pos_close": 0,
+			"view_all_status": 0,
+			"campaign": None,
+		}.get(key, default)
+		mock_profile.role_allowed_for_billing = []
+		mock_profile.role_restricted_for_table_order = []
+		mock_profile.transfer_role_permissions = []
+		mock_profile.get("role_masked_for_amounts")  # consumed by existing code
+		mock_profile.applicable_for_users = []
+		mock_get_doc.return_value = mock_profile
+
+		result = getPosProfileFull("POS-A")
+		self.assertEqual(result["show_image"], 1)
