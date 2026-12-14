@@ -602,6 +602,7 @@ def _run_configure_data(data, results, user):
                 "table_attention_time": 30,
                 "role_allowed_for_billing": "URY Cashier",
                 "transfer_role_permissions": "URY Manager",
+                "role_allowed_for_table_transfer": "URY Manager",
                 "branch": branch_name,
                 "payments": [{"mode_of_payment": pm, "default": 1 if i == 0 else 0} for i, pm in enumerate(results.get("payment_methods", []))],
                 "applicable_for_users": [{"user": email, "default": 1} for email in cashier_emails]
@@ -649,6 +650,7 @@ def _run_configure_data(data, results, user):
                 "table_attention_time": 30,
                 "role_allowed_for_billing": "URY Cashier",
                 "transfer_role_permissions": "URY Manager",
+                "role_allowed_for_table_transfer": "URY Manager",
                 "branch": branch_name,
             }
             for k, v in update_fields.items():

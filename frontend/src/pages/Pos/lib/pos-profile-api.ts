@@ -74,6 +74,7 @@ export interface PosProfileFull {
   /** Roles that must not see grand/net total and expected amounts (POS Profile config). */
   role_masked_for_amounts?: RolePermission[];
   transfer_role_permissions?: RolePermission[];
+  role_allowed_for_table_transfer?: RolePermission[];
   paid_limit?: number;
   /** Per-order-type default customer (POS Profile "Order Type Default Customers"), keyed by order type. */
   order_type_customer_map?: Record<string, DefaultCustomerEntry>;

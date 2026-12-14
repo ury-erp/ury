@@ -1,7 +1,7 @@
 export { createFrappeClient, call, db, auth } from './frappe/client';
 export { getRealtimeSocket, getGlobalSiteName, subscribeTableOccupancy } from './realtime';
 export { getLoggedUser, getUserRoles, logout, login } from './frappe/auth';
-export { isUserRestrictedFromTableOrders, shouldMaskAmounts, canCaptainTransfer, derivePOSCapabilities } from './frappe/roles';
+export { isUserRestrictedFromTableOrders, shouldMaskAmounts, canCaptainTransfer, canTableTransfer, derivePOSCapabilities } from './frappe/roles';
 export { parseFrappeError } from './frappe/errors';
 export {
   buildDeskUrl,

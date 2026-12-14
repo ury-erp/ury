@@ -51,6 +51,7 @@ vi.mock('../lib/invoice-api', () => ({
 
 vi.mock('@ury/core', () => ({
   canCaptainTransfer: vi.fn().mockReturnValue(false),
+  canTableTransfer: vi.fn().mockReturnValue(true),
   subscribeTableOccupancy: vi.fn(() => vi.fn()),
   naturalCompare: (a?: string | null, b?: string | null) =>
     String(a ?? '').localeCompare(String(b ?? ''), undefined, { numeric: true }),

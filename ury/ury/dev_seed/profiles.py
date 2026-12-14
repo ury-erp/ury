@@ -190,7 +190,11 @@ def _seed_pos_profile(company_name, branch_name):
 
     # MultiSelect table fields on POS Profile require a list of child rows,
     # not a plain string.
-    role_permitted_rows = {"role_allowed_for_billing": "URY Cashier", "transfer_role_permissions": "URY Manager"}
+    role_permitted_rows = {
+        "role_allowed_for_billing": "URY Cashier",
+        "transfer_role_permissions": "URY Manager",
+        "role_allowed_for_table_transfer": "URY Manager",
+    }
 
     fields = {
         "company": company_name,

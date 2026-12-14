@@ -47,6 +47,22 @@ export const canCaptainTransfer = (
 };
 
 /**
+ * True if the user holds any role in the POS profile's
+ * `role_allowed_for_table_transfer` table. UX only: `table_transfer()` enforces
+ * the same rule server-side.
+ */
+export const canTableTransfer = (
+  user: User | null,
+  posProfile: PosProfileCombined | null
+): boolean => {
+  const tableTransferRoles = posProfile?.role_allowed_for_table_transfer?.map((row) => row.role) ?? [];
+  if (!user?.roles || !tableTransferRoles.length) {
+    return false;
+  }
+  return user.roles.some((role) => tableTransferRoles.includes(role));
+};
+
+/**
  * True if the user holds any role in the POS profile's `role_allowed_for_billing`
  * table (the "cashier" role check, mirrors `urypos/src/stores/Auth.js:121-126`'s
  * `billingRoles`/`this.cashier` derivation).
@@ -90,6 +106,8 @@ export interface POSCapabilities {
   canReprintKOT: boolean;
   /** Mirrors `canCaptainTransfer(user, posProfile)` — included by reference, not reimplemented. */
   canTransferCaptain: boolean;
+  /** Mirrors `canTableTransfer(user, posProfile)` (`role_allowed_for_table_transfer`). */
+  canTransferTable: boolean;
   /** Always false: no DocType permission for POS Opening create/submit regardless of POS Profile (Captain). */
   canOpenPOS: boolean;
   /** Always false: no DocType permission for POS Closing Entry regardless of POS Profile (Captain). */
@@ -129,6 +147,7 @@ export const derivePOSCapabilities = (
     canCancelOrder: billingCapability,
     canReprintKOT: Boolean(posProfile?.custom_enable_kot_reprint),
     canTransferCaptain: canCaptainTransfer(user, posProfile),
+    canTransferTable: canTableTransfer(user, posProfile),
     canOpenPOS: false,
     canClosePOS: false,
     canPrintBill: Boolean(user?.roles?.length),

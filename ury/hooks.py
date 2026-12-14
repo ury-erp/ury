@@ -634,6 +634,7 @@ fixtures = [
                     "POS Profile-qz_host",
                     "POS Profile-section_break_tjhrm",
                     "POS Profile-transfer_role_permissions",
+                    "POS Profile-role_allowed_for_table_transfer",
                     "POS Profile-role_allowed_for_billing",
                     "POS Profile-column_break_bvzw2",
                     "POS Profile-role_restricted_for_table_order",

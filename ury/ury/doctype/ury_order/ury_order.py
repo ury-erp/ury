@@ -1635,7 +1635,11 @@ def get_table_order_context(table):
     can_reduce_items = can_modify and may_remove_sent
     can_remove_items = can_modify and may_remove_sent
 
-    can_transfer_table = can_modify and has_elevated_access
+    # Table transfer has its own role list; elevated access alone (captain
+    # transfer roles) no longer grants it. Mirrors table_transfer().
+    can_transfer_table = can_modify and _has_role(
+        user_roles, pos_profile.get("role_allowed_for_table_transfer")
+    )
 
     # captain_transfer() itself, when custom_enable_multiple_cashier is set,
     # only allows transferring to a captain assigned to the table's own room
@@ -1759,6 +1763,9 @@ def get_captain_context():
             "name": pos_profile.name,
             "transfer_role_permissions": _has_role(
                 user_roles, pos_profile.transfer_role_permissions
+            ),
+            "role_allowed_for_table_transfer": _has_role(
+                user_roles, pos_profile.get("role_allowed_for_table_transfer")
             ),
             "role_allowed_for_billing": _has_role(
                 user_roles, pos_profile.role_allowed_for_billing
@@ -2537,8 +2544,8 @@ def table_transfer(table, newTable, invoice):
         frappe.throw(_("Not permitted to transfer this order"), frappe.PermissionError)
 
     # Explicit server-side transfer-permission check (POS Profile
-    # transfer_role_permissions) — the frontend's canCaptainTransfer() is UX
-    # only and must not be relied on for authorization.
+    # role_allowed_for_table_transfer) — the frontend's canTableTransfer() is
+    # UX only and must not be relied on for authorization.
     if not pos_invoice.pos_profile:
         frappe.throw(
             _("Cannot verify transfer permission: order has no POS Profile."),
@@ -2546,7 +2553,7 @@ def table_transfer(table, newTable, invoice):
         )
 
     pos_profile_doc = frappe.get_doc("POS Profile", pos_invoice.pos_profile)
-    if not _has_role(frappe.get_roles(), pos_profile_doc.transfer_role_permissions):
+    if not _has_role(frappe.get_roles(), pos_profile_doc.get("role_allowed_for_table_transfer")):
         frappe.throw(
             _("You are not permitted to transfer tables."),
             frappe.PermissionError,
@@ -2603,6 +2610,54 @@ def table_transfer(table, newTable, invoice):
     publish_table_occupancy_updates([current_table.name, new_table.name])
 
 
+# Only these roles can be picked as the new captain of an order.
+CAPTAIN_TRANSFER_TARGET_ROLES = ("URY Cashier", "URY Captain", "URY Manager")
+
+
+@frappe.whitelist()
+def get_captain_transfer_candidates(search=None, exclude=None, limit=20):
+    """Enabled users on the session user's branch (Branch.user rows) who hold
+    URY Cashier, URY Captain or URY Manager: the captain-transfer picker list.
+
+    captain_transfer() re-checks role, branch, table-order restriction and
+    (multi-cashier) room on submit; this only narrows what the UI offers.
+    """
+    branch = getBranch()
+    if not branch:
+        return []
+
+    limit = max(1, min(cint(limit) or 20, 100))
+    search = (search or "").strip()
+
+    URYUser = frappe.qb.DocType("URY User")
+    User = frappe.qb.DocType("User")
+    HasRole = frappe.qb.DocType("Has Role")
+
+    query = (
+        frappe.qb.from_(User)
+        .inner_join(URYUser)
+        .on((URYUser.user == User.name) & (URYUser.parenttype == "Branch") & (URYUser.parent == branch))
+        .inner_join(HasRole)
+        .on((HasRole.parent == User.name) & (HasRole.parenttype == "User"))
+        .select(User.name, User.full_name)
+        .distinct()
+        .where(User.enabled == 1)
+        .where(HasRole.role.isin(CAPTAIN_TRANSFER_TARGET_ROLES))
+        .orderby(User.full_name)
+        .limit(limit)
+    )
+    if exclude:
+        query = query.where(User.name != exclude)
+    if search:
+        pattern = f"%{search}%"
+        query = query.where(User.name.like(pattern) | User.full_name.like(pattern))
+
+    return [
+        {"name": row.name, "full_name": row.full_name or row.name}
+        for row in query.run(as_dict=True)
+    ]
+
+
 @frappe.whitelist()
 def captain_transfer(currentCaptain, newCaptain, invoice):
     pos_invoice_doc = frappe.get_doc("POS Invoice", invoice)
@@ -2620,8 +2675,8 @@ def captain_transfer(currentCaptain, newCaptain, invoice):
 
     pos_profile_doc = frappe.get_doc("POS Profile", pos_profile)
 
-    # Transfer-role authorization (POS Profile transfer_role_permissions),
-    # same field/helper as table_transfer().
+    # Transfer-role authorization (POS Profile transfer_role_permissions).
+    # Table transfer uses its own list (role_allowed_for_table_transfer).
     if not _has_role(frappe.get_roles(), pos_profile_doc.transfer_role_permissions):
         frappe.throw(
             _("You are not permitted to transfer captains."),
@@ -2656,6 +2711,11 @@ def captain_transfer(currentCaptain, newCaptain, invoice):
     # whether a role may take table orders at all, rather than hard-coding a
     # role name.
     new_captain_roles = frappe.get_roles(newCaptain)
+    if not set(new_captain_roles) & set(CAPTAIN_TRANSFER_TARGET_ROLES):
+        frappe.throw(
+            _("The selected user must have the URY Cashier, URY Captain or URY Manager role."),
+            frappe.PermissionError,
+        )
     if _has_role(new_captain_roles, pos_profile_doc.role_restricted_for_table_order):
         frappe.throw(
             _("The selected user is not permitted to take table orders."),
