@@ -129,6 +129,7 @@ type StubOpts = {
   canSettlePayment?: boolean
   canTakeawayOrder?: boolean
   canTransferCaptain?: boolean
+  canTransferTable?: boolean
   contextError?: string | null
 }
 
@@ -169,7 +170,7 @@ function stubContext(opts: StubOpts = {}) {
       canApplyDiscount: false,
       canCancelOrder: false,
       canTransferCaptain: opts.canTransferCaptain ?? false,
-      canTransferTable: false,
+      canTransferTable: opts.canTransferTable ?? false,
       canPrintBill: true,
       canReprintKot: false,
     },
@@ -630,7 +631,7 @@ describe('TablesPage actions menu', () => {
 
   it('exposes transfer table and transfer captain for an occupied table', async () => {
     const user = userEvent.setup()
-    stubContext({ canTransferCaptain: true, canAccessOther: true })
+    stubContext({ canTransferCaptain: true, canTransferTable: true, canAccessOther: true })
     getTables.mockResolvedValue([
       {
         name: 'T9',
@@ -671,7 +672,7 @@ describe('TablesPage actions menu', () => {
 
   it('hides captain transfer without the capability', async () => {
     const user = userEvent.setup()
-    stubContext({ canTransferCaptain: false, canAccessOther: true })
+    stubContext({ canTransferCaptain: false, canTransferTable: true, canAccessOther: true })
     getTables.mockResolvedValue([
       {
         name: 'T9',
@@ -707,6 +708,46 @@ describe('TablesPage actions menu', () => {
 
     expect(screen.getByRole('button', { name: 'Transfer table' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Transfer captain' })).not.toBeInTheDocument()
+  })
+
+  it('hides transfer table without the table-transfer capability', async () => {
+    const user = userEvent.setup()
+    stubContext({ canTransferCaptain: true, canTransferTable: false, canAccessOther: true })
+    getTables.mockResolvedValue([
+      {
+        name: 'T9',
+        occupied: 1,
+        latest_invoice_time: '2026-09-08 10:00:00',
+        is_take_away: 0,
+        restaurant_room: 'Hall A',
+        table_shape: 'Square',
+      },
+    ])
+    getActiveTableOrders.mockResolvedValue(
+      new Map([
+        [
+          'T9',
+          {
+            invoiceName: 'INV-9',
+            waiter: 'captain1',
+            grandTotal: 40,
+            invoicePrinted: false,
+          },
+        ],
+      ])
+    )
+    getUserFullNames.mockResolvedValue(new Map())
+
+    render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /T9/i })).toBeInTheDocument()
+    })
+
+    await user.click(screen.getAllByRole('button', { name: 'Table actions' })[0])
+
+    expect(screen.queryByRole('button', { name: 'Transfer table' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Transfer captain' })).toBeInTheDocument()
   })
 
   it('runs merge from the table actions menu', async () => {

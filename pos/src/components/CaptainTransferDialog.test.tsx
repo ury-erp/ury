@@ -3,19 +3,15 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 
-const { mockDbGetDocList } = vi.hoisted(() => {
+const { mockGetCandidates } = vi.hoisted(() => {
   return {
-    mockDbGetDocList: vi.fn(),
+    mockGetCandidates: vi.fn(),
   };
 });
 
-vi.mock("@ury/core", () => {
-  return {
-    db: {
-      getDocList: mockDbGetDocList,
-    },
-  };
-});
+vi.mock("../lib/order-api", () => ({
+  getCaptainTransferCandidates: mockGetCandidates,
+}));
 
 vi.mock("@ury/ui", () => ({
   UserPickerDialog: ({
@@ -95,7 +91,7 @@ import CaptainTransferDialog from "./CaptainTransferDialog";
 
 describe("CaptainTransferDialog", () => {
   beforeEach(() => {
-    mockDbGetDocList.mockResolvedValue([
+    mockGetCandidates.mockResolvedValue([
       { name: "user2", full_name: "User Two" },
       { name: "user3", full_name: "User Three" },
     ]);
@@ -226,7 +222,7 @@ describe("CaptainTransferDialog", () => {
   });
 
   it("handles empty search results", async () => {
-    mockDbGetDocList.mockResolvedValueOnce([]);
+    mockGetCandidates.mockResolvedValueOnce([]);
 
     render(
       <CaptainTransferDialog
@@ -243,7 +239,7 @@ describe("CaptainTransferDialog", () => {
   });
 
   it("handles db errors gracefully", async () => {
-    mockDbGetDocList.mockRejectedValueOnce(new Error("Database error"));
+    mockGetCandidates.mockRejectedValueOnce(new Error("Database error"));
 
     render(
       <CaptainTransferDialog
@@ -257,6 +253,23 @@ describe("CaptainTransferDialog", () => {
     await waitFor(() => {
       const errorElements = screen.queryAllByText(/Database error|tables.transfer_failed/);
       expect(errorElements.length).toBeGreaterThanOrEqual(0);
+    });
+  });
+
+  it("loads candidates from the server, excluding the current captain", async () => {
+    render(
+      <CaptainTransferDialog
+        open={true}
+        onOpenChange={vi.fn()}
+        currentCaptain="user1"
+        onConfirm={vi.fn()}
+      />
+    );
+
+    await waitFor(() => {
+      expect(mockGetCandidates).toHaveBeenCalledWith(
+        expect.objectContaining({ search: "", exclude: "user1" })
+      );
     });
   });
 });

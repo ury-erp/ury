@@ -66,6 +66,7 @@ export interface PosProfileFull {
   role_allowed_for_billing: RolePermission[];
   role_restricted_for_table_order?: RolePermission[];
   transfer_role_permissions?: RolePermission[];
+  role_allowed_for_table_transfer?: RolePermission[];
   paid_limit?: number;
   show_image?: number;
   /** Per-order-type default customer (POS Profile "Order Type Default Customers"), keyed by order type. */

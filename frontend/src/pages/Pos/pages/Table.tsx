@@ -13,7 +13,7 @@ import { DINE_IN } from '../data/order-types';
 import { captainTransfer, getTableOrder, tableTransfer } from '../lib/order-api';
 import { printOrder } from '../lib/print';
 import { resolvePrintFormat } from '../lib/invoice-api';
-import { applyTableOccupancyUpdate, canCaptainTransfer, isUserRestrictedFromTableOrders, subscribeTableOccupancy, type TableOccupancyUpdate } from '@ury/core';
+import { applyTableOccupancyUpdate, canCaptainTransfer, canTableTransfer, isUserRestrictedFromTableOrders, subscribeTableOccupancy, type TableOccupancyUpdate } from '@ury/core';
 import { showToast } from '@ury/ui';
 import { t } from '../i18n';
 import LayoutView from '../components/LayoutView';
@@ -29,6 +29,7 @@ const TableView = () => {
   const { posProfile, setSelectedTable, setSelectedOrderType } = usePOSStore();
   const user = useRootStore((state) => state.user);
   const showCaptainTransfer = canCaptainTransfer(user, posProfile);
+  const hasTableTransferRole = canTableTransfer(user, posProfile);
 
   const branch = posProfile?.branch ?? null;
 
@@ -427,7 +428,7 @@ const TableView = () => {
     const mergeMembers = getMergeGroupMembers(table, tables);
     const mergeGroupLabel =
       mergeMembers.length > 1 ? formatMergedTableLabelFromGroup(mergeMembers) : undefined;
-    const canTransferTable = table.occupied === 1 && mergeMembers.length <= 1;
+    const canTransferTable = hasTableTransferRole && table.occupied === 1 && mergeMembers.length <= 1;
 
     return (
     <TableCard

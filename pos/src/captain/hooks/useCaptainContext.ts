@@ -78,6 +78,7 @@ const buildCapabilityProfileShim = (
       Boolean(profile?.role_restricted_for_table_order)
     ),
     transfer_role_permissions: asRows(Boolean(profile?.transfer_role_permissions)),
+    role_allowed_for_table_transfer: asRows(Boolean(profile?.role_allowed_for_table_transfer)),
     waiter: '',
     cashier: '',
     print_format: null,

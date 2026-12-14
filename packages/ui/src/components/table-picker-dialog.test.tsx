@@ -83,4 +83,23 @@ describe("TablePickerDialog", () => {
     )
     expect(namesInOrder).toEqual(["table2", "Table10", "table3"])
   })
+
+  it("keeps the footer outside the scrolling list so Transfer stays visible", () => {
+    const dialog = renderDialog(
+      Array.from({ length: 40 }, (_, i) => ({ name: `T${i + 1}`, room: "Main" }))
+    )
+
+    const list = within(dialog).getByTestId("picker-dialog-list")
+    const footer = within(dialog).getByTestId("picker-dialog-footer")
+    const confirm = within(dialog).getByRole("button", { name: "Transfer" })
+
+    expect(list.className).toContain("overflow-y-auto")
+    // The dialog panel itself must not scroll, or the footer scrolls away.
+    const panel = footer.parentElement as HTMLElement
+    expect(panel.className).toContain("flex-col")
+    expect(panel.className).not.toContain("overflow-y-auto")
+    expect(list.contains(footer)).toBe(false)
+    expect(footer.contains(confirm)).toBe(true)
+    expect(list.contains(within(dialog).getByText("T40"))).toBe(true)
+  })
 })

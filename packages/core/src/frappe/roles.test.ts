@@ -1,6 +1,7 @@
 import {
   isUserRestrictedFromTableOrders,
   canCaptainTransfer,
+  canTableTransfer,
   derivePOSCapabilities,
 } from './roles';
 import type { User, PosProfileCombined } from '../types';
@@ -156,6 +157,30 @@ const cases: Case[] = [
       };
       const caps = derivePOSCapabilities(captainUser, transferProfile);
       return caps.canTransferCaptain === canCaptainTransfer(captainUser, transferProfile);
+    },
+  },
+
+  // canTransferTable reads role_allowed_for_table_transfer, not the captain list
+  {
+    label: 'canTransferTable follows role_allowed_for_table_transfer only',
+    run: () => {
+      const captainOnly: PosProfileCombined = {
+        ...baseProfile,
+        transfer_role_permissions: [rolePermission('URY Captain')],
+      };
+      const tableOnly: PosProfileCombined = {
+        ...baseProfile,
+        role_allowed_for_table_transfer: [rolePermission('URY Captain')],
+      };
+      const captainCaps = derivePOSCapabilities(captainUser, captainOnly);
+      const tableCaps = derivePOSCapabilities(captainUser, tableOnly);
+      return (
+        captainCaps.canTransferCaptain === true &&
+        captainCaps.canTransferTable === false &&
+        tableCaps.canTransferTable === true &&
+        tableCaps.canTransferCaptain === false &&
+        canTableTransfer(captainUser, tableOnly) === true
+      );
     },
   },
 

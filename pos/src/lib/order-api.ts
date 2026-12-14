@@ -288,3 +288,29 @@ export function isLastItemCannotBeRemovedError(message: string | null | undefine
   if (!message) return false;
   return /only item on invoice/i.test(message);
 }
+
+export interface CaptainTransferCandidate {
+  name: string;
+  full_name: string;
+}
+
+/**
+ * Users the current order can be handed to: enabled users on the session
+ * user's branch with URY Cashier, URY Captain or URY Manager.
+ * captain_transfer() re-checks eligibility on submit.
+ */
+export const getCaptainTransferCandidates = async (opts?: {
+  search?: string;
+  exclude?: string;
+  limit?: number;
+}): Promise<CaptainTransferCandidate[]> => {
+  const response = await call.get<{ message: CaptainTransferCandidate[] }>(
+    'ury.ury.doctype.ury_order.ury_order.get_captain_transfer_candidates',
+    {
+      search: opts?.search ?? '',
+      exclude: opts?.exclude ?? '',
+      limit: opts?.limit ?? 20,
+    }
+  );
+  return response.message ?? [];
+};

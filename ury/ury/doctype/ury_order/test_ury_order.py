@@ -19,7 +19,11 @@ from ury.ury.api.ury_stock_policy import StockPolicy
 from unittest.mock import patch, MagicMock
 from ury.ury.doctype.ury_order.ury_order import get_order_invoice
 from ury.ury.doctype.ury_order.ury_order import get_table_order_context, get_captain_context
-from ury.ury.doctype.ury_order.ury_order import table_transfer, captain_transfer
+from ury.ury.doctype.ury_order.ury_order import (
+    captain_transfer,
+    get_captain_transfer_candidates,
+    table_transfer,
+)
 
 def _branch_settings(**overrides):
     """Shape returned by `get_branch_settings` (one Branch `get_value(as_dict=True)`)."""
@@ -923,6 +927,7 @@ def _role_rows(*roles):
 
 def _make_pos_profile(
     transfer_role_permissions=(),
+    role_allowed_for_table_transfer=(),
     role_allowed_for_billing=(),
     role_restricted_for_table_order=(),
     remove_items=0,
@@ -934,6 +939,17 @@ def _make_pos_profile(
     profile = MagicMock()
     profile.name = name
     profile.transfer_role_permissions = _role_rows(*transfer_role_permissions)
+    profile.role_allowed_for_table_transfer = _role_rows(*role_allowed_for_table_transfer)
+    # Production code reads the table-transfer list via .get() so profiles
+    # that have not migrated yet do not raise; route that key to the rows.
+    default_get = profile.get
+
+    def _get(key, *args):
+        if key == "role_allowed_for_table_transfer":
+            return profile.role_allowed_for_table_transfer
+        return default_get(key, *args)
+
+    profile.get = MagicMock(side_effect=_get)
     profile.role_allowed_for_billing = _role_rows(*role_allowed_for_billing)
     profile.role_restricted_for_table_order = _role_rows(*role_restricted_for_table_order)
     profile.remove_items = remove_items
@@ -1343,7 +1359,26 @@ class TestGetTableOrderContext(FrappeTestCase):
         self.assertFalse(result["assignment"]["is_mine"])
         self.assertTrue(result["permissions"]["view"])
         self.assertTrue(result["permissions"]["modify"])
+        # Captain-transfer roles no longer grant table transfer.
+        self.assertFalse(result["permissions"]["transfer_table"])
+
+    def test_transfer_table_follows_table_transfer_roles(self):
+        """permissions.transfer_table comes from role_allowed_for_table_transfer."""
+        table_doc = self._table_doc()
+        invoice_doc = self._invoice_doc(waiter="manager@example.com")
+        pos_profile = _make_pos_profile(role_allowed_for_table_transfer=["URY Manager"])
+
+        result = self._run(
+            session_user="manager@example.com",
+            table_doc=table_doc,
+            invoice_doc=invoice_doc,
+            pos_profile=pos_profile,
+            user_roles=["URY Manager"],
+        )
+
+        self.assertTrue(result["permissions"]["modify"])
         self.assertTrue(result["permissions"]["transfer_table"])
+        self.assertFalse(result["permissions"]["transfer_captain"])
 
     def test_cashier_can_access_any_table(self):
         table_doc = self._table_doc()
@@ -1388,6 +1423,10 @@ class TestGetTableOrderContext(FrappeTestCase):
 
 
 class TestGetCaptainContext(FrappeTestCase):
+    @patch(
+        "ury.ury.doctype.ury_order.ury_order.get_default_customer_config",
+        return_value={},
+    )
     @patch("ury.ury.doctype.ury_order.ury_order.posOpening")
     @patch("ury.ury.doctype.ury_order.ury_order.getRoom")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.exists")
@@ -1404,6 +1443,7 @@ class TestGetCaptainContext(FrappeTestCase):
         mock_db_exists,
         mock_getRoom,
         mock_posOpening,
+        _mock_default_customer_config,
     ):
         mock_session.user = "captain@example.com"
         mock_getBranch.return_value = "Test Branch"
@@ -1423,6 +1463,7 @@ class TestGetCaptainContext(FrappeTestCase):
         self.assertEqual(result["branch"], "Test Branch")
         self.assertEqual(result["rooms"], [{"name": "Main Hall", "branch": "Test Branch"}])
         self.assertFalse(result["role_restricted_for_table_order"])
+        self.assertFalse(result["pos_profile"]["role_allowed_for_table_transfer"])
         self.assertEqual(result["opening_state"], {"pos_open": True})
         self.assertIn("pos_profile", result)
         self.assertEqual(result["pos_profile"]["name"], "Test POS Profile")
@@ -1872,8 +1913,45 @@ class TestGetOrderInvoiceOwnership(FrappeTestCase):
 
 
 class TestTableTransfer(FrappeTestCase):
-    """Phase 3: table_transfer() previously had no server-side transfer-role
-    check at all, relying entirely on the frontend's canCaptainTransfer()."""
+    """table_transfer() is authorized server-side by the POS Profile's
+    role_allowed_for_table_transfer list (not transfer_role_permissions)."""
+
+    def _get_doc_side_effect(self, pos_profile, current_table, new_table, pos_invoice):
+        def get_doc_side_effect(doctype, name=None):
+            if doctype == "URY Table" and name == "T1":
+                return current_table
+            if doctype == "URY Table" and name == "T2":
+                return new_table
+            if doctype == "POS Invoice":
+                return pos_invoice
+            if doctype == "POS Profile":
+                return pos_profile
+            raise AssertionError(f"Unexpected frappe.get_doc({doctype!r}, {name!r})")
+
+        return get_doc_side_effect
+
+    @patch("ury.ury.doctype.ury_order.ury_order._get_merge_cluster")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_roles")
+    def test_denied_with_only_captain_transfer_role(
+        self, mock_get_roles, mock_get_doc, mock_has_permission, mock_merge_cluster
+    ):
+        current_table = MagicMock(branch="Test Branch")
+        new_table = MagicMock(branch="Test Branch", occupied=0)
+        pos_invoice = MagicMock(pos_profile="Test POS Profile")
+        pos_profile = _make_pos_profile(transfer_role_permissions=["URY Manager"])
+
+        mock_get_doc.side_effect = self._get_doc_side_effect(
+            pos_profile, current_table, new_table, pos_invoice
+        )
+        mock_has_permission.return_value = True
+        mock_get_roles.return_value = ["URY Manager"]
+
+        with self.assertRaises(frappe.PermissionError) as context:
+            table_transfer("T1", "T2", "POS-INV-1")
+        self.assertIn("not permitted to transfer tables", str(context.exception))
+        mock_merge_cluster.assert_not_called()
 
     @patch("ury.ury.doctype.ury_order.ury_order._get_merge_cluster")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
@@ -1912,13 +1990,14 @@ class TestTableTransfer(FrappeTestCase):
         self.assertIn("not permitted to transfer tables", str(context.exception))
         mock_merge_cluster.assert_not_called()
 
+    @patch("ury.ury.doctype.ury_order.ury_order.publish_table_occupancy_updates")
     @patch("ury.ury.doctype.ury_order.ury_order.change_table_in_kot")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.set_value")
     @patch("ury.ury.doctype.ury_order.ury_order._get_merge_cluster")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_roles")
-    def test_allowed_with_transfer_role(
+    def test_allowed_with_table_transfer_role(
         self,
         mock_get_roles,
         mock_get_doc,
@@ -1926,6 +2005,7 @@ class TestTableTransfer(FrappeTestCase):
         mock_merge_cluster,
         mock_set_value,
         mock_change_kot,
+        _mock_publish_occupancy,
     ):
         current_table = MagicMock()
         current_table.branch = "Test Branch"
@@ -1939,7 +2019,7 @@ class TestTableTransfer(FrappeTestCase):
         pos_invoice.name = "POS-INV-1"
         pos_invoice.branch = "Test Branch"
 
-        pos_profile = _make_pos_profile(transfer_role_permissions=["URY Manager"])
+        pos_profile = _make_pos_profile(role_allowed_for_table_transfer=["URY Manager"])
 
         def get_doc_side_effect(doctype, name=None):
             if doctype == "URY Table" and name == "T1":
@@ -2062,6 +2142,33 @@ class TestCaptainTransfer(FrappeTestCase):
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_roles")
+    def test_denied_target_without_pos_role(self, mock_get_roles, mock_get_doc, mock_has_permission, mock_sql):
+        pos_invoice = self._pos_invoice()
+        pos_profile = _make_pos_profile(transfer_role_permissions=["URY Manager"])
+
+        def get_doc_side_effect(doctype, name=None):
+            if doctype == "POS Invoice":
+                return pos_invoice
+            if doctype == "POS Profile":
+                return pos_profile
+            raise AssertionError(f"Unexpected frappe.get_doc({doctype!r}, {name!r})")
+
+        mock_get_doc.side_effect = get_doc_side_effect
+        mock_has_permission.return_value = True
+        mock_get_roles.side_effect = (
+            lambda user=None: ["Stock User"] if user == "clerk@example.com" else ["URY Manager"]
+        )
+        mock_sql.return_value = [{"room": "Main Hall"}]
+
+        with self.assertRaises(frappe.PermissionError) as context:
+            captain_transfer("captain_a@example.com", "clerk@example.com", "POS-INV-1")
+        self.assertIn("URY Cashier, URY Captain or URY Manager", str(context.exception))
+        pos_invoice.save.assert_not_called()
+
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.sql")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_roles")
     def test_allowed(self, mock_get_roles, mock_get_doc, mock_has_permission, mock_sql):
         pos_invoice = self._pos_invoice(restaurant_table="T1")
         pos_profile = _make_pos_profile(transfer_role_permissions=["URY Manager"])
@@ -2092,6 +2199,64 @@ class TestCaptainTransfer(FrappeTestCase):
 
         self.assertEqual(pos_invoice.waiter, "captain_b@example.com")
         pos_invoice.save.assert_called_once()
+
+
+class TestCaptainTransferCandidates(FrappeTestCase):
+    """get_captain_transfer_candidates() lists only enabled branch users with a
+    URY Cashier / URY Captain / URY Manager role."""
+
+    BRANCH = "_Test Captain Candidates Branch"
+
+    def setUp(self):
+        if not frappe.db.exists("Branch", self.BRANCH):
+            frappe.get_doc({"doctype": "Branch", "branch": self.BRANCH}).insert(
+                ignore_permissions=True, ignore_mandatory=True
+            )
+        self.users = {
+            "_tcc.captain@example.com": ["URY Captain"],
+            "_tcc.cashier@example.com": ["URY Cashier"],
+            "_tcc.manager@example.com": ["URY Manager"],
+            "_tcc.clerk@example.com": ["Stock User"],
+            "_tcc.disabled@example.com": ["URY Captain"],
+        }
+        for email, roles in self.users.items():
+            if not frappe.db.exists("User", email):
+                frappe.get_doc(
+                    {
+                        "doctype": "User",
+                        "email": email,
+                        "first_name": email.split("@")[0],
+                        "send_welcome_email": 0,
+                        "roles": [{"role": r} for r in roles],
+                    }
+                ).insert(ignore_permissions=True)
+            frappe.get_doc(
+                {
+                    "doctype": "URY User",
+                    "parent": self.BRANCH,
+                    "parenttype": "Branch",
+                    "parentfield": "user",
+                    "user": email,
+                }
+            ).db_insert()
+        frappe.db.set_value("User", "_tcc.disabled@example.com", "enabled", 0)
+
+    def tearDown(self):
+        frappe.db.rollback()
+
+    def _names(self, **kwargs):
+        with patch("ury.ury.doctype.ury_order.ury_order.getBranch", return_value=self.BRANCH):
+            return {row["name"] for row in get_captain_transfer_candidates(**kwargs)}
+
+    def test_only_pos_roles_listed(self):
+        self.assertEqual(
+            self._names(),
+            {"_tcc.captain@example.com", "_tcc.cashier@example.com", "_tcc.manager@example.com"},
+        )
+
+    def test_exclude_and_search(self):
+        self.assertNotIn("_tcc.captain@example.com", self._names(exclude="_tcc.captain@example.com"))
+        self.assertEqual(self._names(search="cashier"), {"_tcc.cashier@example.com"})
 
 
 class _FakeRow:

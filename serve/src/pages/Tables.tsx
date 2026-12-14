@@ -64,6 +64,7 @@ export default function TablesPage() {
   const currentUser = context?.user ?? null
   const canAccessOther = Boolean(capabilities?.canAccessOtherCaptainsTables)
   const canTransferCaptain = Boolean(capabilities?.canTransferCaptain)
+  const hasTableTransferRole = Boolean(capabilities?.canTransferTable)
   const multipleCashier = Boolean(context?.pos_profile?.custom_enable_multiple_cashier)
 
   // Attention badge threshold comes from the REAL cached POS Profile in the
@@ -587,7 +588,9 @@ export default function TablesPage() {
               const mergePartners = getMergeGroupMembers(table, tables).filter((n) => n !== table.name)
               const { showMerge, showUnmerge } = getTableMergeActions(table, tables)
               const canTransferTable =
-                table.occupied === 1 && getMergeGroupMembers(table, tables).length <= 1
+                hasTableTransferRole &&
+                table.occupied === 1 &&
+                getMergeGroupMembers(table, tables).length <= 1
               return (
                 <CaptainTableCard
                   key={table.name}
