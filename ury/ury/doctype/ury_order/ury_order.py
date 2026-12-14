@@ -360,21 +360,37 @@ def _reconcile_invoice_merged_tables(invoice, persist=False):
     return invoice
 
 
+def _table_in_invoice(row, table):
+    """Exact membership: the table is the invoice's own table or one of its merged partners."""
+    return row.get("restaurant_table") == table or table in _parse_merged_with(row.get("custom_merged_tables"))
+
+
+def _invoices_holding_table(table, exclude=None, unprinted_only=False, extra_filters=None):
+    """Draft POS Invoices that hold `table`, newest first, matched exactly (not by substring)."""
+    if not table:
+        return []
+    filters = {"docstatus": 0}
+    if unprinted_only:
+        filters["invoice_printed"] = 0
+    if extra_filters:
+        filters.update(extra_filters)
+    excluded = {name for name in (exclude or []) if name}
+    rows = frappe.get_all(
+        "POS Invoice",
+        filters=filters,
+        or_filters={
+            "restaurant_table": table,
+            # Prefilter only; _table_in_invoice drops substring hits such as T1 inside T12.
+            "custom_merged_tables": ["like", f"%{table}%"],
+        },
+        fields=["name", "restaurant_table", "custom_merged_tables", "invoice_printed"],
+        order_by="creation desc",
+    )
+    return [row for row in rows if row.name not in excluded and _table_in_invoice(row, table)]
+
+
 def _open_invoice_names_for_table(table):
-    names = set()
-    for row in frappe.get_all(
-        "POS Invoice",
-        filters={"docstatus": 0, "restaurant_table": table},
-        fields=["name"],
-    ):
-        names.add(row.name)
-    for row in frappe.get_all(
-        "POS Invoice",
-        filters={"docstatus": 0, "custom_merged_tables": ["like", f"%{table}%"]},
-        fields=["name"],
-    ):
-        names.add(row.name)
-    return names
+    return {row.name for row in _invoices_holding_table(table)}
 
 
 def _reconcile_open_invoices_for_tables(table_names):
@@ -416,6 +432,30 @@ def release_merge_cluster_tables(table_or_tables, commit=True):
     if commit:
         frappe.db.commit()
 
+
+# Occupancy only: keeps table merge links (merged_with) intact.
+TABLE_OCCUPANCY_RELEASE_FIELDS = {"occupied": 0, "latest_invoice_time": None}
+
+
+def release_tables_without_open_order(tables, exclude_invoices=None, fields=None):
+    """Free tables unless another open, unprinted draft order still holds them.
+
+    Used by release paths for one invoice (submit, cancel, delete, bill print). An older
+    invoice settled or reprinted after a new order was taken on the same table must not
+    free that table. `fields` defaults to TABLE_RELEASE_FIELDS (also clears merge links).
+    """
+    fields = fields or TABLE_RELEASE_FIELDS
+    released = []
+    for table in dict.fromkeys(t for t in (tables or []) if t):
+        if _invoices_holding_table(table, exclude=exclude_invoices, unprinted_only=True):
+            continue
+        frappe.db.set_value("URY Table", table, fields, update_modified=False)
+        released.append(table)
+
+    publish_table_occupancy_updates(released)
+    return released
+
+
 @frappe.whitelist()
 def release_tables_after_print(invoice):
 
@@ -432,18 +472,9 @@ def release_tables_after_print(invoice):
         invoice_doc.custom_merged_tables,
     )
 
-    for table in tables:
-
-        frappe.db.set_value(
-            "URY Table",
-            table,
-            {
-                "occupied": 0,
-                "latest_invoice_time": None,
-            },
-        )
-
-    publish_table_occupancy_updates(tables)
+    release_tables_without_open_order(
+        tables, exclude_invoices=[invoice_doc.name], fields=TABLE_OCCUPANCY_RELEASE_FIELDS
+    )
     frappe.db.commit()
 
     return True
@@ -890,18 +921,13 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
             frappe.throw(frappe._("Not permitted to view orders outside your active branch"), frappe.PermissionError)
 
     if table:
-        filters = {"docstatus": 0}
+        extra_filters = {}
         if invoiceNo:
-            filters["name"] = invoiceNo
+            extra_filters["name"] = invoiceNo
         elif is_payment != "Payments":
-            filters["invoice_printed"] = 0
+            extra_filters["invoice_printed"] = 0
 
-        or_filters = {
-            "restaurant_table": table,
-            "custom_merged_tables": ["like", f"%{table}%"]
-        }
-
-        invoices = frappe.get_all("POS Invoice", filters=filters, or_filters=or_filters, limit=1)
+        invoices = _invoices_holding_table(table, extra_filters=extra_filters)
         invoice_name = invoices[0].name if invoices else None
         branch, menu_name, _unused = get_restaurant_and_menu_name(table)
 
