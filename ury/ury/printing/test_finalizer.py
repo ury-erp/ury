@@ -82,6 +82,16 @@ class TestPrintJobFinalizer(FrappeTestCase):
         )
         self.monitor_redis_patch.start()
         self.finalizer_redis_patch.start()
+        # Cluster lookup and commit hit the DB; a table is its own one-member group here.
+        group_patch = patch(
+            "ury.ury.printing.finalizer._get_table_group",
+            side_effect=lambda table: [table],
+        )
+        group_patch.start()
+        self.addCleanup(group_patch.stop)
+        commit_patch = patch("ury.ury.printing.finalizer.frappe.db.commit")
+        commit_patch.start()
+        self.addCleanup(commit_patch.stop)
 
     def tearDown(self):
         self.finalizer_redis_patch.stop()
@@ -104,7 +114,7 @@ class TestPrintJobFinalizer(FrappeTestCase):
         return metadata
 
     @patch("ury.ury.printing.finalizer.frappe.publish_realtime")
-    @patch("ury.ury.printing.finalizer.release_merge_cluster_tables")
+    @patch("ury.ury.printing.finalizer.release_tables_without_open_order")
     @patch("ury.ury.printing.finalizer.frappe.db.set_value")
     def test_finalize_completed_sets_invoice_printed_and_releases_table(
         self,
@@ -126,7 +136,7 @@ class TestPrintJobFinalizer(FrappeTestCase):
         mock_db_set_value.assert_called_once_with(
             "POS Invoice", "INV-001", "invoice_printed", 1
         )
-        mock_release_tables.assert_called_once_with("T-01")
+        mock_release_tables.assert_called_once_with(["T-01"], exclude_invoices=["INV-001"])
 
         mock_publish.assert_called_once()
         event, payload = mock_publish.call_args.args
@@ -135,7 +145,7 @@ class TestPrintJobFinalizer(FrappeTestCase):
         self.assertEqual(payload["print_job_id"], job_id)
 
     @patch("ury.ury.printing.finalizer.frappe.publish_realtime")
-    @patch("ury.ury.printing.finalizer.release_merge_cluster_tables")
+    @patch("ury.ury.printing.finalizer.release_tables_without_open_order")
     @patch("ury.ury.printing.finalizer.frappe.db.set_value")
     def test_finalize_completed_without_table_does_not_release(
         self,
@@ -159,7 +169,7 @@ class TestPrintJobFinalizer(FrappeTestCase):
         self.assertEqual(event, "invoice_print_completed")
 
     @patch("ury.ury.printing.finalizer.frappe.publish_realtime")
-    @patch("ury.ury.printing.finalizer.release_merge_cluster_tables")
+    @patch("ury.ury.printing.finalizer.release_tables_without_open_order")
     @patch("ury.ury.printing.finalizer.frappe.db.set_value")
     def test_finalize_is_idempotent(
         self,
@@ -185,7 +195,7 @@ class TestPrintJobFinalizer(FrappeTestCase):
 
     @patch("ury.ury.printing.finalizer.notify_print_failure")
     @patch("ury.ury.printing.finalizer.frappe.publish_realtime")
-    @patch("ury.ury.printing.finalizer.release_merge_cluster_tables")
+    @patch("ury.ury.printing.finalizer.release_tables_without_open_order")
     @patch("ury.ury.printing.finalizer.frappe.db.set_value")
     def test_finalize_failed_keeps_invoice_unprinted_and_table_occupied(
         self,
@@ -229,7 +239,7 @@ class TestPrintJobFinalizer(FrappeTestCase):
         self.assertEqual(mock_publish.call_args.kwargs.get("user"), "Administrator")
 
     @patch("ury.ury.printing.finalizer.frappe.publish_realtime")
-    @patch("ury.ury.printing.finalizer.release_merge_cluster_tables")
+    @patch("ury.ury.printing.finalizer.release_tables_without_open_order")
     @patch("ury.ury.printing.finalizer.frappe.db.set_value")
     def test_finalize_canceled_and_unknown_keep_invoice_unprinted(
         self,
@@ -259,7 +269,7 @@ class TestPrintJobFinalizer(FrappeTestCase):
             self.assertEqual(payload["reason"], "vanished")
 
     @patch("ury.ury.printing.finalizer.frappe.publish_realtime")
-    @patch("ury.ury.printing.finalizer.release_merge_cluster_tables")
+    @patch("ury.ury.printing.finalizer.release_tables_without_open_order")
     @patch("ury.ury.printing.finalizer.frappe.db.set_value")
     def test_finalize_completed_without_metadata_is_safe(
         self,

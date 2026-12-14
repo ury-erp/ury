@@ -205,13 +205,51 @@ class TestQzPrintUpdate(FrappeTestCase):
 		mock_invoice = MagicMock()
 		mock_get_doc.return_value = mock_invoice
 
-		mock_db_get_value.side_effect = ["T-01", 0, 1, 0]
+		# table lookup, prior invoice_printed read, post-update validation
+		mock_db_get_value.side_effect = ["T-01", 0, 1]
 
-		with patch("ury.ury.api.ury_print.release_merge_cluster_tables") as mock_release:
+		with patch("ury.ury.api.ury_print.release_tables_without_open_order") as mock_release, \
+			patch("ury.ury.api.ury_print._get_table_group", side_effect=lambda t: [t]), \
+			patch("ury.ury.api.ury_print.frappe.db.commit"):
 			result = qz_print_update("INV-001")
 
 		self.assertEqual(result, {"status": "Success"})
-		mock_release.assert_called_once_with("T-01")
+		mock_release.assert_called_once_with(["T-01"], exclude_invoices=["INV-001"])
+
+	@patch("ury.ury.api.ury_print.frappe.db.set_value")
+	@patch("ury.ury.api.ury_print.frappe.db.get_value")
+	@patch("ury.ury.api.ury_print.frappe.get_doc")
+	def test_qz_print_update_succeeds_when_table_stays_occupied(
+		self, mock_get_doc, mock_db_get_value, mock_db_set_value
+	):
+		"""Invoice printed is the only success criterion: another open unprinted
+		order keeps the table occupied, which must not fail the print."""
+		mock_get_doc.return_value = MagicMock()
+		mock_db_get_value.side_effect = ["T-01", 0, 1]
+
+		with patch("ury.ury.api.ury_print.release_tables_without_open_order", return_value=[]), \
+			patch("ury.ury.api.ury_print._get_table_group", side_effect=lambda t: [t]), \
+			patch("ury.ury.api.ury_print.frappe.db.commit"):
+			result = qz_print_update("INV-001")
+
+		self.assertEqual(result, {"status": "Success"})
+
+	@patch("ury.ury.api.ury_print.frappe.db.set_value")
+	@patch("ury.ury.api.ury_print.frappe.db.get_value")
+	@patch("ury.ury.api.ury_print.frappe.get_doc")
+	def test_qz_print_update_fails_when_invoice_not_marked_printed(
+		self, mock_get_doc, mock_db_get_value, mock_db_set_value
+	):
+		"""Read-back still fails when invoice_printed did not become 1."""
+		mock_get_doc.return_value = MagicMock()
+		mock_db_get_value.side_effect = ["T-01", 0, 0]
+
+		with patch("ury.ury.api.ury_print.release_tables_without_open_order", return_value=[]), \
+			patch("ury.ury.api.ury_print._get_table_group", side_effect=lambda t: [t]), \
+			patch("ury.ury.api.ury_print.frappe.db.commit"):
+			result = qz_print_update("INV-001")
+
+		self.assertEqual(result, {"status": "Failure"})
 
 	@patch("ury.ury.api.ury_print.frappe.db.set_value")
 	@patch("ury.ury.api.ury_print.frappe.db.get_value")
@@ -232,7 +270,9 @@ class TestQzPrintUpdate(FrappeTestCase):
 
 
 class TestPrintPosPage(FrappeTestCase):
-	@patch("ury.ury.api.ury_print.release_merge_cluster_tables")
+	@patch("ury.ury.api.ury_print.frappe.db.commit")
+	@patch("ury.ury.api.ury_print._get_table_group", side_effect=lambda t: [t])
+	@patch("ury.ury.api.ury_print.release_tables_without_open_order")
 	@patch("ury.ury.api.ury_print.frappe.db.set_value")
 	@patch("ury.ury.api.ury_print.frappe.db.get_value")
 	@patch("ury.ury.api.ury_print.frappe.publish_realtime")
@@ -244,6 +284,8 @@ class TestPrintPosPage(FrappeTestCase):
 		mock_db_get_value,
 		mock_db_set_value,
 		mock_release,
+		_mock_group,
+		_mock_commit,
 	):
 		"""Test print_pos_page successfully publishes and updates invoice."""
 		mock_doc = MagicMock()
@@ -263,7 +305,7 @@ class TestPrintPosPage(FrappeTestCase):
 			{"invoice_printed": 1, "custom_printing_time": ANY},
 			update_modified=True,
 		)
-		mock_release.assert_called_once_with("T-01")
+		mock_release.assert_called_once_with(["T-01"], exclude_invoices=["INV-001"])
 
 	@patch("ury.ury.api.ury_print.frappe.db.set_value")
 	@patch("ury.ury.api.ury_print.frappe.db.get_value")
@@ -282,7 +324,7 @@ class TestPrintPosPage(FrappeTestCase):
 
 		mock_db_get_value.side_effect = [(None, "Branch-1", "INV-001"), 0]
 
-		with patch("ury.ury.api.ury_print.release_merge_cluster_tables") as mock_release:
+		with patch("ury.ury.api.ury_print.release_tables_without_open_order") as mock_release:
 			print_pos_page("POS Invoice", "INV-001", "Standard")
 
 		mock_publish.assert_called_once()
@@ -307,7 +349,7 @@ class TestPrintPosPage(FrappeTestCase):
 		# First call: table exists, invoice_printed already 1
 		mock_db_get_value.side_effect = [("T-01", "Branch-1", "INV-001"), 1]
 
-		with patch("ury.ury.api.ury_print.release_merge_cluster_tables") as mock_release:
+		with patch("ury.ury.api.ury_print.release_tables_without_open_order") as mock_release:
 			print_pos_page("POS Invoice", "INV-001", "Standard")
 
 		mock_publish.assert_called_once()

@@ -6,7 +6,7 @@ import os
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
-from ury.ury.doctype.ury_order.ury_order import release_merge_cluster_tables
+from ury.ury.doctype.ury_order.ury_order import _get_table_group, release_tables_without_open_order
 from ury.ury.printing.bill_copies import get_bill_print_copies as _get_bill_print_copies
 
 no_cache = 1
@@ -194,12 +194,12 @@ def qz_print_update(invoice):
                 # Update invoice_printed
                 _mark_invoice_printed(invoice, was_printed=0, update_modified=False)
 
-                release_merge_cluster_tables(table)
-                # Validate both updates
+                release_tables_without_open_order(_get_table_group(table), exclude_invoices=[invoice])
+                frappe.db.commit()
+                # Validate the invoice update; a table kept occupied by another open order is not a failure
                 new_invoice_printed = frappe.db.get_value("POS Invoice", invoice, "invoice_printed")
-                new_table_status = frappe.db.get_value("URY Table", table, "occupied")
-                
-                if new_invoice_printed != 1 or new_table_status != 0:
+
+                if new_invoice_printed != 1:
                     return {"status": "Failure"}
         
         from ury.ury.api.ury_fulfilment_posting_service import trigger_manufacture_on_bill_print
@@ -233,7 +233,8 @@ def print_pos_page(doctype, name, print_format):
         _mark_invoice_printed(name, was_printed=0)
 
         if restaurant_table:
-            release_merge_cluster_tables(restaurant_table)
+            release_tables_without_open_order(_get_table_group(restaurant_table), exclude_invoices=[name])
+            frappe.db.commit()
 
     from ury.ury.api.ury_fulfilment_posting_service import trigger_manufacture_on_bill_print
     trigger_manufacture_on_bill_print(name)

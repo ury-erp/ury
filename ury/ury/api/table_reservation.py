@@ -645,6 +645,8 @@ def sync_branch_table_occupancy(branch=None):
       3. A guest arrival confirmation (status = 'Completed') occurred recently within the active dining window without an order created yet.
     Otherwise, if no active draft invoice and no active reservation lock exists, reset occupied = 0.
     """
+    from ury.ury.doctype.ury_order.ury_order import _invoices_holding_table
+
     try:
         filters = {"occupied": 1}
         if branch:
@@ -666,26 +668,7 @@ def sync_branch_table_occupancy(branch=None):
             table_name = t.name
 
             # 1. Check for active draft POS Invoice (docstatus = 0)
-            has_draft_invoice = frappe.db.exists(
-                "POS Invoice",
-                {
-                    "docstatus": 0,
-                    "restaurant_table": table_name
-                }
-            )
-
-            if not has_draft_invoice:
-                # Check merged tables field as well
-                merged_draft = frappe.db.sql(
-                    """
-                    SELECT name FROM `tabPOS Invoice`
-                    WHERE docstatus = 0 AND custom_merged_tables LIKE %s
-                    LIMIT 1
-                    """,
-                    (f"%{table_name}%",),
-                    as_dict=True
-                )
-                has_draft_invoice = bool(merged_draft)
+            has_draft_invoice = bool(_invoices_holding_table(table_name))
 
             if has_draft_invoice:
                 continue

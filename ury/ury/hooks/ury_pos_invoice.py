@@ -6,8 +6,11 @@ from ury.ury.utils.branch_settings import (
 )
 from datetime import datetime
 from frappe.utils import now_datetime, get_time, now, flt, getdate, get_first_day, get_last_day, get_datetime
-from ury.ury.doctype.ury_order.ury_order import release_merge_cluster_tables
-from ury.ury.api.table_occupancy import publish_table_occupancy_updates
+from ury.ury.doctype.ury_order.ury_order import (
+    TABLE_OCCUPANCY_RELEASE_FIELDS,
+    _get_table_group,
+    release_tables_without_open_order,
+)
 from ury.ury.doctype.staff_discount_policy.staff_discount_policy import get_applicable_policy
 
 
@@ -439,7 +442,7 @@ def validate_invoice_print(doc, method):
 
 def table_status_delete(doc, method):
     if doc.restaurant_table:
-        release_merge_cluster_tables(doc.restaurant_table, commit=False)
+        release_tables_without_open_order(_get_table_group(doc.restaurant_table), exclude_invoices=[doc.name])
 
 
 def pos_invoice_naming(doc, method):
@@ -719,15 +722,10 @@ def release_merged_tables(doc):
         if not invoice.restaurant_table:
             continue
 
-        frappe.db.set_value(
-            "URY Table",
-            invoice.restaurant_table,
-            {
-                "occupied": 0,
-                "latest_invoice_time": None,
-            },
-            update_modified=False,
-        )
         released_tables.append(invoice.restaurant_table)
 
-    publish_table_occupancy_updates(released_tables)
+    release_tables_without_open_order(
+        released_tables,
+        exclude_invoices=[inv.name for inv in invoices],
+        fields=TABLE_OCCUPANCY_RELEASE_FIELDS,
+    )
