@@ -1083,6 +1083,35 @@ describe('Order page flow', () => {
     expect(store.removeFromOrder).toHaveBeenCalledWith('confirmed|1')
   })
 
+  it('removes a new unsent delta line via trash without a dialog', async () => {
+    const user = userEvent.setup()
+    resetFixtures({ existingOrder: true, withCart: true })
+    contextState.newOrChangedLines = [
+      { uniqueId: 'draft|9', id: 'ITEM-1', name: 'Soup', price: 120, baseQty: 0, curQty: 1, delta: 1, confirmedQty: 0 },
+    ]
+    render(<OrderPage />)
+
+    await user.click(screen.getAllByRole('button', { name: 'Remove item' })[0])
+
+    expect(store.removeFromOrder).toHaveBeenCalledWith('draft|9')
+    expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()
+    expect(store.updateQuantity).not.toHaveBeenCalled()
+  })
+
+  it('reverts only the unsent increase when trash is used on an increased sent line', async () => {
+    const user = userEvent.setup()
+    resetFixtures({ existingOrder: true, withCart: true })
+    contextState.newOrChangedLines = [
+      { uniqueId: 'confirmed|2', id: 'ITEM-1', name: 'Soup', price: 120, baseQty: 2, curQty: 4, delta: 2, confirmedQty: 2 },
+    ]
+    render(<OrderPage />)
+
+    await user.click(screen.getAllByRole('button', { name: 'Remove item' })[0])
+
+    expect(store.updateQuantity).toHaveBeenCalledWith('confirmed|2', 2)
+    expect(store.removeFromOrder).not.toHaveBeenCalled()
+  })
+
   it('exposes Split from the actions menu and keeps unsent-draft guard', async () => {
     const user = userEvent.setup()
     resetFixtures({ existingOrder: true, withCart: true })

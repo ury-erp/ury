@@ -538,6 +538,11 @@ export default function OrderPage() {
                 if (line.curQty <= 1) removeFromOrder(line.uniqueId)
                 else updateQuantity(line.uniqueId, line.curQty - 1)
               }}
+              onRemove={() => {
+                // Unsent line: drop it. Sent line increased: revert only the unsent increase.
+                if (line.baseQty === 0) removeFromOrder(line.uniqueId)
+                else updateQuantity(line.uniqueId, line.baseQty)
+              }}
               onEditNote={() => setNoteLine(line)}
             />
           ))}

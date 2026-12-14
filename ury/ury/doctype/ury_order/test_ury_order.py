@@ -1264,6 +1264,43 @@ class TestGetTableOrderContext(FrappeTestCase):
         self.assertFalse(result["permissions"]["settle"])
         self.assertFalse(result["permissions"]["cancel"])
 
+    def test_captain_may_reduce_and_remove_sent_items_without_profile_flag(self):
+        """remove_items=0 does not withhold reduce/remove from a captain."""
+        result = self._run(
+            session_user="captain@example.com",
+            table_doc=self._table_doc(),
+            invoice_doc=self._invoice_doc(waiter="captain@example.com"),
+            pos_profile=_make_pos_profile(remove_items=0, role_allowed_for_billing=("URY Cashier",)),
+            user_roles=["URY Captain"],
+        )
+        self.assertTrue(result["permissions"]["modify"])
+        self.assertTrue(result["permissions"]["reduce_items"])
+        self.assertTrue(result["permissions"]["remove_items"])
+
+    def test_cashier_cannot_reduce_or_remove_sent_items_without_profile_flag(self):
+        """A billing user (cashier) needs remove_items to reduce or remove."""
+        result = self._run(
+            session_user="cashier@example.com",
+            table_doc=self._table_doc(),
+            invoice_doc=self._invoice_doc(waiter="captain@example.com"),
+            pos_profile=_make_pos_profile(remove_items=0, role_allowed_for_billing=("URY Cashier",)),
+            user_roles=["URY Cashier"],
+        )
+        self.assertTrue(result["permissions"]["modify"])
+        self.assertFalse(result["permissions"]["reduce_items"])
+        self.assertFalse(result["permissions"]["remove_items"])
+
+    def test_cashier_may_reduce_and_remove_with_profile_flag(self):
+        result = self._run(
+            session_user="cashier@example.com",
+            table_doc=self._table_doc(),
+            invoice_doc=self._invoice_doc(waiter="captain@example.com"),
+            pos_profile=_make_pos_profile(remove_items=1, role_allowed_for_billing=("URY Cashier",)),
+            user_roles=["URY Cashier"],
+        )
+        self.assertTrue(result["permissions"]["reduce_items"])
+        self.assertTrue(result["permissions"]["remove_items"])
+
     def test_other_captains_order_without_elevated_access_denied(self):
         """Captain A viewing Captain B's table with no transfer/billing access:
         every permission must be false (the ported V1 ownership check)."""
@@ -1651,27 +1688,19 @@ class TestSyncOrderHardening(FrappeTestCase):
             )
         self.assertIn("outside your assigned room", str(context.exception))
 
-    @patch("ury.ury.doctype.ury_order.ury_order._reconcile_invoice_merged_tables")
-    @patch("ury.ury.doctype.ury_order.ury_order.get_order_invoice")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_roles")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.session")
-    def test_denies_item_reduction_without_remove_items_permission(
-        self,
-        mock_session,
-        mock_get_roles,
-        mock_get_doc,
-        mock_db_get_value,
-        mock_has_permission,
-        mock_get_order_invoice,
-        mock_reconcile,
-    ):
+    class _ReachedMenuValidation(Exception):
+        """Raised by a patched _validate_sync_items_against_menu to mark that
+        sync_order got past the reduction gate."""
+
+    def _sync_reduction(self, roles, requested, remove_items=0, billing_roles=("URY Cashier",),
+                        elevated_roles=("URY Manager",)):
+        """Run sync_order against a sent line (qty 3) and return the exception
+        it raised: PermissionError when the reduction gate denies it,
+        _ReachedMenuValidation when the gate let it through."""
         existing_item = MagicMock()
         existing_item.item_code = "ITEM-1"
         existing_item.item_name = "Item One"
-        existing_item.qty = 2
+        existing_item.qty = 3
 
         mock_invoice = MagicMock()
         mock_invoice.name = "POS-INV-001"
@@ -1680,51 +1709,69 @@ class TestSyncOrderHardening(FrappeTestCase):
         mock_invoice.invoice_printed = 0
         mock_invoice.items = [existing_item]
         mock_invoice.waiter = "captain@example.com"
-        # Matches last_modified_time below exactly (same string, both
-        # parsed identically) so the pre-existing stale-write guard
-        # (last_invoice + last_modified_time branch, not Phase-3 code)
-        # doesn't short-circuit before reaching the item-reduction check.
+        # Matches last_modified_time below so the stale-write guard does not
+        # short-circuit before the reduction check.
         mock_invoice.modified = "2024-01-01 10:00:00.123456"
-        mock_get_order_invoice.return_value = mock_invoice
 
-        mock_pos_profile = _make_pos_profile(remove_items=0)
-        mock_get_doc.return_value = mock_pos_profile
-
-        mock_get_roles.return_value = ["URY Captain"]
-        mock_session.user = "captain@example.com"  # is_mine True: ownership check passes
-        mock_has_permission.return_value = True
-        mock_db_get_value.return_value = None
-
-        # _require_open_cashier_session() (a fail-closed POS-open check run
-        # before the item-reduction permission check this test targets)
-        # wasn't mocked here, so it threw "POS is closed" first, masking
-        # the frappe.PermissionError this test actually expects.
-        with patch("ury.ury.doctype.ury_order.ury_order.frappe.db.sql", return_value=[]), \
-             patch("ury.ury.doctype.ury_order.ury_order.frappe.db.exists", return_value=True):
-            with self.assertRaises(frappe.PermissionError) as context:
+        base = "ury.ury.doctype.ury_order.ury_order."
+        with patch(base + "_reconcile_invoice_merged_tables"), \
+             patch(base + "get_order_invoice", return_value=mock_invoice), \
+             patch(base + "frappe.has_permission", return_value=True), \
+             patch(base + "frappe.db.get_value", return_value=None), \
+             patch(base + "frappe.get_doc", return_value=_make_pos_profile(
+                 remove_items=remove_items,
+                 role_allowed_for_billing=billing_roles,
+                 transfer_role_permissions=elevated_roles,
+             )), \
+             patch(base + "frappe.get_roles", return_value=list(roles)), \
+             patch(base + "frappe.session") as mock_session, \
+             patch(base + "frappe.db.sql", return_value=[]), \
+             patch(base + "frappe.db.exists", return_value=True), \
+             patch(base + "_validate_sync_items_against_menu", side_effect=self._ReachedMenuValidation):
+            mock_session.user = "captain@example.com"
+            try:
                 sync_order(
-                    items=json.dumps([{"item": "ITEM-1", "qty": 1}]),  # 2 -> 1: a reduction
+                    items=json.dumps(requested),
                     cashier="fake_cashier",
                     owner="fake_owner",
                     mode_of_payment="Cash",
                     customer="Test Customer",
                     no_of_pax=2,
-                    # Must match mock_invoice.name/.modified — without a
-                    # matching last_invoice + last_modified_time pair,
-                    # sync_order's pre-existing (not Phase-3-added)
-                    # stale-write/"table occupied" guards return
-                    # {"status": "Failure"} before ever reaching the
-                    # item-reduction check this test is targeting, silently
-                    # short-circuiting this test regardless of the
-                    # reduction logic under test.
                     last_invoice="POS-INV-001",
                     last_modified_time="2024-01-01 10:00:00.123456",
                     waiter="fake_waiter",
                     pos_profile="Test Profile",
                 )
-        self.assertIn(
-            "not permitted to reduce or remove items", str(context.exception)
-        )
+            except BaseException as exc:  # noqa: BLE001 - the outcome is the assertion
+                return exc
+        return None
+
+    def test_denies_item_reduction_for_billing_user_without_remove_items(self):
+        """A cashier (billing role) on a profile with remove_items off cannot
+        reduce or remove a sent line."""
+        for requested in ([{"item": "ITEM-1", "qty": 1}], []):
+            with self.subTest(requested=requested):
+                exc = self._sync_reduction(["URY Cashier"], requested)
+                self.assertIsInstance(exc, frappe.PermissionError)
+                self.assertIn("not permitted to reduce or remove items", str(exc))
+
+    def test_allows_item_reduction_for_billing_user_with_remove_items(self):
+        for requested in ([{"item": "ITEM-1", "qty": 1}], []):
+            with self.subTest(requested=requested):
+                exc = self._sync_reduction(["URY Cashier"], requested, remove_items=1)
+                self.assertIsInstance(exc, self._ReachedMenuValidation)
+
+    def test_allows_item_reduction_and_removal_for_captain_without_remove_items(self):
+        """A captain (no billing role) may reduce or remove sent lines even
+        when remove_items is off."""
+        for requested in ([{"item": "ITEM-1", "qty": 1}], []):
+            with self.subTest(requested=requested):
+                exc = self._sync_reduction(["URY Captain"], requested)
+                self.assertIsInstance(exc, self._ReachedMenuValidation)
+
+    def test_allows_item_reduction_for_manager_without_remove_items(self):
+        exc = self._sync_reduction(["URY Manager", "URY Cashier"], [{"item": "ITEM-1", "qty": 1}])
+        self.assertIsInstance(exc, self._ReachedMenuValidation)
 
 
 class TestGetOrderInvoiceOwnership(FrappeTestCase):
