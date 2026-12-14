@@ -59,6 +59,7 @@ export default function ServeMenu({
     addToOrder,
     removeFromOrder,
     updateQuantity,
+    updateItemComment,
     activeOrders,
     setSelectedItem,
     selectedItem,
@@ -75,6 +76,7 @@ export default function ServeMenu({
   const [comments, setComments] = useState('')
   const [selectedAddons, setSelectedAddons] = useState<Array<{ id: string; name: string; price: number }>>([])
   const fetchTokenRef = useRef(0)
+  const lastQuickAddRef = useRef<{ item: string; at: number } | null>(null)
 
   useEffect(() => {
     void fetchMenuItems()
@@ -144,9 +146,36 @@ export default function ServeMenu({
 
   const openConfigurator = (item: MenuItem) => {
     if (disabled) return
+
+    // A double-click fires a click (quick-add) before opening the configurator.
+    // Roll back that accidental single-item add so the dialog starts from the
+    // pre-double-click cart state.
+    if (
+      lastQuickAddRef.current &&
+      lastQuickAddRef.current.item === item.item &&
+      Date.now() - lastQuickAddRef.current.at < 350
+    ) {
+      const orders = useServeStore.getState().activeOrders
+      const draftLines = orders.filter((row) => row.item === item.item && !row.invoiceItemName)
+      const target = draftLines[draftLines.length - 1]
+      if (target?.uniqueId) {
+        if (target.quantity <= 1) {
+          void removeFromOrder(target.uniqueId)
+        } else {
+          void updateQuantity(target.uniqueId, target.quantity - 1)
+        }
+      }
+      lastQuickAddRef.current = null
+    }
+
+    const orders = useServeStore.getState().activeOrders
+    const draftLines = orders.filter((row) => row.item === item.item && !row.invoiceItemName)
+    const draftQty = draftLines.reduce((sum, row) => sum + row.quantity, 0)
+    const primaryLine = draftLines[0]
+
     setSelectedItem(item)
-    setQuantity('1')
-    setComments('')
+    setQuantity(String(draftQty > 0 ? draftQty : 1))
+    setComments(primaryLine?.comment || '')
     setSelectedAddons([])
     setItemDoc(null)
     setEditing(true)
@@ -155,6 +184,7 @@ export default function ServeMenu({
   const handleQuickAdd = (item: MenuItem) => {
     if (disabled || item.disabled) return
     void addToOrder({ ...item, quantity: 1 })
+    lastQuickAddRef.current = { item: item.item, at: Date.now() }
   }
 
   const handleDecrement = useCallback(
@@ -182,18 +212,40 @@ export default function ServeMenu({
   const handleSubmit = useCallback(() => {
     if (!selectedItem || !isPositiveQty(quantity) || itemFetchLoading) return
     const qty = Number(quantity)
-    void addToOrder({
-      ...selectedItem,
-      quantity: qty,
-      comment: comments || undefined,
-    } as OrderItem)
+    const comment = comments || undefined
+    const existing = useServeStore
+      .getState()
+      .activeOrders.find((row) => row.item === selectedItem.item && !row.invoiceItemName)
+    if (existing?.uniqueId) {
+      void updateQuantity(existing.uniqueId, qty)
+      if ((existing.comment || '') !== (comment || '')) {
+        updateItemComment(existing.uniqueId, comment || '')
+      }
+    } else {
+      void addToOrder({
+        ...selectedItem,
+        quantity: qty,
+        comment,
+      } as OrderItem)
+    }
     selectedAddons.forEach((addon) => {
       const menuAddon = menuItems.find((m) => m.item === addon.id)
       if (menuAddon) void addToOrder({ ...menuAddon, quantity: qty, price: addon.price })
     })
     setEditing(false)
     setSelectedItem(null)
-  }, [selectedItem, quantity, comments, selectedAddons, addToOrder, menuItems, setSelectedItem, itemFetchLoading])
+  }, [
+    selectedItem,
+    quantity,
+    comments,
+    selectedAddons,
+    addToOrder,
+    menuItems,
+    setSelectedItem,
+    itemFetchLoading,
+    updateQuantity,
+    updateItemComment,
+  ])
 
   if (menuLoading && menuItems.length === 0) {
     return <Spinner message="Loading menu…" />
