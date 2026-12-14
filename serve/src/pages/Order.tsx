@@ -630,25 +630,25 @@ export default function OrderPage() {
         className="relative z-40 flex shrink-0 items-center justify-between border-b border-border bg-white px-3 py-3 max-lg:pt-[calc(0.75rem+env(safe-area-inset-top))]"
         data-testid="order-header"
       >
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <Button onClick={() => navigate('/')} variant="ghost" size="icon" aria-label="Back">
             <ChevronLeft className="h-5 w-5" />
           </Button>
-          <div>
-            <h1 className="font-semibold leading-tight text-gray-900">
+          <div className="min-w-0">
+            <h1 className="truncate font-semibold leading-tight text-gray-900">
               {isDelivery ? 'Delivery' : isTakeaway ? 'Takeaway' : `Table ${table}`}
             </h1>
             <p className="text-xs text-gray-500">{isUpdatingOrder ? 'Updating order' : 'New order'}</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {canModify && (
-            <div className="flex items-center gap-1 rounded-full bg-gray-100 p-1 lg:hidden">
+            <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-gray-100 p-0.5 sm:gap-1 sm:p-1 lg:hidden">
               <button
                 type="button"
                 onClick={() => setMode('menu')}
                 className={cn(
-                  'flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium',
+                  'flex min-h-11 items-center gap-1 rounded-full px-2 py-1.5 text-sm font-medium sm:gap-1.5 sm:px-3',
                   mode === 'menu' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
                 )}
               >
@@ -659,7 +659,7 @@ export default function OrderPage() {
                 type="button"
                 onClick={() => setMode('order')}
                 className={cn(
-                  'flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium',
+                  'flex min-h-11 items-center gap-1 rounded-full px-2 py-1.5 text-sm font-medium sm:gap-1.5 sm:px-3',
                   mode === 'order' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
                 )}
               >
