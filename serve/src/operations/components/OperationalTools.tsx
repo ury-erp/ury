@@ -108,7 +108,7 @@ export function OperationalTools({
   void branch
 
   return (
-    <div className={cn('flex items-center gap-1', className)}>
+    <div className={cn('flex shrink-0 items-center gap-0.5 sm:gap-1', className)}>
       <Button
         type="button"
         variant="ghost"
