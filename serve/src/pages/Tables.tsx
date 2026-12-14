@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, Square, LogOut } from 'lucide-react'
+import { AlertTriangle, Square, LogOut, RotateCw } from 'lucide-react'
 import { applyTableOccupancyUpdate, subscribeTableOccupancy, type TableOccupancyUpdate } from '@ury/core'
 import {
   Button,
@@ -484,8 +484,8 @@ export default function TablesPage() {
     <div className="flex min-h-screen flex-col bg-gray-50">
       <div className="sticky top-0 z-10 border-b border-border bg-white p-3">
         <div className="flex items-center justify-between gap-2">
-          <h1 className="text-lg font-bold text-gray-900">Tables</h1>
-          <div className="flex items-center gap-1">
+          <h1 className="min-w-0 shrink text-lg font-bold text-gray-900">Tables</h1>
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
             {currentUser && context?.pos_profile?.name && (
               <OperationalTools
                 user={currentUser}
@@ -506,13 +506,16 @@ export default function TablesPage() {
             <Button
               variant="ghost"
               size="sm"
-              className="min-h-11 px-3"
+              className="min-h-11 px-2 sm:px-3"
+              aria-label="Refresh"
+              title="Refresh"
               onClick={() => {
                 if (selectedRoom) void loadTables(selectedRoom)
                 if (branch) void loadActiveOrders(branch)
               }}
             >
-              Refresh
+              <RotateCw className="h-5 w-5 sm:me-2" aria-hidden />
+              <span className="hidden sm:inline">Refresh</span>
             </Button>
           </div>
         </div>
