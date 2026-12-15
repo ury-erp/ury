@@ -3353,7 +3353,14 @@ def _prepare_invoice_for_payment(pos_profile, additionalDiscount=None, table=Non
     discount_type = (discountType or "percentage").strip().lower()
     additionalDiscount = _validate_additional_discount(additionalDiscount, pos_profile, discount_type)
 
-    order_type =  invoice_name = frappe.get_value("POS Invoice",invoice , "order_type")
+    order_type, docstatus = frappe.get_value("POS Invoice", invoice, ["order_type", "docstatus"]) or (None, 0)
+
+    # get_order_invoice only finds drafts; settled bills would fail with a TypeError.
+    if invoice and docstatus == 1:
+        frappe.throw(_("Invoice {0} is already submitted and cannot be settled again.").format(invoice))
+    if invoice and docstatus == 2:
+        frappe.throw(_("Invoice {0} is already cancelled and cannot be settled again.").format(invoice))
+
     invoice = get_order_invoice(table, invoice, order_type, "Payments")
 
     invoice.pos_profile = pos_profile

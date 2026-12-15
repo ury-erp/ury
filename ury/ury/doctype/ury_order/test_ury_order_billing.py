@@ -738,7 +738,7 @@ class TestMakeInvoice(FrappeTestCase):
         stack.enter_context(patch(f"{MODULE}.get_order_invoice", return_value=invoice))
         stack.enter_context(patch(f"{MODULE}._get_closing_user", return_value=closing_user))
         stack.enter_context(
-            patch(f"{MODULE}.frappe.get_value", return_value="Dine In")
+            patch(f"{MODULE}.frappe.get_value", return_value=("Dine In", 0))
         )
         stack.enter_context(
             patch(f"{MODULE}.get_restaurant_and_menu_name", return_value="Test Restaurant")
@@ -772,6 +772,26 @@ class TestMakeInvoice(FrappeTestCase):
             submit_invoice=submit_invoice,
             discountType=discount_type,
         )
+
+    def test_refuses_an_already_submitted_or_cancelled_invoice(self):
+        for docstatus in (1, 2):
+            invoice = self._invoice()
+            with ExitStack() as stack:
+                stack.enter_context(
+                    patch(f"{MODULE}.frappe.get_value", return_value=("Dine In", docstatus))
+                )
+                with self.assertRaises(frappe.ValidationError):
+                    make_invoice(
+                        customer="Walk In",
+                        payments=[{"mode_of_payment": "Cash", "amount": 250}],
+                        cashier="cashier@example.com",
+                        pos_profile="Test Profile",
+                        owner="cashier@example.com",
+                        table="T1",
+                        invoice="POS-INV-SRC",
+                    )
+            invoice.save.assert_not_called()
+            invoice.submit.assert_not_called()
 
     def test_make_invoice_without_submit(self):
         invoice = self._invoice()
