@@ -15,6 +15,12 @@ from ury.ury.api.ury_dashboard import (
 
 class TestGetDashboardStats(FrappeTestCase):
 
+    def setUp(self):
+        super().setUp()
+        patcher = patch("ury.ury.api.ury_dashboard._sales_masked_for_user", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     @patch("ury.ury.api.ury_dashboard.frappe.get_all", return_value=["URY Barsha", "URY JVC"])
     @patch("ury.ury.api.ury_dashboard.frappe.db.count", return_value=0)
     @patch("ury.ury.api.ury_dashboard.frappe.db.sql")
@@ -308,6 +314,12 @@ class TestGetNeedsAttention(FrappeTestCase):
 
 class TestGetShiftMetrics(FrappeTestCase):
 
+    def setUp(self):
+        super().setUp()
+        patcher = patch("ury.ury.api.ury_dashboard._sales_masked_for_user", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     @patch("ury.ury.api.ury_dashboard.frappe.cache")
     def test_cache_hit_returns_immediately(self, mock_cache_obj):
         mock_cache_instance = MagicMock()
@@ -491,6 +503,12 @@ class TestGetDepartmentActivity(FrappeTestCase):
 
 
 class TestGetBaseline(FrappeTestCase):
+
+    def setUp(self):
+        super().setUp()
+        patcher = patch("ury.ury.api.ury_dashboard._sales_masked_for_user", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     @patch("ury.ury.api.ury_dashboard.frappe.cache")
     @patch("ury.ury.api.ury_dashboard.frappe.db.sql")

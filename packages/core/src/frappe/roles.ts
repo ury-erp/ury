@@ -19,7 +19,8 @@ export const isUserRestrictedFromTableOrders = (
 };
 
 /**
- * True when POS amounts (grand/net total, expected amounts) must be hidden for the user.
+ * True when POS amounts (grand/net total, expected amounts, dashboard Today's Sales / shift Sales)
+ * must be hidden for the user.
  * Driven only by the POS Profile's `role_masked_for_amounts`: any configured role masks, no role is exempt.
  * Display-only: no calculation or submitted value depends on it.
  */
