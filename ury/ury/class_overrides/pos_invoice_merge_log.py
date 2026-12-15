@@ -84,6 +84,8 @@ class CustomPOSInvoiceMergeLog(POSInvoiceMergeLog):
 		posting_date = closing_date or getdate(self.posting_date)
 
 		sales_invoice.is_consolidated = 1
+		# Sales Invoice.validate resets is_consolidated unless this flag is set
+		sales_invoice.flags.is_consolidated = True
 		sales_invoice.set_posting_time = 1
 
 		sales_invoice.posting_date = posting_date
@@ -109,6 +111,7 @@ class CustomPOSInvoiceMergeLog(POSInvoiceMergeLog):
 			credit_note.return_against = key
 
 			credit_note.is_consolidated = 1
+			credit_note.flags.is_consolidated = True
 			credit_note.set_posting_time = 1
 			credit_note.posting_date = closing_date or getdate(self.posting_date)
 			credit_note.posting_time = closing_time or get_time(self.posting_time)
