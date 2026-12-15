@@ -80,3 +80,52 @@ export function subscribeTableOccupancy(
     activeSocket?.io.off('reconnect', onReconcile);
   };
 }
+
+/** Bill print job finished: CUPS reported COMPLETED (broadcast to every user). */
+export const INVOICE_PRINT_COMPLETED_EVENT = 'invoice_print_completed';
+/** Bill print job did not print: FAILED, CANCELED or UNKNOWN (sent only to the user who printed). */
+export const INVOICE_PRINT_FAILED_EVENT = 'invoice_print_failed';
+
+export interface InvoicePrintCompleted {
+  invoice: string;
+  print_job_id?: string;
+}
+
+export interface InvoicePrintFailed {
+  invoice: string;
+  print_job_id?: string;
+  reason?: string | null;
+  job_owner?: string;
+}
+
+/**
+ * Subscribe to the outcome of network (CUPS) bill print jobs.
+ *
+ * With network printing the server marks the bill printed and frees the table
+ * only when CUPS reports the job COMPLETED (`ury/ury/printing/finalizer.py`).
+ * These events tell the UI how the job ended.
+ */
+export function subscribeInvoicePrintResult(
+  onCompleted: (payload: InvoicePrintCompleted) => void,
+  onFailed: (payload: InvoicePrintFailed) => void,
+): () => void {
+  let cancelled = false;
+  let activeSocket: Socket | null = null;
+
+  getRealtimeSocket()
+    .then((value) => {
+      if (cancelled) return;
+      activeSocket = value;
+      value.on(INVOICE_PRINT_COMPLETED_EVENT, onCompleted);
+      value.on(INVOICE_PRINT_FAILED_EVENT, onFailed);
+    })
+    .catch((error) => {
+      console.error('Failed to subscribe to bill print results:', error);
+    });
+
+  return () => {
+    cancelled = true;
+    activeSocket?.off(INVOICE_PRINT_COMPLETED_EVENT, onCompleted);
+    activeSocket?.off(INVOICE_PRINT_FAILED_EVENT, onFailed);
+  };
+}

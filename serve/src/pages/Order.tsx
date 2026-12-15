@@ -31,6 +31,7 @@ import {
   type ReconcileReason,
 } from '../lib/sync-outcome'
 import { printOrder } from '../lib/print'
+import { BILL_PRINT_RESULT_EVENT, type BillPrintResultDetail } from '../lib/bill-print-events'
 import { resolvePrintFormat } from '../lib/invoice-api'
 import { getVacantTablesForBranch, type Table } from '../lib/table-api'
 import { DINE_IN, TAKEAWAY } from '../data/order-types'
@@ -223,6 +224,21 @@ export default function OrderPage() {
   const canReduce = isTakeaway ? profileAllowsRemove : (permissions?.reduce_items ?? false)
   const canRemove = isTakeaway ? profileAllowsRemove : (permissions?.remove_items ?? false)
   const invoiceId = orderId ?? context?.order?.name ?? null
+
+  // A network bill print ends after the request returns (PrintResultListener).
+  // Refresh this order quietly so its billed state and actions are current.
+  const refreshContextRef = useRef(refreshContext)
+  refreshContextRef.current = refreshContext
+  useEffect(() => {
+    if (!invoiceId) return
+    const onBillPrintResult = (event: Event) => {
+      const detail = (event as CustomEvent<BillPrintResultDetail>).detail
+      if (detail?.invoice !== invoiceId) return
+      void refreshContextRef.current()
+    }
+    window.addEventListener(BILL_PRINT_RESULT_EVENT, onBillPrintResult)
+    return () => window.removeEventListener(BILL_PRINT_RESULT_EVENT, onBillPrintResult)
+  }, [invoiceId])
   const splitServerItems = context?.order?.items ?? []
   const splitEligible =
     Boolean(invoiceId) && canSplitBill(context?.order, splitServerItems, invoiceId)
@@ -714,12 +730,13 @@ export default function OrderPage() {
               if (!invoiceId || !posProfile || submitting) return
               setIsPrintingBill(true)
               try {
-                await printOrder({
+                const transport = await printOrder({
                   orderId: invoiceId,
                   posProfile,
                   printFormat: resolvePrintFormat(context?.order ?? {}, posProfile.print_format),
                 })
-                showToast.success('Printed')
+                // Network: CUPS only accepted the job; the table frees when it prints.
+                showToast.success(transport === 'network' ? 'Bill sent to printer' : 'Printed')
                 const refreshed = await refreshContext()
                 if (!refreshed) {
                   showToast.error(
