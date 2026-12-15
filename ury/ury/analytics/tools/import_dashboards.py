@@ -702,6 +702,28 @@ def add_phone_layouts(items, workbook):
     return items
 
 
+def charts_on_dashboards(workbook):
+    """Names of the charts that a dashboard of `workbook` shows."""
+    used = set()
+    for items in frappe.get_all('Insights Dashboard v3', filters={'workbook': workbook}, pluck='items'):
+        for item in frappe.parse_json(items) or []:
+            if item.get('type') == 'chart' and item.get('chart'):
+                used.add(item['chart'])
+    return used
+
+
+def remove_unused_charts(workbook):
+    """Delete the charts of `workbook` that none of its dashboards shows. Returns how many."""
+    used = charts_on_dashboards(workbook)
+    unused = [
+        c for c in frappe.get_all('Insights Chart v3', filters={'workbook': workbook}, pluck='name')
+        if c not in used
+    ]
+    for chart in unused:
+        frappe.delete_doc('Insights Chart v3', chart, force=True, ignore_permissions=True)
+    return len(unused)
+
+
 def import_all(only=None):
     """Import the URY YAML dashboards into Frappe Insights.
 
@@ -737,14 +759,18 @@ def import_all(only=None):
         dash_title = dsh_spec.get('title', wb_spec.get('title', fname))
         wb_title = wb_spec.get('title', dash_title)
 
-        # 1. Clean existing dashboard & charts with this title if present
-        for old_d in frappe.get_all('Insights Dashboard v3', filters={'title': dash_title}, pluck='name'):
-            frappe.delete_doc('Insights Dashboard v3', old_d, force=True, ignore_permissions=True)
-
-        # 2. Workbook
+        # 1. Workbook
         existing_wb = frappe.get_all('Insights Workbook', filters={'title': wb_title}, pluck='name')
         if existing_wb:
             wb_name = existing_wb[0]
+            # 2. Clean this workbook's dashboard and the charts it showed. Only this workbook:
+            # other workbooks (copies for other branches) may hold a dashboard with the same title.
+            # The charts are made again below, so leaving them would add a second set each run.
+            for old_d in frappe.get_all(
+                'Insights Dashboard v3', filters={'title': dash_title, 'workbook': wb_name}, pluck='name'
+            ):
+                frappe.delete_doc('Insights Dashboard v3', old_d, force=True, ignore_permissions=True)
+            remove_unused_charts(wb_name)
         else:
             wb_doc = frappe.new_doc('Insights Workbook')
             wb_doc.title = wb_title

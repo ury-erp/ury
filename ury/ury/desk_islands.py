@@ -26,6 +26,7 @@ frappe on the path. Run on a bench without ury installed:
 MODULE_DEF = "URY Analytics"
 SIDEBAR = "URY Analytics"
 DOCK = "frappe"
+APP = "ury"
 DOCK_TITLE = "Analytics"
 # Valid in the v17 lucide sprite (frappe/public/icons/lucide/icons.svg). The old
 # "chart" has no symbol in either sprite and rendered as a blank dock tile.
@@ -181,10 +182,13 @@ def _setup_dashboard(row, insights_name, has_description, summary):
 def _setup_module_def(summary):
 	frappe = _frappe()
 	if frappe.db.exists("Module Def", MODULE_DEF):
+		# Older runs left the module without an app, which files it under frappe.
+		if frappe.db.get_value("Module Def", MODULE_DEF, "app_name") != APP:
+			frappe.db.set_value("Module Def", MODULE_DEF, "app_name", APP)
 		return
-	frappe.get_doc({"doctype": "Module Def", "module_name": MODULE_DEF, "custom": 1}).insert(
-		ignore_permissions=True
-	)
+	frappe.get_doc(
+		{"doctype": "Module Def", "module_name": MODULE_DEF, "custom": 1, "app_name": APP}
+	).insert(ignore_permissions=True)
 	summary["module_def_created"] = True
 
 
@@ -196,11 +200,13 @@ def _setup_sidebar(rows, summary):
 		created = False
 	else:
 		doc = frappe.get_doc(
-			{"doctype": "Sidebar", "title": SIDEBAR, "module": MODULE_DEF, "app": "frappe", "standard": 0}
+			{"doctype": "Sidebar", "title": SIDEBAR, "module": MODULE_DEF, "app": APP, "standard": 0}
 		)
 		created = True
 	changed = created
-	changed |= _apply(doc, {"header_icon": ICON})
+	# The sidebar belongs to URY, so opening it from URY's dock keeps the reader in the URY app
+	# (filed under frappe it switched to the Framework app, which non-System Managers cannot open).
+	changed |= _apply(doc, {"header_icon": ICON, "app": APP})
 	# one row per dashboard: a second row for the same link (left by a restore or an older run) is dropped
 	seen = set()
 	for i in list(doc.get("items") or []):

@@ -40,6 +40,8 @@ app_include_js = [
     "/assets/ury/js/ury_order_checklist.js",
     "/assets/ury/js/autofetch_fields.js",
     "/assets/ury/js/insights_guard.js",
+    # Touch screens: hide the Insights chart tooltip on scroll instead of leaving it pinned.
+    "/assets/ury/js/island_chart_tooltip_touch.js",
 ]
 
 # include js, css files in header of web template
