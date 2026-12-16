@@ -553,7 +553,9 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     set({ selectedCustomer: resolveDefaultCustomer(selectedOrderType, posProfile) });
   },
   setSelectedTable: (table: string | null, room: string | null, doNotLoadOrder: boolean = false) => {
-    set({ selectedTable: table, selectedRoom: room });
+    const tableChanged = table !== get().selectedTable;
+    // A different table is a new order context: drop the previous menu search.
+    set({ selectedTable: table, selectedRoom: room, ...(tableChanged ? { searchQuery: '' } : {}) });
     if (table ) {
       // An invoice being edited keeps its own cart; never replace it with the table's order.
       if (!doNotLoadOrder && !get().isUpdatingOrder)
@@ -579,6 +581,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       selectedOrderType: type,
       isUpdatingOrder: false,
       orderId: null,
+      searchQuery: '',
       ...(followDefault ? { selectedCustomer: resolveDefaultCustomer(type, posProfile) } : {}),
     });
     
@@ -833,6 +836,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       noOfPax: 1,
       lastModifiedTime: null,
       orderComment: '',
+      searchQuery: '',
     });
   },
 
@@ -864,6 +868,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       orderComment: '',
       noOfPax: 1,
       lastModifiedTime: null,
+      searchQuery: '',
     });
 
     fetchMenuItems();
