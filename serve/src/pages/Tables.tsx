@@ -57,7 +57,7 @@ export default function TablesPage() {
     error: contextError,
     refetch,
   } = useCaptainContext()
-  const { hasUnsentDraft, draftTable, discardDraft, startTakeaway, startDelivery, getDraftDestination, needsReconcile, posProfile } =
+  const { hasUnsentDraft, draftTable, discardDraft, startTakeaway, startDelivery, getDraftDestination, needsReconcile, posProfile, lastBrowsedRoom, setLastBrowsedRoom } =
     useServeStore()
   const logoutUser = useRootStore((s) => s.logoutUser)
 
@@ -155,11 +155,13 @@ export default function TablesPage() {
     if (selectedRoom && selectableRooms.some((room) => room.name === selectedRoom)) {
       return
     }
+    const browsedRoom =
+      selectableRooms.find((room) => room.name === lastBrowsedRoom) ?? null
     const assignedName = assignedRooms.find((room) => room.name)?.name ?? null
     const defaultRoom =
-      selectableRooms.find((room) => room.name === assignedName) ?? selectableRooms[0]
+      browsedRoom ?? selectableRooms.find((room) => room.name === assignedName) ?? selectableRooms[0]
     setSelectedRoom(defaultRoom.name)
-  }, [selectableRooms, assignedRooms, selectedRoom])
+  }, [selectableRooms, assignedRooms, selectedRoom, lastBrowsedRoom])
 
   const loadTables = useCallback(async (roomName: string) => {
     const requestId = ++tablesRequestIdRef.current
@@ -549,7 +551,10 @@ export default function TablesPage() {
                 variant="tab"
                 size="sm"
                 data-selected={selectedRoom === room.name}
-                onClick={() => setSelectedRoom(room.name)}
+                onClick={() => {
+                  setSelectedRoom(room.name)
+                  setLastBrowsedRoom(room.name)
+                }}
                 className="min-h-11 shrink-0 px-4 text-sm"
               >
                 {room.name}
