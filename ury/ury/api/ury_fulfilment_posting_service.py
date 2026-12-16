@@ -661,9 +661,9 @@ def _bundle_children(item_code, branch):
 def _bundle_mto_children(item_code, branch, company=None):
 	"""Every MADE_TO_ORDER child of a bundle, in bundle order.
 
-	Returns ``[{"item", "multiplier", "context"}]``. Falls back to the legacy
-	single-child resolver (stock item with a BOM) when no child has an MTO
-	configuration, and to ``[]`` when nothing resolvable is found.
+	Returns ``[{"item", "multiplier", "context"}]``, or ``[]``. Only children
+	whose resolved branch context is MADE_TO_ORDER are returned; an active BOM
+	alone does not authorize per-sale production.
 	"""
 	product_bundle = frappe.db.get_value(
 		"URY Item Production Configuration",
@@ -683,13 +683,7 @@ def _bundle_mto_children(item_code, branch, company=None):
 		context = _production_context(child["item_code"], branch, company)
 		if context and context.get("production_policy") == MADE_TO_ORDER:
 			out.append({"item": child["item_code"], "multiplier": flt(child.get("qty") or 1.0), "context": context})
-	if out:
-		return out
-	first, multiplier = _resolve_bundle_mto_child(item_code, branch)
-	context = _production_context(first, branch, company) if first else None
-	if first and context:
-		return [{"item": first, "multiplier": flt(multiplier), "context": context}]
-	return []
+	return out
 
 
 def _always_available_plan(execution_doc):
