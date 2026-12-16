@@ -2913,6 +2913,41 @@ def _validate_additional_discount(additional_discount, pos_profile):
     return discount
 
 
+def _get_closing_user(pos_profile):
+    """User whose POS Closing Entry must include invoices settled on this profile.
+
+    ERPNext's POS Closing Entry only accepts invoices owned by its own user.
+    Multi-cashier: the main cashier, as Sub POS Closing does not consolidate.
+    Single-cashier: the user of the open POS Opening Entry, preferring the
+    session user's own entry. Returns None when there is no such user.
+    """
+    if pos_profile.get("custom_enable_multiple_cashier"):
+        for row in pos_profile.get("applicable_for_users") or []:
+            if row.custom_main_cashier:
+                return row.user
+        return None
+
+    open_users = frappe.get_all(
+        "POS Opening Entry",
+        filters={"pos_profile": pos_profile.name, "status": "Open", "docstatus": 1},
+        order_by="period_start_date desc",
+        pluck="user",
+    )
+    if frappe.session.user in open_users:
+        return frappe.session.user
+    return open_users[0] if open_users else None
+
+
+def _set_closing_owner(invoice, closing_user):
+    """Make `closing_user` own the invoice so POS closing consolidates it.
+
+    `owner` is set-once in Frappe: assigning it and saving raises
+    CannotChangeConstantError, so it is written with db_set before the save.
+    """
+    if closing_user and invoice.owner != closing_user:
+        invoice.db_set("owner", closing_user, update_modified=False)
+
+
 # Method for URY POS
 @frappe.whitelist()
 def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1):
@@ -2926,6 +2961,7 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
     invoice.pos_profile = pos_profile
     
     pos_prof = frappe.get_cached_doc("POS Profile", pos_profile)
+    closing_user = _get_closing_user(pos_prof)
     invoice.company = pos_prof.company
     invoice.currency = pos_prof.currency
     
@@ -2977,6 +3013,7 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
                 
         target.flags.ignore_payment_sync = True
         
+        _set_closing_owner(target, closing_user)
         frappe.flags.in_bill_merge_sync = True
         try:
             target.save(ignore_permissions=True)
@@ -2991,7 +3028,7 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
             )
 
     invoice.set_paid_amount()
-    # invoice.owner = owner
+    _set_closing_owner(invoice, closing_user)
     invoice.save()
 
     if not submit_invoice:

@@ -24,7 +24,7 @@ rather than duplicated.
 import json
 import unittest
 from contextlib import ExitStack
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock, call, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -32,6 +32,7 @@ from frappe.tests.utils import FrappeTestCase
 from ury.ury.api.ury_stock_policy import StockPolicy
 from ury.ury.doctype.ury_order.test_ury_order import _FakeInvoice, _FakeRow
 from ury.ury.doctype.ury_order.ury_order import (
+    _get_closing_user,
     _validate_additional_discount,
     make_invoice,
     submit_order_invoice,
@@ -677,6 +678,7 @@ class TestMakeInvoice(FrappeTestCase):
         fields = dict(
             name="POS-INV-SRC",
             docstatus=0,
+            owner="captain@example.com",
             branch="Test Branch",
             company="Test Company",
             restaurant=None,
@@ -694,13 +696,16 @@ class TestMakeInvoice(FrappeTestCase):
         invoice = _FakeInvoice(**fields)
         invoice.submit = MagicMock()
         invoice.save = MagicMock()
+        invoice.db_set = MagicMock()
         # The merged-bill branch sets `.flags.ignore_payment_sync` on both
         # sides; a real Document always has a flags _dict.
         invoice.flags = frappe._dict()
         return invoice
 
-    def _run(self, invoice, payments, stack, discount=None, table="T1", roles=None, submit_invoice=1):
+    def _run(self, invoice, payments, stack, discount=None, table="T1", roles=None, submit_invoice=1,
+             closing_user="cashier@example.com"):
         stack.enter_context(patch(f"{MODULE}.get_order_invoice", return_value=invoice))
+        stack.enter_context(patch(f"{MODULE}._get_closing_user", return_value=closing_user))
         stack.enter_context(
             patch(f"{MODULE}.frappe.get_value", return_value="Dine In")
         )
@@ -729,7 +734,7 @@ class TestMakeInvoice(FrappeTestCase):
             payments=payments,
             cashier="cashier@example.com",
             pos_profile="Test Profile",
-            owner="cashier@example.com",
+            owner="client-supplied@example.com",
             additionalDiscount=discount,
             table=table,
             submit_invoice=submit_invoice,
@@ -912,6 +917,84 @@ class TestMakeInvoice(FrappeTestCase):
         self.assertEqual([row.amount for row in secondary.payments], [250])
         self.assertEqual([row.amount for row in primary.payments], [100])
         primary.save.assert_called_once()
+        for bill in (primary, secondary):
+            bill.db_set.assert_called_once_with(
+                "owner", "cashier@example.com", update_modified=False
+            )
+
+    def test_settlement_gives_the_invoice_to_the_closing_user_before_saving(self):
+        """POS closing only consolidates invoices owned by the closing user. The
+        client-supplied `owner` must be ignored, and the write must precede
+        save() because Frappe rejects a changed `owner` there."""
+        invoice = self._invoice()
+        calls = MagicMock()
+        calls.attach_mock(invoice.db_set, "db_set")
+        calls.attach_mock(invoice.save, "save")
+        with ExitStack() as stack:
+            stack.enter_context(patch(f"{MODULE}._free_tables_if_no_open_invoices"))
+            self._run(invoice, [{"mode_of_payment": "Cash", "amount": 250}], stack)
+        self.assertEqual(
+            calls.mock_calls,
+            [call.db_set("owner", "cashier@example.com", update_modified=False), call.save()],
+        )
+
+    def test_owner_is_not_written_when_already_correct_or_unknown(self):
+        for closing_user in ("captain@example.com", None):
+            with self.subTest(closing_user=closing_user):
+                invoice = self._invoice()
+                with ExitStack() as stack:
+                    stack.enter_context(patch(f"{MODULE}._free_tables_if_no_open_invoices"))
+                    self._run(
+                        invoice,
+                        [{"mode_of_payment": "Cash", "amount": 250}],
+                        stack,
+                        closing_user=closing_user,
+                    )
+                invoice.db_set.assert_not_called()
+                invoice.submit.assert_called_once()
+
+
+class TestGetClosingUser(unittest.TestCase):
+    """`_get_closing_user`: who must own a settled invoice for POS closing."""
+
+    def _single(self, open_users, session_user="captain@example.com"):
+        profile = frappe._dict(name="Test Profile", custom_enable_multiple_cashier=0)
+        with ExitStack() as stack:
+            get_all = stack.enter_context(
+                patch(f"{MODULE}.frappe.get_all", return_value=open_users)
+            )
+            stack.enter_context(
+                patch(f"{MODULE}.frappe.session", MagicMock(user=session_user))
+            )
+            user = _get_closing_user(profile)
+        self.assertEqual(
+            get_all.call_args.kwargs["filters"],
+            {"pos_profile": "Test Profile", "status": "Open", "docstatus": 1},
+        )
+        return user
+
+    def test_single_cashier_uses_the_open_session_user(self):
+        self.assertEqual(self._single(["cashier@example.com"]), "cashier@example.com")
+
+    def test_single_cashier_prefers_the_settling_users_own_session(self):
+        self.assertEqual(
+            self._single(["other@example.com", "cashier@example.com"], "cashier@example.com"),
+            "cashier@example.com",
+        )
+
+    def test_single_cashier_without_an_open_session_returns_none(self):
+        self.assertIsNone(self._single([]))
+
+    def test_multi_cashier_uses_the_main_cashier(self):
+        profile = frappe._dict(
+            name="Test Profile",
+            custom_enable_multiple_cashier=1,
+            applicable_for_users=[
+                frappe._dict(user="sub@example.com", custom_main_cashier=0),
+                frappe._dict(user="main@example.com", custom_main_cashier=1),
+            ],
+        )
+        self.assertEqual(_get_closing_user(profile), "main@example.com")
 
 
 class TestSplitBillGuards(FrappeTestCase):
