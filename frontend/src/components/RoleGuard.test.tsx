@@ -74,6 +74,35 @@ describe('RoleGuard', () => {
     await waitFor(() => expect(screen.getByText('Protected')).toBeInTheDocument());
   });
 
+  it.each(['URY Admin', 'System Manager', 'Administrator'])(
+    'grants access to a user with the elevated "%s" role and no URY Manager role',
+    async (role) => {
+      getLoggedUserMock.mockResolvedValueOnce('owner@example.com');
+      getUserRolesMock.mockResolvedValueOnce({ roles: ['URY Owner', role] });
+
+      render(
+        <RoleGuard>
+          <div>Protected</div>
+        </RoleGuard>
+      );
+
+      await waitFor(() => expect(screen.getByText('Protected')).toBeInTheDocument());
+    }
+  );
+
+  it('denies access to a URY Owner without an elevated role', async () => {
+    getLoggedUserMock.mockResolvedValueOnce('owner@example.com');
+    getUserRolesMock.mockResolvedValueOnce({ roles: ['URY Owner'] });
+
+    render(
+      <RoleGuard>
+        <div>Protected</div>
+      </RoleGuard>
+    );
+
+    await waitFor(() => expect(screen.getByText('Access Denied')).toBeInTheDocument());
+  });
+
   it('denies access when the user has roles but none is URY Manager', async () => {
     getLoggedUserMock.mockResolvedValueOnce('user@example.com');
     getUserRolesMock.mockResolvedValueOnce({ roles: ['Sales User'] });
