@@ -737,12 +737,9 @@ export default function OrderPage() {
                 })
                 // Network: CUPS only accepted the job; the table frees when it prints.
                 showToast.success(transport === 'network' ? 'Bill sent to printer' : 'Printed')
-                const refreshed = await refreshContext()
-                if (!refreshed) {
-                  showToast.error(
-                    'Printed, but could not refresh permissions. Reload the table.'
-                  )
-                }
+                // Back to the floor so the captain sees the table state; a failed print
+                // is reported by the realtime toast and the table stays occupied.
+                navigate('/')
               } catch (e) {
                 showToast.error(e instanceof Error ? e.message : 'Print failed')
               } finally {
