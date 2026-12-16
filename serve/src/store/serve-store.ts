@@ -144,6 +144,8 @@ interface ServeState {
   selectedCategory: string
   selectedTable: string | null
   selectedRoom: string | null
+  /** Room tab last chosen on the Tables page; survives Tables remounts. */
+  lastBrowsedRoom: string | null
   draftTable: string | null
   searchQuery: string
   selectedCustomer: Customer | null
@@ -185,6 +187,7 @@ interface ServeState {
   setSearchQuery: (query: string) => void
   setSelectedCustomer: (customer: Customer | null) => void
   setSelectedTable: (table: string | null, room: string | null, doNotLoadOrder?: boolean) => void
+  setLastBrowsedRoom: (room: string | null) => void
   setSelectedOrderType: (type: OrderType) => void
   /** Preselect the profile's default customer for the current order type (new, non-manual orders only). */
   applyAutoCustomer: () => void
@@ -258,6 +261,7 @@ export const useServeStore = create<ServeState>((set, get) => ({
   selectedCategory: '',
   selectedTable: null,
   selectedRoom: null,
+  lastBrowsedRoom: null,
   draftTable: null,
   searchQuery: '',
   selectedCustomer: null,
@@ -428,6 +432,8 @@ export const useServeStore = create<ServeState>((set, get) => ({
     }
     if (room) void get().fetchMenuItems()
   },
+
+  setLastBrowsedRoom: (room) => set({ lastBrowsedRoom: room }),
 
   startTakeaway: () => get().startTableless(TAKEAWAY),
   startDelivery: () => get().startTableless(DELIVERY),

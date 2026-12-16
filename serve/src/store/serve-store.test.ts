@@ -318,3 +318,24 @@ describe('delivery mode', () => {
     expect(DELIVERY_DRAFT_KEY).not.toBe(TAKEAWAY_DRAFT_KEY)
   })
 })
+
+describe('lastBrowsedRoom', () => {
+  beforeEach(() => {
+    useServeStore.getState().discardDraft()
+    useServeStore.setState({ lastBrowsedRoom: null, selectedOrderType: TAKEAWAY })
+  })
+
+  it('stores the browsed room and keeps it across order resets and tableless starts', () => {
+    useServeStore.getState().setLastBrowsedRoom('X')
+    expect(useServeStore.getState().lastBrowsedRoom).toBe('X')
+
+    useServeStore.getState().resetOrderState()
+    expect(useServeStore.getState().lastBrowsedRoom).toBe('X')
+
+    useServeStore.getState().startTakeaway()
+    expect(useServeStore.getState().lastBrowsedRoom).toBe('X')
+
+    useServeStore.getState().startDelivery()
+    expect(useServeStore.getState().lastBrowsedRoom).toBe('X')
+  })
+})

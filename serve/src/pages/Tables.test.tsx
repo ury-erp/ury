@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DINE_IN, TAKEAWAY } from '../data/order-types'
 import { TAKEAWAY_DRAFT_KEY, useServeStore } from '../store/serve-store'
 
@@ -222,6 +222,7 @@ describe('TablesPage room selection + ownership', () => {
     useServeStore.setState({
       selectedTable: null,
       selectedRoom: null,
+      lastBrowsedRoom: null,
       draftTable: null,
       activeOrders: [],
       needsReconcile: false,
@@ -469,6 +470,61 @@ describe('TablesPage room selection + ownership', () => {
     await waitFor(() => expect(getTables.mock.calls.length).toBeGreaterThan(initialTableLoads))
     unmount()
     expect(unsubscribe).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the last browsed room selected after the page remounts', async () => {
+    const user = userEvent.setup()
+    stubContext({
+      rooms: [{ name: null, branch: 'Main' }],
+      multipleCashier: true,
+    })
+    getRooms.mockResolvedValue([
+      { name: 'Hall A', branch: 'Main' },
+      { name: 'Hall B', branch: 'Main' },
+      { name: 'Hall C', branch: 'Main' },
+    ])
+
+    const first = render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Hall C' })).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: 'Hall A' })).toHaveAttribute('data-selected', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'Hall C' }))
+    expect(screen.getByRole('button', { name: 'Hall C' })).toHaveAttribute('data-selected', 'true')
+    expect(useServeStore.getState().lastBrowsedRoom).toBe('Hall C')
+    first.unmount()
+
+    render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Hall C' })).toHaveAttribute('data-selected', 'true')
+    })
+    expect(screen.getByRole('button', { name: 'Hall A' })).toHaveAttribute('data-selected', 'false')
+  })
+
+  it('falls back to the default room when the browsed room is no longer allowed', async () => {
+    stubContext({
+      rooms: [{ name: 'Hall B', branch: 'Main' }],
+      multipleCashier: true,
+    })
+    getRooms.mockResolvedValue([
+      { name: 'Hall A', branch: 'Main' },
+      { name: 'Hall B', branch: 'Main' },
+    ])
+    useServeStore.setState({ lastBrowsedRoom: 'Hall A' })
+
+    render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Hall B' })).toHaveAttribute('data-selected', 'true')
+    })
+    expect(screen.queryByRole('button', { name: 'Hall A' })).not.toBeInTheDocument()
+  })
+
+  afterEach(() => {
+    useServeStore.setState({ lastBrowsedRoom: null })
   })
 })
 
