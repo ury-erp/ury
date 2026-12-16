@@ -99,6 +99,9 @@ export function useMenuAvailability(
     const fetchId = ++activeFetchRef.current;
 
     if (!branch || !company || distinctItemCodes.length === 0) {
+      // Forget the fetched key with the map: the menu is emptied and reloaded
+      // with the same items after every order, and that reload must refetch.
+      fetchedKeyRef.current = '';
       if (Object.keys(availabilityMap).length > 0) {
         setAvailabilityMap({});
       }
