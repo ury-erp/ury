@@ -4,6 +4,7 @@ import { ProductConfigurator, cn, Spinner } from '@ury/ui'
 import { formatCurrency, db } from '@ury/core'
 import { useServeStore, type MenuItem, type OrderItem } from '../store/serve-store'
 import ServeMenuCard from './ServeMenuCard'
+import { sortMenuItemsByAvailability, useMenuAvailability } from '../lib/use-menu-availability'
 
 export interface ServeMenuProps {
   canAddItems: boolean
@@ -98,9 +99,11 @@ export default function ServeMenu({
       })
   }, [selectedItem, editing])
 
+  const availabilityMap = useMenuAvailability(menuItems, posProfile?.branch, posProfile?.company)
+
   const filteredItems = useMemo(() => {
     const term = searchQuery.toLowerCase()
-    return menuItems.filter((item) => {
+    const matching = menuItems.filter((item) => {
       if (item.disabled) return false
       const matchesCategory = !selectedCategory || item.course === selectedCategory
       const matchesSearch =
@@ -111,7 +114,8 @@ export default function ServeMenu({
         quickFilter === 'all' || (quickFilter === 'special' && item.special_dish === 1)
       return matchesCategory && matchesSearch && matchesQuick
     })
-  }, [menuItems, selectedCategory, searchQuery, quickFilter])
+    return sortMenuItemsByAvailability(matching, availabilityMap)
+  }, [menuItems, selectedCategory, searchQuery, quickFilter, availabilityMap])
 
   const addonDetails = useMemo(() => {
     const rows = Array.isArray(itemDoc?.custom_pos_add_on_items)

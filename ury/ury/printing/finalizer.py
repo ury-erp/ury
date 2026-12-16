@@ -146,6 +146,7 @@ def _finalize_bill(print_job_id, final_state, metadata, failure_reason):
             "invoice_print_completed",
             {
                 "invoice": invoice,
+                "restaurant_table": restaurant_table,
                 "print_job_id": print_job_id,
             },
         )
@@ -199,6 +200,7 @@ def _finalize_bill(print_job_id, final_state, metadata, failure_reason):
             "invoice_print_failed",
             {
                 "invoice": invoice,
+                "restaurant_table": restaurant_table,
                 "print_job_id": print_job_id,
                 "reason": failure_reason,
                 "job_owner": job_owner,

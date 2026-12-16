@@ -1,5 +1,13 @@
 export { createFrappeClient, call, db, auth } from './frappe/client';
-export { getRealtimeSocket, getGlobalSiteName, subscribeTableOccupancy } from './realtime';
+export {
+  getRealtimeSocket,
+  getGlobalSiteName,
+  subscribeTableOccupancy,
+  subscribeInvoicePrintResult,
+  INVOICE_PRINT_COMPLETED_EVENT,
+  INVOICE_PRINT_FAILED_EVENT,
+} from './realtime';
+export type { InvoicePrintCompleted, InvoicePrintFailed } from './realtime';
 export { getLoggedUser, getUserRoles, logout, login } from './frappe/auth';
 export { isUserRestrictedFromTableOrders, shouldMaskAmounts, canCaptainTransfer, canTableTransfer, derivePOSCapabilities } from './frappe/roles';
 export { parseFrappeError } from './frappe/errors';

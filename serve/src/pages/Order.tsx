@@ -31,6 +31,8 @@ import {
   type ReconcileReason,
 } from '../lib/sync-outcome'
 import { printOrder } from '../lib/print'
+import { clearBillPrintFailure } from '../lib/bill-print-failures'
+import { BILL_PRINT_RESULT_EVENT, type BillPrintResultDetail } from '../lib/bill-print-events'
 import { resolvePrintFormat } from '../lib/invoice-api'
 import { getVacantTablesForBranch, type Table } from '../lib/table-api'
 import { DINE_IN, TAKEAWAY } from '../data/order-types'
@@ -223,6 +225,21 @@ export default function OrderPage() {
   const canReduce = isTakeaway ? profileAllowsRemove : (permissions?.reduce_items ?? false)
   const canRemove = isTakeaway ? profileAllowsRemove : (permissions?.remove_items ?? false)
   const invoiceId = orderId ?? context?.order?.name ?? null
+
+  // A network bill print ends after the request returns (PrintResultListener).
+  // Refresh this order quietly so its billed state and actions are current.
+  const refreshContextRef = useRef(refreshContext)
+  refreshContextRef.current = refreshContext
+  useEffect(() => {
+    if (!invoiceId) return
+    const onBillPrintResult = (event: Event) => {
+      const detail = (event as CustomEvent<BillPrintResultDetail>).detail
+      if (detail?.invoice !== invoiceId) return
+      void refreshContextRef.current()
+    }
+    window.addEventListener(BILL_PRINT_RESULT_EVENT, onBillPrintResult)
+    return () => window.removeEventListener(BILL_PRINT_RESULT_EVENT, onBillPrintResult)
+  }, [invoiceId])
   const splitServerItems = context?.order?.items ?? []
   const splitEligible =
     Boolean(invoiceId) && canSplitBill(context?.order, splitServerItems, invoiceId)
@@ -713,19 +730,18 @@ export default function OrderPage() {
             onPrintBill={async () => {
               if (!invoiceId || !posProfile || submitting) return
               setIsPrintingBill(true)
+              clearBillPrintFailure(table, invoiceId)
               try {
-                await printOrder({
+                const transport = await printOrder({
                   orderId: invoiceId,
                   posProfile,
                   printFormat: resolvePrintFormat(context?.order ?? {}, posProfile.print_format),
                 })
-                showToast.success('Printed')
-                const refreshed = await refreshContext()
-                if (!refreshed) {
-                  showToast.error(
-                    'Printed, but could not refresh permissions. Reload the table.'
-                  )
-                }
+                // Network: CUPS only accepted the job; the table frees when it prints.
+                showToast.success(transport === 'network' ? 'Bill sent to printer' : 'Printed')
+                // Back to the floor so the captain sees the table state; a failed print
+                // is reported by the realtime toast and the table stays occupied.
+                navigate('/')
               } catch (e) {
                 showToast.error(e instanceof Error ? e.message : 'Print failed')
               } finally {
