@@ -18,6 +18,10 @@ from frappe.tests.utils import FrappeTestCase
 from ury.ury.api import ury_production_plan_material_request as mr_module
 from ury.ury.api.ury_production_plan_material_request import (
 	_allocate_purchase_requirement,
+	_apply_purchase_uom,
+	_distribute_packets,
+	_purchase_uom_config,
+	_to_purchase_qty,
 	generate_purchase_material_request_for_sales_plan,
 )
 
@@ -148,7 +152,8 @@ class TestGeneratePurchaseMaterialRequest(FrappeTestCase):
 		self.plan_docs = {}
 
 	def _run(self, departments, plan_by_department, outstanding_by_item=None, store_warehouse="Store WH - U",
-			 mode="Store", store_first=True, outstanding_by_plan_item=None, bin_qty=None):
+			 mode="Store", store_first=True, outstanding_by_plan_item=None, bin_qty=None, uom_config=None,
+			 buffer_pcts=None):
 		outstanding_by_item = outstanding_by_item or {}
 		outstanding_by_plan_item = outstanding_by_plan_item or {}
 		# Store mode by default, so existing tests never read the site setting.
@@ -190,6 +195,8 @@ class TestGeneratePurchaseMaterialRequest(FrappeTestCase):
 				patch(f"{MOD}.use_store_stock_before_purchase", return_value=store_first), \
 				patch(f"{MOD}._existing_purchase_qty_by_item", return_value=outstanding_by_item), \
 				patch(f"{MOD}._existing_purchase_qty_by_plan_item", return_value=outstanding_by_plan_item), \
+				patch(f"{MOD}._purchase_uom_config", return_value=uom_config or STOCK_CONFIG), \
+				patch(f"{MOD}.get_item_buffer_percents", return_value=buffer_pcts or {}), \
 				bin_patch:
 			return generate_purchase_material_request_for_sales_plan("SP-0001")
 
@@ -440,6 +447,33 @@ class TestGeneratePurchaseMaterialRequest(FrappeTestCase):
 		self.assertEqual(len(result["material_requests"]), 1)
 		self.assertEqual(len(_FakeMaterialRequestDoc._created), 1)
 
+	def test_packet_item_creates_packet_rows_on_plan_and_material_request(self):
+		departments = {
+			"Main Kitchen": {
+				"department": "Main Kitchen",
+				"warehouse": "Main Kitchen - WH",
+				"targets": [
+					{
+						"item_code": "X",
+						"stock_uom": "Kg",
+						"component_vector": [{"item_code": "RICE", "required_qty": 23.0, "stock_uom": "Kg"}],
+						"raw_material_vector": [{"item_code": "RICE", "required_qty": 23.0, "stock_uom": "Kg"}],
+					}
+				],
+				"external_receipt_targets": [],
+			}
+		}
+		plan_by_department = {"Main Kitchen": {"name": "MFG-PP-0001"}}
+		with patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", return_value=0.0):
+			result = self._run(departments, plan_by_department, uom_config=_packet_config(5.0))
+
+		row = result["rows"][0]
+		self.assertEqual((row["qty"], row["purchase_qty"], row["purchase_uom"], row["conversion_factor"]), (25.0, 5.0, "Packet", 5.0))
+		mr_item = _FakeMaterialRequestDoc._created[0].fields["items"][0]
+		self.assertEqual((mr_item["qty"], mr_item["uom"], mr_item["conversion_factor"]), (5.0, "Packet", 5.0))
+		plan_row = self.plan_docs["MFG-PP-0001"].mr_items[0].fields
+		self.assertEqual((plan_row["quantity"], plan_row["uom"], plan_row["conversion_factor"]), (5.0, "Packet", 5.0))
+
 	def test_generated_material_request_is_submitted_not_draft(self):
 		departments = {
 			"Bakery": {
@@ -648,7 +682,304 @@ class TestDepartmentWarehouseModes(FrappeTestCase):
 			self.assertEqual(blockers[0]["department"], "Main Kitchen")
 
 
+class TestBufferStockPurchase(FrappeTestCase):
+	"""Item Buffer Stock % on Purchase Material Requests (Store, Department, packets)."""
+
+	_run = TestGeneratePurchaseMaterialRequest._run
+
+	def setUp(self):
+		_FakeMaterialRequestDoc._created = []
+		_FakeChildRow._counter = 0
+		self.plan_docs = {}
+		self.plans = {"Main Kitchen": {"name": "MFG-PP-0001"}}
+		self.pcts = {"RICE": 10.0}
+
+	def test_store_mode_adds_buffer_to_requirement(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 5.0, ("RICE", "Store WH - U"): 2.0}
+		result = self._run(_single_department(required_qty=20.0), self.plans, bin_qty=bin_qty, buffer_pcts=self.pcts)
+		# shortage 15 + buffer 2 (10% of 20) - store 2 = 15.
+		self.assertEqual(result["rows"][0]["qty"], 15.0)
+		plan_row = self.plan_docs["MFG-PP-0001"].mr_items[0].fields
+		self.assertEqual(plan_row["custom_ury_base_demand_qty"], 20.0)
+		self.assertEqual(plan_row["custom_ury_buffer_qty"], 2.0)
+		self.assertEqual(plan_row["quantity"], 15.0)
+		mr_item = _FakeMaterialRequestDoc._created[0].fields["items"][0]
+		self.assertEqual(mr_item["custom_ury_buffer_qty"], 2.0)
+
+	def test_store_mode_buffer_with_no_stock_anywhere(self):
+		result = self._run(_single_department(required_qty=20.0), self.plans, bin_qty={}, buffer_pcts=self.pcts)
+		self.assertEqual(result["rows"][0]["qty"], 22.0)
+
+	def test_store_mode_split_across_departments_includes_buffer(self):
+		rows = [
+			_readiness_row("RICE", "Main Kitchen", department_shortage=15.0, store_shortage=20.0),
+			_readiness_row("RICE", "Tandoor", department_shortage=5.0, store_shortage=20.0),
+		]
+		allocations = _allocate_purchase_requirement(rows, 0.0, buffer_pct=10.0)
+		# 20 shortage + 2 buffer, split 16.5 / 5.5 by shortage + buffer weights.
+		self.assertAlmostEqual(sum(a["qty"] for a in allocations), 22.0)
+		self.assertAlmostEqual(sum(a["buffer_qty"] for a in allocations), 2.0)
+		by_department = {a["department"]: a for a in allocations}
+		self.assertAlmostEqual(by_department["Main Kitchen"]["qty"], 16.5)
+		self.assertAlmostEqual(by_department["Tandoor"]["buffer_qty"], 0.5)
+
+	def test_department_surplus_covering_its_buffer_buys_nothing(self):
+		# demand 10, department stock 12, 20% -> buffer 2 is covered by the surplus.
+		bin_qty = {("RICE", "Main Kitchen - WH"): 12.0, ("RICE", "Store WH - U"): 0.0}
+		result = self._run(
+			_single_department(required_qty=10.0), self.plans, bin_qty=bin_qty, buffer_pcts={"RICE": 20.0}
+		)
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(_FakeMaterialRequestDoc._created, [])
+
+	def test_two_departments_one_surplus_one_short(self):
+		surplus = dict(
+			_readiness_row("RICE", "Main Kitchen", department_shortage=0.0, store_shortage=9.0),
+			required_qty=10.0, department_available=12.0, store_available=3.0,
+		)
+		short = dict(
+			_readiness_row("RICE", "Tandoor", department_shortage=10.0, store_shortage=9.0),
+			required_qty=10.0, department_available=0.0, store_available=3.0,
+		)
+		allocations = _allocate_purchase_requirement([surplus, short], 0.0, buffer_pct=20.0)
+		# Tandoor buffered shortage 12; Main Kitchen's surplus covers its own buffer; Store has 3.
+		self.assertEqual(len(allocations), 1)
+		self.assertEqual(allocations[0]["department"], "Tandoor")
+		self.assertAlmostEqual(allocations[0]["qty"], 9.0)
+		self.assertAlmostEqual(allocations[0]["buffer_qty"], 2.0)
+
+	def test_department_bypass_adds_buffer_per_row(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 5.0, ("RICE", "Store WH - U"): 100.0}
+		result = self._run(
+			_single_department(required_qty=20.0), self.plans, mode="Department", store_first=False,
+			bin_qty=bin_qty, buffer_pcts=self.pcts, outstanding_by_plan_item={("MFG-PP-0001", "RICE"): 4.0},
+		)
+		# max(0, 20 + 2 - 5) - 4 outstanding = 13.
+		self.assertEqual(result["rows"][0]["qty"], 13.0)
+		plan_row = self.plan_docs["MFG-PP-0001"].mr_items[0].fields
+		self.assertEqual(plan_row["custom_ury_buffer_qty"], 2.0)
+
+	def test_buffer_is_applied_before_packet_rounding(self):
+		result = self._run(
+			_single_department(required_qty=20.0), self.plans, bin_qty={}, buffer_pcts=self.pcts,
+			uom_config=_packet_config(5.0),
+		)
+		# 22 Kg -> 5 packets (25 Kg); without buffer it would be 4 packets (20 Kg).
+		self.assertEqual(result["rows"][0]["purchase_qty"], 5.0)
+		self.assertEqual(result["rows"][0]["qty"], 25.0)
+		self.assertEqual(self.plan_docs["MFG-PP-0001"].mr_items[0].fields["custom_ury_buffer_qty"], 2.0)
+
+	def test_stock_covering_demand_plus_buffer_creates_nothing(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 5.0, ("RICE", "Store WH - U"): 17.0}
+		result = self._run(_single_department(required_qty=20.0), self.plans, bin_qty=bin_qty, buffer_pcts=self.pcts)
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(_FakeMaterialRequestDoc._created, [])
+
+	def test_department_stock_covering_demand_plus_buffer_creates_nothing(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 22.0}
+		result = self._run(
+			_single_department(required_qty=20.0), self.plans, mode="Department", store_first=False,
+			bin_qty=bin_qty, buffer_pcts=self.pcts,
+		)
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(_FakeMaterialRequestDoc._created, [])
+
+	def test_zero_or_unset_percent_is_unchanged(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 5.0}
+		for pcts in ({}, {"RICE": 0.0}):
+			_FakeMaterialRequestDoc._created = []
+			self.plan_docs = {}
+			result = self._run(_single_department(required_qty=20.0), self.plans, bin_qty=bin_qty, buffer_pcts=pcts)
+			self.assertEqual(result["rows"][0]["qty"], 15.0)
+			self.assertEqual(self.plan_docs["MFG-PP-0001"].mr_items[0].fields["custom_ury_buffer_qty"], 0.0)
+
+	def test_rerun_with_buffer_is_idempotent(self):
+		# First run requested 22 (20 + 2 buffer); the re-run sees that outstanding.
+		result = self._run(
+			_single_department(required_qty=20.0), self.plans, bin_qty={}, buffer_pcts=self.pcts,
+			outstanding_by_item={"RICE": 22.0},
+		)
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(_FakeMaterialRequestDoc._created, [])
+
+	def test_rerun_bypass_with_buffer_is_idempotent(self):
+		result = self._run(
+			_single_department(required_qty=20.0), self.plans, mode="Department", store_first=False,
+			bin_qty={}, buffer_pcts=self.pcts, outstanding_by_plan_item={("MFG-PP-0001", "RICE"): 22.0},
+		)
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(_FakeMaterialRequestDoc._created, [])
+
+	def test_readiness_output_is_not_changed_by_buffer(self):
+		from ury.ury.api.ury_production_readiness import compute_readiness
+
+		bin_qty = {("RICE", "Main Kitchen - WH"): 5.0, ("RICE", "Store WH - U"): 2.0}
+		with patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", side_effect=_bin_fake(bin_qty)):
+			before = compute_readiness(_single_department(required_qty=20.0), store_warehouse="Store WH - U")
+			self._run(_single_department(required_qty=20.0), self.plans, bin_qty=bin_qty, buffer_pcts=self.pcts)
+			after = compute_readiness(_single_department(required_qty=20.0), store_warehouse="Store WH - U")
+		self.assertEqual(before, after)
+		self.assertEqual(after["rows"][0]["required_qty"], 20.0)
+		self.assertEqual(after["rows"][0]["department_shortage"], 15.0)
+
+
 if __name__ == "__main__":
 	import unittest
 
 	unittest.main()
+
+
+def _packet_config(conversion_factor=5.0, whole=True, uom="Packet"):
+	return {
+		"uom": uom,
+		"conversion_factor": conversion_factor,
+		"whole": whole,
+		"missing": False,
+		"purchase_uom": uom,
+	}
+
+
+STOCK_CONFIG = {"uom": "Kg", "conversion_factor": 1.0, "whole": False, "missing": False, "purchase_uom": None}
+
+
+class TestPurchaseUomConfig(FrappeTestCase):
+	def _config(self, item, conversion=None, whole=True):
+		def fake_cached_value(doctype, name, fieldname=None, as_dict=False):
+			if doctype == "Item":
+				if item is None:
+					raise frappe.DoesNotExistError
+				return frappe._dict(item)
+			return 1 if whole else 0  # UOM.must_be_whole_number
+
+		with patch(f"{MOD}.frappe.get_cached_value", side_effect=fake_cached_value), \
+				patch(f"{MOD}._purchase_conversion_factor", return_value=conversion or 0):
+			return _purchase_uom_config("RICE")
+
+	def test_unknown_item_falls_back_to_stock(self):
+		config = self._config(None)
+		self.assertEqual((config["conversion_factor"], config["whole"], config["missing"]), (1.0, False, False))
+
+	def test_no_purchase_uom_keeps_stock_uom(self):
+		config = self._config({"stock_uom": "Kg", "purchase_uom": None, "variant_of": None})
+		self.assertEqual((config["uom"], config["conversion_factor"], config["whole"]), ("Kg", 1.0, False))
+
+	def test_purchase_uom_equal_to_stock_uom_is_not_packet_purchasing(self):
+		config = self._config({"stock_uom": "Kg", "purchase_uom": "Kg", "variant_of": None})
+		self.assertEqual((config["uom"], config["conversion_factor"]), ("Kg", 1.0))
+
+	def test_valid_packet_config(self):
+		config = self._config({"stock_uom": "Kg", "purchase_uom": "Packet", "variant_of": None}, conversion=5.0)
+		self.assertEqual((config["uom"], config["conversion_factor"], config["whole"]), ("Packet", 5.0, True))
+		self.assertFalse(config["missing"])
+
+	def test_non_whole_purchase_uom_is_not_rounded(self):
+		config = self._config({"stock_uom": "Kg", "purchase_uom": "Box", "variant_of": None}, conversion=5.0, whole=False)
+		self.assertEqual((config["uom"], config["whole"]), ("Box", False))
+
+	def test_missing_conversion_falls_back_and_is_flagged(self):
+		config = self._config({"stock_uom": "Kg", "purchase_uom": "Packet", "variant_of": None}, conversion=0)
+		self.assertTrue(config["missing"])
+		self.assertEqual((config["uom"], config["conversion_factor"], config["whole"]), ("Kg", 1.0, False))
+
+
+class TestToPurchaseQty(FrappeTestCase):
+	def test_rounding_table(self):
+		for stock_qty, factor, expected in [
+			(23.0, 5.0, 5.0),  # non-exact
+			(25.0, 5.0, 5.0),  # exact multiple
+			(0.2, 5.0, 1.0),  # very small
+			(0.3, 0.1, 3.0),  # float noise must not buy an extra packet
+			(2.0, 5.0, 1.0),  # supplementary delta
+		]:
+			with self.subTest(stock_qty=stock_qty, factor=factor):
+				self.assertEqual(_to_purchase_qty(stock_qty, _packet_config(factor)), expected)
+
+	def test_non_whole_uom_converts_without_rounding(self):
+		self.assertAlmostEqual(_to_purchase_qty(23.0, _packet_config(5.0, whole=False, uom="Box")), 4.6)
+
+
+class TestDistributePackets(FrappeTestCase):
+	def test_sums_exactly_and_uses_largest_remainder(self):
+		self.assertEqual(_distribute_packets(5.0, [11.5, 11.5]), [3.0, 2.0])
+
+	def test_proportional_whole_packets(self):
+		self.assertEqual(_distribute_packets(10.0, [15.0, 5.0]), [8.0, 2.0])
+
+	def test_department_with_negligible_share_gets_no_packet(self):
+		self.assertEqual(_distribute_packets(1.0, [9.0, 1.0]), [1.0, 0.0])
+
+	def test_zero_total(self):
+		self.assertEqual(_distribute_packets(0.0, [1.0, 1.0]), [0.0, 0.0])
+
+
+class TestPacketAllocation(FrappeTestCase):
+	def test_store_mode_rounds_once_then_distributes_whole_packets(self):
+		rows = [
+			_readiness_row("RICE", "Main Kitchen", department_shortage=11.5, store_shortage=23.0),
+			_readiness_row("RICE", "Tandoor", department_shortage=11.5, store_shortage=23.0),
+		]
+		with patch(f"{MOD}._purchase_uom_config", return_value=_packet_config(5.0)):
+			allocations = _allocate_purchase_requirement(rows, outstanding_qty=0.0)
+		self.assertEqual([a["qty"] for a in allocations], [15.0, 10.0])  # 3 + 2 packets = 25 Kg, not 30
+		self.assertEqual(sum(a["qty"] for a in allocations), 25.0)
+
+	def test_store_mode_supplementary_delta_nets_stock_qty(self):
+		rows = [_readiness_row("RICE", "Main Kitchen", department_shortage=27.0, store_shortage=27.0)]
+		with patch(f"{MOD}._purchase_uom_config", return_value=_packet_config(5.0)):
+			allocations = _allocate_purchase_requirement(rows, outstanding_qty=25.0)
+		self.assertEqual([a["qty"] for a in allocations], [5.0])
+
+	def test_item_without_packet_config_keeps_stock_split(self):
+		rows = [_readiness_row("RICE", "Main Kitchen", department_shortage=23.0, store_shortage=23.0)]
+		with patch(f"{MOD}._purchase_uom_config", return_value=STOCK_CONFIG):
+			allocations = _allocate_purchase_requirement(rows, outstanding_qty=0.0)
+		self.assertEqual([a["qty"] for a in allocations], [23.0])
+
+
+class TestApplyPurchaseUom(FrappeTestCase):
+	def _allocation(self, qty, item_code="RICE"):
+		return {"item_code": item_code, "stock_uom": "Kg", "qty": qty}
+
+	def test_whole_packet_row_rounds_up_and_keeps_stock_qty(self):
+		allocations = [self._allocation(23.0)]
+		with patch(f"{MOD}._purchase_uom_config", return_value=_packet_config(5.0)):
+			blockers = _apply_purchase_uom(allocations)
+		row = allocations[0]
+		self.assertEqual(blockers, [])
+		self.assertEqual((row["purchase_qty"], row["purchase_uom"], row["conversion_factor"], row["qty"]), (5.0, "Packet", 5.0, 25.0))
+
+	def test_exact_multiple_is_unchanged(self):
+		allocations = [self._allocation(25.0)]
+		with patch(f"{MOD}._purchase_uom_config", return_value=_packet_config(5.0)):
+			_apply_purchase_uom(allocations)
+		self.assertEqual((allocations[0]["purchase_qty"], allocations[0]["qty"]), (5.0, 25.0))
+
+	def test_no_packet_config_stays_in_stock_uom(self):
+		allocations = [self._allocation(23.0)]
+		with patch(f"{MOD}._purchase_uom_config", return_value=STOCK_CONFIG):
+			_apply_purchase_uom(allocations)
+		row = allocations[0]
+		self.assertEqual((row["purchase_qty"], row["purchase_uom"], row["conversion_factor"], row["qty"]), (23.0, "Kg", 1.0, 23.0))
+
+	def test_non_whole_uom_converts_but_keeps_exact_stock_qty(self):
+		allocations = [self._allocation(23.0)]
+		with patch(f"{MOD}._purchase_uom_config", return_value=_packet_config(5.0, whole=False, uom="Box")):
+			_apply_purchase_uom(allocations)
+		row = allocations[0]
+		self.assertAlmostEqual(row["purchase_qty"], 4.6)
+		self.assertEqual((row["purchase_uom"], row["qty"]), ("Box", 23.0))
+
+	def test_missing_conversion_blocks_once_per_item_and_uses_stock_uom(self):
+		config = {**STOCK_CONFIG, "missing": True, "purchase_uom": "Packet"}
+		allocations = [self._allocation(2.0), self._allocation(3.0)]
+		with patch(f"{MOD}._purchase_uom_config", return_value=config):
+			blockers = _apply_purchase_uom(allocations)
+		self.assertEqual([b["type"] for b in blockers], ["purchase_uom_conversion_missing"])
+		self.assertEqual([(a["purchase_uom"], a["purchase_qty"]) for a in allocations], [("Kg", 2.0), ("Kg", 3.0)])
+
+	def test_different_packet_sizes_per_item(self):
+		configs = {"RICE": _packet_config(5.0), "OIL": _packet_config(12.0, uom="Case")}
+		allocations = [self._allocation(23.0, "RICE"), self._allocation(13.0, "OIL")]
+		with patch(f"{MOD}._purchase_uom_config", side_effect=lambda item_code: configs[item_code]):
+			_apply_purchase_uom(allocations)
+		self.assertEqual([(a["purchase_qty"], a["purchase_uom"], a["qty"]) for a in allocations], [(5.0, "Packet", 25.0), (2.0, "Case", 24.0)])

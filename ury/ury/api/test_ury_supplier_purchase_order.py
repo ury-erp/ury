@@ -21,6 +21,8 @@ from ury.ury.api.ury_supplier_purchase_order import (
 	REASON_SUPPLIER_ON_HOLD,
 	REASON_PO_CREATION_FAILED,
 	generate_supplier_purchase_orders,
+	create_draft_purchase_orders_for_material_requests,
+	enqueue_draft_purchase_orders_for_material_requests,
 	generate_supplier_purchase_orders_now,
 	group_key,
 	enqueue_supplier_purchase_orders,
@@ -470,3 +472,70 @@ class TestEnqueue(FrappeTestCase):
 		has_permission.assert_called_once_with("URY Sales Plan", "read", "SP-1", throw=True)
 		enqueue.assert_called_once_with("SP-1")
 		self.assertEqual(result, {"queued": True})
+
+
+class TestCoreWithOverrides(FrappeTestCase):
+	"""``create_draft_purchase_orders_for_material_requests`` called directly."""
+
+	def _suppliers(self):
+		return {"SUP-A": _supplier(), "SUP-B": _supplier(), "SUP-HOLD": _supplier(on_hold=1, hold_type="All")}
+
+	def _run(self, harness, mr_names, overrides=None, context=None):
+		harness.start()
+		return create_draft_purchase_orders_for_material_requests(mr_names, overrides, context)
+
+	def test_override_supplier_replaces_default_for_row(self):
+		mr = _mr("MR-1", [_row("R1", "RICE"), _row("R2", "DAL")])
+		harness = _RunHarness(self, [mr], {"RICE": "SUP-A", "DAL": "SUP-A"}, self._suppliers())
+		result = self._run(harness, ["MR-1"], {"R2": "SUP-B"})
+
+		by_supplier = {args["supplier"]: args["filtered_children"] for _, args, _ in harness.made_pos}
+		self.assertEqual(by_supplier, {"SUP-A": ["R1"], "SUP-B": ["R2"]})
+		self.assertEqual(len(result["purchase_orders"]), 2)
+
+	def test_override_supplier_on_hold_is_blocked(self):
+		mr = _mr("MR-1", [_row("R1", "RICE")])
+		harness = _RunHarness(self, [mr], {"RICE": "SUP-A"}, self._suppliers())
+		result = self._run(harness, ["MR-1"], {"R1": "SUP-HOLD"})
+
+		self.assertEqual(harness.made_pos, [])
+		self.assertEqual(result["blocked"][0]["material_request"], "MR-1")
+		item = result["blocked"][0]["items"][0]
+		self.assertEqual(item["supplier"], "SUP-HOLD")
+		self.assertEqual(item["reason"], REASON_SUPPLIER_ON_HOLD)
+
+	def test_direct_call_returns_same_structure_as_sales_plan_path(self):
+		mr = _mr("MR-1", [_row("R1", "RICE")])
+		harness = _RunHarness(self, [mr], {"RICE": "SUP-A"}, self._suppliers())
+		result = self._run(harness, ["MR-1"], context={"sales_plan": "SP-1"})
+
+		self.assertEqual(set(result), {"sales_plan", "purchase_orders", "blocked", "failures", "exceptions"})
+		self.assertEqual(result["sales_plan"], "SP-1")
+		self.assertEqual(result["purchase_orders"][0]["material_request"], "MR-1")
+		self.assertEqual(result["purchase_orders"][0]["supplier"], "SUP-A")
+		harness.m["sources"].assert_not_called()
+
+	def test_second_call_creates_no_duplicate_po(self):
+		mr = _mr("MR-1", [_row("R1", "RICE", stock_qty=10)])
+		harness = _RunHarness(self, [mr], {"RICE": "SUP-A"}, self._suppliers())
+		first = self._run(harness, ["MR-1"])
+		self.assertEqual(len(first["purchase_orders"]), 1)
+
+		# The first run left a draft PO covering the full quantity.
+		harness.drafts["R1"] = 10
+		second = create_draft_purchase_orders_for_material_requests(["MR-1"])
+		self.assertEqual(second["purchase_orders"], [])
+		self.assertEqual(len(harness.made_pos), 1)
+		self.assertFalse(any(po.submitted for _, _, po in harness.made_pos))
+
+	def test_enqueue_for_material_requests_uses_job_key_and_after_commit(self):
+		with patch(f"{MOD}.frappe.enqueue") as enqueue:
+			self.assertTrue(enqueue_draft_purchase_orders_for_material_requests(
+				["MR-1"], {"R1": "SUP-B"}, job_key="RUN-1"))
+		args, kwargs = enqueue.call_args
+		self.assertEqual(args[0], spo.MR_JOB_METHOD)
+		self.assertEqual(kwargs["job_id"], "ury_supplier_po_mr::RUN-1")
+		self.assertTrue(kwargs["deduplicate"])
+		self.assertTrue(kwargs["enqueue_after_commit"])
+		self.assertEqual(kwargs["mr_names"], ["MR-1"])
+		self.assertEqual(kwargs["supplier_overrides"], {"R1": "SUP-B"})
