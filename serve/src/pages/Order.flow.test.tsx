@@ -868,7 +868,7 @@ describe('Order page flow', () => {
     )
   })
 
-  it('refetches table context after a successful bill print (T6)', async () => {
+  it('returns to the floor after a successful bill print (T6)', async () => {
     const user = userEvent.setup()
     resetFixtures({ existingOrder: true, withCart: true, printBill: true })
     printOrder.mockResolvedValue(undefined)
@@ -880,9 +880,7 @@ describe('Order page flow', () => {
       expect(printOrder).toHaveBeenCalled()
     })
     expect(showToastSuccess).toHaveBeenCalledWith('Printed')
-    expect(contextState.refreshContext).toHaveBeenCalled()
-    expect(contextState.refetchContext).not.toHaveBeenCalled()
-    expect(contextState.isContextLoading).toBe(false)
+    expect(navigate).toHaveBeenCalledWith('/')
   })
 
   it('says the bill was sent, not printed, for a network print', async () => {

@@ -1,4 +1,4 @@
-import { Lock, User, Users } from 'lucide-react'
+import { AlertCircle, Lock, User, Users } from 'lucide-react'
 import { cn, Badge, TableActionsMenu, type TableActionsMenuLabels } from '@ury/ui'
 import { formatCurrency } from '@ury/core'
 import type { Table } from '../lib/table-api'
@@ -28,6 +28,9 @@ export interface CaptainTableCardProps {
   showCaptainTransfer?: boolean
   canUnmerge?: boolean
   menuLabels?: TableActionsMenuLabels
+  /** Set when the last bill print for this table failed; shows an error icon. */
+  printError?: string | null
+  onShowPrintError?: () => void
 }
 
 const DEFAULT_MENU_LABELS: TableActionsMenuLabels = {
@@ -64,6 +67,8 @@ const CaptainTableCard = ({
   showCaptainTransfer = false,
   canUnmerge = false,
   menuLabels = DEFAULT_MENU_LABELS,
+  printError,
+  onShowPrintError,
 }: CaptainTableCardProps) => {
   const isOccupied = table.occupied === 1
   const isAvailable = table.occupied === 0
@@ -136,6 +141,21 @@ const CaptainTableCard = ({
             >
               !
             </span>
+          )}
+          {printError && (
+            <button
+              type="button"
+              aria-label="Bill print failed. Show error"
+              title="Bill print failed"
+              onClick={(event) => {
+                event.stopPropagation()
+                onShowPrintError?.()
+              }}
+              onKeyDown={(event) => event.stopPropagation()}
+              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-red-600"
+            >
+              <AlertCircle className="h-5 w-5" />
+            </button>
           )}
           {isBilled && <Lock className="h-5 w-5 shrink-0" aria-label="Billed / locked" />}
           {showMenu && onMenuOpenChange && (

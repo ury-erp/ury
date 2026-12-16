@@ -31,6 +31,7 @@ import {
   type ReconcileReason,
 } from '../lib/sync-outcome'
 import { printOrder } from '../lib/print'
+import { clearBillPrintFailure } from '../lib/bill-print-failures'
 import { BILL_PRINT_RESULT_EVENT, type BillPrintResultDetail } from '../lib/bill-print-events'
 import { resolvePrintFormat } from '../lib/invoice-api'
 import { getVacantTablesForBranch, type Table } from '../lib/table-api'
@@ -729,6 +730,7 @@ export default function OrderPage() {
             onPrintBill={async () => {
               if (!invoiceId || !posProfile || submitting) return
               setIsPrintingBill(true)
+              clearBillPrintFailure(table, invoiceId)
               try {
                 const transport = await printOrder({
                   orderId: invoiceId,

@@ -7,5 +7,6 @@ export const BILL_PRINT_RESULT_EVENT = 'ury-serve:bill-print-result'
 
 export interface BillPrintResultDetail {
   invoice: string
+  table?: string | null
   status: 'completed' | 'failed'
 }

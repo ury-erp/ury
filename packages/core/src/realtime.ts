@@ -88,11 +88,13 @@ export const INVOICE_PRINT_FAILED_EVENT = 'invoice_print_failed';
 
 export interface InvoicePrintCompleted {
   invoice: string;
+  restaurant_table?: string | null;
   print_job_id?: string;
 }
 
 export interface InvoicePrintFailed {
   invoice: string;
+  restaurant_table?: string | null;
   print_job_id?: string;
   reason?: string | null;
   job_owner?: string;
