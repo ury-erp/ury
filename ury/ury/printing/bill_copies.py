@@ -35,18 +35,29 @@ def get_profile_bill_copies(pos_profile):
 	return max(1, cint(profile.get("custom_print_count")))
 
 
+def _is_takeaway_table(restaurant_table):
+	if not restaurant_table:
+		return False
+	return cint(frappe.db.get_value("URY Table", restaurant_table, "is_take_away")) == 1
+
+
 def get_bill_print_copies(doctype, name):
 	"""Return the number of bill copies for a document.
 
-	Only POS Invoice bills can have multiple copies. Dine In orders always print one copy.
+	Only POS Invoice bills can have multiple copies. Dine In orders print one copy,
+	except on takeaway tables (URY Table.is_take_away), which follow the profile setting
+	whatever the stored order type is.
 	"""
 	if doctype != "POS Invoice" or not name:
 		return 1
 
 	invoice = frappe.db.get_value(
-		"POS Invoice", name, ["order_type", "pos_profile"], as_dict=True
+		"POS Invoice", name, ["order_type", "pos_profile", "restaurant_table"], as_dict=True
 	)
-	if not invoice or invoice.get("order_type") == DINE_IN:
+	if not invoice:
+		return 1
+
+	if invoice.get("order_type") == DINE_IN and not _is_takeaway_table(invoice.get("restaurant_table")):
 		return 1
 
 	return get_profile_bill_copies(invoice.get("pos_profile"))

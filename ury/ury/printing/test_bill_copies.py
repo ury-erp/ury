@@ -13,8 +13,10 @@ ON_PROFILE = {"custom_enable_multiple_prints": 1, "custom_print_count": 3}
 OFF_PROFILE = {"custom_enable_multiple_prints": 0, "custom_print_count": 3}
 
 
-def _fake_get_value(invoice=None, profile=None):
+def _fake_get_value(invoice=None, profile=None, takeaway_table=False):
 	def _get_value(doctype, name=None, fields=None, as_dict=False, **kwargs):
+		if doctype == "URY Table":
+			return 1 if takeaway_table else 0
 		if doctype == "POS Invoice":
 			return invoice
 		if doctype == "POS Profile":
@@ -37,6 +39,21 @@ class TestBillCopies(FrappeTestCase):
 		mock_get_value.side_effect = _fake_get_value(
 			invoice={"order_type": DINE_IN, "pos_profile": "Main"}, profile=ON_PROFILE
 		)
+		self.assertEqual(get_bill_print_copies("POS Invoice", "INV-1"), 1)
+
+	@patch("frappe.db.get_value")
+	def test_dine_in_on_takeaway_table_uses_profile_copies(self, mock_get_value):
+		invoice = {"order_type": DINE_IN, "pos_profile": "Main", "restaurant_table": "TA-1"}
+		mock_get_value.side_effect = _fake_get_value(invoice=invoice, profile=ON_PROFILE, takeaway_table=True)
+		self.assertEqual(get_bill_print_copies("POS Invoice", "INV-1"), 3)
+
+		mock_get_value.side_effect = _fake_get_value(invoice=invoice, profile=OFF_PROFILE, takeaway_table=True)
+		self.assertEqual(get_bill_print_copies("POS Invoice", "INV-1"), 1)
+
+	@patch("frappe.db.get_value")
+	def test_dine_in_on_regular_table_one_copy(self, mock_get_value):
+		invoice = {"order_type": DINE_IN, "pos_profile": "Main", "restaurant_table": "T1"}
+		mock_get_value.side_effect = _fake_get_value(invoice=invoice, profile=ON_PROFILE)
 		self.assertEqual(get_bill_print_copies("POS Invoice", "INV-1"), 1)
 
 	@patch("frappe.db.get_value")
@@ -119,6 +136,19 @@ class TestRetryPrintJobCopies(FrappeTestCase):
 		)
 		self.assertEqual(kwargs["copies"], 3)
 		self.assertEqual(kwargs["extra_metadata"]["copies"], 3)
+
+	def test_bill_job_takeaway_table_dine_in_uses_configured_copies(self):
+		job = {
+			"job_type": "BILL",
+			"file_path": "/tmp/bill.pdf",
+			"reference_doctype": "POS Invoice",
+			"reference_name": "INV-1",
+			"invoice": "INV-1",
+			"printer": "Takeaway",
+		}
+		invoice = {"order_type": DINE_IN, "pos_profile": "Main", "restaurant_table": "TA-1"}
+		kwargs = self._run_retry(job, _fake_get_value(invoice=invoice, profile=ON_PROFILE, takeaway_table=True))
+		self.assertEqual(kwargs["copies"], 3)
 
 	def test_kot_job_always_one_copy(self):
 		job = {
