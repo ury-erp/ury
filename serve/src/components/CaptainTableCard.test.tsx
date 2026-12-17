@@ -43,8 +43,44 @@ describe('CaptainTableCard', () => {
 
     const card = screen.getByRole('button', { name: /T12/i })
     expect(card.className).toMatch(/min-h-\[11\.5rem\]/)
-    expect(screen.getByText('T12').className).toMatch(/text-xl/)
+    expect(screen.getByText('T12').className).toMatch(/text-lg/)
     expect(screen.getByText('4')).toBeInTheDocument()
+  })
+
+  it('keeps a long table name fully visible outside the badge and print-error row', () => {
+    render(
+      <CaptainTableCard
+        table={{
+          ...table,
+          name: 'Takeaway Counter 12',
+          latest_invoice_time: new Date(Date.now() - 30 * 60_000).toISOString(),
+        }}
+        ownership="mine"
+        order={{
+          invoiceName: 'INV',
+          waiter: 'captain1',
+          grandTotal: 250,
+          invoicePrinted: false,
+        }}
+        onTap={() => undefined}
+        attentionThresholdMinutes={15}
+        printError="Printer offline"
+        onShowPrintError={() => undefined}
+        menuOpen
+        onMenuOpenChange={() => undefined}
+        onMerge={() => undefined}
+      />
+    )
+
+    const name = screen.getByText('Takeaway Counter 12')
+    expect(name.className).not.toMatch(/truncate/)
+    expect(name.className).toMatch(/break-words/)
+
+    const nameRow = name.parentElement as HTMLElement
+    expect(nameRow.contains(screen.getByRole('img', { name: /Needs attention/i }))).toBe(false)
+    expect(
+      nameRow.contains(screen.getByRole('button', { name: 'Bill print failed. Show error' }))
+    ).toBe(false)
   })
 
   it('shows merge partners and owner for other-captain occupancy', () => {
