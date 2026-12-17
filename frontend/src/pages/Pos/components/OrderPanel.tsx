@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Trash2, Edit, FrownIcon, Loader2, MessageSquare } from 'lucide-react';
 import { usePOSStore } from '../store/pos-store';
 import { cn } from '@ury/ui';
@@ -37,6 +37,7 @@ const OrderPanel = () => {
     resetOrderState,
     paymentModes,
     orderId,
+    clientRequestId,
     orderComment,
     setOrderComment,
     noOfPax,
@@ -46,6 +47,7 @@ const OrderPanel = () => {
   const user = useRootStore((state: RootState) => state.user);
   const [editingItem, setEditingItem] = useState<typeof activeOrders[0] | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const sendingRef = useRef(false);
   const [showCommentDialog, setShowCommentDialog] = useState(false);
 
   // B04: real-time cart capacity headroom, keyed by item_code. Display-only
@@ -83,6 +85,9 @@ const OrderPanel = () => {
   };
 
   const handleSubmit = async () => {
+    // The ref blocks a second tap before React re-renders the button as disabled.
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     try {
       if (!posProfile) {
         throw new Error(t('errors.pos_profile_not_found'));
@@ -134,6 +139,7 @@ const OrderPanel = () => {
         last_invoice: isUpdatingOrder ? orderId : null,
         last_modified_time: isUpdatingOrder ? (lastModifiedTime || undefined) : undefined,
         invoice: isUpdatingOrder ? orderId : null,
+        client_request_id: isUpdatingOrder ? undefined : clientRequestId,
         waiter: user.name,
         comments: orderComment || undefined
       };
@@ -168,6 +174,7 @@ const OrderPanel = () => {
         showToast.error(t('errors.failed_process_order'));
       }
     } finally {
+      sendingRef.current = false;
       setIsSubmitting(false);
     }
   };

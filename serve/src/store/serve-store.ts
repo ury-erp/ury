@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import { storage, siteCurrencyCode } from '@ury/core'
 // Subpath import: keeps this pure helper independent of tests that mock the '@ury/core' barrel.
 import { resolveDefaultCustomer } from '@ury/core/default-customer'
+import { createRequestId } from '@ury/core/request-id'
 import { getRestaurantMenu, type MenuItem as APIMenuItem } from '../lib/menu-api'
 import { getCurrencyInfo, getCombinedPosProfile, type PosProfileCombined } from '../lib/pos-profile-api'
 import { getTableOrder, type TableOrder } from '../lib/order-api'
@@ -161,6 +162,8 @@ interface ServeState {
   currencySymbol: string | null
   isUpdatingOrder: boolean
   orderId: string | null
+  /** Sent with a new order; stays the same until the cart is emptied, so a repeated send is recognised. */
+  clientRequestId: string
   posProfile: PosProfileCombined | null
   customerGroups: string[]
   territories: string[]
@@ -277,6 +280,7 @@ export const useServeStore = create<ServeState>((set, get) => ({
   currencySymbol: null,
   isUpdatingOrder: false,
   orderId: null,
+  clientRequestId: createRequestId(),
   posProfile: null,
   customerGroups: [],
   territories: [],
@@ -658,3 +662,10 @@ export const useServeStore = create<ServeState>((set, get) => ({
   validateQuantity: (quantity) =>
     Number.isFinite(quantity) && quantity >= MIN_QUANTITY && quantity <= MAX_QUANTITY,
 }))
+
+// Every way of emptying the cart starts a new order, which needs a new id.
+useServeStore.subscribe((state, previous) => {
+  if (previous.activeOrders.length > 0 && state.activeOrders.length === 0) {
+    useServeStore.setState({ clientRequestId: createRequestId() })
+  }
+})

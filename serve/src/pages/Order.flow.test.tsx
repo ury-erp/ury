@@ -1220,4 +1220,101 @@ describe('Order page flow', () => {
     expect(screen.getByTestId('comment-dialog')).toBeInTheDocument()
     expect(screen.getByTestId('comment-dialog')).toHaveAttribute('data-initial', '')
   })
+
+  it('sends a table order once when Send Order is tapped twice before the opening preflight resolves', async () => {
+    const user = userEvent.setup()
+    resetFixtures({
+      existingOrder: false,
+      withCart: true,
+      customer: { id: 'CUST-1', name: 'Ada', phone: '999' },
+    })
+    const pendingPreflights: Array<(value: unknown) => void> = []
+    getCaptainContext.mockImplementation(
+      () => new Promise((resolve) => {
+        pendingPreflights.push(resolve)
+      })
+    )
+    syncOrder.mockResolvedValue({ message: { name: 'INV-1', status: 'Draft' } })
+    render(<OrderPage />)
+
+    await user.click(screen.getByRole('button', { name: 'Review Order' }))
+    await user.click(screen.getByRole('button', { name: 'Send Order' }))
+    await user.click(screen.getByRole('button', { name: 'Send Order' }))
+
+    pendingPreflights.forEach((resolve) => resolve({ opening_state: { pos_open: true } }))
+    await waitFor(() => {
+      expect(syncOrder).toHaveBeenCalled()
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+
+    expect(syncOrder).toHaveBeenCalledTimes(1)
+  })
+
+  it('sends a takeaway order once when Send Order is tapped twice before the opening preflight resolves', async () => {
+    const user = userEvent.setup()
+    resetFixtures({
+      table: 'takeaway',
+      existingOrder: false,
+      withCart: true,
+      customer: { id: 'CUST-1', name: 'Ada', phone: '999' },
+    })
+    store.selectedOrderType = 'Take Away'
+    const pendingPreflights: Array<(value: unknown) => void> = []
+    getCaptainContext.mockImplementation(
+      () => new Promise((resolve) => {
+        pendingPreflights.push(resolve)
+      })
+    )
+    syncOrder.mockResolvedValue({ message: { name: 'INV-2', status: 'Draft' } })
+    render(<OrderPage />)
+
+    await user.click(screen.getByRole('button', { name: 'Review Order' }))
+    await user.click(screen.getByRole('button', { name: 'Send Order' }))
+    await user.click(screen.getByRole('button', { name: 'Send Order' }))
+
+    pendingPreflights.forEach((resolve) => resolve({ opening_state: { pos_open: true } }))
+    await waitFor(() => {
+      expect(syncOrder).toHaveBeenCalled()
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+
+    expect(syncOrder).toHaveBeenCalledTimes(1)
+  })
+
+  it('still sends once after a preflight stop when POS is closed and later reopened', async () => {
+    const user = userEvent.setup()
+    resetFixtures({
+      existingOrder: false,
+      withCart: true,
+      customer: { id: 'CUST-1', name: 'Ada', phone: '999' },
+    })
+    getCaptainContext.mockResolvedValueOnce({ opening_state: { pos_open: false } })
+    syncOrder.mockResolvedValue({ message: { name: 'INV-1', status: 'Draft' } })
+    render(<OrderPage />)
+
+    await user.click(screen.getByRole('button', { name: 'Review Order' }))
+    await user.click(screen.getByRole('button', { name: 'Send Order' }))
+
+    await waitFor(() => {
+      expect(showToastError).toHaveBeenCalledWith(
+        'POS is closed. Ask a cashier or manager to open it.'
+      )
+    })
+    expect(syncOrder).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'Send Order' }))
+
+    await waitFor(() => {
+      expect(syncOrder).toHaveBeenCalled()
+    })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+
+    expect(syncOrder).toHaveBeenCalledTimes(1)
+  })
 })

@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { storage, siteCurrencyCode, currencyDisplaySymbol } from '@ury/core';
 // Subpath import: keeps this pure helper independent of tests that mock the '@ury/core' barrel.
 import { resolveDefaultCustomer, profileLacksDefaultCustomerConfig } from '@ury/core/default-customer';
+import { createRequestId } from '@ury/core/request-id';
 import { getRestaurantMenu, getAggregatorMenu, MenuItem as APIMenuItem } from '../lib/menu-api';
 import { getCurrencyInfo, PosProfileCombined, getCombinedPosProfile } from '../lib/pos-profile-api';
 import { getMenuCourses } from '../lib/menu-course-api';
@@ -128,6 +129,8 @@ interface POSState {
   currencySymbol: string | null;
   isUpdatingOrder: boolean;
   orderId: string | null;
+  /** Sent with a new order; stays the same until the cart is emptied, so a repeated send is recognised. */
+  clientRequestId: string;
   /** Order type the invoice had when it was opened for editing; null for new orders. */
   originalOrderType: OrderType | null;
   posProfile: PosProfileCombined | null;
@@ -239,6 +242,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
   isUpdatingOrder: false,
   originalOrderType: null,
   orderId: null,
+  clientRequestId: createRequestId(),
   orderComment: '',
   noOfPax: 1,
   lastModifiedTime: null,
@@ -839,4 +843,11 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     const state = get();
     return state.orderLoading;
   }
-})); 
+}));
+
+// Every way of emptying the cart starts a new order, which needs a new id.
+usePOSStore.subscribe((state, previous) => {
+  if (previous.activeOrders.length > 0 && state.activeOrders.length === 0) {
+    usePOSStore.setState({ clientRequestId: createRequestId() });
+  }
+});

@@ -6,6 +6,7 @@ from ury.ury.utils.branch_settings import (
 )
 from datetime import datetime
 from frappe.utils import now_datetime, get_time, now, flt, getdate, get_first_day, get_last_day, get_datetime
+from ury.ury.api.ury_reservation_service import committed_read_connection
 from ury.ury.doctype.ury_order.ury_order import (
     TABLE_OCCUPANCY_RELEASE_FIELDS,
     _get_table_group,
@@ -562,18 +563,46 @@ def restrict_existing_order(doc, event):
                 )
             )
 
-    invoice_exist = frappe.db.exists(
-        "POS Invoice",
-        {
-            "restaurant_table": doc.restaurant_table,
-            "docstatus": 0,
-            "invoice_printed": 0,
-        },
-    )
-    if invoice_exist:
+    if _table_has_open_invoice(doc.restaurant_table):
         frappe.throw(
             ("Table {0} has an existing invoice").format(doc.restaurant_table)
         )
+
+
+def _table_has_open_invoice(table):
+    """True when `table` has an unprinted draft, counting one saved by a simultaneous request.
+
+    Holding the table row until commit makes a second new order for the same
+    table wait here. This transaction's reads are pinned to its first one
+    (REPEATABLE READ), so an order committed during that wait is only visible
+    to a separate connection.
+    """
+    filters = {"restaurant_table": table, "docstatus": 0, "invoice_printed": 0}
+    if frappe.db.exists("POS Invoice", filters):
+        return True
+
+    try:
+        frappe.db.get_value("URY Table", table, "name", for_update=True)
+    except frappe.QueryDeadlockError:
+        # Newer MariaDB refuses to lock a row that changed after this
+        # transaction began, i.e. another order has just taken the table.
+        return True
+
+    invoice = frappe.qb.DocType("POS Invoice")
+    query = (
+        frappe.qb.from_(invoice)
+        .select(invoice.name)
+        .where(invoice.restaurant_table == table)
+        .where(invoice.docstatus == 0)
+        .where(invoice.invoice_printed == 0)
+    )
+    with committed_read_connection() as conn:
+        committed = [row[0] for row in conn.sql(*query.walk())]
+
+    # An invoice this transaction can already see was judged above, with this
+    # transaction's own changes to it; only unseen ones are new.
+    return any(not frappe.db.exists("POS Invoice", name) for name in committed)
+
 
 def validate_table_reservation_lock(doc, method):
     if not doc.restaurant_table or (doc.order_type or "Dine In") != "Dine In":

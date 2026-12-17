@@ -95,6 +95,7 @@ export default function OrderPage() {
     updateItemComment,
     isUpdatingOrder,
     orderId,
+    clientRequestId,
     posProfile,
     orderComment,
     setOrderComment,
@@ -117,6 +118,7 @@ export default function OrderPage() {
 
   const [orderNoteOpen, setOrderNoteOpen] = useState(false)
   const [mode, setMode] = useState<Mode>('order')
+  const sendingRef = useRef(false)
   const initializedTable = useRef<string | null>(null)
   const [noteLine, setNoteLine] = useState<OrderDeltaLine | null>(null)
   const [isActionsOpen, setIsActionsOpen] = useState(false)
@@ -300,7 +302,9 @@ export default function OrderPage() {
   }
 
   const handleSend = async () => {
-    if (submitting || needsReconcile) return
+    // The ref blocks a second tap before React re-renders the button as disabled.
+    if (sendingRef.current || submitting || needsReconcile) return
+    sendingRef.current = true
     try {
       if (!posProfile || !user?.name) {
         showToast.error('Session or POS profile missing.')
@@ -333,6 +337,8 @@ export default function OrderPage() {
         return
       }
 
+      setSubmitting(true)
+
       // Opening preflight + fresh modify permission (table only). Do not use
       // useCaptainContext().refetch — its isLoading unmounts Order via ServeRouteGuard.
       const openingPreflight = getCaptainContext()
@@ -361,8 +367,6 @@ export default function OrderPage() {
         }
       }
 
-      setSubmitting(true)
-
       const orderData: SyncOrderRequest = {
         items: activeOrders.map((item) => ({
           item: item.id,
@@ -385,6 +389,7 @@ export default function OrderPage() {
         last_invoice: isUpdatingOrder ? orderId : null,
         last_modified_time: isUpdatingOrder ? lastModifiedTime || undefined : undefined,
         invoice: isUpdatingOrder ? orderId : null,
+        client_request_id: isUpdatingOrder ? undefined : clientRequestId,
         waiter: user.name,
         comments: orderComment ?? '',
       }
@@ -429,6 +434,7 @@ export default function OrderPage() {
         error instanceof Error ? error.message : 'Failed to send order.'
       )
     } finally {
+      sendingRef.current = false
       setSubmitting(false)
     }
   }

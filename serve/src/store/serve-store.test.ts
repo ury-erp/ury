@@ -20,6 +20,23 @@ describe('serve-store draft + cart keys', () => {
     })
   })
 
+  it('keeps one request id per cart and renews it when the cart is emptied', async () => {
+    const tea = { id: 'TEA', item: 'TEA', item_name: 'Tea', name: 'Tea', price: 5, quantity: 1, image: null, course: '', uniqueId: 'tea' }
+    const requestId = () => useServeStore.getState().clientRequestId
+    const first = requestId()
+    await useServeStore.getState().addToOrder(tea)
+    await useServeStore.getState().updateQuantity('tea', 3)
+    expect(requestId()).toBe(first)
+
+    useServeStore.getState().clearTableOrder()
+    const second = requestId()
+    expect(second).not.toBe(first)
+
+    await useServeStore.getState().addToOrder(tea)
+    useServeStore.getState().resetOrderState()
+    expect(requestId()).not.toBe(second)
+  })
+
   it('keeps distinct invoice rows with same item code as separate lines', async () => {
     const store = useServeStore.getState()
     await store.addToOrder({

@@ -82,6 +82,8 @@ export interface SyncOrderRequest {
   owner?: string;
   waiter?: string;
   pos_profile: string;
+  /** One id per cart: the server refuses a new order whose id it already accepted. */
+  client_request_id?: string;
   invoice: string | null;
   aggregator_id?: string | null;
   order_type: string;
