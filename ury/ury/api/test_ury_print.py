@@ -14,6 +14,7 @@ from ury.ury.api.ury_print import (
 	QZ_SIGNING_ROLES,
 	_get_qz_private_key,
 	_mark_invoice_printed,
+	get_bill_print_copies as get_bill_print_copies_api,
 )
 
 
@@ -204,13 +205,51 @@ class TestQzPrintUpdate(FrappeTestCase):
 		mock_invoice = MagicMock()
 		mock_get_doc.return_value = mock_invoice
 
-		mock_db_get_value.side_effect = ["T-01", 0, 1, 0]
+		# table lookup, prior invoice_printed read, post-update validation
+		mock_db_get_value.side_effect = ["T-01", 0, 1]
 
-		with patch("ury.ury.api.ury_print.release_merge_cluster_tables") as mock_release:
+		with patch("ury.ury.api.ury_print.release_tables_without_open_order") as mock_release, \
+			patch("ury.ury.api.ury_print._get_table_group", side_effect=lambda t: [t]), \
+			patch("ury.ury.api.ury_print.frappe.db.commit"):
 			result = qz_print_update("INV-001")
 
 		self.assertEqual(result, {"status": "Success"})
-		mock_release.assert_called_once_with("T-01")
+		mock_release.assert_called_once_with(["T-01"], exclude_invoices=["INV-001"])
+
+	@patch("ury.ury.api.ury_print.frappe.db.set_value")
+	@patch("ury.ury.api.ury_print.frappe.db.get_value")
+	@patch("ury.ury.api.ury_print.frappe.get_doc")
+	def test_qz_print_update_succeeds_when_table_stays_occupied(
+		self, mock_get_doc, mock_db_get_value, mock_db_set_value
+	):
+		"""Invoice printed is the only success criterion: another open unprinted
+		order keeps the table occupied, which must not fail the print."""
+		mock_get_doc.return_value = MagicMock()
+		mock_db_get_value.side_effect = ["T-01", 0, 1]
+
+		with patch("ury.ury.api.ury_print.release_tables_without_open_order", return_value=[]), \
+			patch("ury.ury.api.ury_print._get_table_group", side_effect=lambda t: [t]), \
+			patch("ury.ury.api.ury_print.frappe.db.commit"):
+			result = qz_print_update("INV-001")
+
+		self.assertEqual(result, {"status": "Success"})
+
+	@patch("ury.ury.api.ury_print.frappe.db.set_value")
+	@patch("ury.ury.api.ury_print.frappe.db.get_value")
+	@patch("ury.ury.api.ury_print.frappe.get_doc")
+	def test_qz_print_update_fails_when_invoice_not_marked_printed(
+		self, mock_get_doc, mock_db_get_value, mock_db_set_value
+	):
+		"""Read-back still fails when invoice_printed did not become 1."""
+		mock_get_doc.return_value = MagicMock()
+		mock_db_get_value.side_effect = ["T-01", 0, 0]
+
+		with patch("ury.ury.api.ury_print.release_tables_without_open_order", return_value=[]), \
+			patch("ury.ury.api.ury_print._get_table_group", side_effect=lambda t: [t]), \
+			patch("ury.ury.api.ury_print.frappe.db.commit"):
+			result = qz_print_update("INV-001")
+
+		self.assertEqual(result, {"status": "Failure"})
 
 	@patch("ury.ury.api.ury_print.frappe.db.set_value")
 	@patch("ury.ury.api.ury_print.frappe.db.get_value")
@@ -231,7 +270,9 @@ class TestQzPrintUpdate(FrappeTestCase):
 
 
 class TestPrintPosPage(FrappeTestCase):
-	@patch("ury.ury.api.ury_print.release_merge_cluster_tables")
+	@patch("ury.ury.api.ury_print.frappe.db.commit")
+	@patch("ury.ury.api.ury_print._get_table_group", side_effect=lambda t: [t])
+	@patch("ury.ury.api.ury_print.release_tables_without_open_order")
 	@patch("ury.ury.api.ury_print.frappe.db.set_value")
 	@patch("ury.ury.api.ury_print.frappe.db.get_value")
 	@patch("ury.ury.api.ury_print.frappe.publish_realtime")
@@ -243,6 +284,8 @@ class TestPrintPosPage(FrappeTestCase):
 		mock_db_get_value,
 		mock_db_set_value,
 		mock_release,
+		_mock_group,
+		_mock_commit,
 	):
 		"""Test print_pos_page successfully publishes and updates invoice."""
 		mock_doc = MagicMock()
@@ -262,7 +305,7 @@ class TestPrintPosPage(FrappeTestCase):
 			{"invoice_printed": 1, "custom_printing_time": ANY},
 			update_modified=True,
 		)
-		mock_release.assert_called_once_with("T-01")
+		mock_release.assert_called_once_with(["T-01"], exclude_invoices=["INV-001"])
 
 	@patch("ury.ury.api.ury_print.frappe.db.set_value")
 	@patch("ury.ury.api.ury_print.frappe.db.get_value")
@@ -281,7 +324,7 @@ class TestPrintPosPage(FrappeTestCase):
 
 		mock_db_get_value.side_effect = [(None, "Branch-1", "INV-001"), 0]
 
-		with patch("ury.ury.api.ury_print.release_merge_cluster_tables") as mock_release:
+		with patch("ury.ury.api.ury_print.release_tables_without_open_order") as mock_release:
 			print_pos_page("POS Invoice", "INV-001", "Standard")
 
 		mock_publish.assert_called_once()
@@ -306,7 +349,7 @@ class TestPrintPosPage(FrappeTestCase):
 		# First call: table exists, invoice_printed already 1
 		mock_db_get_value.side_effect = [("T-01", "Branch-1", "INV-001"), 1]
 
-		with patch("ury.ury.api.ury_print.release_merge_cluster_tables") as mock_release:
+		with patch("ury.ury.api.ury_print.release_tables_without_open_order") as mock_release:
 			print_pos_page("POS Invoice", "INV-001", "Standard")
 
 		mock_publish.assert_called_once()
@@ -486,3 +529,62 @@ class TestMarkInvoicePrinted(FrappeTestCase):
 			{"invoice_printed": 1, "custom_printing_time": "2026-11-03 10:15:00"},
 			update_modified=False,
 		)
+
+
+BILL_PROFILE_ON = {"custom_enable_multiple_prints": 1, "custom_print_count": 3}
+
+
+def _bill_copies_get_value(order_type):
+	def _get_value(doctype, name=None, fields=None, *args, **kwargs):
+		if doctype == "POS Invoice" and isinstance(fields, list):
+			return {"order_type": order_type, "pos_profile": "Main"}
+		if doctype == "POS Profile":
+			return BILL_PROFILE_ON
+		return None
+
+	return _get_value
+
+
+class TestBillCopiesPrinting(FrappeTestCase):
+	@patch("ury.ury.api.ury_print.validate_print_permission")
+	@patch("ury.ury.api.ury_print.frappe.get_doc")
+	@patch("frappe.db.get_value")
+	def test_network_printing_passes_copies(self, mock_get_value, mock_get_doc, _mock_validate):
+		"""Take Away bills pass the configured copy count and record it in metadata."""
+		mock_get_value.side_effect = _bill_copies_get_value("Take Away")
+		mock_printer_doc = MagicMock()
+		mock_printer_doc.print_doc.return_value = {"status": "Failure"}
+		mock_get_doc.side_effect = [MagicMock(), mock_printer_doc]
+
+		network_printing("POS Invoice", "INV-001", "Printer-1", "POS Invoice")
+
+		kwargs = mock_printer_doc.print_doc.call_args[1]
+		self.assertEqual(kwargs["copies"], 3)
+		self.assertEqual(kwargs["extra_metadata"]["copies"], 3)
+
+	@patch("ury.ury.api.ury_print.validate_print_permission")
+	@patch("ury.ury.api.ury_print.frappe.get_doc")
+	@patch("frappe.db.get_value")
+	def test_network_printing_dine_in_one_copy(self, mock_get_value, mock_get_doc, _mock_validate):
+		"""Dine In bills always print a single copy."""
+		mock_get_value.side_effect = _bill_copies_get_value("Dine In")
+		mock_printer_doc = MagicMock()
+		mock_printer_doc.print_doc.return_value = {"status": "Failure"}
+		mock_get_doc.side_effect = [MagicMock(), mock_printer_doc]
+
+		network_printing("POS Invoice", "INV-001", "Printer-1", "POS Invoice")
+
+		kwargs = mock_printer_doc.print_doc.call_args[1]
+		self.assertEqual(kwargs["copies"], 1)
+		self.assertEqual(kwargs["extra_metadata"]["copies"], 1)
+
+	@patch("ury.ury.api.ury_print.frappe.get_doc")
+	@patch("frappe.db.get_value")
+	def test_whitelisted_copies_checks_read_permission(self, mock_get_value, mock_get_doc):
+		"""The QZ copies endpoint checks read permission and returns the helper value."""
+		mock_get_value.side_effect = _bill_copies_get_value("Delivery")
+		invoice_doc = MagicMock()
+		mock_get_doc.return_value = invoice_doc
+
+		self.assertEqual(get_bill_print_copies_api("INV-001"), 3)
+		invoice_doc.check_permission.assert_called_once_with("read")

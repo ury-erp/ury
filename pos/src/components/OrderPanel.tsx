@@ -35,6 +35,7 @@ const OrderPanel = () => {
     orderLoading,
     isOrderInteractionDisabled,
     isUpdatingOrder,
+    originalOrderType,
     posProfile,
     selectedOrderType,
     selectedTable,
@@ -65,9 +66,11 @@ const OrderPanel = () => {
   });
 
   // Read-only kitchen state per item_code for a running (saved) order.
+  // The POS Profile can hide it (custom_disable_cart_kot_status); then nothing is fetched or polled.
+  const showKotStatus = !posProfile?.custom_disable_cart_kot_status;
   const [kotState, setKotState] = useState<Record<string, KotItemState>>({});
   useEffect(() => {
-    if (!orderId) {
+    if (!orderId || !showKotStatus) {
       setKotState({});
       return;
     }
@@ -82,7 +85,7 @@ const OrderPanel = () => {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [orderId, lastModifiedTime]);
+  }, [orderId, lastModifiedTime, showKotStatus]);
 
   const calculateItemTotal = (item: typeof activeOrders[0]) => {
     const basePrice = item.selectedVariant?.price || item.price;
@@ -138,6 +141,7 @@ const OrderPanel = () => {
 
       setIsSubmitting(true);
       
+      const leftDineIn = isUpdatingOrder && selectedOrderType !== 'Dine In' && selectedOrderType !== originalOrderType;
       const orderData = {
         items: activeOrders.map(item => ({
           item: item.id,
@@ -154,8 +158,9 @@ const OrderPanel = () => {
         no_of_pax: noOfPax,
         pos_profile: posProfile.name,
         order_type: selectedOrderType,
-        table: selectedTable || undefined,
-        room: selectedRoom || undefined,
+        // An edited invoice whose type changed to a non-Dine In type is sent without its table so the server releases it.
+        table: (leftDineIn ? null : selectedTable) || undefined,
+        room: (leftDineIn ? null : selectedRoom) || undefined,
         customer: selectedOrderType === 'Aggregators' ? selectedAggregator?.customer : selectedCustomer?.id,
         aggregator_id: selectedOrderType === 'Aggregators' ? selectedAggregator?.customer : undefined,
         cashier: posProfile.cashier,
@@ -281,9 +286,9 @@ const OrderPanel = () => {
               >
                 <div className="flex items-center justify-between">
                   <div className="flex-1">
-                    <div className="flex items-center justify-between">
+                    <div className="flex items-baseline justify-between">
                       <h3 className="font-medium text-gray-900 text-sm">{item.name}</h3>
-                      {orderId && kotState[item.item] && (
+                      {orderId && showKotStatus && kotState[item.item] && (
                         <Badge
                           size="sm"
                           variant={KOT_BADGE[kotState[item.item]].variant}

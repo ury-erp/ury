@@ -83,7 +83,7 @@ const ServiceRequestPanel: React.FC<Props> = ({ branch }) => {
   };
 
   const { pathname } = useLocation();
-  const isOrderPage = pathname.startsWith('/table/') || pathname === '/takeaway';
+  const isOrderPage = pathname.startsWith('/table/') || pathname === '/takeaway' || pathname === '/delivery';
 
   if (!branch) return null;
 

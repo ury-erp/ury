@@ -174,6 +174,17 @@ class TestCreateReservationSimpleItem(FrappeTestCase):
         self.assertEqual(created, [])
 
 
+
+
+def _usable_bom_headers(bom_names):
+    """Mocked BOMs are submitted and active (recipe cache header read, Plan v3)."""
+    return {
+        name: frappe._dict(name=name, item=None, company=None, is_active=1, docstatus=1)
+        for name in bom_names
+    }
+
+
+@patch("ury.ury.api.ury_bom_compiler._bom_headers", new=_usable_bom_headers)
 class TestCreateReservationCompositeItem(FrappeTestCase):
     def setUp(self):
         patch_read_committed_reservation_rows(self)
@@ -1417,12 +1428,20 @@ class TestRealtimeEventEmission(FrappeTestCase):
 		self.assertEqual(result["reservation_group"], "GRP-FAIL")
 		self.assertEqual(len(created), 1)
 
-	def test_create_reservation_emits_rich_fanout_event_with_affected_items(self):
+	def test_create_reservation_emits_menu_availability_update_with_affected_items(self):
 		"""H1: create_reservation() for a MADE_TO_ORDER item with a shared
 		component also publishes a richer `menu_availability_update_{branch}`
-		event per component, carrying the items resolved by
-		`get_items_affected_by_component` (mocked here to a known list),
-		alongside the unchanged cheap `ury_component_stock_changed` event."""
+		event per component, carrying the affected items from the branch
+		component index (mocked here to a known index), alongside the
+		unchanged cheap `ury_component_stock_changed` event.
+
+		sa-sync-order-performance (Plan v2): the rich event is not resolved
+		in-request. create_reservation fires only the cheap events and queues
+		the components; the after-commit flush enqueues one `at_front` job on
+		`short` that builds the index once and publishes the rich events."""
+		from ury.ury.api import ury_bom_compiler
+
+		ury_bom_compiler._take_pending_menu_availability_updates()
 		get_doc_side_effect, created = _new_doc_recorder()
 
 		def sql_side_effect(query, params, **kwargs):
@@ -1435,8 +1454,11 @@ class TestRealtimeEventEmission(FrappeTestCase):
 			"SUGAR": [{"top_level_item": "MENU-A", "qty_per_unit": 1, "stock_uom": "Kg"}],
 		}
 
-		def get_items_affected_side_effect(component_item, branch, company):
-			return affected_by_component.get(component_item, [])
+		def run_job_inline(method, **kwargs):
+			self.assertEqual(method, "ury.ury.api.ury_bom_compiler.publish_pending_menu_availability_updates")
+			self.assertEqual(kwargs.pop("queue"), "short")
+			self.assertTrue(kwargs.pop("at_front"))
+			ury_bom_compiler.publish_pending_menu_availability_updates(**kwargs)
 
 		# Component resolution for a MADE_TO_ORDER item goes through
 		# compile_bom_vector() (a real function in a different module) --
@@ -1452,7 +1474,7 @@ class TestRealtimeEventEmission(FrappeTestCase):
 		), patch(
 			f"{MODULE}.frappe.get_doc", side_effect=get_doc_side_effect
 		), patch(
-			f"{MODULE}.frappe.generate_hash", return_value="GRP-FANOUT"
+			f"{MODULE}.frappe.generate_hash", return_value="GRP-MENU-AVAIL"
 		), patch(
 			f"{MODULE}.compile_bom_vector",
 			return_value={
@@ -1463,8 +1485,10 @@ class TestRealtimeEventEmission(FrappeTestCase):
 				],
 			},
 		), patch(
-			f"{BOM_MODULE}.get_items_affected_by_component", side_effect=get_items_affected_side_effect
-		), patch(
+			f"{BOM_MODULE}._branch_made_to_order_component_index", return_value=affected_by_component
+		) as mock_index, patch(
+			f"{BOM_MODULE}.frappe.enqueue", side_effect=run_job_inline
+		) as mock_enqueue, patch(
 			f"{MODULE}.frappe.publish_realtime"
 		) as mock_publish:
 			create_reservation(
@@ -1473,12 +1497,22 @@ class TestRealtimeEventEmission(FrappeTestCase):
 				warehouse="WH-1",
 				branch="Branch A",
 				company="Company A",
-				order_ref="ORDER-FANOUT",
+				order_ref="ORDER-MENU-AVAIL",
 				policy="MADE_TO_ORDER",
 			)
 
+			# In-request: only the two cheap events, no index build, no job yet.
+			self.assertEqual(len(mock_publish.call_args_list), 2)
+			mock_index.assert_not_called()
+			mock_enqueue.assert_not_called()
+
+			# After commit: one job, one index build for the branch.
+			ury_bom_compiler._flush_pending_menu_availability_updates()
+			mock_enqueue.assert_called_once()
+			mock_index.assert_called_once_with("Branch A", "Company A")
+
 		calls = mock_publish.call_args_list
-		# Two components -> two cheap events + two rich fan-out events.
+		# Two components -> two cheap events + two menu availability updates.
 		self.assertEqual(len(calls), 4)
 
 		cheap_calls = [c for c in calls if c[0][0] == "ury_component_stock_changed"]
@@ -1491,12 +1525,12 @@ class TestRealtimeEventEmission(FrappeTestCase):
 		self.assertEqual(rich_payloads["FLOUR"]["branch"], "Branch A")
 		self.assertEqual(rich_payloads["SUGAR"]["affected_items"], ["MENU-A"])
 
-	def test_create_reservation_fanout_lookup_failure_does_not_abort_or_raise(self):
+	def test_create_reservation_menu_availability_lookup_failure_does_not_abort_or_raise(self):
 		"""H1 defensive requirement: if `get_items_affected_by_component`
 		raises, create_reservation() still completes normally (the reservation
 		is created, no exception propagates), and the cheap
 		`ury_component_stock_changed` event still fires independently -- a
-		fan-out failure must never be a single point of failure."""
+		menu availability update failure must never be a single point of failure."""
 		get_doc_side_effect, created = _new_doc_recorder()
 
 		with patch(f"{MODULE}.frappe.has_permission", return_value=True), patch(
@@ -1507,27 +1541,27 @@ class TestRealtimeEventEmission(FrappeTestCase):
 		), patch(
 			f"{MODULE}.frappe.get_doc", side_effect=get_doc_side_effect
 		), patch(
-			f"{MODULE}.frappe.generate_hash", return_value="GRP-FANOUT-FAIL"
+			f"{MODULE}.frappe.generate_hash", return_value="GRP-MENU-AVAIL-FAIL"
 		), patch(
 			f"{BOM_MODULE}.get_items_affected_by_component", side_effect=Exception("bom index unavailable")
 		), patch(
 			f"{MODULE}.frappe.publish_realtime"
 		) as mock_publish:
-			# Should not raise, even though the fan-out lookup failed.
+			# Should not raise, even though the menu availability update lookup failed.
 			result = create_reservation(
 				item_code="ITEM-TEST",
 				qty=1,
 				warehouse="WH-1",
 				branch="Branch A",
 				company="Company A",
-				order_ref="ORDER-FANOUT-FAIL",
+				order_ref="ORDER-MENU-AVAIL-FAIL",
 			)
 
-		# Reservation should still be created despite the fan-out failure.
-		self.assertEqual(result["reservation_group"], "GRP-FANOUT-FAIL")
+		# Reservation should still be created despite the menu availability update failure.
+		self.assertEqual(result["reservation_group"], "GRP-MENU-AVAIL-FAIL")
 		self.assertEqual(len(created), 1)
 
-		# The cheap event still fired independently of the failed fan-out.
+		# The cheap event still fired independently of the failed menu availability update.
 		mock_publish.assert_called_once()
 		self.assertEqual(mock_publish.call_args[0][0], "ury_component_stock_changed")
 

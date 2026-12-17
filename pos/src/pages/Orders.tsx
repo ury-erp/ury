@@ -18,7 +18,7 @@ import SplitGroupPanel from '../components/SplitGroupPanel';
 import MergedBillPanel from '../components/MergedBillPanel';
 import { printOrder } from '../lib/print';
 import { call } from '@ury/core';
-import { splitBill, cancelOrder } from '../lib/order-api';
+import { splitBill, cancelOrder, reprintKot } from '../lib/order-api';
 import {
   getOrdersTabForInvoice,
   getSplitGroup,
@@ -260,25 +260,7 @@ export default function Orders() {
       }
       posStore.setSelectedCustomer({ id: order.customer, name: order.customer_name, phone: order.mobile_number });
       // Fill cart
-      const items = (order.items || []).map((item: any) => ({
-        id: item.item_code,
-        name: item.item_name,
-        price: item.rate,
-        quantity: item.qty,
-        amount: item.amount,
-        image: item.image || null,
-        uniqueId: item.name,
-        item: item.item_code,
-        item_name: item.item_name,
-        item_image: null,
-        course: '',
-        description: item.description || '',
-        special_dish: 0,
-        tax_rate: 0,
-      }));
-      for (const cartItem of items) {
-        await posStore.addToOrder(cartItem);
-      }
+      posStore.loadOrderItems(order.items || []);
       // Redirect to POS page
       navigate('/register');
     } catch (err) {
@@ -355,6 +337,19 @@ export default function Orders() {
       showToast.error(t('errors.print_failed', { reason: err?.message || String(err) }));
     } finally {
       setIsPrinting(false);
+    }
+  }
+
+  const canReprintKOT = Boolean(selectedOrder) && Boolean(posStore.posProfile?.enable_kot_reprint);
+
+  async function handleKOTReprint() {
+    if (!selectedOrder) return;
+    try {
+      await reprintKot(selectedOrder.name);
+      showToast.success(t('success.kot_reprinted'));
+    } catch (error) {
+      console.error('Failed to reprint KOT:', error);
+      showToast.error(error instanceof Error ? error.message : 'Failed to reprint KOT.');
     }
   }
 
@@ -619,6 +614,8 @@ export default function Orders() {
                         onMergeBill={() => setShowMergeDialog(true)}
                         showSplitBill={canSplitBill}
                         onSplitBill={() => setShowSplitDialog(true)}
+                        showReprintKOT={canReprintKOT}
+                        onReprintKOT={handleKOTReprint}
                       />
                       <button
                         type="button"

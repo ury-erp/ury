@@ -61,7 +61,7 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "PENDING\nPOSTING\nPOSTED\nFAILED\nCANCELLED",
+   "options": "PENDING\nPOSTING\nPOSTED\nFAILED\nCANCELLED\nDRAFTED",
    "default": "PENDING",
    "reqd": 1,
    "in_list_view": 1,

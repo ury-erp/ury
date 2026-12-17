@@ -16,7 +16,7 @@ const DEVICE_CREDENTIAL_KEY = 'ury_device_credential'
 const buildContext = (overrides: Partial<OrderingContext> = {}): OrderingContext => ({
   session: 'SESSION-1',
   source: 'device',
-  restaurant: 'Kozhikode',
+  branch: 'Kozhikode',
   company: 'URY',
   table: 'T1',
   layout: 'Tablet',

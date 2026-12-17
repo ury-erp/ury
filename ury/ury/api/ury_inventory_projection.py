@@ -74,6 +74,7 @@ the behavior this documents.
 """
 
 import frappe
+from frappe.query_builder.functions import Sum
 from frappe.utils import now_datetime
 
 from ury.ury.api.ury_reservation_service import (
@@ -200,13 +201,55 @@ def project_component_allocatable(component_items, warehouse, company):
 		}
 
 	Duplicate component_items are de-duped (each is only queried once).
-	"""
-	component_items = list(dict.fromkeys(component_items))  # de-dupe, preserve order
 
-	return {
-		component_item: get_allocatable_qty(component_item, warehouse, company)
-		for component_item in component_items
+	Reads all components with one Bin query and one grouped reservation sum
+	(2 queries in total instead of 2 per component). Same values as calling
+	`get_allocatable_qty` per component. See tracks/sa-sync-order-performance
+	(Plan v3).
+	"""
+	component_items = [item for item in dict.fromkeys(component_items) if item]  # de-dupe, preserve order
+	if not component_items:
+		return {}
+
+	bins = {
+		row.item_code: row
+		for row in frappe.get_all(
+			BIN_DOCTYPE,
+			filters={"item_code": ["in", component_items], "warehouse": warehouse},
+			fields=["item_code", "actual_qty", "projected_qty"],
+		)
 	}
+
+	reservation = frappe.qb.DocType(RESERVATION_DOCTYPE)
+	reserved = {
+		row.component_item: row.qty
+		for row in (
+			frappe.qb.from_(reservation)
+			.select(reservation.component_item, Sum(reservation.qty).as_("qty"))
+			.where(reservation.component_item.isin(component_items))
+			.where(reservation.warehouse == warehouse)
+			.where(reservation.company == company)
+			.where(reservation.status.isin(list(ACTIVE_STATUSES)))
+			.groupby(reservation.component_item)
+		).run(as_dict=True)
+	}
+
+	result = {}
+	for component_item in component_items:
+		bin_row = bins.get(component_item)
+		bin_actual_qty = (bin_row.actual_qty if bin_row else 0) or 0
+		bin_projected_qty = (bin_row.projected_qty if bin_row else 0) or 0
+		reservation_qty = reserved.get(component_item) or 0
+		result[component_item] = {
+			"item_code": component_item,
+			"warehouse": warehouse,
+			"company": company,
+			"bin_actual_qty": bin_actual_qty,
+			"bin_projected_qty": bin_projected_qty,
+			"ury_reservation_qty": reservation_qty,
+			"allocatable_qty": bin_projected_qty - reservation_qty,
+		}
+	return result
 
 
 def reconcile_projection(item_code, warehouse, company, cached_qty):

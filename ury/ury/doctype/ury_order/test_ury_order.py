@@ -10,7 +10,7 @@ from unittest.mock import patch, MagicMock
 
 from ury.ury.doctype.ury_order.ury_order import cancel_order, sync_order, price_items_for_invoice, reconcile_order_reservations, _resolve_or_create_pos_invoice, split_bill
 from ury.ury.doctype.ury_order.ury_order import (
-    _backfill_previous_line_keys,
+    _align_line_keys,
     _normalize_current_line_keys,
     _previous_line_snapshot,
 )
@@ -19,7 +19,27 @@ from ury.ury.api.ury_stock_policy import StockPolicy
 from unittest.mock import patch, MagicMock
 from ury.ury.doctype.ury_order.ury_order import get_order_invoice
 from ury.ury.doctype.ury_order.ury_order import get_table_order_context, get_captain_context
-from ury.ury.doctype.ury_order.ury_order import table_transfer, captain_transfer
+from ury.ury.doctype.ury_order.ury_order import (
+    captain_transfer,
+    get_captain_transfer_candidates,
+    table_transfer,
+)
+
+def _branch_settings(**overrides):
+    """Shape returned by `get_branch_settings` (one Branch `get_value(as_dict=True)`)."""
+    settings = frappe._dict(
+        company="Company A",
+        custom_invoice_series_prefix=None,
+        custom_aggregator_series_prefix=None,
+        custom_active_menu=None,
+        custom_default_tax_template=None,
+        custom_default_room=None,
+        custom_room_wise_menu=0,
+        custom_order_type_wise_menu=0,
+    )
+    settings.update(overrides)
+    return settings
+
 
 class TestURYOrderSEC11(FrappeTestCase):
     @patch("ury.ury.doctype.ury_order.ury_order.getBranch")
@@ -339,8 +359,8 @@ class TestURYOrder(FrappeTestCase):
         mock_get_branch.return_value = "Test Branch"
 
         def get_value_side_effect(doctype, filters=None, fieldname=None, **kwargs):
-            if doctype == "URY Table" and fieldname == ["restaurant", "branch", "restaurant_room"]:
-                return ("Test Restaurant", "Test Branch", "Main Hall")
+            if doctype == "Branch":
+                return _branch_settings(custom_active_menu="Menu A")
             if doctype == "URY Table" and fieldname == ["branch", "restaurant_room"]:
                 return ("Test Branch", "Main Hall")
             if doctype == "URY Menu":
@@ -354,11 +374,11 @@ class TestURYOrder(FrappeTestCase):
         # it hit the real (empty) test DB and threw before this test's own
         # assertions ever ran. get_restaurant_and_menu_name() also calls the
         # top-level frappe.get_value() (distinct from frappe.db.get_value,
-        # already mocked above) to unpack (restaurant, branch, room) for
+        # already mocked above) to unpack (branch, room) for
         # the table -- also unmocked, also hitting the real empty test DB.
         with patch("ury.ury.doctype.ury_order.ury_order.frappe.db.sql"), \
              patch("ury.ury.doctype.ury_order.ury_order.frappe.db.exists", return_value=True), \
-             patch("ury.ury.doctype.ury_order.ury_order.frappe.get_value", return_value=("Restaurant A", "Test Branch", "Main Hall")):
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.get_value", return_value=("Test Branch", "Main Hall")):
             sync_order(
                 items='[{"item": "ITEM-1", "qty": 3}]',
                 cashier="fake_cashier",
@@ -440,8 +460,8 @@ class TestURYOrder(FrappeTestCase):
         mock_get_branch.return_value = "Test Branch"
 
         def get_value_side_effect(doctype, filters=None, fieldname=None, **kwargs):
-            if doctype == "URY Table" and fieldname == ["restaurant", "branch", "restaurant_room"]:
-                return ("Test Restaurant", "Test Branch", "Main Hall")
+            if doctype == "Branch":
+                return _branch_settings(custom_active_menu="Menu A")
             if doctype == "URY Table" and fieldname == ["branch", "restaurant_room"]:
                 return ("Test Branch", "Main Hall")
             if doctype == "URY Menu":
@@ -519,8 +539,8 @@ class TestURYOrder(FrappeTestCase):
         mock_get_branch.return_value = "Untouched Branch"
 
         def get_value_side_effect(doctype, filters=None, fieldname=None, **kwargs):
-            if doctype == "URY Table" and fieldname == ["restaurant", "branch", "restaurant_room"]:
-                return ("Test Restaurant", "Untouched Branch", "Main Hall")
+            if doctype == "Branch":
+                return _branch_settings(custom_active_menu="Menu A")
             if doctype == "URY Table" and fieldname == ["branch", "restaurant_room"]:
                 return ("Untouched Branch", "Main Hall")
             if doctype == "URY Menu":
@@ -573,7 +593,7 @@ class TestURYOrder(FrappeTestCase):
         mock_validate_menu,
         mock_get_restaurant_and_menu_name,
     ):
-        mock_get_restaurant_and_menu_name.return_value = ("Test Branch", "Menu A", "Test Restaurant")
+        mock_get_restaurant_and_menu_name.return_value = ("Test Branch", "Menu A", None)
         """A KOT/routing failure must abort sync_order loudly instead of being
         logged and swallowed -- otherwise a customer can be charged (invoice
         saved) while the kitchen never receives the item
@@ -613,8 +633,8 @@ class TestURYOrder(FrappeTestCase):
             # own logic ever runs, masking what this test is actually meant
             # to prove (see the same drift noted for other tests in this
             # file, sa-post-373-review-fixes verification).
-            if doctype == "URY Table" and fieldname == ["restaurant", "branch", "restaurant_room"]:
-                return ("Test Restaurant", "Test Branch", "Main Hall")
+            if doctype == "Branch":
+                return _branch_settings(custom_active_menu="Menu A")
             if doctype == "URY Table" and fieldname == ["branch", "restaurant_room"]:
                 return ("Test Branch", "Main Hall")
             if doctype == "URY Menu":
@@ -678,7 +698,9 @@ class TestURYOrder(FrappeTestCase):
         mock_get_roles.return_value = ["URY Manager"]
         mock_session.user = "manager@example.com"
         mock_has_permission.return_value = True
-        mock_get_value.return_value = "Menu A"
+        mock_get_value.side_effect = lambda doctype, *args, **kwargs: (
+            _branch_settings(custom_active_menu="Menu A") if doctype == "Branch" else "Menu A"
+        )
 
         with patch("ury.ury.doctype.ury_order.ury_order.frappe.db.sql"):
             with self.assertRaises(frappe.ValidationError):
@@ -698,11 +720,13 @@ class TestURYOrder(FrappeTestCase):
         mock_kot_execute.assert_not_called()
         self.assertEqual(mock_invoice.items, [existing_line])
 
+    @patch("ury.ury.doctype.ury_order.ury_order.get_menu_name", return_value="Menu A")
+    @patch("ury.ury.doctype.ury_order.ury_order.get_branch_settings", return_value=_branch_settings())
     @patch("ury.ury.doctype.ury_order.ury_order.getBranch")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_value")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.new_doc")
     def test_resolve_or_create_pos_invoice_sets_branch_for_no_table_new_invoice(
-        self, mock_new_doc, mock_get_value, mock_getBranch
+        self, mock_new_doc, mock_get_value, mock_getBranch, mock_settings, mock_menu
     ):
         """Regression for the 'Order reservation scope is incomplete' bug:
         the no-table (Take Away/Delivery) path built a new invoice but never
@@ -735,74 +759,96 @@ class TestURYOrder(FrappeTestCase):
         self.assertIsNone(invoice_name)
         self.assertEqual(invoice.branch, "Test Branch")
 
-    @patch("ury.ury.doctype.ury_order.ury_order.getBranch")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_value")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.new_doc")
-    def test_resolve_or_create_pos_invoice_sets_naming_series_for_no_table_new_invoice(
-        self, mock_new_doc, mock_db_get_value, mock_get_value, mock_getBranch
-    ):
+    def _resolve_no_table_new_invoice(self, settings, order_type="Take Away"):
+        """Run the no-table new-invoice path with Branch settings mocked at the
+        helper boundary (`get_branch_settings` as imported by ury_order)."""
+        mock_invoice = MagicMock()
+        mock_invoice.restaurant_table = None
+        with patch("ury.ury.doctype.ury_order.ury_order.getBranch", return_value="Test Branch"), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.get_value", return_value=None), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value", return_value=0), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.new_doc", return_value=mock_invoice), \
+             patch("ury.ury.doctype.ury_order.ury_order.get_menu_name", return_value="Menu A"), \
+             patch("ury.ury.doctype.ury_order.ury_order.get_branch_settings", return_value=settings):
+            invoice, invoice_name = _resolve_or_create_pos_invoice(
+                table=None, invoiceNo=None, order_type=order_type, is_payment=None
+            )
+        self.assertIsNone(invoice_name)
+        return invoice
+
+    def test_resolve_or_create_pos_invoice_sets_naming_series_for_no_table_new_invoice(self):
         """Regression for B01: a new non-dine-in (Take Away/Aggregator) POS
-        Invoice must resolve `naming_series` from `URY Restaurant.
-        invoice_series_prefix` the same way the dine-in (table) path already
+        Invoice must resolve `naming_series` from the Branch's
+        `custom_invoice_series_prefix` the same way the dine-in (table) path
         does, instead of silently falling back to the POS Profile default.
         """
-        mock_invoice = MagicMock()
-        mock_invoice.restaurant_table = None
-        mock_new_doc.return_value = mock_invoice
-        mock_getBranch.return_value = "Test Branch"
-        mock_get_value.return_value = None  # no existing open invoice
-
-        def db_get_value_side_effect(doctype, filters=None, fieldname=None, *args, **kwargs):
-            if doctype == "URY Restaurant" and filters == {"branch": "Test Branch"} and fieldname == "name":
-                return "Test Restaurant"
-            if doctype == "URY Restaurant" and filters == "Test Restaurant" and fieldname == "invoice_series_prefix":
-                return "TR-INV-"
-            return "Menu A"
-
-        mock_db_get_value.side_effect = db_get_value_side_effect
-
-        invoice, invoice_name = _resolve_or_create_pos_invoice(
-            table=None, invoiceNo=None, order_type="Take Away", is_payment=None
+        invoice = self._resolve_no_table_new_invoice(
+            _branch_settings(custom_invoice_series_prefix="TR-INV-")
         )
-
-        self.assertIsNone(invoice_name)
         self.assertEqual(invoice.naming_series, "TR-INV-")
 
-    @patch("ury.ury.doctype.ury_order.ury_order.getBranch")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_value")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.new_doc")
-    def test_resolve_or_create_pos_invoice_naming_series_none_when_unconfigured(
-        self, mock_new_doc, mock_db_get_value, mock_get_value, mock_getBranch
-    ):
-        """A restaurant with no `invoice_series_prefix` configured must not
-        crash order creation for the non-dine-in path -- mirrors the
-        dine-in path's existing behavior of leaving naming_series as
-        whatever frappe.db.get_value returns (None), not inventing a
-        different fallback.
+    def test_resolve_or_create_pos_invoice_naming_series_none_when_unconfigured(self):
+        """A branch with no `custom_invoice_series_prefix` configured must not
+        crash order creation for the non-dine-in path -- naming_series is left
+        as None (POS Profile default), no invented fallback.
         """
+        invoice = self._resolve_no_table_new_invoice(_branch_settings())
+        self.assertIsNone(invoice.naming_series)
+
+    def test_resolve_or_create_pos_invoice_no_table_uses_branch_tax_template(self):
+        invoice = self._resolve_no_table_new_invoice(
+            _branch_settings(custom_default_tax_template="VAT 5% - T")
+        )
+        self.assertEqual(invoice.taxes_and_charges, "VAT 5% - T")
+
+    def test_resolve_or_create_pos_invoice_no_table_aggregator_skips_tax_when_no_taxes(self):
+        """Aggregator orders on a branch with `custom_no_taxes` = 1 keep no tax
+        template (the template is only applied when custom_no_taxes == 0)."""
         mock_invoice = MagicMock()
         mock_invoice.restaurant_table = None
-        mock_new_doc.return_value = mock_invoice
-        mock_getBranch.return_value = "Test Branch"
-        mock_get_value.return_value = None
+        mock_invoice.taxes_and_charges = None
+        with patch("ury.ury.doctype.ury_order.ury_order.getBranch", return_value="Test Branch"), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.get_value", return_value=None), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value", return_value=1), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.new_doc", return_value=mock_invoice), \
+             patch("ury.ury.doctype.ury_order.ury_order.get_menu_name", return_value="Menu A"), \
+             patch(
+                 "ury.ury.doctype.ury_order.ury_order.get_branch_settings",
+                 return_value=_branch_settings(custom_default_tax_template="VAT 5% - T"),
+             ):
+            invoice, _name = _resolve_or_create_pos_invoice(
+                table=None, invoiceNo=None, order_type="Aggregators", is_payment=None
+            )
+        self.assertNotEqual(invoice.taxes_and_charges, "VAT 5% - T")
 
-        def db_get_value_side_effect(doctype, filters=None, fieldname=None, *args, **kwargs):
-            if doctype == "URY Restaurant" and filters == {"branch": "Test Branch"} and fieldname == "name":
-                return "Test Restaurant"
-            if doctype == "URY Restaurant" and filters == "Test Restaurant" and fieldname == "invoice_series_prefix":
-                return None
-            return "Menu A"
-
-        mock_db_get_value.side_effect = db_get_value_side_effect
-
-        invoice, invoice_name = _resolve_or_create_pos_invoice(
-            table=None, invoiceNo=None, order_type="Take Away", is_payment=None
-        )
-
+    def test_resolve_or_create_pos_invoice_table_path_uses_branch_settings(self):
+        """Dine-in (table) path: naming series and tax template come from the
+        Branch; menu from `get_restaurant_and_menu_name` (branch, menu, None)."""
+        mock_invoice = MagicMock()
+        mock_invoice.restaurant_table = "T1"
+        with patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all", return_value=[]), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value", return_value=0), \
+             patch("ury.ury.doctype.ury_order.ury_order.frappe.new_doc", return_value=mock_invoice), \
+             patch(
+                 "ury.ury.doctype.ury_order.ury_order.get_restaurant_and_menu_name",
+                 return_value=("Test Branch", "Menu A", None),
+             ), \
+             patch(
+                 "ury.ury.doctype.ury_order.ury_order.get_branch_settings",
+                 return_value=_branch_settings(
+                     custom_invoice_series_prefix="TR-INV-", custom_default_tax_template="VAT 5% - T"
+                 ),
+             ), \
+             patch(
+                 "ury.ury.api.table_reservation.get_completed_reservation_for_table", return_value=None
+             ):
+            invoice, invoice_name = _resolve_or_create_pos_invoice(
+                table="T1", invoiceNo=None, order_type="Dine In", is_payment=None
+            )
         self.assertIsNone(invoice_name)
-        self.assertIsNone(invoice.naming_series)
+        self.assertEqual(invoice.naming_series, "TR-INV-")
+        self.assertEqual(invoice.taxes_and_charges, "VAT 5% - T")
+        self.assertEqual(invoice.branch, "Test Branch")
 
     @patch("ury.ury.doctype.ury_order.ury_order.reconcile_order_reservations")
     @patch("ury.ury.doctype.ury_order.ury_order.kot_execute")
@@ -843,7 +889,8 @@ class TestURYOrder(FrappeTestCase):
         # menu check's Item.disabled lookup truthily (since "Menu A" is a
         # non-empty string), wrongly throwing "Item ITEM-1 is disabled".
         mock_get_value.side_effect = lambda doctype, *args, **kwargs: (
-            0 if doctype == "Item" else "Menu A"
+            _branch_settings(custom_active_menu="Menu A") if doctype == "Branch"
+            else 0 if doctype == "Item" else "Menu A"
         )
 
         # _require_open_cashier_session() (fail-closed POS-open check) and the
@@ -880,6 +927,7 @@ def _role_rows(*roles):
 
 def _make_pos_profile(
     transfer_role_permissions=(),
+    role_allowed_for_table_transfer=(),
     role_allowed_for_billing=(),
     role_restricted_for_table_order=(),
     remove_items=0,
@@ -891,6 +939,17 @@ def _make_pos_profile(
     profile = MagicMock()
     profile.name = name
     profile.transfer_role_permissions = _role_rows(*transfer_role_permissions)
+    profile.role_allowed_for_table_transfer = _role_rows(*role_allowed_for_table_transfer)
+    # Production code reads the table-transfer list via .get() so profiles
+    # that have not migrated yet do not raise; route that key to the rows.
+    default_get = profile.get
+
+    def _get(key, *args):
+        if key == "role_allowed_for_table_transfer":
+            return profile.role_allowed_for_table_transfer
+        return default_get(key, *args)
+
+    profile.get = MagicMock(side_effect=_get)
     profile.role_allowed_for_billing = _role_rows(*role_allowed_for_billing)
     profile.role_restricted_for_table_order = _role_rows(*role_restricted_for_table_order)
     profile.remove_items = remove_items
@@ -905,20 +964,19 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
     dict shape sync_order() used to build inline, and sync_order() must
     delegate to it rather than re-deriving prices itself."""
 
+    @patch("ury.ury.doctype.ury_order.ury_order._department_warehouse_for_item", return_value=None)
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_list")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
-    def test_price_items_for_invoice_shape(self, mock_get_value, mock_get_list):
+    def test_price_items_for_invoice_shape(self, mock_get_value, mock_get_list, mock_get_all, _mock_wh):
         def get_value_side_effect(doctype, filters, fieldname=None, **kwargs):
-            if doctype == "URY Menu Item":
-                return "Starters"
             if doctype == "POS Profile":
                 return "Cost Center A"
             return None
 
         mock_get_value.side_effect = get_value_side_effect
-        mock_price = MagicMock()
-        mock_price.price_list_rate = 150
-        mock_get_list.return_value = [mock_price]
+        mock_get_all.return_value = [frappe._dict(item="Biryani", course="Starters")]
+        mock_get_list.return_value = [frappe._dict(item_code="Biryani", price_list_rate=150)]
 
         items = [{"item": "Biryani", "item_name": "Biryani", "qty": 2, "comment": "less spicy", "reservation_line_key": "ref:Biryani:POS-1"}]
         result = price_items_for_invoice(items, "Standard Selling", "Test Profile", "Branch A", "Menu A")
@@ -935,9 +993,42 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
         self.assertEqual(row["cost_center"], "Cost Center A")
         self.assertEqual(row["reservation_line_key"], "ref:Biryani:POS-1")
 
+    @patch("ury.ury.doctype.ury_order.ury_order._department_warehouse_for_item", return_value=None)
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_list")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
-    def test_price_items_for_invoice_throws_on_missing_price(self, mock_get_value, mock_get_list):
+    def test_price_items_for_invoice_reads_all_lines_at_once(self, mock_get_value, mock_get_list, mock_get_all, _mock_wh):
+        mock_get_value.return_value = "Cost Center A"
+        mock_get_all.return_value = [
+            frappe._dict(item="Biryani", course="Mains"),
+            frappe._dict(item="Biryani", course="Ignored second row"),
+        ]
+        mock_get_list.return_value = [
+            frappe._dict(item_code="Tea", price_list_rate=20),
+            frappe._dict(item_code="Biryani", price_list_rate=150),
+            frappe._dict(item_code="Biryani", price_list_rate=999),
+        ]
+
+        items = [
+            {"item": "Biryani", "item_name": "Biryani", "qty": 1},
+            {"item": "Tea", "item_name": "Tea", "qty": 2},
+            {"item": "Biryani", "item_name": "Biryani", "qty": 3},
+        ]
+        result = price_items_for_invoice(items, "Standard Selling", "Test Profile", "Branch A", "Menu A")
+
+        self.assertEqual([row["rate"] for row in result], [150, 20, 150])
+        self.assertEqual(result[0]["custom_course"], "Mains")
+        self.assertNotIn("custom_course", result[1])
+        self.assertEqual(mock_get_all.call_count, 1)
+        self.assertEqual(mock_get_list.call_count, 1)
+        self.assertEqual(mock_get_list.call_args.kwargs["filters"]["item_code"], ["in", ["Biryani", "Tea"]])
+        cost_center_reads = [c for c in mock_get_value.call_args_list if c.args[0] == "POS Profile"]
+        self.assertEqual(len(cost_center_reads), 1)
+
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all", return_value=[])
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_list")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
+    def test_price_items_for_invoice_throws_on_missing_price(self, mock_get_value, mock_get_list, _mock_get_all):
         mock_get_value.return_value = None
         mock_get_list.return_value = []
 
@@ -990,7 +1081,8 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
         # Biryani is disabled". Restaurant/menu-name lookups just need a
         # truthy value; the disabled check specifically needs a falsy one.
         mock_get_value.side_effect = lambda doctype, *args, **kwargs: (
-            0 if doctype == "Item" else "Menu A"
+            _branch_settings(custom_active_menu="Menu A") if doctype == "Branch"
+            else 0 if doctype == "Item" else "Menu A"
         )
 
         priced = [{"item_code": "Biryani", "item_name": "Biryani", "qty": 1, "comment": None,
@@ -1106,6 +1198,48 @@ class TestGetTableOrderContext(FrappeTestCase):
         ):
             return get_table_order_context("T1")
 
+    def test_reprint_kot_follows_profile_switch(self):
+        table_doc = self._table_doc()
+        invoice_doc = self._invoice_doc(waiter="captain@example.com")
+
+        enabled = self._run(
+            session_user="captain@example.com",
+            table_doc=table_doc,
+            invoice_doc=invoice_doc,
+            pos_profile=_make_pos_profile(custom_enable_kot_reprint=1),
+            user_roles=["URY Captain"],
+        )
+        self.assertTrue(enabled["permissions"]["reprint_kot"])
+
+        disabled = self._run(
+            session_user="captain@example.com",
+            table_doc=table_doc,
+            invoice_doc=invoice_doc,
+            pos_profile=_make_pos_profile(custom_enable_kot_reprint=0),
+            user_roles=["URY Captain"],
+        )
+        self.assertFalse(disabled["permissions"]["reprint_kot"])
+
+    def test_reprint_kot_allowed_for_billing_user_on_other_captains_order(self):
+        result = self._run(
+            session_user="cashier@example.com",
+            table_doc=self._table_doc(),
+            invoice_doc=self._invoice_doc(waiter="captain_b@example.com"),
+            pos_profile=_make_pos_profile(role_allowed_for_billing=["URY Cashier"], custom_enable_kot_reprint=1),
+            user_roles=["URY Cashier"],
+        )
+        self.assertTrue(result["permissions"]["reprint_kot"])
+
+    def test_reprint_kot_denied_for_other_captains_order_even_when_available(self):
+        result = self._run(
+            session_user="captain_a@example.com",
+            table_doc=self._table_doc(),
+            invoice_doc=self._invoice_doc(waiter="captain_b@example.com"),
+            pos_profile=_make_pos_profile(custom_enable_kot_reprint=1),
+            user_roles=["URY Captain"],
+        )
+        self.assertFalse(result["permissions"]["reprint_kot"])
+
     def test_free_table_no_order(self):
         """A free table has no owner to protect: view/modify default open."""
         table_doc = self._table_doc()
@@ -1145,6 +1279,43 @@ class TestGetTableOrderContext(FrappeTestCase):
         # No submit/cancel DocType permission and not a billing user.
         self.assertFalse(result["permissions"]["settle"])
         self.assertFalse(result["permissions"]["cancel"])
+
+    def test_captain_may_reduce_and_remove_sent_items_without_profile_flag(self):
+        """remove_items=0 does not withhold reduce/remove from a captain."""
+        result = self._run(
+            session_user="captain@example.com",
+            table_doc=self._table_doc(),
+            invoice_doc=self._invoice_doc(waiter="captain@example.com"),
+            pos_profile=_make_pos_profile(remove_items=0, role_allowed_for_billing=("URY Cashier",)),
+            user_roles=["URY Captain"],
+        )
+        self.assertTrue(result["permissions"]["modify"])
+        self.assertTrue(result["permissions"]["reduce_items"])
+        self.assertTrue(result["permissions"]["remove_items"])
+
+    def test_cashier_cannot_reduce_or_remove_sent_items_without_profile_flag(self):
+        """A billing user (cashier) needs remove_items to reduce or remove."""
+        result = self._run(
+            session_user="cashier@example.com",
+            table_doc=self._table_doc(),
+            invoice_doc=self._invoice_doc(waiter="captain@example.com"),
+            pos_profile=_make_pos_profile(remove_items=0, role_allowed_for_billing=("URY Cashier",)),
+            user_roles=["URY Cashier"],
+        )
+        self.assertTrue(result["permissions"]["modify"])
+        self.assertFalse(result["permissions"]["reduce_items"])
+        self.assertFalse(result["permissions"]["remove_items"])
+
+    def test_cashier_may_reduce_and_remove_with_profile_flag(self):
+        result = self._run(
+            session_user="cashier@example.com",
+            table_doc=self._table_doc(),
+            invoice_doc=self._invoice_doc(waiter="captain@example.com"),
+            pos_profile=_make_pos_profile(remove_items=1, role_allowed_for_billing=("URY Cashier",)),
+            user_roles=["URY Cashier"],
+        )
+        self.assertTrue(result["permissions"]["reduce_items"])
+        self.assertTrue(result["permissions"]["remove_items"])
 
     def test_other_captains_order_without_elevated_access_denied(self):
         """Captain A viewing Captain B's table with no transfer/billing access:
@@ -1188,7 +1359,26 @@ class TestGetTableOrderContext(FrappeTestCase):
         self.assertFalse(result["assignment"]["is_mine"])
         self.assertTrue(result["permissions"]["view"])
         self.assertTrue(result["permissions"]["modify"])
+        # Captain-transfer roles no longer grant table transfer.
+        self.assertFalse(result["permissions"]["transfer_table"])
+
+    def test_transfer_table_follows_table_transfer_roles(self):
+        """permissions.transfer_table comes from role_allowed_for_table_transfer."""
+        table_doc = self._table_doc()
+        invoice_doc = self._invoice_doc(waiter="manager@example.com")
+        pos_profile = _make_pos_profile(role_allowed_for_table_transfer=["URY Manager"])
+
+        result = self._run(
+            session_user="manager@example.com",
+            table_doc=table_doc,
+            invoice_doc=invoice_doc,
+            pos_profile=pos_profile,
+            user_roles=["URY Manager"],
+        )
+
+        self.assertTrue(result["permissions"]["modify"])
         self.assertTrue(result["permissions"]["transfer_table"])
+        self.assertFalse(result["permissions"]["transfer_captain"])
 
     def test_cashier_can_access_any_table(self):
         table_doc = self._table_doc()
@@ -1233,6 +1423,10 @@ class TestGetTableOrderContext(FrappeTestCase):
 
 
 class TestGetCaptainContext(FrappeTestCase):
+    @patch(
+        "ury.ury.doctype.ury_order.ury_order.get_default_customer_config",
+        return_value={},
+    )
     @patch("ury.ury.doctype.ury_order.ury_order.posOpening")
     @patch("ury.ury.doctype.ury_order.ury_order.getRoom")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.exists")
@@ -1249,6 +1443,7 @@ class TestGetCaptainContext(FrappeTestCase):
         mock_db_exists,
         mock_getRoom,
         mock_posOpening,
+        _mock_default_customer_config,
     ):
         mock_session.user = "captain@example.com"
         mock_getBranch.return_value = "Test Branch"
@@ -1268,6 +1463,7 @@ class TestGetCaptainContext(FrappeTestCase):
         self.assertEqual(result["branch"], "Test Branch")
         self.assertEqual(result["rooms"], [{"name": "Main Hall", "branch": "Test Branch"}])
         self.assertFalse(result["role_restricted_for_table_order"])
+        self.assertFalse(result["pos_profile"]["role_allowed_for_table_transfer"])
         self.assertEqual(result["opening_state"], {"pos_open": True})
         self.assertIn("pos_profile", result)
         self.assertEqual(result["pos_profile"]["name"], "Test POS Profile")
@@ -1387,6 +1583,59 @@ class TestSyncOrderHardening(FrappeTestCase):
             )
         self.assertIn("not permitted to take Dine In table orders", str(context.exception))
 
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value", return_value=0)
+    @patch("ury.ury.doctype.ury_order.ury_order._resolve_order_type_change", return_value=None)
+    @patch("ury.ury.doctype.ury_order.ury_order.get_order_invoice")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_roles")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.session")
+    def test_restricted_role_may_modify_existing_dine_in_order(
+        self, mock_session, mock_get_roles, mock_get_doc, mock_has_permission, mock_get_order_invoice, _mock_resolve, _mock_db_get_value
+    ):
+        """A restricted role is blocked from opening a Dine In order but may
+        add items to an existing one: sync_order must get past the role check
+        (it then stops at the Customer lookup, which we make raise)."""
+
+        class PastRoleCheck(Exception):
+            pass
+
+        mock_invoice = MagicMock()
+        mock_invoice.name = "POS-INV-1"
+        mock_invoice.waiter = "cashier@example.com"
+        mock_invoice.invoice_printed = 0
+        mock_invoice.order_type = "Dine In"
+        mock_invoice.modified = "2026-12-10 10:00:00"
+        mock_get_order_invoice.return_value = mock_invoice
+
+        mock_pos_profile = _make_pos_profile(role_restricted_for_table_order=["URY Cashier"])
+
+        def get_doc_side_effect(doctype, name=None, *args, **kwargs):
+            if doctype == "Customer":
+                raise PastRoleCheck()
+            return mock_pos_profile
+
+        mock_get_doc.side_effect = get_doc_side_effect
+        mock_get_roles.return_value = ["URY Cashier"]
+        mock_session.user = "cashier@example.com"
+        mock_has_permission.return_value = True
+
+        with self.assertRaises(PastRoleCheck):
+            sync_order(
+                items="[]",
+                cashier="fake_cashier",
+                owner="fake_owner",
+                mode_of_payment="Cash",
+                customer="Test Customer",
+                no_of_pax=2,
+                last_invoice="POS-INV-1",
+                waiter="fake_waiter",
+                pos_profile="Test Profile",
+                order_type="Dine In",
+                invoice="POS-INV-1",
+                last_modified_time="2026-12-10 10:00:00",
+            )
+
     @patch("ury.ury.doctype.ury_order.ury_order.get_order_invoice")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
@@ -1480,27 +1729,19 @@ class TestSyncOrderHardening(FrappeTestCase):
             )
         self.assertIn("outside your assigned room", str(context.exception))
 
-    @patch("ury.ury.doctype.ury_order.ury_order._reconcile_invoice_merged_tables")
-    @patch("ury.ury.doctype.ury_order.ury_order.get_order_invoice")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_roles")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.session")
-    def test_denies_item_reduction_without_remove_items_permission(
-        self,
-        mock_session,
-        mock_get_roles,
-        mock_get_doc,
-        mock_db_get_value,
-        mock_has_permission,
-        mock_get_order_invoice,
-        mock_reconcile,
-    ):
+    class _ReachedMenuValidation(Exception):
+        """Raised by a patched _validate_sync_items_against_menu to mark that
+        sync_order got past the reduction gate."""
+
+    def _sync_reduction(self, roles, requested, remove_items=0, billing_roles=("URY Cashier",),
+                        elevated_roles=("URY Manager",)):
+        """Run sync_order against a sent line (qty 3) and return the exception
+        it raised: PermissionError when the reduction gate denies it,
+        _ReachedMenuValidation when the gate let it through."""
         existing_item = MagicMock()
         existing_item.item_code = "ITEM-1"
         existing_item.item_name = "Item One"
-        existing_item.qty = 2
+        existing_item.qty = 3
 
         mock_invoice = MagicMock()
         mock_invoice.name = "POS-INV-001"
@@ -1509,51 +1750,69 @@ class TestSyncOrderHardening(FrappeTestCase):
         mock_invoice.invoice_printed = 0
         mock_invoice.items = [existing_item]
         mock_invoice.waiter = "captain@example.com"
-        # Matches last_modified_time below exactly (same string, both
-        # parsed identically) so the pre-existing stale-write guard
-        # (last_invoice + last_modified_time branch, not Phase-3 code)
-        # doesn't short-circuit before reaching the item-reduction check.
+        # Matches last_modified_time below so the stale-write guard does not
+        # short-circuit before the reduction check.
         mock_invoice.modified = "2024-01-01 10:00:00.123456"
-        mock_get_order_invoice.return_value = mock_invoice
 
-        mock_pos_profile = _make_pos_profile(remove_items=0)
-        mock_get_doc.return_value = mock_pos_profile
-
-        mock_get_roles.return_value = ["URY Captain"]
-        mock_session.user = "captain@example.com"  # is_mine True: ownership check passes
-        mock_has_permission.return_value = True
-        mock_db_get_value.return_value = None
-
-        # _require_open_cashier_session() (a fail-closed POS-open check run
-        # before the item-reduction permission check this test targets)
-        # wasn't mocked here, so it threw "POS is closed" first, masking
-        # the frappe.PermissionError this test actually expects.
-        with patch("ury.ury.doctype.ury_order.ury_order.frappe.db.sql", return_value=[]), \
-             patch("ury.ury.doctype.ury_order.ury_order.frappe.db.exists", return_value=True):
-            with self.assertRaises(frappe.PermissionError) as context:
+        base = "ury.ury.doctype.ury_order.ury_order."
+        with patch(base + "_reconcile_invoice_merged_tables"), \
+             patch(base + "get_order_invoice", return_value=mock_invoice), \
+             patch(base + "frappe.has_permission", return_value=True), \
+             patch(base + "frappe.db.get_value", return_value=None), \
+             patch(base + "frappe.get_doc", return_value=_make_pos_profile(
+                 remove_items=remove_items,
+                 role_allowed_for_billing=billing_roles,
+                 transfer_role_permissions=elevated_roles,
+             )), \
+             patch(base + "frappe.get_roles", return_value=list(roles)), \
+             patch(base + "frappe.session") as mock_session, \
+             patch(base + "frappe.db.sql", return_value=[]), \
+             patch(base + "frappe.db.exists", return_value=True), \
+             patch(base + "_validate_sync_items_against_menu", side_effect=self._ReachedMenuValidation):
+            mock_session.user = "captain@example.com"
+            try:
                 sync_order(
-                    items=json.dumps([{"item": "ITEM-1", "qty": 1}]),  # 2 -> 1: a reduction
+                    items=json.dumps(requested),
                     cashier="fake_cashier",
                     owner="fake_owner",
                     mode_of_payment="Cash",
                     customer="Test Customer",
                     no_of_pax=2,
-                    # Must match mock_invoice.name/.modified — without a
-                    # matching last_invoice + last_modified_time pair,
-                    # sync_order's pre-existing (not Phase-3-added)
-                    # stale-write/"table occupied" guards return
-                    # {"status": "Failure"} before ever reaching the
-                    # item-reduction check this test is targeting, silently
-                    # short-circuiting this test regardless of the
-                    # reduction logic under test.
                     last_invoice="POS-INV-001",
                     last_modified_time="2024-01-01 10:00:00.123456",
                     waiter="fake_waiter",
                     pos_profile="Test Profile",
                 )
-        self.assertIn(
-            "not permitted to reduce or remove items", str(context.exception)
-        )
+            except BaseException as exc:  # noqa: BLE001 - the outcome is the assertion
+                return exc
+        return None
+
+    def test_denies_item_reduction_for_billing_user_without_remove_items(self):
+        """A cashier (billing role) on a profile with remove_items off cannot
+        reduce or remove a sent line."""
+        for requested in ([{"item": "ITEM-1", "qty": 1}], []):
+            with self.subTest(requested=requested):
+                exc = self._sync_reduction(["URY Cashier"], requested)
+                self.assertIsInstance(exc, frappe.PermissionError)
+                self.assertIn("not permitted to reduce or remove items", str(exc))
+
+    def test_allows_item_reduction_for_billing_user_with_remove_items(self):
+        for requested in ([{"item": "ITEM-1", "qty": 1}], []):
+            with self.subTest(requested=requested):
+                exc = self._sync_reduction(["URY Cashier"], requested, remove_items=1)
+                self.assertIsInstance(exc, self._ReachedMenuValidation)
+
+    def test_allows_item_reduction_and_removal_for_captain_without_remove_items(self):
+        """A captain (no billing role) may reduce or remove sent lines even
+        when remove_items is off."""
+        for requested in ([{"item": "ITEM-1", "qty": 1}], []):
+            with self.subTest(requested=requested):
+                exc = self._sync_reduction(["URY Captain"], requested)
+                self.assertIsInstance(exc, self._ReachedMenuValidation)
+
+    def test_allows_item_reduction_for_manager_without_remove_items(self):
+        exc = self._sync_reduction(["URY Manager", "URY Cashier"], [{"item": "ITEM-1", "qty": 1}])
+        self.assertIsInstance(exc, self._ReachedMenuValidation)
 
 
 class TestGetOrderInvoiceOwnership(FrappeTestCase):
@@ -1644,7 +1903,9 @@ class TestGetOrderInvoiceOwnership(FrappeTestCase):
         mock_get_roles.return_value = ["URY Manager"]
         mock_session.user = "manager@example.com"
 
-        result = get_order_invoice(invoiceNo="POS-INV-001")
+        with patch("ury.ury.doctype.ury_order.ury_order.get_menu_name", return_value="Menu A"), \
+             patch("ury.ury.doctype.ury_order.ury_order.get_branch_settings", return_value=_branch_settings()):
+            result = get_order_invoice(invoiceNo="POS-INV-001")
 
         self.assertEqual(result.name, "POS-INV-001")
         # Elevated access short-circuits the room-membership lookup.
@@ -1652,8 +1913,45 @@ class TestGetOrderInvoiceOwnership(FrappeTestCase):
 
 
 class TestTableTransfer(FrappeTestCase):
-    """Phase 3: table_transfer() previously had no server-side transfer-role
-    check at all, relying entirely on the frontend's canCaptainTransfer()."""
+    """table_transfer() is authorized server-side by the POS Profile's
+    role_allowed_for_table_transfer list (not transfer_role_permissions)."""
+
+    def _get_doc_side_effect(self, pos_profile, current_table, new_table, pos_invoice):
+        def get_doc_side_effect(doctype, name=None):
+            if doctype == "URY Table" and name == "T1":
+                return current_table
+            if doctype == "URY Table" and name == "T2":
+                return new_table
+            if doctype == "POS Invoice":
+                return pos_invoice
+            if doctype == "POS Profile":
+                return pos_profile
+            raise AssertionError(f"Unexpected frappe.get_doc({doctype!r}, {name!r})")
+
+        return get_doc_side_effect
+
+    @patch("ury.ury.doctype.ury_order.ury_order._get_merge_cluster")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_roles")
+    def test_denied_with_only_captain_transfer_role(
+        self, mock_get_roles, mock_get_doc, mock_has_permission, mock_merge_cluster
+    ):
+        current_table = MagicMock(branch="Test Branch")
+        new_table = MagicMock(branch="Test Branch", occupied=0)
+        pos_invoice = MagicMock(pos_profile="Test POS Profile")
+        pos_profile = _make_pos_profile(transfer_role_permissions=["URY Manager"])
+
+        mock_get_doc.side_effect = self._get_doc_side_effect(
+            pos_profile, current_table, new_table, pos_invoice
+        )
+        mock_has_permission.return_value = True
+        mock_get_roles.return_value = ["URY Manager"]
+
+        with self.assertRaises(frappe.PermissionError) as context:
+            table_transfer("T1", "T2", "POS-INV-1")
+        self.assertIn("not permitted to transfer tables", str(context.exception))
+        mock_merge_cluster.assert_not_called()
 
     @patch("ury.ury.doctype.ury_order.ury_order._get_merge_cluster")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
@@ -1692,13 +1990,14 @@ class TestTableTransfer(FrappeTestCase):
         self.assertIn("not permitted to transfer tables", str(context.exception))
         mock_merge_cluster.assert_not_called()
 
+    @patch("ury.ury.doctype.ury_order.ury_order.publish_table_occupancy_updates")
     @patch("ury.ury.doctype.ury_order.ury_order.change_table_in_kot")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.set_value")
     @patch("ury.ury.doctype.ury_order.ury_order._get_merge_cluster")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_roles")
-    def test_allowed_with_transfer_role(
+    def test_allowed_with_table_transfer_role(
         self,
         mock_get_roles,
         mock_get_doc,
@@ -1706,6 +2005,7 @@ class TestTableTransfer(FrappeTestCase):
         mock_merge_cluster,
         mock_set_value,
         mock_change_kot,
+        _mock_publish_occupancy,
     ):
         current_table = MagicMock()
         current_table.branch = "Test Branch"
@@ -1719,7 +2019,7 @@ class TestTableTransfer(FrappeTestCase):
         pos_invoice.name = "POS-INV-1"
         pos_invoice.branch = "Test Branch"
 
-        pos_profile = _make_pos_profile(transfer_role_permissions=["URY Manager"])
+        pos_profile = _make_pos_profile(role_allowed_for_table_transfer=["URY Manager"])
 
         def get_doc_side_effect(doctype, name=None):
             if doctype == "URY Table" and name == "T1":
@@ -1842,6 +2142,33 @@ class TestCaptainTransfer(FrappeTestCase):
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_roles")
+    def test_denied_target_without_pos_role(self, mock_get_roles, mock_get_doc, mock_has_permission, mock_sql):
+        pos_invoice = self._pos_invoice()
+        pos_profile = _make_pos_profile(transfer_role_permissions=["URY Manager"])
+
+        def get_doc_side_effect(doctype, name=None):
+            if doctype == "POS Invoice":
+                return pos_invoice
+            if doctype == "POS Profile":
+                return pos_profile
+            raise AssertionError(f"Unexpected frappe.get_doc({doctype!r}, {name!r})")
+
+        mock_get_doc.side_effect = get_doc_side_effect
+        mock_has_permission.return_value = True
+        mock_get_roles.side_effect = (
+            lambda user=None: ["Stock User"] if user == "clerk@example.com" else ["URY Manager"]
+        )
+        mock_sql.return_value = [{"room": "Main Hall"}]
+
+        with self.assertRaises(frappe.PermissionError) as context:
+            captain_transfer("captain_a@example.com", "clerk@example.com", "POS-INV-1")
+        self.assertIn("URY Cashier, URY Captain or URY Manager", str(context.exception))
+        pos_invoice.save.assert_not_called()
+
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.sql")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_roles")
     def test_allowed(self, mock_get_roles, mock_get_doc, mock_has_permission, mock_sql):
         pos_invoice = self._pos_invoice(restaurant_table="T1")
         pos_profile = _make_pos_profile(transfer_role_permissions=["URY Manager"])
@@ -1872,6 +2199,64 @@ class TestCaptainTransfer(FrappeTestCase):
 
         self.assertEqual(pos_invoice.waiter, "captain_b@example.com")
         pos_invoice.save.assert_called_once()
+
+
+class TestCaptainTransferCandidates(FrappeTestCase):
+    """get_captain_transfer_candidates() lists only enabled branch users with a
+    URY Cashier / URY Captain / URY Manager role."""
+
+    BRANCH = "_Test Captain Candidates Branch"
+
+    def setUp(self):
+        if not frappe.db.exists("Branch", self.BRANCH):
+            frappe.get_doc({"doctype": "Branch", "branch": self.BRANCH}).insert(
+                ignore_permissions=True, ignore_mandatory=True
+            )
+        self.users = {
+            "_tcc.captain@example.com": ["URY Captain"],
+            "_tcc.cashier@example.com": ["URY Cashier"],
+            "_tcc.manager@example.com": ["URY Manager"],
+            "_tcc.clerk@example.com": ["Stock User"],
+            "_tcc.disabled@example.com": ["URY Captain"],
+        }
+        for email, roles in self.users.items():
+            if not frappe.db.exists("User", email):
+                frappe.get_doc(
+                    {
+                        "doctype": "User",
+                        "email": email,
+                        "first_name": email.split("@")[0],
+                        "send_welcome_email": 0,
+                        "roles": [{"role": r} for r in roles],
+                    }
+                ).insert(ignore_permissions=True)
+            frappe.get_doc(
+                {
+                    "doctype": "URY User",
+                    "parent": self.BRANCH,
+                    "parenttype": "Branch",
+                    "parentfield": "user",
+                    "user": email,
+                }
+            ).db_insert()
+        frappe.db.set_value("User", "_tcc.disabled@example.com", "enabled", 0)
+
+    def tearDown(self):
+        frappe.db.rollback()
+
+    def _names(self, **kwargs):
+        with patch("ury.ury.doctype.ury_order.ury_order.getBranch", return_value=self.BRANCH):
+            return {row["name"] for row in get_captain_transfer_candidates(**kwargs)}
+
+    def test_only_pos_roles_listed(self):
+        self.assertEqual(
+            self._names(),
+            {"_tcc.captain@example.com", "_tcc.cashier@example.com", "_tcc.manager@example.com"},
+        )
+
+    def test_exclude_and_search(self):
+        self.assertNotIn("_tcc.captain@example.com", self._names(exclude="_tcc.captain@example.com"))
+        self.assertEqual(self._names(search="cashier"), {"_tcc.cashier@example.com"})
 
 
 class _FakeRow:
@@ -2080,9 +2465,9 @@ class TestSplitBillReservations(FrappeTestCase):
         # row (like item_a here, built with reservation_line_key=None) is
         # left None on the new invoice too, rather than being given a
         # bogus name-derived key that a client can never match and that
-        # would poison _backfill_previous_line_keys' claimed set for any
-        # sibling row of the same item_code. The split invoice's own
-        # backfill logic is expected to rescue it on the next real sync,
+        # would stop _align_line_keys from adopting the client's key for
+        # this row. The split invoice's own alignment is expected to rescue
+        # it on the next real sync,
         # the same way an un-split legacy invoice already gets rescued --
         # that rescue path isn't exercised by split_bill()'s mocked
         # reconcile_order_reservations() call here, so both this row-level
@@ -2366,8 +2751,32 @@ class TestSyncOrderLineIdentity(unittest.TestCase):
         rows and the client's payload, returning (past_item, items)."""
         past_item = _previous_line_snapshot(invoice_items)
         items = _normalize_current_line_keys(client_items)
-        past_item = _backfill_previous_line_keys(past_item, items)
+        past_item, items = _align_line_keys(past_item, items)
         return past_item, items
+
+    def _kot_lines(self, previous, current):
+        """Return (new, cancelled) item_code -> qty, as kot_execute derives them.
+
+        Same comparison as kot_execute: a line whose qty rose, or whose key is
+        new, is new; a line whose qty fell, or whose key is gone, is cancelled.
+        """
+        from frappe.utils import flt
+        from ury.ury.api.ury_kot_generate import _line_keyed_items
+
+        previous_lines = _line_keyed_items(previous)
+        current_lines = _line_keyed_items(current)
+        new, cancelled = {}, {}
+        for key, cur in current_lines.items():
+            prev_qty = flt(previous_lines[key]["qty"]) if key in previous_lines else 0
+            delta = flt(cur["qty"]) - prev_qty
+            if delta > 0:
+                new[cur["item_code"]] = new.get(cur["item_code"], 0) + delta
+            elif delta < 0:
+                cancelled[cur["item_code"]] = cancelled.get(cur["item_code"], 0) - delta
+        for key, prev in previous_lines.items():
+            if key not in current_lines:
+                cancelled[prev["item_code"]] = cancelled.get(prev["item_code"], 0) + flt(prev["qty"])
+        return new, cancelled
 
     # --- snapshot / normalization units -------------------------------
 
@@ -2486,10 +2895,9 @@ class TestSyncOrderLineIdentity(unittest.TestCase):
         self.assertEqual(removed, {})
         self.assertEqual(list(changed.values()), [1])
 
-    def test_legacy_backfill_refuses_ambiguous_same_item_lines(self):
-        """Two unkeyed previous lines of one item_code cannot be attributed
-        to specific client lines, so neither may adopt a key -- guessing
-        would silently fuse two distinct kitchen lines."""
+    def test_legacy_same_item_lines_adopt_their_keys_by_comment(self):
+        """Two unkeyed previous lines of one item_code whose comments match
+        client lines one-to-one adopt those lines' keys."""
         previous, _ = self._sync(
             [
                 _FakeInvoiceItem("ITEM-ROW-1", "Biryani", "Biryani", 1, None, comment="less spicy"),
@@ -2500,7 +2908,156 @@ class TestSyncOrderLineIdentity(unittest.TestCase):
                 {"item": "Biryani", "qty": 1, "comment": "extra spicy", "reservation_line_key": "LINE-B"},
             ],
         )
+        self.assertEqual([p["reservation_line_key"] for p in previous], ["LINE-A", "LINE-B"])
+
+    def test_legacy_same_item_lines_adopt_nothing_when_comments_differ(self):
+        """Two unkeyed previous lines of one item_code with comments that match
+        no client line cannot be attributed, so neither may adopt a key --
+        guessing would silently fuse two distinct kitchen lines."""
+        previous, _ = self._sync(
+            [
+                _FakeInvoiceItem("ITEM-ROW-1", "Biryani", "Biryani", 1, None, comment="less spicy"),
+                _FakeInvoiceItem("ITEM-ROW-2", "Biryani", "Biryani", 1, None, comment="extra spicy"),
+            ],
+            [
+                {"item": "Biryani", "qty": 1, "comment": "no salt", "reservation_line_key": "LINE-A"},
+                {"item": "Biryani", "qty": 1, "comment": "no onion", "reservation_line_key": "LINE-B"},
+            ],
+        )
         self.assertEqual([p["reservation_line_key"] for p in previous], [None, None])
+
+    # --- client key formats and comment-based alignment ----------------
+
+    def test_serve_saved_keys_are_kept_when_client_sends_pos_keys(self):
+        """Serve saves "ITEM|||15||0"; POS Orders > Edit sends "ITEM-default-no-addons".
+        Unchanged lines must not be repeated on the KOT."""
+        previous, current = self._sync(
+            [
+                _FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "LATTE|||15||0"),
+                _FakeInvoiceItem("ITEM-ROW-2", "CAPP", "CAPP", 1, "CAPP|||15||0"),
+            ],
+            [
+                {"item": "LATTE", "qty": 1, "reservation_line_key": "LATTE-default-no-addons"},
+                {"item": "CAPP", "qty": 1, "reservation_line_key": "CAPP-default-no-addons"},
+                {"item": "TEA", "qty": 1, "reservation_line_key": "TEA-default-no-addons"},
+            ],
+        )
+        self.assertEqual(current[0]["reservation_line_key"], "LATTE|||15||0")
+        self.assertEqual(self._kot_lines(previous, current), ({"TEA": 1}, {}))
+
+    def test_quantity_increase_with_pos_key_is_a_kot_delta(self):
+        previous, current = self._sync(
+            [_FakeInvoiceItem("ITEM-ROW-1", "TOAST", "TOAST", 1, "TOAST|||15||0")],
+            [{"item": "TOAST", "qty": 2, "reservation_line_key": "TOAST-default-no-addons"}],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({"TOAST": 1}, {}))
+
+    def test_quantity_decrease_with_pos_key_is_a_cancel_delta(self):
+        previous, current = self._sync(
+            [_FakeInvoiceItem("ITEM-ROW-1", "TOAST", "TOAST", 3, "TOAST|||15||0")],
+            [{"item": "TOAST", "qty": 1, "reservation_line_key": "TOAST-default-no-addons"}],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({}, {"TOAST": 2}))
+
+    def test_pos_saved_keys_with_keyless_client_rows_are_not_repeated(self):
+        previous, current = self._sync(
+            [
+                _FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "LATTE-default-no-addons"),
+                _FakeInvoiceItem("ITEM-ROW-2", "CAPP", "CAPP", 1, "CAPP-default-no-addons"),
+            ],
+            [
+                {"item": "LATTE", "qty": 1},
+                {"item": "CAPP", "qty": 1},
+                {"item": "TEA", "qty": 1},
+            ],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({"TEA": 1}, {}))
+
+    def test_keyless_client_rows_keep_comment_matched_lines(self):
+        previous, current = self._sync(
+            [
+                _FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, None, comment="hot"),
+                _FakeInvoiceItem("ITEM-ROW-2", "CAPP", "CAPP", 1, None),
+            ],
+            [
+                {"item": "LATTE", "qty": 1, "comment": "hot"},
+                {"item": "CAPP", "qty": 1},
+                {"item": "TEA", "qty": 1},
+            ],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({"TEA": 1}, {}))
+
+    def test_desk_form_rows_with_only_a_name_are_not_repeated(self):
+        """Desk rows carry a `name` but no key; a name is never a line identity."""
+        previous, current = self._sync(
+            [
+                _FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, None),
+                _FakeInvoiceItem("ITEM-ROW-2", "CAPP", "CAPP", 1, None),
+            ],
+            [
+                {"item": "LATTE", "qty": 1, "name": "r1"},
+                {"item": "CAPP", "qty": 1, "name": "r2"},
+                {"item": "TEA", "qty": 1, "name": "r3"},
+            ],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({"TEA": 1}, {}))
+
+    def test_client_sending_only_one_of_two_lines_cancels_only_the_other(self):
+        previous, current = self._sync(
+            [
+                _FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "LATTE|||15||0"),
+                _FakeInvoiceItem("ITEM-ROW-2", "CAPP", "CAPP", 1, "CAPP|||15||0"),
+            ],
+            [{"item": "LATTE", "qty": 1, "reservation_line_key": "LATTE-default-no-addons"}],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({}, {"CAPP": 1}))
+
+    def test_same_item_lines_match_by_comment_regardless_of_client_order(self):
+        previous, current = self._sync(
+            [
+                _FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "A", comment="hot"),
+                _FakeInvoiceItem("ITEM-ROW-2", "LATTE", "LATTE", 1, "B", comment="iced"),
+            ],
+            [
+                {"item": "LATTE", "qty": 1, "comment": "iced", "reservation_line_key": "X"},
+                {"item": "LATTE", "qty": 2, "comment": "hot", "reservation_line_key": "Y"},
+            ],
+        )
+        self.assertEqual(current[0]["reservation_line_key"], "B")
+        self.assertEqual(current[1]["reservation_line_key"], "A")
+        self.assertEqual(self._kot_lines(previous, current), ({"LATTE": 1}, {}))
+
+    def test_changed_instruction_on_a_same_item_line_is_cancel_plus_new(self):
+        previous, current = self._sync(
+            [_FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "A", comment="hot")],
+            [{"item": "LATTE", "qty": 1, "comment": "iced", "reservation_line_key": "B"}],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({"LATTE": 1}, {"LATTE": 1}))
+
+    def test_same_key_with_changed_comment_keeps_todays_behaviour(self):
+        previous, current = self._sync(
+            [_FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "A", comment="hot")],
+            [{"item": "LATTE", "qty": 1, "comment": "iced", "reservation_line_key": "A"}],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({}, {}))
+
+    def test_added_second_line_of_the_same_item_is_a_new_line(self):
+        previous, current = self._sync(
+            [_FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "LATTE|||15||0")],
+            [
+                {"item": "LATTE", "qty": 1, "reservation_line_key": "LATTE|||15||0"},
+                {"item": "LATTE", "qty": 1, "reservation_line_key": "LATTE-default-no-addons"},
+            ],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({"LATTE": 1}, {}))
+
+    def test_keyless_client_row_without_comment_keeps_the_saved_line_key(self):
+        previous, current = self._sync(
+            [_FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "A", comment="hot")],
+            [{"item": "LATTE", "qty": 1}],
+        )
+        self.assertEqual(current[0]["reservation_line_key"], "A")
+        self.assertEqual(self._kot_lines(previous, current), ({}, {}))
 
     def test_legacy_backfill_never_steals_a_key_already_held_by_another_line(self):
         previous, _ = self._sync(

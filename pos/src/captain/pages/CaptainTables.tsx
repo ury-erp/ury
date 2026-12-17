@@ -1,11 +1,14 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertTriangle, Square } from 'lucide-react';
 import { Button, Spinner, showToast } from '@ury/ui';
 import { useCaptainContext } from '../hooks/useCaptainContext';
 import { getRooms, getTables, checkTableReservation, type Room, type Table } from '../../lib/table-api';
 import { getTableOrder } from '../../lib/order-api';
-import { getMergeGroupMembers, sortTablesByMergeGroups, formatReservationTime, isReservationLockWindowActive } from '../../lib/table-utils';
+import { getMergeGroupMembers, sortTablesByMergeGroups, formatReservationTime, isReservationLockWindowActive, filterOperationalTables } from '../../lib/table-utils';
+import { resolveAttentionThreshold, useAttentionClock } from '../../lib/table-attention';
+import { usePOSStore } from '../../store/pos-store';
+import { applyTableOccupancyUpdate, subscribeTableOccupancy, type TableOccupancyUpdate } from '@ury/core';
 import { t } from '../../i18n';
 import {
   getActiveTableOrders,
@@ -36,6 +39,17 @@ export default function CaptainTables() {
   const currentUser = context?.user ?? null;
   const canAccessOtherCaptainsTables = Boolean(capabilities?.canAccessOtherCaptainsTables);
 
+  // Attention badge (legacy urypos parity). The threshold comes from the REAL
+  // cached POS Profile in the POS store — `useCaptainContext`'s shimmed
+  // `posProfile.tableAttention` is a hard-coded 0 placeholder, not the
+  // configured value. Positive minutes only; zero/missing disables the badge.
+  // The clock re-ticks at least every 30 s and immediately on visibility
+  // resume so badges light up and clear on their own; the offset fetch and
+  // the timer live here, once for the whole grid — cards stay timer-free.
+  const posProfile = usePOSStore((state) => state.posProfile);
+  const attentionThresholdMinutes = resolveAttentionThreshold(posProfile?.tableAttention);
+  const attentionClock = useAttentionClock();
+
   const [selectedRoom, setSelectedRoom] = useState<string | null>(null);
   const [branchRooms, setBranchRooms] = useState<Room[]>([]);
   const [roomsLoading, setRoomsLoading] = useState(false);
@@ -53,9 +67,8 @@ export default function CaptainTables() {
   // its room selector at all; it lists ALL branch rooms via `getRooms(branch)`
   // and lets the user pick. Match that pattern here — every table needs to be
   // reachable regardless of whether this Captain has a narrow room
-  // assignment, since room-level restriction (if any) is enforced
-  // server-side (captain_transfer's room-match, table_transfer's branch
-  // check), not by hiding rooms from the picker.
+  // assignment. Disabled rooms are excluded by getRooms; existing orders
+  // remain available through their direct/order-history workflows.
   useEffect(() => {
     if (!branch) return;
     let cancelled = false;
@@ -78,9 +91,13 @@ export default function CaptainTables() {
 
   // Default the selected tab to the Captain's own assigned room if they have
   // one (a real, non-null room name from get_captain_context), else the
-  // first branch room.
+  // first enabled branch room.
   useEffect(() => {
-    if (selectedRoom || branchRooms.length === 0) return;
+    if (branchRooms.length === 0) {
+      if (selectedRoom) setSelectedRoom(null);
+      return;
+    }
+    if (selectedRoom && branchRooms.some((room) => room.name === selectedRoom)) return;
     const assignedRoomName = rooms.find((r) => r.name)?.name;
     const defaultRoom = branchRooms.find((r) => r.name === assignedRoomName) ?? branchRooms[0];
     setSelectedRoom(defaultRoom.name);
@@ -91,7 +108,9 @@ export default function CaptainTables() {
     setTablesError(null);
     try {
       const fetchedTables = await getTables(roomName);
-      setTables(sortTablesByMergeGroups(fetchedTables));
+      // Hide disabled free tables; keep disabled occupied tables reachable so
+      // their open orders can be settled. Refresh brings back re-enabled ones.
+      setTables(sortTablesByMergeGroups(filterOperationalTables(fetchedTables)));
     } catch (err) {
       console.error(err);
       setTablesError('Failed to load tables');
@@ -120,18 +139,61 @@ export default function CaptainTables() {
     if (selectedRoom) {
       loadTables(selectedRoom);
     }
-  }, [selectedRoom, loadTables]);
-
-  useEffect(() => {
     if (branch) {
       loadActiveOrders(branch);
     }
-  }, [branch, loadActiveOrders]);
+  }, [selectedRoom, branch, loadTables, loadActiveOrders]);
 
   const refresh = useCallback(() => {
     if (selectedRoom) loadTables(selectedRoom);
     if (branch) loadActiveOrders(branch);
   }, [selectedRoom, branch, loadTables, loadActiveOrders]);
+
+  const tablesRef = useRef<Table[]>([]);
+  const loadTablesRef = useRef(loadTables);
+  const loadActiveOrdersRef = useRef(loadActiveOrders);
+  const refreshRef = useRef(refresh);
+
+  useEffect(() => {
+    tablesRef.current = tables;
+    loadTablesRef.current = loadTables;
+    loadActiveOrdersRef.current = loadActiveOrders;
+    refreshRef.current = refresh;
+  }, [tables, loadTables, loadActiveOrders, refresh]);
+
+  useEffect(() => {
+    if (!selectedRoom) return;
+
+    const handleOccupancyUpdate = (payload: TableOccupancyUpdate) => {
+      if (payload.restaurant_room !== selectedRoom) return;
+      const result = applyTableOccupancyUpdate(tablesRef.current, payload);
+      if (!result.found) {
+        void loadTablesRef.current(selectedRoom);
+        if (branch) void loadActiveOrdersRef.current(branch);
+        return;
+      }
+      if (!result.changed) return;
+
+      const nextTables = sortTablesByMergeGroups(filterOperationalTables(result.tables));
+      tablesRef.current = nextTables;
+      setTables(nextTables);
+      if (branch) void loadActiveOrdersRef.current(branch);
+    };
+
+    const reconcile = () => refreshRef.current();
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') reconcile();
+    };
+    const unsubscribe = subscribeTableOccupancy(handleOccupancyUpdate, reconcile);
+    window.addEventListener('online', reconcile);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener('online', reconcile);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+    };
+  }, [selectedRoom, branch]);
 
   const tableGroups = useMemo(() => sortTablesByMergeGroups(tables), [tables]);
 
@@ -330,6 +392,9 @@ export default function CaptainTables() {
                   ownership={ownership}
                   ownerName={ownership === 'mine' ? undefined : ownerName}
                   mergePartners={mergePartners}
+                  attentionThresholdMinutes={attentionThresholdMinutes}
+                  serverTimeOffsetMs={attentionClock.serverTimeOffsetMs}
+                  nowMs={attentionClock.nowMs}
                   onTap={() => handleTableTap(table, order)}
                 />
               );

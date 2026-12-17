@@ -20,6 +20,7 @@ interface MenuCardProps {
   branch?: string;
   company?: string;
   availability?: ItemAvailability | null;
+  showImage?: boolean;
 }
 
 const MenuCard: FC<MenuCardProps> = ({
@@ -33,6 +34,7 @@ const MenuCard: FC<MenuCardProps> = ({
   branch,
   company,
   availability: propAvailability,
+  showImage = true,
 }) => {
   const [internalAvailability, setInternalAvailability] = useState<ItemAvailability | null>(null);
 
@@ -113,7 +115,7 @@ const MenuCard: FC<MenuCardProps> = ({
     <MenuItemCard
       name={name}
       priceLabel={formatCurrency(price)}
-      imageUrl={item_image}
+      imageUrl={showImage ? item_image : null}
       course={course}
       onClick={onClick}
       disabled={disabled || isUnavailable}

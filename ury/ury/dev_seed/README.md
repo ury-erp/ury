@@ -41,7 +41,7 @@ already-created records and only fill in missing data.
 | `inventory_projection_seed` | Inventory projection sample rows |
 | `commission_seed` | Commission/loyalty sample data |
 | `feature_flag_seed` | URY Feature Flags |
-| `checklist_seed` | POS Checklist Items and POS Checklist Logs |
+| `checklist_seed` | Dependent Checklist rows and Quality Reviews |
 
 ## Tests
 

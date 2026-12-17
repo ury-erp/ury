@@ -19,7 +19,10 @@ export type OrderingLayout = 'Mobile' | 'Tablet' | 'Landscape Kiosk' | 'Portrait
 export interface OrderingContext {
   session: string
   source: string
-  restaurant: string
+  /** Branch for the ordering profile. Used for menu, availability and order calls. */
+  branch: string
+  /** @deprecated alias of branch */
+  restaurant?: string
   /** Company for the V3-44 availability display check (get_item_availability
    * requires branch+company). Sourced server-side from the ordering profile's
    * branch -> company lookup — see self_ordering.py's `_ordering_context_response`. */

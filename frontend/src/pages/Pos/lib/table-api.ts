@@ -1,14 +1,17 @@
 import { DOCTYPES } from '../data/doctypes';
-import { db } from '@ury/core';
+import { db, naturalCompare } from '@ury/core';
 
 export interface Room {
   name: string;
   branch: string;
+  disabled?: number | null;
 }
 
 export interface Table {
   name: string;
   occupied: number;
+  /** URY Table `disabled` check field; absent/0 = operational. Optional so rows fetched before the field exists still type-check. */
+  disabled?: number | null;
   latest_invoice_time: string | null;
   is_take_away: number;
   restaurant_room: string;
@@ -33,8 +36,8 @@ export async function getRestaurantMenu(posProfile: string, room?: string | null
 
 export async function getRooms(branch: string): Promise<Room[]> {
   const rooms = await db.getDocList(DOCTYPES.URY_ROOM, {
-    fields: ['name', 'branch'],
-    filters: [['branch', 'like', branch]],
+    fields: ['name', 'branch', 'disabled'],
+    filters: [['branch', 'like', branch], ['disabled', '=', 0]],
     limit: "*" as unknown as number,
     asDict: true,
   });
@@ -46,14 +49,23 @@ export async function getTableCount(room: string, branch?: string): Promise<numb
     ['restaurant_room', '=', room],
     ...(branch ? [['branch', '=', branch]] : []),
   ];
-  const countValue = await db.getCount(DOCTYPES.URY_TABLE, filters as any);
-  return typeof countValue === 'number' ? countValue : Number(countValue) || 0;
+  // Count via getDocList (not getCount) so the badge matches the operational
+  // floor grid: disabled free tables are hidden there, while disabled tables
+  // with an active order stay visible for settlement.
+  const rows = (await db.getDocList(DOCTYPES.URY_TABLE, {
+    fields: ['name', 'occupied', 'disabled'],
+    filters: filters as any,
+    limit: 0,
+    asDict: true,
+  })) as Array<{ occupied?: number; disabled?: number | null }>;
+  return rows.filter((row) => row.occupied === 1 || Number(row.disabled) !== 1).length;
 }
 export async function getTables(room: string): Promise<Table[]> {
   const tables = await db.getDocList(DOCTYPES.URY_TABLE, {
     fields: [
       'name',
       'occupied',
+      'disabled',
       'latest_invoice_time',
       'is_take_away',
       'restaurant_room',
@@ -75,6 +87,7 @@ export async function getTables(room: string): Promise<Table[]> {
 const TABLE_LIST_FIELDS = [
   'name',
   'occupied',
+  'disabled',
   'latest_invoice_time',
   'is_take_away',
   'restaurant_room',
@@ -104,11 +117,14 @@ export async function getVacantTablesForBranch(
   } as unknown as Parameters<typeof db.getDocList>[1]);
 
   const rows = tables as Table[];
-  const vacant = excludeTable ? rows.filter((table) => table.name !== excludeTable) : rows;
+  // Strict exclusion: a disabled table is never a valid transfer
+  // destination, regardless of vacancy.
+  const enabled = rows.filter((table) => Number(table.disabled) !== 1);
+  const vacant = excludeTable ? enabled.filter((table) => table.name !== excludeTable) : enabled;
 
   return vacant.sort(
     (a, b) =>
-      a.restaurant_room.localeCompare(b.restaurant_room) || a.name.localeCompare(b.name)
+      a.restaurant_room.localeCompare(b.restaurant_room) || naturalCompare(a.name, b.name)
   );
 }
 

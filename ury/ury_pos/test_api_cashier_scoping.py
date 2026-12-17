@@ -138,8 +138,8 @@ class TestGetInvoiceForCashierScoping(FrappeTestCase):
         mock_session.user = "cashier@test.com"
         mock_get_roles.return_value = []
         mock_get_branch.return_value = "Branch A"
-        # Even with a full "extra row" result set, Recently Paid should not
-        # flag `next` per the explicit status exclusion in the source.
+        # The look-ahead row must be dropped: Recently Paid returns exactly
+        # `limit` rows (the POS Profile paid_limit) and never flags `next`.
         mock_sql.return_value = [{"name": f"INV-{i}"} for i in range(3)]
 
         result = api.getInvoiceForCashier(
@@ -147,7 +147,21 @@ class TestGetInvoiceForCashierScoping(FrappeTestCase):
         )
 
         self.assertFalse(result["next"])
-        self.assertEqual(len(result["data"]), 3)
+        self.assertEqual(len(result["data"]), 2)
+
+    def test_trim_helper_other_statuses_keep_next_flag(self):
+        rows = [{"name": f"INV-{i}"} for i in range(3)]
+        self.assertTrue(api._trim_to_requested_limit(rows, 3, "Draft"))
+        self.assertEqual(len(rows), 2)
+
+        rows = [{"name": "INV-0"}]
+        self.assertFalse(api._trim_to_requested_limit(rows, 3, "Draft"))
+        self.assertEqual(len(rows), 1)
+
+    def test_trim_helper_recently_paid_caps_at_requested(self):
+        rows = [{"name": f"INV-{i}"} for i in range(6)]
+        self.assertFalse(api._trim_to_requested_limit(rows, 6, "Recently Paid"))
+        self.assertEqual(len(rows), 5)
 
 
 class TestSearchPosInvoiceBranchScoping(FrappeTestCase):

@@ -154,11 +154,46 @@ export async function captainTransfer(
  * (`ury/ury/api/ury_kot_reprint.py`), which already enforces branch and
  * Captain-ownership/elevated-access authorization server-side — this is a
  * thin wrapper only, no reprint logic lives on the frontend.
+ *
+ * Routing is per printer row (production unit, room or POS Profile). The
+ * endpoint returns "Success", or a "Failure: ..." string when no printer is
+ * configured or every print failed; both that and a server error reject with
+ * a readable `Error`, so callers only need try/catch.
  */
 export async function reprintKot(invoiceNumber: string): Promise<void> {
-  await call.post('ury.ury.api.ury_kot_reprint.reprint_kot', {
-    invoice_number: invoiceNumber,
-  });
+  let response: unknown;
+  try {
+    response = await call.post('ury.ury.api.ury_kot_reprint.reprint_kot', {
+      invoice_number: invoiceNumber,
+    });
+  } catch (error) {
+    throw new Error(reprintErrorMessage(error));
+  }
+
+  const message =
+    typeof response === 'string' ? response : (response as { message?: unknown } | null)?.message;
+  if (typeof message === 'string' && message.startsWith('Failure')) {
+    throw new Error(message.replace(/^Failure:\s*/, ''));
+  }
+}
+
+function reprintErrorMessage(error: unknown): string {
+  const fallback = 'Failed to reprint KOT.';
+  if (error && typeof error === 'object') {
+    const serverMessages = (error as { _server_messages?: unknown })._server_messages;
+    if (typeof serverMessages === 'string') {
+      try {
+        const messages = JSON.parse(serverMessages);
+        const first = typeof messages[0] === 'string' ? JSON.parse(messages[0]) : messages[0];
+        if (first?.message) return String(first.message).replace(/<[^>]*>?/gm, '').trim();
+      } catch {
+        // fall through to the generic message
+      }
+    }
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string' && message) return message;
+  }
+  return fallback;
 }
 
 /**
@@ -172,3 +207,29 @@ export async function cancelOrder(invoice_id: string, reason: string): Promise<v
     reason,
   });
 }
+
+export interface CaptainTransferCandidate {
+  name: string;
+  full_name: string;
+}
+
+/**
+ * Users the current order can be handed to: enabled users on the session
+ * user's branch with URY Cashier, URY Captain or URY Manager.
+ * captain_transfer() re-checks eligibility on submit.
+ */
+export const getCaptainTransferCandidates = async (opts?: {
+  search?: string;
+  exclude?: string;
+  limit?: number;
+}): Promise<CaptainTransferCandidate[]> => {
+  const response = await call.get<{ message: CaptainTransferCandidate[] }>(
+    'ury.ury.doctype.ury_order.ury_order.get_captain_transfer_candidates',
+    {
+      search: opts?.search ?? '',
+      exclude: opts?.exclude ?? '',
+      limit: opts?.limit ?? 20,
+    }
+  );
+  return response.message ?? [];
+};

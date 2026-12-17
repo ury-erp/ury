@@ -5,7 +5,6 @@
         "doctype": "Purchase Order",
         "update_stock": 1,
         "disable_rounded_total": 1,
-        "restaurant": "Demo Restaurant",
         "branch": "Demo Branch",
         "items": [
             {

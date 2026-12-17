@@ -35,7 +35,7 @@ import type { CustomerOrder, MenuItem, OrderingContext } from '../lib/api'
 const buildContext = (overrides: Partial<OrderingContext> = {}): OrderingContext => ({
   session: 'SESSION-1',
   source: 'qr',
-  restaurant: 'Kozhikode',
+  branch: 'Kozhikode',
   company: 'URY',
   table: 'T1',
   layout: 'Mobile',
@@ -243,7 +243,7 @@ describe('useOrderingSession', () => {
     })
 
     it('re-checks availability with skipCache:true for every cart line before submitting', async () => {
-      const context = buildContext({ restaurant: 'Kozhikode', company: 'URY' })
+      const context = buildContext({ branch: 'Kozhikode', company: 'URY' })
       const view = await renderReady({ context })
       const coffee = buildMenuItem({ item: 'COFFEE' })
       const tea = buildMenuItem({ item: 'TEA' })
@@ -273,7 +273,7 @@ describe('useOrderingSession', () => {
     })
 
     it('blocks submission and surfaces a message when live availability says not sellable, without calling addItems', async () => {
-      const context = buildContext({ restaurant: 'Kozhikode', company: 'URY' })
+      const context = buildContext({ branch: 'Kozhikode', company: 'URY' })
       const view = await renderReady({ context })
       const coffee = buildMenuItem({ item: 'COFFEE', item_name: 'Coffee' })
       act(() => view.result.current.addToCart(coffee, undefined))
@@ -299,8 +299,8 @@ describe('useOrderingSession', () => {
       expect(view.result.current.cart[coffee.item].qty).toBe(4)
     })
 
-    it('skips the availability re-check entirely when context has no restaurant/company', async () => {
-      const context = buildContext({ restaurant: '', company: '' })
+    it('skips the availability re-check entirely when context has no branch/company', async () => {
+      const context = buildContext({ branch: '', company: '' })
       const view = await renderReady({ context })
       act(() => view.result.current.addToCart(buildMenuItem()))
       addItemsMock.mockResolvedValueOnce(buildOrder())

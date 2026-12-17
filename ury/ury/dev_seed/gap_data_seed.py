@@ -293,12 +293,10 @@ def _ctx():
 		profile_company = frappe.db.get_value("POS Profile", pos_profile, "company")
 		if profile_company and profile_company != company:
 			company = profile_company
-	restaurant = hs._get_restaurant(branch)
 	return frappe._dict(
 		branch=branch,
 		company=company,
 		pos_profile=pos_profile,
-		restaurant=restaurant,
 		warehouse=(frappe.db.get_value("POS Profile", pos_profile, "warehouse") if pos_profile else None)
 		or _default_warehouse(company),
 		abbr=frappe.db.get_value("Company", company, "abbr"),
@@ -470,7 +468,6 @@ def _empty_invoice(plan, ctx, env, customer, cashier, waiter, table, posting_tim
 	doc.pos_profile = ctx.pos_profile
 	doc.branch = ctx.branch
 	doc.company = ctx.company
-	doc.restaurant = ctx.restaurant
 	doc.cashier = cashier
 	doc.waiter = waiter
 	doc.order_type = plan["order_type"]
@@ -639,7 +636,7 @@ def _invoice_env(ctx):
 		item_prices=item_prices,
 		customers=sorted(hs._get_customers(), key=lambda c: c.name),
 		tables=sorted(hs._get_tables(ctx.branch)),
-		tax_template=hs._get_tax_template(ctx.restaurant),
+		tax_template=hs._get_tax_template(ctx.branch),
 		mode_of_payment=hs._get_mode_of_payment(),
 		currency=frappe.db.get_value("Company", ctx.company, "default_currency") or "INR",
 		cashiers=sorted(cashiers),

@@ -11,7 +11,7 @@ import { Button, Input } from '@ury/ui';
 import { cn } from '@ury/ui';
 import { t } from '../i18n';
 import { Spinner } from '@ury/ui';
-import { db } from '@ury/core';
+import { getCaptainTransferCandidates } from '../lib/order-api';
 
 interface CaptainTransferDialogProps {
   open: boolean;
@@ -67,18 +67,8 @@ const CaptainTransferDialog = ({
     setLoadError(null);
 
     const q = debouncedSearch.trim();
-    const pattern = q ? `%${q}%` : '%';
 
-    db.getDocList('User', {
-      fields: ['name', 'full_name'],
-      filters: [['enabled', '=', 1]],
-      orFilters: [
-        ['name', 'like', pattern],
-        ['full_name', 'like', pattern],
-      ],
-      limit: SEARCH_LIMIT,
-      orderBy: { field: 'full_name', order: 'asc' },
-    } as unknown as Parameters<typeof db.getDocList>[1])
+    getCaptainTransferCandidates({ search: q, exclude: currentCaptain, limit: SEARCH_LIMIT })
       .then((rows) => {
         if (cancelled) return;
         setCandidates(

@@ -1,6 +1,15 @@
 export { createFrappeClient, call, db, auth } from './frappe/client';
+export {
+  getRealtimeSocket,
+  getGlobalSiteName,
+  subscribeTableOccupancy,
+  subscribeInvoicePrintResult,
+  INVOICE_PRINT_COMPLETED_EVENT,
+  INVOICE_PRINT_FAILED_EVENT,
+} from './realtime';
+export type { InvoicePrintCompleted, InvoicePrintFailed } from './realtime';
 export { getLoggedUser, getUserRoles, logout, login } from './frappe/auth';
-export { isUserRestrictedFromTableOrders, shouldMaskAmounts, canCaptainTransfer, derivePOSCapabilities } from './frappe/roles';
+export { isUserRestrictedFromTableOrders, shouldMaskAmounts, canCaptainTransfer, canTableTransfer, derivePOSCapabilities } from './frappe/roles';
 export { parseFrappeError } from './frappe/errors';
 export {
   buildDeskUrl,
@@ -41,6 +50,9 @@ export type {
   ResolvedDefaultCustomer,
 } from './utils/defaultCustomer';
 export { validateFieldValue } from './utils/validateField';
+export { naturalCompare } from './utils/naturalCompare';
+export { TABLE_OCCUPANCY_EVENT, applyTableOccupancyUpdate } from './utils/tableOccupancy';
+export type { TableOccupancyUpdate, TableOccupancyUpdateResult } from './utils/tableOccupancy';
 export type { ValidationMessages } from './utils/validateField';
 export { validatePhoneNumber, sanitizePhoneNumber, getCountryCallingCode, COUNTRY_CALLING_CODES } from './utils/phoneValidation';
 export type { PhoneValidationResult } from './utils/phoneValidation';

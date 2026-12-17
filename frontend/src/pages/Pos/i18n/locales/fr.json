@@ -55,7 +55,8 @@
     "add_comment": "Ajouter un commentaire",
     "edit_comment": "Modifier le commentaire",
     "pax": "Couverts",
-    "insufficient_capacity": "Capacité insuffisante pour ajouter cet article"
+    "insufficient_capacity": "Capacité insuffisante pour ajouter cet article",
+    "reprint_kot": "Réimprimer le KOT"
   },
   "order": {
     "select_to_view": "Sélectionnez une commande pour voir les détails",
@@ -151,7 +152,8 @@
     "order_updated": "Commande mise à jour avec succès",
     "printed": "Imprimé avec succès",
     "payment_successful": "Paiement réussi",
-    "order_moved_to_draft": "Commande déplacée en brouillon après impression."
+    "order_moved_to_draft": "Commande déplacée en brouillon après impression.",
+    "kot_reprinted": "KOT réimprimé."
   },
   "orders": {
     "no_orders_found": "Aucune commande trouvée",
@@ -240,7 +242,9 @@
     "no_destination_tables": "Aucune table libre disponible dans cet établissement",
     "transfer_not_for_merged": "Le transfert de table n'est pas autorisé pour les tables fusionnées. Séparez d'abord les tables.",
     "order_already_billed": "Cette commande a déjà été facturée",
-    "no_captains_found": "Aucun capitaine trouvé"
+    "no_captains_found": "Aucun capitaine trouvé",
+    "attention_badge_label": "À surveiller",
+    "attention_badge_tooltip": "Occupée depuis {{minutes}} minutes ou plus — à surveiller"
   },
   "bill_split": {
     "split_bill": "Diviser l'addition",

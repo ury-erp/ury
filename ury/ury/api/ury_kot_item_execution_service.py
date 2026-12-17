@@ -346,10 +346,19 @@ def seed_kot_item_executions(kot, actor=None):
 	actor = actor or frappe.session.user
 	branch, company, production_unit = _kot_scope(kot)
 	created = []
+	# One read of this KOT's existing execution rows instead of two lookups
+	# per item (tracks/sa-sync-order-performance). The rows come from the
+	# KOT's own child table, so they exist; a row seeded earlier under another
+	# KOT still hits the unique `kot_item` and is skipped below.
+	seeded = {
+		row.get("kot_item")
+		for row in frappe.get_all(ITEM_EXECUTION_DOCTYPE, filters={"kot": kot}, fields=["kot_item"])
+	}
 	for row in _kot_items(kot):
 		kot_item = row.get("name")
-		_require_kot_item(kot_item)
-		if frappe.db.exists(ITEM_EXECUTION_DOCTYPE, {"kot_item": kot_item}):
+		if not kot_item:
+			raise ItemExecutionError(KOT_ITEM_NOT_FOUND, _("KOT item {0} not found").format(kot_item))
+		if kot_item in seeded:
 			continue
 		frappe.db.savepoint("ury_seed_kot_item_execution")
 		doc = frappe.get_doc({
@@ -394,14 +403,13 @@ def seed_kot_item_executions_on_submit(doc, method=None):
 		# no error surfaced anywhere (found while live-bench verifying
 		# tracks/sa-nontable-production-gap; see test_seed_on_submit_uses_kot_name_not_document
 		# for the regression test).
-		created = seed_kot_item_executions(doc.name)
-		from ury.ury.api.ury_production_settings import get_manufacture_trigger_time
-
-		if get_manufacture_trigger_time() == "On KOT Create":
-			from ury.ury.api.ury_fulfilment_posting_service import post_intents_for_kot
-
-			post_intents_for_kot(doc.name)
-		return created
+		# "On KOT Create" posting is deliberately NOT done here: a MADE_TO_ORDER
+		# line's Work Order is created after the order commits, by the job
+		# `create_kot_doc` enqueues (`run_kot_create_production`), and the
+		# Manufacture Stock Entry must carry that Work Order link. That job
+		# calls `post_intents_for_kot` once the Work Orders exist
+		# (tracks/sa-mto-order-manufacture-e2e, tracks/sa-defer-mto-work-orders).
+		return seed_kot_item_executions(doc.name)
 	except ItemExecutionError as exc:
 		if exc.reason_code == ITEM_EXECUTION_DOCTYPE_NOT_FOUND:
 			frappe.logger("ury").warning(

@@ -18,7 +18,7 @@ import OrderActionsMenu from '../components/OrderActionsMenu';
 import SplitGroupPanel from '../components/SplitGroupPanel';
 import MergedBillPanel from '../components/MergedBillPanel';
 import { printOrder } from '../lib/print';
-import { splitBill, cancelOrder } from '../lib/order-api';
+import { splitBill, cancelOrder, reprintKot } from '../lib/order-api';
 import {
   getOrdersTabForInvoice,
   getSplitGroup,
@@ -331,6 +331,19 @@ export default function Orders() {
     }
   }
 
+  const canReprintKOT = Boolean(selectedOrder) && Boolean(posStore.posProfile?.enable_kot_reprint);
+
+  async function handleKOTReprint() {
+    if (!selectedOrder) return;
+    try {
+      await reprintKot(selectedOrder.name);
+      showToast.success(t('success.kot_reprinted'));
+    } catch (error) {
+      console.error('Failed to reprint KOT:', error);
+      showToast.error(error instanceof Error ? error.message : 'Failed to reprint KOT.');
+    }
+  }
+
   async function handleSplitBill(payload: {
     itemsToMove: Array<{ name: string; qty: number }>;
     customer?: string;
@@ -637,6 +650,8 @@ export default function Orders() {
                         onMergeBill={() => setShowMergeDialog(true)}
                         showSplitBill={canSplitBill}
                         onSplitBill={() => setShowSplitDialog(true)}
+                        showReprintKOT={canReprintKOT}
+                        onReprintKOT={handleKOTReprint}
                       />
                       <Button
                         type="button"

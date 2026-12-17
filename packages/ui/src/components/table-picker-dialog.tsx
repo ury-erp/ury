@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { naturalCompare } from '@ury/core'
 import { Button } from './button'
 import {
   Dialog,
@@ -72,7 +73,7 @@ export function TablePickerDialog({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
     const sorted = [...options].sort(
-      (a, b) => a.room.localeCompare(b.room) || a.name.localeCompare(b.name)
+      (a, b) => naturalCompare(a.room, b.room) || naturalCompare(a.name, b.name)
     )
     if (!q) return sorted
     return sorted.filter(
@@ -110,14 +111,16 @@ export function TablePickerDialog({
         variant="large"
         size="lg"
         onClose={() => !isSubmitting && onOpenChange(false)}
-        className="max-h-dialog-max-h overflow-y-auto"
+        // Column layout: header, fixed inputs and footer stay put; only the
+        // option list scrolls, so the confirm button is always visible.
+        className="flex max-h-dialog-max-h flex-col"
       >
-        <DialogHeader>
+        <DialogHeader className="shrink-0">
           <DialogTitle>{labels.title}</DialogTitle>
           <DialogDescription>{labels.description}</DialogDescription>
         </DialogHeader>
 
-        <div className="px-6 pb-2">
+        <div className="flex min-h-0 flex-1 flex-col px-6 pb-2">
           <label className="mb-1 block text-sm font-medium text-gray-700">{labels.currentLabel}</label>
           <Input type="text" readOnly value={sourceName} variant="search" className="mb-4" />
           <Input
@@ -130,56 +133,58 @@ export function TablePickerDialog({
             disabled={isSubmitting || loading}
           />
 
-          {loading ? (
-            <div className="flex items-center justify-center py-8">
-              <Spinner hideMessage message={labels.loading} />
-            </div>
-          ) : filtered.length === 0 ? (
-            <p className="py-4 text-sm text-gray-500">{labels.empty}</p>
-          ) : (
-            <div className="space-y-4">
-              {grouped.map((group) => (
-                <div key={group.room}>
-                  <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
-                    {group.room}
-                  </p>
-                  <div className="space-y-2">
-                    {group.tables.map((table) => {
-                      const isSelected = selected === table.name
-                      return (
-                        <Button
-                          key={table.name}
-                          type="button"
-                          disabled={isSubmitting}
-                          onClick={() => setSelected(table.name)}
-                          variant="ghost"
-                          className={cn(
-                            'flex h-auto w-full items-center gap-3 rounded-lg border p-3 text-start',
-                            isSelected ? 'border-primary bg-primary-50/40' : 'border-border'
-                          )}
-                        >
-                          {renderIcon?.(table.shape)}
-                          <div className="min-w-0">
-                            <p className="font-medium text-gray-900">{table.name}</p>
-                            {table.seatsLabel && (
-                              <p className="text-xs text-gray-500">{table.seatsLabel}</p>
+          <div className="min-h-0 flex-1 overflow-y-auto" data-testid="picker-dialog-list">
+            {loading ? (
+              <div className="flex items-center justify-center py-8">
+                <Spinner hideMessage message={labels.loading} />
+              </div>
+            ) : filtered.length === 0 ? (
+              <p className="py-4 text-sm text-gray-500">{labels.empty}</p>
+            ) : (
+              <div className="space-y-4">
+                {grouped.map((group) => (
+                  <div key={group.room}>
+                    <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                      {group.room}
+                    </p>
+                    <div className="space-y-2">
+                      {group.tables.map((table) => {
+                        const isSelected = selected === table.name
+                        return (
+                          <Button
+                            key={table.name}
+                            type="button"
+                            disabled={isSubmitting}
+                            onClick={() => setSelected(table.name)}
+                            variant="ghost"
+                            className={cn(
+                              'flex h-auto w-full items-center gap-3 rounded-lg border p-3 text-start',
+                              isSelected ? 'border-primary bg-primary-50/40' : 'border-border'
                             )}
-                          </div>
-                        </Button>
-                      )
-                    })}
+                          >
+                            {renderIcon?.(table.shape)}
+                            <div className="min-w-0">
+                              <p className="font-medium text-gray-900">{table.name}</p>
+                              {table.seatsLabel && (
+                                <p className="text-xs text-gray-500">{table.seatsLabel}</p>
+                              )}
+                            </div>
+                          </Button>
+                        )
+                      })}
+                    </div>
                   </div>
-                </div>
-              ))}
-            </div>
-          )}
+                ))}
+              </div>
+            )}
+          </div>
         </div>
 
         {(error || localError) && (
-          <p className="px-6 pb-2 text-sm text-red-600">{error || localError}</p>
+          <p className="shrink-0 px-6 pb-2 text-sm text-red-600">{error || localError}</p>
         )}
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0 border-t border-border pt-4" data-testid="picker-dialog-footer">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {labels.cancel}
           </Button>

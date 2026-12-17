@@ -4,6 +4,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BrowserRouter } from "react-router-dom";
 import CaptainTables from "./CaptainTables";
 
+vi.mock("@ury/core", async () => {
+  const actual = await vi.importActual<typeof import("@ury/core")>("@ury/core");
+  return { ...actual, subscribeTableOccupancy: vi.fn(() => vi.fn()) };
+});
+
 const mockUseCaptainContext = vi.fn();
 const mockGetRooms = vi.fn();
 const mockGetTables = vi.fn();
@@ -27,6 +32,13 @@ vi.mock("../lib/captain-table-api", () => ({
 vi.mock("../../lib/table-utils", () => ({
   getMergeGroupMembers: () => [],
   sortTablesByMergeGroups: (tables: any[]) => tables,
+  isTableDisabled: (table: any) => Number(table?.disabled) === 1,
+  isOperationalTableVisible: (table: any) =>
+    table.occupied === 1 || Number(table?.disabled) !== 1,
+  filterOperationalTables: (tables: any[]) =>
+    tables.filter(
+      (table: any) => table.occupied === 1 || Number(table?.disabled) !== 1
+    ),
 }));
 
 vi.mock("../components/CaptainTableCard", () => ({
@@ -347,5 +359,70 @@ describe("CaptainTables", () => {
     await waitFor(() => {
       expect(mockGetTables).toHaveBeenCalledWith("Main Hall");
     });
+  });
+
+  it("hides disabled free tables but keeps disabled occupied tables", async () => {
+    mockGetTables.mockResolvedValue([
+      { name: "Table 1", occupied: 0, latest_invoice_time: null, no_of_seats: 4 },
+      { name: "Table 2", occupied: 0, disabled: 1, latest_invoice_time: null, no_of_seats: 2 },
+      { name: "Table 3", occupied: 1, disabled: 1, latest_invoice_time: new Date().toISOString(), no_of_seats: 4 },
+    ]);
+    mockUseCaptainContext.mockReturnValue({
+      context: { user: "user123" },
+      capabilities: { canAccessOtherCaptainsTables: false },
+      branch: "Kozhikode",
+      rooms: [{ name: "Main Hall" }],
+      isLoading: false,
+      error: null,
+    });
+
+    render(
+      <BrowserRouter>
+        <CaptainTables />
+      </BrowserRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("table-card-Table 1")).toBeInTheDocument();
+    });
+    expect(screen.queryByTestId("table-card-Table 2")).not.toBeInTheDocument();
+    // Disabled but occupied: the open order must stay reachable for settlement.
+    expect(screen.getByTestId("table-card-Table 3")).toBeInTheDocument();
+  });
+
+  it("brings a re-enabled table back after refresh", async () => {
+    const user = userEvent.setup();
+    mockGetTables
+      .mockResolvedValueOnce([
+        { name: "Table 1", occupied: 0, disabled: 1, latest_invoice_time: null, no_of_seats: 4 },
+      ])
+      .mockResolvedValueOnce([
+        { name: "Table 1", occupied: 0, disabled: 0, latest_invoice_time: null, no_of_seats: 4 },
+      ]);
+    mockUseCaptainContext.mockReturnValue({
+      context: { user: "user123" },
+      capabilities: { canAccessOtherCaptainsTables: false },
+      branch: "Kozhikode",
+      rooms: [{ name: "Main Hall" }],
+      isLoading: false,
+      error: null,
+    });
+
+    render(
+      <BrowserRouter>
+        <CaptainTables />
+      </BrowserRouter>
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByTestId("table-card-Table 1")).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: /refresh/i }));
+
+    await waitFor(() => {
+      expect(screen.getByTestId("table-card-Table 1")).toBeInTheDocument();
+    });
+    expect(mockGetTables).toHaveBeenCalledTimes(2);
   });
 });

@@ -33,7 +33,7 @@ const M = 'ury.ury.api.self_ordering'
 const buildContext = (overrides: Partial<OrderingContext> = {}): OrderingContext => ({
   session: 'sess-1',
   source: 'qr',
-  restaurant: 'URY Kozhikode',
+  branch: 'URY Kozhikode',
   company: 'URY',
   table: 'T-1',
   layout: 'Mobile',

@@ -205,9 +205,12 @@ frappe.ui.form.on('URY Order', {
 		};
 
 		frappe.db.get_list('URY Table', {
-			fields: ['name', 'occupied', 'latest_invoice_time', 'restaurant'],
+			fields: ['name', 'occupied', 'latest_invoice_time', 'restaurant', 'disabled'],
 			limit: 10000
 		}).then((records) => {
+			// Disabled tables must not accept NEW selections, but a disabled
+			// table with a live order stays visible so staff can settle it.
+			records = records.filter((table) => !(table.disabled === 1 && table.occupied !== 1));
 			records.sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }));
 			setTableHtml(records);
 		});

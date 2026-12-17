@@ -6,7 +6,7 @@ three dashboard pages with nothing to show: the Wastage report was empty,
 the Stock Reservation page said "No active stock reservations for this
 branch right now", and there were too few Rooms (`catalog.py` only ever
 creates one, "Main Dining", holding all 12 tables — see
-`ury/ury/dev_seed/catalog.py::_ensure_restaurant_and_room`).
+`ury/ury/dev_seed/catalog.py::_ensure_room_and_branch_settings`).
 
 Doctype/field contracts confirmed by reading actual code (cited inline
 below, not guessed):
@@ -54,7 +54,7 @@ below, not guessed):
 - `URY Room` — `ury/ury/doctype/ury_room/ury_room.json`. Real fields are
   only `branch` (reqd Link), `room_type` (Select `AC\\nNON-AC`), and
   `printer_settings` (child table `URY Printer Settings`, left empty here —
-  `catalog.py`'s own `_ensure_restaurant_and_room` never populates it
+  `catalog.py`'s own `_ensure_room_and_branch_settings` never populates it
   either). `autoname` is `"Prompt"`, so `name` must be set explicitly on
   insert, exactly as `catalog.py` already does for "Main Dining". NOTE:
   `frontend/src/pages/Dashboard/RoomPage.tsx` also displays

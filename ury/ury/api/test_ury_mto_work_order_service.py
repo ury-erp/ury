@@ -120,6 +120,35 @@ class TestCreateWorkOrdersForKot(FrappeTestCase):
             "URY KOT Items", "row-1", "custom_ury_work_order", created[0].name
         )
 
+    def test_line_on_a_unit_that_does_not_own_production_gets_no_work_order(self):
+        """An item on two units' KOTs gets one Work Order, on the production
+        owner's line; the other unit's line is skipped."""
+        rows = [_kot_item_row("row-1", "ITEM-MTO")]
+        kot = _make_kot_doc(rows=rows)
+        get_doc_side_effect, created = _new_doc_recorder()
+
+        def _get_doc(doctype_or_dict, name=None):
+            if isinstance(doctype_or_dict, dict):
+                return get_doc_side_effect(doctype_or_dict)
+            return kot
+
+        with patch(f"{MODULE}.frappe.db.exists", return_value=True), patch(
+            f"{MODULE}.frappe.get_doc", side_effect=_get_doc
+        ), patch(f"{MODULE}.frappe.get_meta") as mock_get_meta, patch(
+            f"{MODULE}.resolve_production_context", return_value=_context()
+        ), patch(f"{MODULE}.frappe.db.get_value", return_value="BOM-ITEM-MTO-001"), patch(
+            f"{MODULE}.frappe.db.set_value"
+        ) as mock_set_value, patch(f"{MODULE}.frappe.db.savepoint"), patch(
+            f"{MODULE}.is_production_owner", return_value=False
+        ):
+            mock_get_meta.return_value.has_field.return_value = True
+            result = create_work_orders_for_kot("KOT-1")
+
+        self.assertEqual(result["created"], [])
+        self.assertEqual(result["skipped"], [{"item_code": "ITEM-MTO", "reason": "NOT_PRODUCTION_OWNER"}])
+        self.assertEqual(created, [])
+        mock_set_value.assert_not_called()
+
     def test_work_order_is_linked_to_production_plan_and_flagged_from_mto_kot(self):
         """The order-triggered Work Order must reference the day's Production
         Plan and its item's Production Plan Item row -- even when that row is
@@ -261,6 +290,43 @@ class TestCreateWorkOrdersForKot(FrappeTestCase):
         self.assertEqual(len(result["errors"]), 1)
         self.assertEqual(result["errors"][0]["item_code"], "ITEM-NO-BOM")
         mock_log_error.assert_called_once()
+
+    def test_kot_row_is_locked_before_work_orders_are_read_or_created(self):
+        """The post-commit job and a posting that finds a Work Order missing can
+        both call this for one KOT. The KOT row lock serializes them, so the
+        second sees the first's links and a line never gets two Work Orders
+        (tracks/sa-defer-mto-work-orders)."""
+        rows = [_kot_item_row("row-1", "ITEM-MTO")]
+        kot = _make_kot_doc(rows=rows)
+        order = []
+
+        def _get_doc(doctype_or_dict, name=None):
+            if isinstance(doctype_or_dict, dict):
+                doc = frappe._dict(dict(doctype_or_dict))
+                doc.name = "WO-1"
+                doc.flags = frappe._dict()
+                doc.insert = MagicMock()
+                doc.submit = MagicMock()
+                return doc
+            order.append("get_doc(KOT)")
+            return kot
+
+        def _get_value(doctype, filters=None, fieldname=None, *args, **kwargs):
+            if kwargs.get("for_update"):
+                order.append(f"lock({doctype},{filters})")
+            return "BOM-ITEM-MTO-001"
+
+        with patch(f"{MODULE}.frappe.db.exists", return_value=True), patch(
+            f"{MODULE}.frappe.get_doc", side_effect=_get_doc
+        ), patch(f"{MODULE}.frappe.get_meta") as mock_get_meta, patch(
+            f"{MODULE}.resolve_production_context", return_value=_context()
+        ), patch(f"{MODULE}.frappe.db.get_value", side_effect=_get_value), patch(
+            f"{MODULE}.frappe.db.set_value"
+        ), patch(f"{MODULE}.frappe.db.savepoint"):
+            mock_get_meta.return_value.has_field.return_value = True
+            create_work_orders_for_kot("KOT-1")
+
+        self.assertEqual(order[:2], ["lock(URY KOT,KOT-1)", "get_doc(KOT)"])
 
     def test_nonexistent_kot_returns_error_without_raising(self):
         with patch(f"{MODULE}.frappe.db.exists", return_value=False):

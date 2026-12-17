@@ -43,7 +43,6 @@ const profiles = [
   {
     name: 'SOP-0001',
     profile_name: 'Main Branch QR',
-    restaurant: 'URY Main',
     branch: 'Kozhikode',
     pos_profile: 'POS-001',
     enabled: 1,

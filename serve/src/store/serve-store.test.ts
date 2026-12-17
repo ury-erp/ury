@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import { TAKEAWAY, DINE_IN } from '../data/order-types'
-import { TAKEAWAY_DRAFT_KEY, useServeStore } from '../store/serve-store'
+import { DELIVERY_DRAFT_KEY, TAKEAWAY_DRAFT_KEY, useServeStore } from '../store/serve-store'
 
 describe('serve-store draft + cart keys', () => {
   beforeEach(() => {
@@ -306,5 +306,36 @@ describe('serve-store draft + cart keys', () => {
     expect(line.uniqueId).toBeTruthy()
     expect(line.reservationLineKey).toBe(line.uniqueId)
     expect(line.uniqueId).not.toMatch(/^inv:/)
+  })
+})
+
+describe('delivery mode', () => {
+  it('startDelivery sets the Delivery type, clears the table and uses its own draft key', () => {
+    useServeStore.getState().startDelivery()
+    const state = useServeStore.getState()
+    expect(state.selectedOrderType).toBe('Delivery')
+    expect(state.selectedTable).toBeNull()
+    expect(DELIVERY_DRAFT_KEY).not.toBe(TAKEAWAY_DRAFT_KEY)
+  })
+})
+
+describe('lastBrowsedRoom', () => {
+  beforeEach(() => {
+    useServeStore.getState().discardDraft()
+    useServeStore.setState({ lastBrowsedRoom: null, selectedOrderType: TAKEAWAY })
+  })
+
+  it('stores the browsed room and keeps it across order resets and tableless starts', () => {
+    useServeStore.getState().setLastBrowsedRoom('X')
+    expect(useServeStore.getState().lastBrowsedRoom).toBe('X')
+
+    useServeStore.getState().resetOrderState()
+    expect(useServeStore.getState().lastBrowsedRoom).toBe('X')
+
+    useServeStore.getState().startTakeaway()
+    expect(useServeStore.getState().lastBrowsedRoom).toBe('X')
+
+    useServeStore.getState().startDelivery()
+    expect(useServeStore.getState().lastBrowsedRoom).toBe('X')
   })
 })

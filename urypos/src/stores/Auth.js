@@ -106,11 +106,12 @@ export const useAuthStore = defineStore("auth", {
         });
     },
     fetchUserRole() {
-      //Fetching role based on logged user
-      this.db
-        .getDoc("User", this.sessionUser)
-        .then((doc) => {
-          this.userRole = doc.roles.map((item) => item.role);
+      // Roles of the logged user. Read through a whitelisted method: `roles` is a
+      // permlevel-1 field on User, which restaurant roles cannot read.
+      this.call
+        .get("ury.ury.api.session_user.get_session_user_access")
+        .then((result) => {
+          this.userRole = result.message.roles;
           const getPosProfile = {
             doctype: "POS Profile",
             name: this.invoiceData.posProfile,

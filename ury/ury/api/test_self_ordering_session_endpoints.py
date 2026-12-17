@@ -44,6 +44,7 @@
 
 import base64
 import hashlib
+import unittest
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -79,6 +80,11 @@ class SelfOrderingSessionFixtures(FrappeTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		frappe.set_user("Administrator")
+		# Branch restaurant settings (company, prefix, active menu, default
+		# room) are custom fields on Branch since the restaurant-to-branch
+		# change; they only exist after `bench migrate`.
+		if not frappe.get_meta("Branch").has_field("custom_active_menu"):
+			raise unittest.SkipTest("Branch restaurant-setting fields not migrated on this site")
 		cls.company = frappe.db.get_value("Company", {}, "name")
 		cls.cost_center = frappe.db.get_value(
 			"Cost Center", {"company": cls.company, "is_group": 0}, "name"
@@ -93,8 +99,8 @@ class SelfOrderingSessionFixtures(FrappeTestCase):
 
 	@classmethod
 	def _make_restaurant(cls, tag):
-		"""One branch + room + menu(+1 item) + restaurant + table + self
-		ordering profile. Returns a dict of the created names."""
+		"""One branch (carrying the restaurant settings) + room + menu(+1 item)
+		+ table + self ordering profile. Returns a dict of the created names."""
 		branch = make_branch(branch=f"{tag} Branch").name
 
 		room = frappe.db.get_value("URY Room", {"branch": branch}, "name")
@@ -139,24 +145,19 @@ class SelfOrderingSessionFixtures(FrappeTestCase):
 				}],
 			}).insert(ignore_permissions=True, ignore_mandatory=True)
 
-		restaurant = f"{tag} Restaurant"
-		if not frappe.db.exists("URY Restaurant", restaurant):
-			frappe.get_doc({
-				"doctype": "URY Restaurant",
-				"name": restaurant,
-				"company": cls.company,
-				"invoice_series_prefix": tag.upper(),
-				"branch": branch,
-				"default_room": room,
-				"active_menu": menu_name,
-			}).insert(ignore_permissions=True, ignore_mandatory=True)
+		# Restaurant settings live on the Branch itself.
+		frappe.db.set_value("Branch", branch, {
+			"company": cls.company,
+			"custom_invoice_series_prefix": tag.upper(),
+			"custom_default_room": room,
+			"custom_active_menu": menu_name,
+		})
 
 		table = f"{tag} Table 1"
 		if not frappe.db.exists("URY Table", table):
 			frappe.get_doc({
 				"doctype": "URY Table",
 				"name": table,
-				"restaurant": restaurant,
 				"restaurant_room": room,
 				"branch": branch,
 				"no_of_seats": 4,
@@ -178,7 +179,6 @@ class SelfOrderingSessionFixtures(FrappeTestCase):
 				"doctype": "URY Self Ordering Profile",
 				"name": profile,
 				"profile_name": profile,
-				"restaurant": restaurant,
 				"branch": branch,
 				"pos_profile": pos_profile,
 				"default_customer": customer,
@@ -195,7 +195,7 @@ class SelfOrderingSessionFixtures(FrappeTestCase):
 
 		return {
 			"branch": branch, "room": room, "item": item.name, "menu": menu_name,
-			"restaurant": restaurant, "table": table, "profile": profile,
+			"table": table, "profile": profile,
 			"pos_profile": pos_profile, "customer": customer, "price_list": price_list,
 		}
 
@@ -253,7 +253,9 @@ class TestGetOrderingContext(SelfOrderingSessionFixtures):
 		self.assertTrue(response["session"])
 		self.assertEqual(response["source"], "QR Table")
 		self.assertEqual(response["table"], self.a["table"])
-		self.assertEqual(response["restaurant"], self.a["restaurant"])
+		self.assertEqual(response["branch"], self.a["branch"])
+		# Deprecated alias of `branch` kept for one release.
+		self.assertEqual(response["restaurant"], self.a["branch"])
 		self.assertEqual(response["company"], frappe.db.get_value("Branch", self.a["branch"], "company"))
 		self.assertEqual(response["layout"], "Mobile")
 		self.assertEqual(response["session_idle_timeout_minutes"], 30)

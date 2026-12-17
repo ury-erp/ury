@@ -88,14 +88,16 @@ export function UserPickerDialog({
         variant="large"
         size="lg"
         onClose={() => !isSubmitting && onOpenChange(false)}
-        className="max-h-dialog-max-h overflow-y-auto"
+        // Column layout: header, fixed inputs and footer stay put; only the
+        // option list scrolls, so the confirm button is always visible.
+        className="flex max-h-dialog-max-h flex-col"
       >
-        <DialogHeader>
+        <DialogHeader className="shrink-0">
           <DialogTitle>{labels.title}</DialogTitle>
           <DialogDescription>{labels.description}</DialogDescription>
         </DialogHeader>
 
-        <div className="px-6 pb-2">
+        <div className="flex min-h-0 flex-1 flex-col px-6 pb-2">
           {sourceValue != null && sourceValue !== '' && (
             <>
               <label className="mb-1 block text-sm font-medium text-gray-700">
@@ -113,45 +115,47 @@ export function UserPickerDialog({
             className="mb-3"
             disabled={isSubmitting}
           />
-          {loading ? (
-            <div className="flex justify-center py-8">
-              <Spinner hideMessage message={labels.loading} />
-            </div>
-          ) : loadError ? (
-            <p className="py-4 text-sm text-red-600">{loadError}</p>
-          ) : options.length === 0 ? (
-            <p className="py-4 text-sm text-gray-500">{labels.empty}</p>
-          ) : (
-            <div className="max-h-64 space-y-2 overflow-y-auto">
-              {options.map((user) => {
-                const isSelected = selected === user.name
-                return (
-                  <Button
-                    key={user.name}
-                    type="button"
-                    variant="ghost"
-                    disabled={isSubmitting}
-                    onClick={() => setSelected(user.name)}
-                    aria-pressed={isSelected}
-                    className={cn(
-                      'h-auto w-full justify-start rounded-lg border p-3 text-start',
-                      isSelected ? 'border-primary bg-primary-50/40' : 'border-border'
-                    )}
-                  >
-                    <div>
-                      <p className="font-medium text-gray-900">{user.label}</p>
-                      <p className="text-xs text-gray-500">{user.name}</p>
-                    </div>
-                  </Button>
-                )
-              })}
-            </div>
-          )}
+          <div className="min-h-0 flex-1 overflow-y-auto" data-testid="picker-dialog-list">
+            {loading ? (
+              <div className="flex justify-center py-8">
+                <Spinner hideMessage message={labels.loading} />
+              </div>
+            ) : loadError ? (
+              <p className="py-4 text-sm text-red-600">{loadError}</p>
+            ) : options.length === 0 ? (
+              <p className="py-4 text-sm text-gray-500">{labels.empty}</p>
+            ) : (
+              <div className="space-y-2">
+                {options.map((user) => {
+                  const isSelected = selected === user.name
+                  return (
+                    <Button
+                      key={user.name}
+                      type="button"
+                      variant="ghost"
+                      disabled={isSubmitting}
+                      onClick={() => setSelected(user.name)}
+                      aria-pressed={isSelected}
+                      className={cn(
+                        'h-auto w-full justify-start rounded-lg border p-3 text-start',
+                        isSelected ? 'border-primary bg-primary-50/40' : 'border-border'
+                      )}
+                    >
+                      <div>
+                        <p className="font-medium text-gray-900">{user.label}</p>
+                        <p className="text-xs text-gray-500">{user.name}</p>
+                      </div>
+                    </Button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
         </div>
 
-        {error && <p className="px-6 pb-2 text-sm text-red-600">{error}</p>}
+        {error && <p className="shrink-0 px-6 pb-2 text-sm text-red-600">{error}</p>}
 
-        <DialogFooter>
+        <DialogFooter className="shrink-0 border-t border-border pt-4" data-testid="picker-dialog-footer">
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={isSubmitting}>
             {labels.cancel}
           </Button>

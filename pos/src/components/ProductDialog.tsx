@@ -28,6 +28,7 @@ const ProductDialog: React.FC<ProductDialogProps> = ({
     getItemQuantityFromCart,
     activeOrders,
     menuItems,
+    posProfile,
   } = usePOSStore();
 
   const existingCartItem = selectedItem
@@ -169,7 +170,11 @@ const ProductDialog: React.FC<ProductDialogProps> = ({
       itemName={selectedItem.item_name}
       itemCode={selectedItem.item}
       courseLabel={selectedItem.course_label || selectedItem.course}
-      imageUrl={(itemDoc?.image as string | undefined) || selectedItem.image}
+      imageUrl={
+        posProfile?.show_image
+          ? ((itemDoc?.image as string | undefined) || selectedItem.image)
+          : null
+      }
       quantity={quantity}
       onQuantityChange={handleQuantityChange}
       onQuantityBlur={() => {

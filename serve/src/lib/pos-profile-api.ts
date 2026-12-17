@@ -59,13 +59,16 @@ export interface PosProfileFull {
   warehouse: string;
   campaign: string | null;
   company_address: string | null;
-  restaurant: string;
+  /** @deprecated alias of branch */
+  restaurant?: string;
   branch: string;
   currency: string;
   role_allowed_for_billing: RolePermission[];
   role_restricted_for_table_order?: RolePermission[];
   transfer_role_permissions?: RolePermission[];
+  role_allowed_for_table_transfer?: RolePermission[];
   paid_limit?: number;
+  show_image?: number;
   /** Per-order-type default customer (POS Profile "Order Type Default Customers"), keyed by order type. */
   order_type_customer_map?: Record<string, DefaultCustomerEntry>;
   /** Profile-level default customer, or null. */

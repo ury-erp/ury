@@ -6,7 +6,7 @@ import { getRestaurantMenu, type MenuItem as APIMenuItem } from '../lib/menu-api
 import { getCurrencyInfo, getCombinedPosProfile, type PosProfileCombined } from '../lib/pos-profile-api'
 import { getTableOrder, type TableOrder } from '../lib/order-api'
 import { getCustomerGroups, getCustomerTerritories } from '../lib/customer-api'
-import { DEFAULT_ORDER_TYPE, DINE_IN, TAKEAWAY, type OrderType } from '../data/order-types'
+import { DEFAULT_ORDER_TYPE, DELIVERY, DINE_IN, TAKEAWAY, type OrderType } from '../data/order-types'
 
 const MIN_QUANTITY = 0.001
 const MAX_QUANTITY = 999
@@ -15,6 +15,19 @@ const MAX_PAX = 50
 
 /** draftTable sentinel for takeaway carts (no restaurant table). */
 export const TAKEAWAY_DRAFT_KEY = 'takeaway'
+/** draftTable sentinel for delivery carts (no restaurant table). */
+export const DELIVERY_DRAFT_KEY = 'delivery'
+
+/**
+ * Delivery gets only its own per-order-type default customer; unlike other types it
+ * never falls back to the profile-level default, so the customer stays empty.
+ */
+function resolveCustomerFor(type: OrderType, posProfile: Parameters<typeof resolveDefaultCustomer>[1]) {
+  if (type === DELIVERY) {
+    return resolveDefaultCustomer(type, posProfile ? { order_type_customer_map: posProfile.order_type_customer_map } : posProfile)
+  }
+  return resolveDefaultCustomer(type, posProfile)
+}
 
 /**
  * Coerce pax from API/UI input to a positive integer.
@@ -29,6 +42,7 @@ export function normalizePax(value: unknown): number {
 function draftKeyForCart(state: { selectedTable: string | null; selectedOrderType: OrderType }): string | null {
   if (state.selectedTable) return state.selectedTable
   if (state.selectedOrderType === TAKEAWAY) return TAKEAWAY_DRAFT_KEY
+  if (state.selectedOrderType === DELIVERY) return DELIVERY_DRAFT_KEY
   return null
 }
 
@@ -130,6 +144,8 @@ interface ServeState {
   selectedCategory: string
   selectedTable: string | null
   selectedRoom: string | null
+  /** Room tab last chosen on the Tables page; survives Tables remounts. */
+  lastBrowsedRoom: string | null
   draftTable: string | null
   searchQuery: string
   selectedCustomer: Customer | null
@@ -171,11 +187,15 @@ interface ServeState {
   setSearchQuery: (query: string) => void
   setSelectedCustomer: (customer: Customer | null) => void
   setSelectedTable: (table: string | null, room: string | null, doNotLoadOrder?: boolean) => void
+  setLastBrowsedRoom: (room: string | null) => void
   setSelectedOrderType: (type: OrderType) => void
   /** Preselect the profile's default customer for the current order type (new, non-manual orders only). */
   applyAutoCustomer: () => void
   /** Enter takeaway mode: TAKEAWAY type, clear stale table/room; keep takeaway draft if present. */
   startTakeaway: () => void
+  /** Enter delivery mode: same as takeaway but with the Delivery type and its own draft key. */
+  startDelivery: () => void
+  startTableless: (type: typeof TAKEAWAY | typeof DELIVERY) => void
   setQuickFilter: (filter: 'all' | 'special') => void
   setSelectedItem: (item: MenuItem | null) => void
   setOrderComment: (comment: string) => void
@@ -241,6 +261,7 @@ export const useServeStore = create<ServeState>((set, get) => ({
   selectedCategory: '',
   selectedTable: null,
   selectedRoom: null,
+  lastBrowsedRoom: null,
   draftTable: null,
   searchQuery: '',
   selectedCustomer: null,
@@ -378,7 +399,7 @@ export const useServeStore = create<ServeState>((set, get) => ({
   applyAutoCustomer: () => {
     const { isUpdatingOrder, customerSource, selectedOrderType, posProfile } = get()
     if (isUpdatingOrder || customerSource !== 'auto') return
-    set({ selectedCustomer: resolveDefaultCustomer(selectedOrderType, posProfile) })
+    set({ selectedCustomer: resolveCustomerFor(selectedOrderType, posProfile) })
   },
   setSelectedOrderType: (type) => {
     const { isUpdatingOrder, customerSource, posProfile } = get()
@@ -387,7 +408,9 @@ export const useServeStore = create<ServeState>((set, get) => ({
     const followDefault = !isUpdatingOrder && customerSource === 'auto'
     set({
       selectedOrderType: type,
-      ...(followDefault ? { selectedCustomer: resolveDefaultCustomer(type, posProfile) } : {}),
+      // A new order of another type starts a fresh menu; an invoice being edited keeps its search.
+      ...(isUpdatingOrder ? {} : { searchQuery: '' }),
+      ...(followDefault ? { selectedCustomer: resolveCustomerFor(type, posProfile) } : {}),
     })
     void get().fetchMenuItems()
   },
@@ -400,9 +423,12 @@ export const useServeStore = create<ServeState>((set, get) => ({
   setSelectedTable: (table, room, doNotLoadOrder = false) => {
     const { isUpdatingOrder, customerSource, posProfile } = get()
     const followDefault = !!table && !isUpdatingOrder && customerSource === 'auto'
+    const tableChanged = table !== get().selectedTable
     set({
       selectedTable: table,
       selectedRoom: room,
+      // A different table is a new order context: drop the previous menu search.
+      ...(tableChanged ? { searchQuery: '' } : {}),
       ...(table ? { selectedOrderType: DINE_IN } : {}),
       ...(followDefault ? { selectedCustomer: resolveDefaultCustomer(DINE_IN, posProfile) } : {}),
     })
@@ -412,32 +438,34 @@ export const useServeStore = create<ServeState>((set, get) => ({
     if (room) void get().fetchMenuItems()
   },
 
-  startTakeaway: () => {
-    const state = get()
-    const preserveTakeawayDraft =
-      state.hasUnsentDraft() &&
-      (state.draftTable === TAKEAWAY_DRAFT_KEY ||
-        (!state.draftTable && !state.selectedTable))
+  setLastBrowsedRoom: (room) => set({ lastBrowsedRoom: room }),
 
-    // A fresh takeaway entry gets the Take Away default customer; an existing unsent
+  startTakeaway: () => get().startTableless(TAKEAWAY),
+  startDelivery: () => get().startTableless(DELIVERY),
+
+  startTableless: (type) => {
+    const state = get()
+    const draftKey = type === DELIVERY ? DELIVERY_DRAFT_KEY : TAKEAWAY_DRAFT_KEY
+    const preserveDraft =
+      state.hasUnsentDraft() &&
+      (state.draftTable === draftKey || (!state.draftTable && !state.selectedTable))
+
+    // A fresh entry gets the order type's default customer; an existing unsent
     // draft keeps whatever customer it already has.
     const freshEntry = !state.hasUnsentDraft()
 
     set({
-      selectedOrderType: TAKEAWAY,
+      selectedOrderType: type,
       selectedTable: null,
       selectedRoom: null,
       ...(freshEntry
         ? {
-            selectedCustomer: resolveDefaultCustomer(TAKEAWAY, state.posProfile),
+            searchQuery: '',
+            selectedCustomer: resolveCustomerFor(type, state.posProfile),
             customerSource: 'auto' as CustomerSource,
           }
         : {}),
-      draftTable: preserveTakeawayDraft
-        ? TAKEAWAY_DRAFT_KEY
-        : state.hasUnsentDraft()
-          ? state.draftTable
-          : null,
+      draftTable: preserveDraft ? draftKey : state.hasUnsentDraft() ? state.draftTable : null,
     })
     void get().fetchMenuItems()
   },
@@ -561,6 +589,7 @@ export const useServeStore = create<ServeState>((set, get) => ({
       noOfPax: 1,
       lastModifiedTime: null,
       orderComment: '',
+      searchQuery: '',
       draftTable: null,
       draftBaseline: null,
     })
@@ -577,6 +606,7 @@ export const useServeStore = create<ServeState>((set, get) => ({
       noOfPax: 1,
       lastModifiedTime: null,
       orderComment: '',
+      searchQuery: '',
       draftTable: null,
       tableOrder: null,
       draftBaseline: null,
@@ -617,6 +647,7 @@ export const useServeStore = create<ServeState>((set, get) => ({
       noOfPax: 1,
       lastModifiedTime: null,
       selectedOrderType: DEFAULT_ORDER_TYPE,
+      searchQuery: '',
       draftTable: null,
       draftBaseline: null,
     })

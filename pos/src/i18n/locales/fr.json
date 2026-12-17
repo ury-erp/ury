@@ -59,7 +59,8 @@
     "add_comment": "Ajouter un commentaire",
     "edit_comment": "Modifier le commentaire",
     "pax": "Couverts",
-    "insufficient_capacity": "Capacité insuffisante pour ajouter cet article"
+    "insufficient_capacity": "Capacité insuffisante pour ajouter cet article",
+    "reprint_kot": "Réimprimer le KOT"
   },
   "order": {
     "select_to_view": "Sélectionnez une commande pour voir les détails",
@@ -190,7 +191,8 @@
     "order_updated": "Commande mise à jour avec succès",
     "printed": "Imprimé avec succès",
     "payment_successful": "Paiement réussi",
-    "order_moved_to_draft": "Commande déplacée en brouillon après impression."
+    "order_moved_to_draft": "Commande déplacée en brouillon après impression.",
+    "kot_reprinted": "KOT réimprimé."
   },
   "orders": {
     "no_orders_found": "Aucune commande trouvée",
@@ -285,7 +287,9 @@
     "reserved_for": "Réservée pour {{time}}",
     "reserved_choose_another": "La table {{table}} est réservée pour {{time}}. Veuillez choisir une autre table.",
     "assigned_to": "Assignée à {{owner}}",
-    "table_occupied": "Cette table est occupée"
+    "table_occupied": "Cette table est occupée",
+    "attention_badge_label": "À surveiller",
+    "attention_badge_tooltip": "Occupée depuis {{minutes}} minutes ou plus — à surveiller"
   },
   "reservations": {
     "page_title": "Réservations",

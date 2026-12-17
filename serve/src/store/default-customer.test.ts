@@ -81,8 +81,16 @@ describe('serve-store default customer', () => {
   it('order type change follows the default while auto and falls back to the profile default', () => {
     useServeStore.getState().setSelectedOrderType('Dine In')
     expect(useServeStore.getState().selectedCustomer).toEqual(DINE_GUEST)
-    useServeStore.getState().setSelectedOrderType('Delivery')
+    useServeStore.getState().setSelectedOrderType('Phone In')
     expect(useServeStore.getState().selectedCustomer).toEqual(REGULAR)
+  })
+
+  it('Delivery never falls back to the profile default customer', () => {
+    useServeStore.getState().setSelectedOrderType('Delivery')
+    expect(useServeStore.getState().selectedCustomer).toBeNull()
+    useServeStore.getState().startDelivery()
+    expect(useServeStore.getState().selectedOrderType).toBe('Delivery')
+    expect(useServeStore.getState().selectedCustomer).toBeNull()
   })
 
   it('order type change never overwrites a manual pick, a loaded order or an order being updated', () => {

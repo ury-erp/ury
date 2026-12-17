@@ -11,7 +11,7 @@ the actual source (not assumed):
   2. `frappe.has_permission("POS Opening Entry", "submit")`
   3. `frappe.has_permission("POS Profile", "read", doc=pos_profile_doc)`
      (checked only after the POS Profile doc is loaded and its
-     branch/restaurant/company fields are validated as present)
+     branch/company fields are validated as present)
 """
 
 from unittest.mock import MagicMock, patch
@@ -26,7 +26,6 @@ MODULE = "ury.ury_pos.api"
 def _make_pos_profile():
     doc = MagicMock()
     doc.branch = "Test Branch"
-    doc.restaurant = "Test Restaurant"
     doc.company = "Test Company"
     return doc
 
@@ -55,6 +54,18 @@ class TestCreatePosOpeningEntryPermissions(FrappeTestCase):
             import frappe
             with self.assertRaises(frappe.PermissionError):
                 pos_api.create_pos_opening_entry("Test Profile")
+
+    def test_rejected_when_pos_profile_has_no_branch(self):
+        # Branch is the only scope field now (no URY Restaurant on the profile).
+        pos_profile_doc = _make_pos_profile()
+        pos_profile_doc.branch = None
+
+        with patch(f"{MODULE}.frappe.has_permission", return_value=True), \
+            patch(f"{MODULE}.frappe.get_doc", return_value=pos_profile_doc):
+            import frappe
+            with self.assertRaises(frappe.ValidationError) as ctx:
+                pos_api.create_pos_opening_entry("Test Profile")
+        self.assertIn("has no Branch", str(ctx.exception))
 
     def test_rejected_when_pos_profile_read_permission_missing(self):
         pos_profile_doc = _make_pos_profile()

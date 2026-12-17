@@ -7,24 +7,40 @@
       "type": "string",
       "title": "Branch Name"
     },
-    "invoice_series_prefix": {
+    "company": {
+      "type": "string",
+      "title": "Company"
+    },
+    "custom_invoice_series_prefix": {
       "type": "string",
       "title": "Invoice Series Prefix",
       "default": "INV-MAIN-"
     },
-    "aggregator_series_prefix": {
+    "custom_aggregator_series_prefix": {
       "type": "string",
       "title": "Aggregator Series Prefix",
       "default": "AGG-MAIN-"
     },
-    "tax_id": {
+    "custom_active_menu": {
       "type": "string",
-      "title": "Tax ID"
+      "title": "Default Menu"
     },
-    "address": {
+    "custom_default_tax_template": {
       "type": "string",
-      "title": "Address"
+      "title": "Default Tax Template"
+    },
+    "custom_default_room": {
+      "type": "string",
+      "title": "Default Room"
+    },
+    "custom_room_wise_menu": {
+      "type": "boolean",
+      "title": "Room Wise Menu"
+    },
+    "custom_order_type_wise_menu": {
+      "type": "boolean",
+      "title": "Order Type Wise Menu"
     }
   },
-  "required": ["branch_name", "invoice_series_prefix"]
+  "required": ["branch_name", "custom_invoice_series_prefix"]
 }

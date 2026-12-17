@@ -55,7 +55,8 @@
     "add_comment": "Add comment",
     "edit_comment": "Edit comment",
     "pax": "Pax",
-    "insufficient_capacity": "Insufficient capacity to add more of this item"
+    "insufficient_capacity": "Insufficient capacity to add more of this item",
+    "reprint_kot": "Reprint KOT"
   },
   "order": {
     "select_to_view": "Select an order to view details",
@@ -189,7 +190,8 @@
     "order_updated": "Order updated successfully",
     "printed": "Printed successfully",
     "payment_successful": "Payment successful",
-    "order_moved_to_draft": "Order moved to Draft after printing."
+    "order_moved_to_draft": "Order moved to Draft after printing.",
+    "kot_reprinted": "KOT reprinted."
   },
   "orders": {
     "no_orders_found": "No orders found",
@@ -278,7 +280,9 @@
     "no_destination_tables": "No vacant tables available in this branch",
     "transfer_not_for_merged": "Table transfer is not allowed for merged tables. Unmerge first.",
     "order_already_billed": "This order has already been billed",
-    "no_captains_found": "No captains found"
+    "no_captains_found": "No captains found",
+    "attention_badge_label": "Needs attention",
+    "attention_badge_tooltip": "Occupied for {{minutes}} minutes or more — needs attention"
   },
   "bill_split": {
     "split_bill": "Split bill",

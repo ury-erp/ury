@@ -9,6 +9,7 @@ patched rather than requiring real Sales Plan / Production Plan / Material
 Request fixtures.
 """
 
+from contextlib import nullcontext
 from unittest.mock import patch
 
 import frappe
@@ -35,6 +36,31 @@ def _readiness_row(item_code, department, department_shortage, store_shortage,
 		"department_shortage": department_shortage,
 		"store_available": 0.0,
 		"store_shortage": store_shortage,
+	}
+
+
+def _bin_fake(bin_qty_by_key):
+	def _fake_get_value(doctype, filters, fieldname=None):
+		return bin_qty_by_key.get((filters.get("item_code"), filters.get("warehouse")), 0.0)
+
+	return _fake_get_value
+
+
+def _single_department(department="Main Kitchen", warehouse="Main Kitchen - WH", required_qty=20.0):
+	return {
+		department: {
+			"department": department,
+			"warehouse": warehouse,
+			"targets": [
+				{
+					"item_code": "X",
+					"stock_uom": "Kg",
+					"component_vector": [{"item_code": "RICE", "required_qty": required_qty, "stock_uom": "Kg"}],
+					"raw_material_vector": [{"item_code": "RICE", "required_qty": required_qty, "stock_uom": "Kg"}],
+				}
+			],
+			"external_receipt_targets": [],
+		}
 	}
 
 
@@ -121,8 +147,16 @@ class TestGeneratePurchaseMaterialRequest(FrappeTestCase):
 		_FakeChildRow._counter = 0
 		self.plan_docs = {}
 
-	def _run(self, departments, plan_by_department, outstanding_by_item=None, store_warehouse="Store WH - U"):
+	def _run(self, departments, plan_by_department, outstanding_by_item=None, store_warehouse="Store WH - U",
+			 mode="Store", store_first=True, outstanding_by_plan_item=None, bin_qty=None):
 		outstanding_by_item = outstanding_by_item or {}
+		outstanding_by_plan_item = outstanding_by_plan_item or {}
+		# Store mode by default, so existing tests never read the site setting.
+		bin_patch = (
+			patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", side_effect=_bin_fake(bin_qty))
+			if bin_qty is not None
+			else nullcontext()
+		)
 
 		def fake_get_doc(doctype, name=None):
 			if doctype == "URY Sales Plan":
@@ -152,7 +186,11 @@ class TestGeneratePurchaseMaterialRequest(FrappeTestCase):
 				patch(f"{MOD}.compile_production_targets", return_value=(departments, [])), \
 				patch(f"{MOD}.get_live_production_plans", return_value=live_plans), \
 				patch(f"{MOD}.get_store_warehouse", return_value=store_warehouse), \
-				patch(f"{MOD}._existing_purchase_qty_by_item", return_value=outstanding_by_item):
+				patch(f"{MOD}.purchase_request_warehouse_mode", return_value=mode), \
+				patch(f"{MOD}.use_store_stock_before_purchase", return_value=store_first), \
+				patch(f"{MOD}._existing_purchase_qty_by_item", return_value=outstanding_by_item), \
+				patch(f"{MOD}._existing_purchase_qty_by_plan_item", return_value=outstanding_by_plan_item), \
+				bin_patch:
 			return generate_purchase_material_request_for_sales_plan("SP-0001")
 
 	def test_department_stock_reduces_requirement_end_to_end(self):
@@ -475,20 +513,139 @@ class TestGeneratePurchaseMaterialRequest(FrappeTestCase):
 
 
 class TestExistingPurchaseQtyByItem(FrappeTestCase):
-	def test_empty_plan_list_short_circuits_without_a_query(self):
-		with patch(f"{MOD}.frappe.db.sql") as mock_sql:
-			self.assertEqual(mr_module._existing_purchase_qty_by_item([]), {})
-			mock_sql.assert_not_called()
+	"""Netting helpers are frappe.qb now; assert behaviour, not SQL text."""
 
-	def test_restricted_to_purchase_type_and_submitted_only(self):
-		with patch(f"{MOD}.frappe.db.sql", return_value=[{"item_code": "RICE", "qty": 12.0}]) as mock_sql:
+	def test_empty_plan_list_short_circuits_without_a_query(self):
+		with patch(f"{MOD}._purchase_qty_rows") as mock_rows:
+			self.assertEqual(mr_module._existing_purchase_qty_by_item([]), {})
+			self.assertEqual(mr_module._existing_purchase_qty_by_plan_item([]), {})
+			mock_rows.assert_not_called()
+
+	def test_sums_purchase_rows_per_item(self):
+		with patch(f"{MOD}._purchase_qty_rows", return_value=[{"item_code": "RICE", "qty": 12.0}]) as mock_rows:
 			result = mr_module._existing_purchase_qty_by_item(["MFG-PP-0001"])
 		self.assertEqual(result, {"RICE": 12.0})
-		sql_text = mock_sql.call_args[0][0]
-		self.assertIn("material_request_type", sql_text)
-		self.assertIn("docstatus = 1", sql_text)
-		params = mock_sql.call_args[0][1]
-		self.assertEqual(params["material_request_type"], "Purchase")
+		mock_rows.assert_called_once_with(["MFG-PP-0001"], group_by_plan=False)
+
+	def test_keys_purchase_rows_by_plan_and_item(self):
+		rows = [{"production_plan": "MFG-PP-0001", "item_code": "RICE", "qty": 4.0}]
+		with patch(f"{MOD}._purchase_qty_rows", return_value=rows) as mock_rows:
+			result = mr_module._existing_purchase_qty_by_plan_item(["MFG-PP-0001"])
+		self.assertEqual(result, {("MFG-PP-0001", "RICE"): 4.0})
+		mock_rows.assert_called_once_with(["MFG-PP-0001"], group_by_plan=True)
+
+	def test_department_purchase_qty_filters_on_department_warehouse(self):
+		with patch(f"{MOD}._purchase_qty_rows", return_value=[{"item_code": "RICE", "qty": 7.0}]) as mock_rows:
+			result = mr_module.department_purchase_qty_by_item("MFG-PP-0001", "Main Kitchen - WH")
+		self.assertEqual(result, {"RICE": 7.0})
+		mock_rows.assert_called_once_with(["MFG-PP-0001"], group_by_plan=False, warehouse="Main Kitchen - WH")
+
+	def test_department_purchase_qty_without_plan_or_warehouse_is_empty(self):
+		with patch(f"{MOD}._purchase_qty_rows") as mock_rows:
+			self.assertEqual(mr_module.department_purchase_qty_by_item("", "Main Kitchen - WH"), {})
+			self.assertEqual(mr_module.department_purchase_qty_by_item("MFG-PP-0001", None), {})
+			mock_rows.assert_not_called()
+
+	def test_queries_run_against_the_database(self):
+		# No Purchase rows exist for an unknown plan: the real qb query must
+		# build, execute and return an empty mapping.
+		plan = ["MFG-PP-NOT-A-PLAN"]
+		self.assertEqual(mr_module._existing_purchase_qty_by_item(plan), {})
+		self.assertEqual(mr_module._existing_purchase_qty_by_plan_item(plan), {})
+		self.assertEqual(mr_module.department_purchase_qty_by_item(plan[0], "Main Kitchen - WH"), {})
+
+
+class TestDepartmentWarehouseModes(FrappeTestCase):
+	"""Part B: Department purchase modes. Store mode is covered above."""
+
+	_run = TestGeneratePurchaseMaterialRequest._run
+
+	def setUp(self):
+		_FakeMaterialRequestDoc._created = []
+		_FakeChildRow._counter = 0
+		self.plan_docs = {}
+		self.plans = {"Main Kitchen": {"name": "MFG-PP-0001"}}
+
+	def test_department_store_first_uses_department_warehouse_with_store_quantities(self):
+		departments = _single_department(required_qty=20.0)
+		# Department holds 10 of 20 required; Store holds nothing.
+		bin_qty = {("RICE", "Main Kitchen - WH"): 10.0, ("RICE", "Store WH - U"): 0.0}
+
+		store_result = self._run(departments, self.plans, bin_qty=bin_qty, mode="Store")
+		store_qty = [row["qty"] for row in store_result["rows"]]
+		self.assertEqual(store_qty, [10.0])
+
+		_FakeMaterialRequestDoc._created = []
+		self.plan_docs = {}
+		dept_result = self._run(departments, self.plans, bin_qty=bin_qty, mode="Department", store_first=True)
+
+		self.assertEqual([row["qty"] for row in dept_result["rows"]], store_qty)
+		self.assertEqual(len(dept_result["material_requests"]), 1)
+		mr_doc = _FakeMaterialRequestDoc._created[0]
+		for item in mr_doc.fields["items"]:
+			self.assertEqual(item["warehouse"], "Main Kitchen - WH")
+		plan_doc = self.plan_docs["MFG-PP-0001"]
+		self.assertTrue(plan_doc.mr_items)
+		for row in plan_doc.mr_items:
+			self.assertEqual(row.fields["warehouse"], "Main Kitchen - WH")
+
+	def test_department_bypass_nets_only_own_plan_purchase_and_ignores_store(self):
+		departments = _single_department(required_qty=20.0)
+		# Department holds 5 of 20 (shortage 15). Store holds 100 and must be ignored.
+		bin_qty = {("RICE", "Main Kitchen - WH"): 5.0, ("RICE", "Store WH - U"): 100.0}
+		result = self._run(
+			departments, self.plans, mode="Department", store_first=False, bin_qty=bin_qty,
+			outstanding_by_plan_item={("MFG-PP-0001", "RICE"): 4.0, ("MFG-PP-OTHER", "RICE"): 50.0},
+		)
+
+		# 15 department shortage - 4 outstanding on this plan = 11.
+		self.assertEqual(len(result["rows"]), 1)
+		self.assertEqual(result["rows"][0]["qty"], 11.0)
+		self.assertEqual(result["rows"][0]["production_plan"], "MFG-PP-0001")
+		mr_doc = _FakeMaterialRequestDoc._created[0]
+		self.assertEqual(mr_doc.fields["items"][0]["qty"], 11.0)
+		self.assertEqual(mr_doc.fields["items"][0]["warehouse"], "Main Kitchen - WH")
+		for row in self.plan_docs["MFG-PP-0001"].mr_items:
+			self.assertEqual(row.fields["warehouse"], "Main Kitchen - WH")
+
+	def test_department_bypass_repeat_call_creates_nothing(self):
+		departments = _single_department(required_qty=20.0)
+		bin_qty = {("RICE", "Main Kitchen - WH"): 5.0, ("RICE", "Store WH - U"): 100.0}
+		result = self._run(
+			departments, self.plans, mode="Department", store_first=False, bin_qty=bin_qty,
+			outstanding_by_plan_item={("MFG-PP-0001", "RICE"): 15.0},
+		)
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(result["material_requests"], [])
+		self.assertEqual(_FakeMaterialRequestDoc._created, [])
+
+	def test_department_bypass_ignores_missing_store_warehouse(self):
+		departments = _single_department(required_qty=20.0)
+		bin_qty = {("RICE", "Main Kitchen - WH"): 0.0}
+		with patch("ury.ury.api.ury_production_readiness.get_store_warehouse", return_value=None):
+			result = self._run(
+				departments, self.plans, store_warehouse=None, mode="Department", store_first=False,
+				bin_qty=bin_qty,
+			)
+		self.assertFalse(any(b["type"] == "store_warehouse_not_configured" for b in result["blockers"]))
+		self.assertEqual(result["rows"][0]["qty"], 20.0)
+		self.assertEqual(len(result["material_requests"]), 1)
+
+	def test_department_without_warehouse_is_blocked_not_purchased(self):
+		departments = _single_department(warehouse=None, required_qty=20.0)
+		for mode, store_first in (("Department", True), ("Department", False)):
+			_FakeMaterialRequestDoc._created = []
+			result = self._run(
+				departments, self.plans, mode=mode, store_first=store_first, bin_qty={},
+				outstanding_by_plan_item={},
+			)
+			self.assertEqual(result["rows"], [])
+			self.assertEqual(result["material_requests"], [])
+			self.assertEqual(_FakeMaterialRequestDoc._created, [])
+			blockers = [b for b in result["blockers"] if b["type"] == "department_warehouse_missing"]
+			self.assertEqual(len(blockers), 1)
+			self.assertEqual(blockers[0]["item_code"], "RICE")
+			self.assertEqual(blockers[0]["department"], "Main Kitchen")
 
 
 if __name__ == "__main__":

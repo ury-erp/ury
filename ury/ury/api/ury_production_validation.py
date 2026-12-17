@@ -25,7 +25,12 @@ POLICY_ALIASES = {
 }
 
 
-def validate_item_production_configuration(item, branch):
+def validate_item_production_configuration(item, branch, _bundle_path=()):
+    """Validate one item's active production configuration for ``branch``.
+
+    ``_bundle_path`` is internal: the chain of BUNDLE items being validated
+    above this one, used to detect a bundle that contains itself.
+    """
     _validate_read_permission()
     config = get_active_item_production_configuration(item, branch)
     policy = normalize_production_policy(config.get("production_policy"))
@@ -44,6 +49,7 @@ def validate_item_production_configuration(item, branch):
         _validate_manufactured_item(config, branch_company)
     elif policy == BUNDLE:
         _validate_bundle(config)
+        _validate_bundle_children(config, branch, _bundle_path)
     else:
         _fail(
             _("Unrecognised production policy '{0}' for Item {1} in Branch {2}").format(
@@ -210,6 +216,52 @@ def _validate_bundle(config):
                 config.get("product_bundle"), config.get("item")
             )
         )
+
+
+def _validate_bundle_children(config, branch, bundle_path):
+    """Each Product Bundle child must itself pass production validation.
+
+    The target compiler re-seeds every child as a direct Sales Plan row
+    using the child's own configuration (``_seed_bundle_row``), so a child
+    with no configuration, or a manufactured child with no department or
+    BOM, would otherwise pass approval and only fail when Production Plans
+    are created.
+    """
+    item = config.get("item")
+    product_bundle = config.get("product_bundle")
+    path = tuple(bundle_path) + (item,)
+
+    children = frappe.get_all(
+        "Product Bundle Item",
+        filters={"parent": product_bundle, "parenttype": "Product Bundle"},
+        pluck="item_code",
+        order_by="idx asc",
+    )
+    if not children:
+        _fail(_("Product Bundle {0} for Item {1} has no child items").format(product_bundle, item))
+
+    for child in dict.fromkeys(children):
+        if child in path:
+            _fail(_("Bundle Item {0} contains itself through component {1}").format(path[0], child))
+        reason = _bundle_child_issue(child, branch, path)
+        if reason:
+            _fail(_("Bundle Item {0} component {1}: {2}").format(item, child, reason))
+
+
+def _bundle_child_issue(child, branch, path):
+    """Validate one bundle child with messages muted; return the failure
+    message, or None. PermissionError is not swallowed."""
+    previous = frappe.flags.mute_messages
+    frappe.flags.mute_messages = True
+    try:
+        validate_item_production_configuration(child, branch, _bundle_path=path)
+    except frappe.PermissionError:
+        raise
+    except frappe.ValidationError as exc:
+        return str(exc)
+    finally:
+        frappe.flags.mute_messages = previous
+    return None
 
 
 def _require_field(config, fieldname, message):

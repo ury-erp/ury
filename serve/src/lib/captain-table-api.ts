@@ -1,4 +1,5 @@
 import { db } from '@ury/core';
+import { getCaptainTransferCandidates } from './order-api';
 import { DOCTYPES } from '../data/doctypes';
 import { parseMergedWith } from './table-utils';
 
@@ -119,46 +120,20 @@ export interface BranchCaptain {
   label: string;
 }
 
-/** Captains assigned on Branch.user (URY User child table), narrowed vs all Users. */
+/**
+ * Captain-transfer targets: enabled users on the session user's branch
+ * (Branch.user rows) holding URY Cashier, URY Captain or URY Manager,
+ * resolved server-side by `get_captain_transfer_candidates`. `branch` is kept
+ * for callers; the server scopes by the session user's branch.
+ */
 export async function getBranchCaptains(
-  branch: string,
+  _branch: string,
   opts?: { search?: string; exclude?: string; limit?: number }
 ): Promise<BranchCaptain[]> {
-  const limit = opts?.limit ?? 20;
-  const search = (opts?.search || '').trim().toLowerCase();
-  const branchDoc = (await db.getDoc('Branch', branch)) as {
-    user?: Array<{ user?: string }>;
-  };
-  const userIds = Array.from(
-    new Set(
-      (branchDoc.user || [])
-        .map((row) => row.user)
-        .filter((name): name is string => Boolean(name) && name !== opts?.exclude)
-    )
-  );
-  if (!userIds.length) return [];
-
-  const rows = (await db.getDocList('User', {
-    fields: ['name', 'full_name'],
-    filters: [
-      ['name', 'in', userIds],
-      ['enabled', '=', 1],
-    ],
-    limit: Math.max(userIds.length, limit),
-    asDict: true,
-  } as unknown as Parameters<typeof db.getDocList>[1])) as Array<{
-    name: string;
-    full_name?: string;
-  }>;
-
-  return rows
-    .map((row) => ({ name: row.name, label: row.full_name || row.name }))
-    .filter((row) => {
-      if (!search) return true;
-      return (
-        row.name.toLowerCase().includes(search) ||
-        row.label.toLowerCase().includes(search)
-      );
-    })
-    .slice(0, limit);
+  const rows = await getCaptainTransferCandidates({
+    search: (opts?.search || '').trim(),
+    exclude: opts?.exclude,
+    limit: opts?.limit ?? 20,
+  });
+  return rows.map((row) => ({ name: row.name, label: row.full_name || row.name }));
 }

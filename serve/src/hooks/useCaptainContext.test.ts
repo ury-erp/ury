@@ -41,6 +41,7 @@ describe('useCaptainContext', () => {
         name: 'POS-MAIN',
         transfer_role_permissions: true,
         role_allowed_for_billing: false,
+        serve_takeaway_allowed: false,
         role_restricted_for_table_order: false,
         remove_items: false,
         show_image: false,
@@ -96,6 +97,7 @@ describe('useCaptainContext', () => {
         name: 'POS-MAIN',
         transfer_role_permissions: true,
         role_allowed_for_billing: false,
+        serve_takeaway_allowed: false,
         role_restricted_for_table_order: false,
         remove_items: false,
         show_image: false,
@@ -111,5 +113,32 @@ describe('useCaptainContext', () => {
 
     expect(result.current.capabilities?.canTransferCaptain).toBe(true)
     expect(result.current.capabilities?.canAccessOtherCaptainsTables).toBe(true)
+  })
+
+  it('exposes canTakeawayOrder from serve_takeaway_allowed', async () => {
+    getCaptainContextMock.mockResolvedValue({
+      user: 'captain@example.com',
+      roles: ['URY Captain'],
+      branch: 'Test Branch',
+      rooms: [],
+      pos_profile: {
+        name: 'POS-MAIN',
+        transfer_role_permissions: false,
+        role_allowed_for_billing: false,
+        serve_takeaway_allowed: true,
+        role_restricted_for_table_order: false,
+        remove_items: false,
+        show_image: false,
+        custom_enable_kot_reprint: false,
+        custom_enable_multiple_cashier: false,
+      },
+      role_restricted_for_table_order: false,
+      opening_state: { pos_open: true },
+    })
+
+    const { result } = renderHook(() => useCaptainContext())
+    await waitFor(() => expect(result.current.isLoading).toBe(false))
+
+    expect(result.current.capabilities?.canTakeawayOrder).toBe(true)
   })
 })

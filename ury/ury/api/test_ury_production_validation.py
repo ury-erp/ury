@@ -14,7 +14,7 @@ from ury.ury.api.ury_production_validation import (
 )
 
 
-class TestURYProductionValidation(FrappeTestCase):
+class _ProductionValidationFixture(FrappeTestCase):
     def setUp(self):
         super().setUp()
         self.link_values = {
@@ -84,6 +84,8 @@ class TestURYProductionValidation(FrappeTestCase):
     def _patch_configs(self, configs):
         return patch("ury.ury.api.ury_production_validation.frappe.get_all", return_value=configs)
 
+
+class TestURYProductionValidation(_ProductionValidationFixture):
     def test_made_to_order_accepts_required_mapping_and_bom(self):
         with self._patch_configs([self._config(production_policy="MADE_TO_ORDER")]):
             result = validate_item_production_configuration("Test Item", "Test Branch")
@@ -316,3 +318,121 @@ class TestURYProductionValidation(FrappeTestCase):
         with self._patch_configs([self._config(branch="Other Branch")]):
             with self.assertRaises(frappe.ValidationError):
                 validate_item_production_configuration("Test Item", "Test Branch")
+
+
+class TestURYBundleChildValidation(_ProductionValidationFixture):
+    """BUNDLE approval also validates each Product Bundle child's own
+    configuration, since the target compiler re-seeds every child as a
+    direct Sales Plan row."""
+
+    def setUp(self):
+        super().setUp()
+        self.configs = {
+            "Combo": self._config(
+                name="UIPC-Combo",
+                item="Combo",
+                production_policy="BUNDLE",
+                department=None,
+                production_unit=None,
+                bom=None,
+                product_bundle="PB-Combo",
+            ),
+            "Test Item": self._config(production_policy="PRE_PRODUCED"),
+            "Soda": self._config(
+                name="UIPC-Soda",
+                item="Soda",
+                production_policy="DIRECT_RETAIL",
+                department=None,
+                production_unit=None,
+                bom=None,
+                direct_retail_warehouse="Beverage WH",
+            ),
+        }
+        self.bundles = {"PB-Combo": ["Test Item", "Soda"]}
+        self.get_all_patch = patch(
+            "ury.ury.api.ury_production_validation.frappe.get_all",
+            side_effect=self._get_all,
+        )
+        self.exists_patch = patch(
+            "ury.ury.api.ury_production_validation.frappe.db.exists",
+            side_effect=lambda doctype, name: name in self.bundles,
+        )
+        self.get_all_patch.start()
+        self.exists_patch.start()
+
+    def tearDown(self):
+        self.exists_patch.stop()
+        self.get_all_patch.stop()
+        super().tearDown()
+
+    def _get_all(self, doctype, filters=None, **kwargs):
+        if doctype == "Product Bundle Item":
+            return list(self.bundles.get(filters["parent"], []))
+        config = self.configs.get(filters["item"])
+        return [config] if config else []
+
+    def test_bundle_with_valid_children_passes(self):
+        result = validate_item_production_configuration("Combo", "Test Branch")
+
+        self.assertEqual(result["production_policy"], "BUNDLE")
+
+    def test_child_without_configuration_fails_naming_the_child(self):
+        del self.configs["Soda"]
+
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            validate_item_production_configuration("Combo", "Test Branch")
+
+        self.assertIn("component Soda", str(ctx.exception))
+        self.assertIn("Active production configuration is required", str(ctx.exception))
+
+    def test_manufactured_child_without_department_fails(self):
+        self.configs["Test Item"]["department"] = None
+
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            validate_item_production_configuration("Combo", "Test Branch")
+
+        self.assertIn("component Test Item", str(ctx.exception))
+        self.assertIn("Department is required", str(ctx.exception))
+
+    def test_bundle_containing_itself_fails(self):
+        self.bundles["PB-Combo"].append("Combo")
+
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            validate_item_production_configuration("Combo", "Test Branch")
+
+        self.assertIn("contains itself", str(ctx.exception))
+
+    def test_nested_bundle_cycle_fails(self):
+        self.configs["Inner"] = self._config(
+            name="UIPC-Inner",
+            item="Inner",
+            production_policy="BUNDLE",
+            department=None,
+            production_unit=None,
+            bom=None,
+            product_bundle="PB-Inner",
+        )
+        self.bundles["PB-Inner"] = ["Combo"]
+        self.bundles["PB-Combo"] = ["Inner"]
+
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            validate_item_production_configuration("Combo", "Test Branch")
+
+        self.assertIn("contains itself", str(ctx.exception))
+
+    def test_empty_bundle_fails(self):
+        self.bundles["PB-Combo"] = []
+
+        with self.assertRaises(frappe.ValidationError) as ctx:
+            validate_item_production_configuration("Combo", "Test Branch")
+
+        self.assertIn("has no child items", str(ctx.exception))
+
+    def test_child_failure_restores_message_muting(self):
+        del self.configs["Soda"]
+        frappe.flags.mute_messages = False
+
+        with self.assertRaises(frappe.ValidationError):
+            validate_item_production_configuration("Combo", "Test Branch")
+
+        self.assertFalse(frappe.flags.mute_messages)

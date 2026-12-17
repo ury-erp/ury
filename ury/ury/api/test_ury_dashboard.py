@@ -15,6 +15,12 @@ from ury.ury.api.ury_dashboard import (
 
 class TestGetDashboardStats(FrappeTestCase):
 
+    def setUp(self):
+        super().setUp()
+        patcher = patch("ury.ury.api.ury_dashboard._sales_masked_for_user", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     @patch("ury.ury.api.ury_dashboard.frappe.get_all", return_value=["URY Barsha", "URY JVC"])
     @patch("ury.ury.api.ury_dashboard.frappe.db.count", return_value=0)
     @patch("ury.ury.api.ury_dashboard.frappe.db.sql")
@@ -177,9 +183,9 @@ class TestResolveScopeCurrency(FrappeTestCase):
 
     @patch("ury.ury.api.ury_dashboard.frappe.get_cached_value", return_value="OMR")
     @patch("ury.ury.api.ury_dashboard.frappe.db.get_value", return_value="URY Oman")
-    def test_branch_resolves_through_restaurant_company(self, mock_get_value, mock_cached):
+    def test_branch_resolves_through_branch_company(self, mock_get_value, mock_cached):
         self.assertEqual(resolve_scope_currency(branch="Muscat"), "OMR")
-        mock_get_value.assert_called_once_with("URY Restaurant", {"branch": "Muscat"}, "company")
+        mock_get_value.assert_called_once_with("Branch", "Muscat", "company")
         mock_cached.assert_called_once_with("Company", "URY Oman", "default_currency")
 
     @patch("ury.ury.api.ury_dashboard.frappe.get_all", return_value=["AED", "OMR", "AED"])
@@ -307,6 +313,12 @@ class TestGetNeedsAttention(FrappeTestCase):
 
 
 class TestGetShiftMetrics(FrappeTestCase):
+
+    def setUp(self):
+        super().setUp()
+        patcher = patch("ury.ury.api.ury_dashboard._sales_masked_for_user", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     @patch("ury.ury.api.ury_dashboard.frappe.cache")
     def test_cache_hit_returns_immediately(self, mock_cache_obj):
@@ -491,6 +503,12 @@ class TestGetDepartmentActivity(FrappeTestCase):
 
 
 class TestGetBaseline(FrappeTestCase):
+
+    def setUp(self):
+        super().setUp()
+        patcher = patch("ury.ury.api.ury_dashboard._sales_masked_for_user", return_value=False)
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     @patch("ury.ury.api.ury_dashboard.frappe.cache")
     @patch("ury.ury.api.ury_dashboard.frappe.db.sql")

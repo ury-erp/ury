@@ -22,6 +22,8 @@ submission gate. POS Closing Entry is intentionally untouched -- standard
 ERPNext handles closing.
 """
 
+import unittest
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -29,7 +31,6 @@ from ury.ury.tests.factories import make_branch, make_customer, make_item
 
 TEST_BRANCH = "_Test POS Stock Bypass Branch"
 TEST_ROOM = "_Test POS Stock Bypass Room"
-TEST_RESTAURANT = "_Test POS Stock Bypass Restaurant"
 TEST_POS_PROFILE = "_Test POS Stock Bypass Profile"
 TEST_MENU = "_Test POS Stock Bypass Menu"
 TEST_WAREHOUSE = "POS Stock Bypass Test"  # warehouse_name; company abbrev gets appended
@@ -45,11 +46,15 @@ class TestPOSAlwaysAvailableStockBypass(FrappeTestCase):
 	def setUpClass(cls):
 		super().setUpClass()
 		frappe.set_user("Administrator")
+		# Restaurant settings are custom fields on Branch (restaurant-to-branch
+		# change); they exist only after `bench migrate`.
+		if not frappe.get_meta("Branch").has_field("custom_active_menu"):
+			raise unittest.SkipTest("Branch restaurant-setting fields not migrated on this site")
 		cls.company = frappe.db.get_value("Company", {}, "name")
 		cls.currency = frappe.db.get_value("Company", cls.company, "default_currency")
 		cls.branch = make_branch(branch=TEST_BRANCH)
 		cls.warehouse = cls._make_warehouse()
-		cls._make_room_and_restaurant()
+		cls._make_room_and_branch_settings()
 		cls.price_list = cls._make_price_list()
 		cls.customer = cls._make_customer()
 		cls.aa_item = cls._make_item(TEST_AA_ITEM)
@@ -83,23 +88,23 @@ class TestPOSAlwaysAvailableStockBypass(FrappeTestCase):
 		).insert(ignore_permissions=True)
 
 	@classmethod
-	def _make_room_and_restaurant(cls):
+	def _make_room_and_branch_settings(cls):
 		if not frappe.db.exists("URY Room", TEST_ROOM):
 			frappe.get_doc(
 				{"doctype": "URY Room", "name": TEST_ROOM, "branch": cls.branch.name}
 			).insert(ignore_permissions=True)
 
-		if not frappe.db.exists("URY Restaurant", TEST_RESTAURANT):
-			frappe.get_doc(
-				{
-					"doctype": "URY Restaurant",
-					"name": TEST_RESTAURANT,
-					"company": cls.company,
-					"invoice_series_prefix": "BYPS",
-					"branch": cls.branch.name,
-					"default_room": TEST_ROOM,
-				}
-			).insert(ignore_permissions=True)
+		# The presence of `custom_invoice_series_prefix` is what marks the branch
+		# as a restaurant for ury's `validate_price_list` hook.
+		frappe.db.set_value(
+			"Branch",
+			cls.branch.name,
+			{
+				"company": cls.company,
+				"custom_invoice_series_prefix": "BYPS",
+				"custom_default_room": TEST_ROOM,
+			},
+		)
 
 	@classmethod
 	def _make_price_list(cls):
@@ -129,10 +134,10 @@ class TestPOSAlwaysAvailableStockBypass(FrappeTestCase):
 	def _make_menu(cls):
 		"""URY Menu -> Price List chain for this branch.
 
-		The POS Profile carries a restaurant (POS Opening Entry's mandatory
-		`restaurant` fetch_from's it, fetch_if_empty=0), which flows onto the
-		POS Invoice, which makes ury's `validate_price_list` hook rewrite
-		`selling_price_list` from the restaurant's `active_menu`. Wiring a real
+		The POS Profile carries a branch with an invoice series prefix, which
+		flows onto the POS Invoice, which makes ury's `validate_price_list`
+		hook rewrite `selling_price_list` from the branch's
+		`custom_active_menu`. Wiring a real
 		menu + `restaurant_menu`-linked price list keeps that resolution
 		deterministic instead of letting it match an arbitrary null-menu price
 		list.
@@ -151,7 +156,7 @@ class TestPOSAlwaysAvailableStockBypass(FrappeTestCase):
 		if not frappe.db.get_value("Price List", cls.price_list, "restaurant_menu"):
 			frappe.db.set_value("Price List", cls.price_list, "restaurant_menu", TEST_MENU)
 
-		frappe.db.set_value("URY Restaurant", TEST_RESTAURANT, "active_menu", TEST_MENU)
+		frappe.db.set_value("Branch", cls.branch.name, "custom_active_menu", TEST_MENU)
 
 	@classmethod
 	def _resolve_account(cls, account_type, name_like):
@@ -187,7 +192,6 @@ class TestPOSAlwaysAvailableStockBypass(FrappeTestCase):
 				),
 				"selling_price_list": cls.price_list,
 				"branch": cls.branch.name,
-				"restaurant": TEST_RESTAURANT,
 			}
 		)
 		profile.append("payments", {"mode_of_payment": MODE_OF_PAYMENT, "default": 1})
@@ -247,7 +251,6 @@ class TestPOSAlwaysAvailableStockBypass(FrappeTestCase):
 		# Mandatory custom fields (fixtures/custom_field.json), normally
 		# auto-populated by the desk form's fetch_from wiring.
 		entry.branch = cls.branch.name
-		entry.restaurant = TEST_RESTAURANT
 		entry.set(
 			"balance_details",
 			[{"mode_of_payment": row.mode_of_payment} for row in cls.pos_profile.payments],

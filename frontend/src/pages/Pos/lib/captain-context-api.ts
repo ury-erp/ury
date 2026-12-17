@@ -14,6 +14,8 @@ import { call } from '@ury/core';
 export interface CaptainContextPosProfile {
   name: string;
   transfer_role_permissions: boolean;
+  /** Holds a role in POS Profile `role_allowed_for_table_transfer`. */
+  role_allowed_for_table_transfer?: boolean;
   role_allowed_for_billing: boolean;
   role_restricted_for_table_order: boolean;
   remove_items: boolean;

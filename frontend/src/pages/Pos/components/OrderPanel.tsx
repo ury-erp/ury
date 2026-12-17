@@ -27,6 +27,7 @@ const OrderPanel = () => {
     orderLoading,
     isOrderInteractionDisabled,
     isUpdatingOrder,
+    originalOrderType,
     posProfile,
     selectedOrderType,
     selectedTable,
@@ -110,6 +111,7 @@ const OrderPanel = () => {
 
       setIsSubmitting(true);
       
+      const leftDineIn = isUpdatingOrder && selectedOrderType !== 'Dine In' && selectedOrderType !== originalOrderType;
       const orderData = {
         items: activeOrders.map(item => ({
           item: item.id,
@@ -121,8 +123,9 @@ const OrderPanel = () => {
         no_of_pax: noOfPax,
         pos_profile: posProfile.name,
         order_type: selectedOrderType,
-        table: selectedTable || undefined,
-        room: selectedRoom || undefined,
+        // An edited invoice whose type changed to a non-Dine In type is sent without its table so the server releases it.
+        table: (leftDineIn ? null : selectedTable) || undefined,
+        room: (leftDineIn ? null : selectedRoom) || undefined,
         customer: selectedOrderType === 'Aggregators' ? selectedAggregator?.customer : selectedCustomer?.id,
         aggregator_id: selectedOrderType === 'Aggregators' ? selectedAggregator?.customer : undefined,
         cashier: posProfile.cashier,

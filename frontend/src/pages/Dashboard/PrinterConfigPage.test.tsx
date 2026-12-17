@@ -348,6 +348,64 @@ describe("PrinterConfigPage", () => {
     expect(showToast.success).toHaveBeenCalledWith("Printer configuration saved");
   });
 
+  it("saves the Enable KOT Reprint switch but never the deprecated profile reprint fields", async () => {
+    render(<PrinterConfigPage />);
+    await screen.findByTestId("printer-section-pos-profile");
+    await waitFor(() => expect(screen.getByDisplayValue("Main POS")).toBeInTheDocument());
+
+    expect(document.getElementById("custom_reprint_kot_format")).toBeNull();
+    expect(document.getElementById("custom_table_order_printer")).toBeNull();
+    expect(document.getElementById("custom_parcel_order_printer")).toBeNull();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Enable KOT Reprint" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() =>
+      expect(mockCall).toHaveBeenCalledWith(
+        "frappe.client.set_value",
+        expect.objectContaining({ doctype: "POS Profile", name: "Main POS" })
+      )
+    );
+    const posCall = mockCall.mock.calls.find(
+      (c) => c[0] === "frappe.client.set_value" && c[1]?.doctype === "POS Profile"
+    );
+    expect(posCall?.[1].fieldname.custom_enable_kot_reprint).toBe(1);
+    for (const field of [
+      "custom_reprint_kot_format",
+      "custom_table_order_printer",
+      "custom_parcel_order_printer",
+    ]) {
+      expect(posCall?.[1].fieldname).not.toHaveProperty(field);
+    }
+  });
+
+  it("opts a Production Unit printer in to KOT reprint per row", async () => {
+    render(<PrinterConfigPage />);
+    await screen.findByTestId("printer-section-production-unit");
+    await waitFor(() => expect(screen.getByDisplayValue("Kitchen Unit")).toBeInTheDocument());
+
+    expect(document.getElementById("unit-reprint-format-row-0")).toBeNull();
+    fireEvent.click(screen.getByRole("switch", { name: "Unit row 1 KOT reprint" }));
+    expect(document.getElementById("unit-reprint-format-row-0")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Changes" }));
+
+    await waitFor(() =>
+      expect(mockCall).toHaveBeenCalledWith(
+        "frappe.client.set_value",
+        expect.objectContaining({
+          doctype: "URY Production Unit",
+          name: "Kitchen Unit",
+          fieldname: expect.objectContaining({
+            printer_settings: expect.arrayContaining([
+              expect.objectContaining({ name: "ps-unit-1", custom_kot_reprint: 1, custom_kot_reprint_format: "" }),
+            ]),
+          }),
+        })
+      )
+    );
+  });
+
   it("saves Production Unit printer settings via the unified Save Changes button", async () => {
     render(<PrinterConfigPage />);
     const unit = await screen.findByTestId("printer-section-production-unit");

@@ -490,7 +490,7 @@ class TestAttachReadyPostingIntent(FrappeTestCase):
 		self.assertIsNone(returned["posting_intent"])
 		self.assertEqual(returned["posting_intent_status"], "SKIPPED_TRIGGER_ON_KOT_CREATE")
 
-	def test_seed_kot_item_executions_on_submit_triggers_when_on_kot_create(self):
+	def test_seed_kot_item_executions_on_submit_does_not_post_when_on_kot_create(self):
 		fake_doc = frappe._dict({"name": "KOT-1"})
 		with patch(f"{MODULE}.seed_kot_item_executions", return_value=[{"name": "EXEC-1"}]), patch(
 			"ury.ury.api.ury_production_settings.get_manufacture_trigger_time", return_value="On KOT Create"
@@ -498,7 +498,7 @@ class TestAttachReadyPostingIntent(FrappeTestCase):
 			"ury.ury.api.ury_fulfilment_posting_service.post_intents_for_kot"
 		) as mock_post:
 			seed_kot_item_executions_on_submit(fake_doc)
-		mock_post.assert_called_once_with("KOT-1")
+		mock_post.assert_not_called()
 
 
 

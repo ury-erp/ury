@@ -16,15 +16,17 @@ records look like anything a real branch onboarding would create:
 - Item creation pattern: ``ury/ury/api/minimal/business_setup.py`` (Item
   with ``item_code`` = ``item_name``, ``stock_uom``, ``standard_rate``,
   ``is_stock_item`` / ``is_sales_item``, plus the ``UOM`` bootstrap).
-- URY Table / URY Restaurant / URY Room creation pattern: also
-  ``business_setup.py`` (a Table requires a Restaurant and a Room, both
-  linked to the Branch).
+- URY Table / URY Room creation pattern: also
+  ``business_setup.py`` (a Table requires a Room linked to the Branch;
+  restaurant settings are custom fields on the Branch).
 - Overall module shape (``run``/``seed`` entrypoint safe for
   ``bench execute``, per-record existence checks, ``frappe.db.commit()`` at
   the end): ``ury/ury/api/seed_v3_demo.py``.
 """
 
 import frappe
+
+from ury.ury.utils.branch_settings import get_branch_settings
 
 
 ITEM_GROUPS = [
@@ -381,11 +383,16 @@ def _ensure_item_prices():
 	return created
 
 
-def _ensure_restaurant_and_room(branch_name, company_name):
-	"""URY Table requires a URY Restaurant and a URY Room, both linked to
-	the Branch (see business_setup.py, step 2-3). Reuse existing ones for
-	this branch if present instead of assuming none exist.
+def _ensure_room_and_branch_settings(branch_name, company_name):
+	"""URY Table requires a URY Room linked to the Branch (see business_setup.py,
+	step 2-3). Per-branch restaurant settings are Branch fields; fill any that
+	are still empty with the demo defaults. Existing values are kept.
+
+	Returns the room name.
 	"""
+	if not frappe.db.exists("Branch", branch_name):
+		frappe.throw(f"Branch '{branch_name}' does not exist")
+
 	room_name = frappe.db.get_value("URY Room", {"branch": branch_name}, "name")
 	if not room_name:
 		room_name = "Main Dining"
@@ -400,28 +407,23 @@ def _ensure_restaurant_and_room(branch_name, company_name):
 			).insert(ignore_permissions=True)
 			print(f"Created URY Room: {room_name}")
 
-	restaurant_name = frappe.db.get_value("URY Restaurant", {"branch": branch_name}, "name")
-	if not restaurant_name:
-		restaurant_name = company_name
-		if not frappe.db.exists("URY Restaurant", restaurant_name):
-			frappe.get_doc(
-				{
-					"doctype": "URY Restaurant",
-					"name": restaurant_name,
-					"company": company_name,
-					"branch": branch_name,
-					"invoice_series_prefix": "INV-",
-					"aggregator_series_prefix": "AGG-",
-					"default_room": room_name,
-				}
-			).insert(ignore_permissions=True)
-			print(f"Created URY Restaurant: {restaurant_name}")
+	settings = get_branch_settings(branch_name)
+	desired = {
+		"company": company_name,
+		"custom_invoice_series_prefix": "INV-",
+		"custom_aggregator_series_prefix": "AGG-",
+		"custom_default_room": room_name,
+	}
+	values = {field: value for field, value in desired.items() if not settings.get(field)}
+	if values:
+		frappe.db.set_value("Branch", branch_name, values)
+		print(f"Set restaurant settings on Branch {branch_name}: {sorted(values)}")
 
-	return restaurant_name, room_name
+	return room_name
 
 
 def _ensure_tables(branch_name, company_name):
-	restaurant_name, room_name = _ensure_restaurant_and_room(branch_name, company_name)
+	room_name = _ensure_room_and_branch_settings(branch_name, company_name)
 
 	created = []
 	for table_name, seats, shape in TABLES:
@@ -431,7 +433,6 @@ def _ensure_tables(branch_name, company_name):
 			{
 				"doctype": "URY Table",
 				"name": table_name,
-				"restaurant": restaurant_name,
 				"restaurant_room": room_name,
 				"branch": branch_name,
 				"no_of_seats": seats,
@@ -481,14 +482,12 @@ def _ensure_menu_items(branch_name):
 	  - menu_courses_created: count of new URY Menu Course records created
 	  - menu_items_added: count of items added to the menu's child table
 	"""
-	# Find the URY Restaurant linked to this branch
-	restaurant_name = frappe.db.get_value("URY Restaurant", {"branch": branch_name}, "name")
-	if not restaurant_name:
-		print(f"  ! Skipping menu wiring: no URY Restaurant found for branch '{branch_name}'")
+	if not frappe.db.exists("Branch", branch_name):
+		print(f"  ! Skipping menu wiring: Branch '{branch_name}' not found")
 		return {"menu_courses_created": 0, "menu_items_added": 0}
 
 	# Get or create the active menu
-	active_menu = frappe.db.get_value("URY Restaurant", restaurant_name, "active_menu")
+	active_menu = get_branch_settings(branch_name).get("custom_active_menu")
 	if not active_menu:
 		# Look for an existing URY Menu for this branch
 		active_menu = frappe.db.get_value("URY Menu", {"branch": branch_name}, "name")
@@ -513,8 +512,8 @@ def _ensure_menu_items(branch_name):
 				menu_doc.flags.ignore_mandatory = True
 				menu_doc.insert(ignore_permissions=True)
 				print(f"Created URY Menu: {active_menu}")
-		# Set it as active on the restaurant
-		frappe.db.set_value("URY Restaurant", restaurant_name, "active_menu", active_menu)
+		# Set it as the Branch's active menu
+		frappe.db.set_value("Branch", branch_name, "custom_active_menu", active_menu)
 
 	# Load the menu document
 	menu_doc = frappe.get_doc("URY Menu", active_menu)

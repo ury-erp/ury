@@ -72,4 +72,9 @@ describe("CaptainTableCard", () => {
     );
     expect(screen.getByText(/Rs\./)).toBeInTheDocument();
   });
+
+  it("does not truncate the table name", () => {
+    render(<CaptainTableCard table={{ ...mockTable, name: "Takeaway Counter 12" }} ownership="free" onTap={vi.fn()} />);
+    expect(screen.getByText("Takeaway Counter 12")).not.toHaveClass("truncate");
+  });
 });

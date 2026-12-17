@@ -16,7 +16,6 @@ interface UryTableRecord {
   table_name?: string;
   no_of_seats?: number;
   minimum_seating?: number;
-  restaurant?: string;
   restaurant_room?: string;
   branch?: string;
   table_shape?: string;
@@ -181,25 +180,8 @@ export const TablePage: React.FC = () => {
           },
         });
       } else {
-        let restaurantName = '';
-        if (newTable.branch) {
-          try {
-            const resList = await call<any>('frappe.client.get_list', {
-              doctype: 'URY Restaurant',
-              filters: [['branch', '=', newTable.branch]],
-              fields: ['name'],
-              limit: 1
-            });
-            const records = resList.message || resList || [];
-            if (records.length > 0) {
-              restaurantName = records[0].name;
-            }
-          } catch (err) {
-            console.error('Failed to fetch restaurant for branch', err);
-          }
-        }
-        if (!restaurantName) {
-          showToast.error(__('No URY Restaurant configured for this branch — set one up first'));
+        if (!newTable.branch) {
+          showToast.error(__('Branch is required'));
           return;
         }
 
@@ -208,10 +190,9 @@ export const TablePage: React.FC = () => {
             doctype: 'URY Table',
             name: newTable.table_name,
             table_name: newTable.table_name,
-            restaurant: restaurantName,
             no_of_seats: parseInt(newTable.no_of_seats),
             minimum_seating: parseInt(newTable.minimum_seating),
-            branch: newTable.branch || undefined,
+            branch: newTable.branch,
             restaurant_room: newTable.restaurant_room,
             table_shape: newTable.table_shape,
             is_take_away: newTable.is_take_away ? 1 : 0,

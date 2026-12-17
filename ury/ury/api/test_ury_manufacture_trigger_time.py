@@ -87,7 +87,9 @@ class TestManufactureTriggerTimeConfiguration(FrappeTestCase):
 		self.assertIsNone(res["posting_intent"])
 		self.assertEqual(res["posting_intent_status"], "SKIPPED_TRIGGER_ON_BILL_PRINT")
 
-	def test_on_kot_create_triggers_post_intents_on_submit(self):
+	def test_on_kot_create_does_not_post_in_submit_hook(self):
+		# Posting happens in create_kot_doc after the Work Order exists, so the
+		# Stock Entry can link to it.
 		fake_doc = frappe._dict({"name": "KOT-123"})
 		with patch(
 			"ury.ury.api.ury_kot_item_execution_service.seed_kot_item_executions",
@@ -100,7 +102,7 @@ class TestManufactureTriggerTimeConfiguration(FrappeTestCase):
 		) as mock_post:
 			seed_kot_item_executions_on_submit(fake_doc)
 
-		mock_post.assert_called_once_with("KOT-123")
+		mock_post.assert_not_called()
 
 	def test_on_kot_serve_does_not_trigger_post_intents_on_submit(self):
 		fake_doc = frappe._dict({"name": "KOT-123"})

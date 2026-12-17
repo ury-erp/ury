@@ -92,6 +92,7 @@ const MenuList: React.FC<MenuListProps> = ({ onItemClick }) => {
                 branch={posProfile?.branch}
                 company={posProfile?.company}
                 availability={availabilityMap[item.item]}
+                showImage={Boolean(posProfile?.show_image)}
               />
             ))}
           </div>

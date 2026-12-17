@@ -1,17 +1,19 @@
 import { DOCTYPES } from '../data/doctypes';
-import { db, call } from '@ury/core';
+import { db, call, naturalCompare } from '@ury/core';
 import type { Filter } from 'frappe-js-sdk/lib/db/types';
-import { parseMergedWith } from './table-utils';
+import { isTableDisabled, parseMergedWith } from './table-utils';
 
 export interface Room {
   name: string;
   branch: string;
+  disabled?: number | null;
 }
 
 /** Assignment row from `getRoom()` / `get_captain_context().rooms` (room may be null). */
 export interface AssignedRoom {
   name: string | null;
   branch?: string | null;
+  disabled?: number | null;
 }
 
 export interface Table {
@@ -26,6 +28,8 @@ export interface Table {
   layout_x?: number;
   layout_y?: number;
   minimum_seating?: number;
+  /** URY Table `disabled` (Check, 0/1). Optional: older backends may not return it. */
+  disabled?: number;
 }
 
 /**
@@ -42,12 +46,13 @@ export function resolveAllowedRooms(params: {
   branchRooms: Room[];
 }): Room[] {
   const { multipleCashier, assignedRooms, branchRooms } = params;
+  const enabledAssignments = assignedRooms.filter((room) => Number(room.disabled) !== 1)
 
   if (!multipleCashier) {
     return branchRooms;
   }
 
-  const hasBranchWideAccess = assignedRooms.some(
+  const hasBranchWideAccess = enabledAssignments.some(
     (room) => room.name == null || room.name === ''
   );
   if (hasBranchWideAccess) {
@@ -55,7 +60,7 @@ export function resolveAllowedRooms(params: {
   }
 
   const allowedNames = new Set(
-    assignedRooms
+    enabledAssignments
       .map((room) => room.name)
       .filter((name): name is string => Boolean(name))
   );
@@ -70,7 +75,7 @@ export function resolveAllowedRooms(params: {
 
   return [...allowedNames].map((name) => ({
     name,
-    branch: assignedRooms.find((room) => room.name === name)?.branch ?? '',
+    branch: enabledAssignments.find((room) => room.name === name)?.branch ?? '',
   }));
 }
 
@@ -85,8 +90,8 @@ export async function getRestaurantMenu(posProfile: string, room?: string | null
 
 export async function getRooms(branch: string): Promise<Room[]> {
   const rooms = await db.getDocList(DOCTYPES.URY_ROOM, {
-    fields: ['name', 'branch'],
-    filters: [['branch', 'like', branch]],
+    fields: ['name', 'branch', 'disabled'],
+    filters: [['branch', 'like', branch], ['disabled', '=', 0]],
     limit: 0,
     asDict: true,
   });
@@ -114,7 +119,8 @@ export async function getTables(room: string): Promise<Table[]> {
       'no_of_seats',
       'layout_x',
       'layout_y',
-      'minimum_seating'
+      'minimum_seating',
+      'disabled'
     ],
     filters: [['restaurant_room', '=', room]],
     limit: 0,
@@ -136,6 +142,7 @@ const TABLE_LIST_FIELDS = [
   'layout_x',
   'layout_y',
   'minimum_seating',
+  'disabled',
 ] as const;
 
 export async function getVacantTablesForBranch(
@@ -158,12 +165,12 @@ export async function getVacantTablesForBranch(
   const rows = tables as Table[];
   const vacant = excludeTable ? rows.filter((table) => table.name !== excludeTable) : rows
 
-  // Transfer destinations must be free and not part of a merge cluster.
+  // Transfer destinations must be free, enabled, and not part of a merge cluster.
   return vacant
-    .filter((table) => !parseMergedWith(table.merged_with).length)
+    .filter((table) => !isTableDisabled(table) && !parseMergedWith(table.merged_with).length)
     .sort(
       (a, b) =>
-        a.restaurant_room.localeCompare(b.restaurant_room) || a.name.localeCompare(b.name)
+        a.restaurant_room.localeCompare(b.restaurant_room) || naturalCompare(a.name, b.name)
     )
 }
 

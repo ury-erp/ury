@@ -47,6 +47,7 @@ const baseContext = {
     name: 'POS-MAIN',
     transfer_role_permissions: false,
     role_allowed_for_billing: false,
+    serve_takeaway_allowed: false,
     role_restricted_for_table_order: false,
     remove_items: false,
     show_image: false,

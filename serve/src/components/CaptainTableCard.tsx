@@ -1,8 +1,9 @@
-import { Lock, User, Users } from 'lucide-react'
+import { AlertCircle, Lock, User, Users } from 'lucide-react'
 import { cn, Badge, TableActionsMenu, type TableActionsMenuLabels } from '@ury/ui'
 import { formatCurrency } from '@ury/core'
 import type { Table } from '../lib/table-api'
 import type { ActiveTableOrder } from '../lib/captain-table-api'
+import { formatElapsedMinutes, minutesSinceTableTime, resolveAttentionThresholdMinutes } from '../lib/table-attention'
 
 export type CaptainTableOwnership = 'free' | 'mine' | 'other' | 'occupied-unknown'
 
@@ -14,6 +15,10 @@ export interface CaptainTableCardProps {
   /** Names of other tables merged into this one's cluster (excludes `table.name` itself). */
   mergePartners?: string[]
   onTap: () => void
+  /** Per-branch attention threshold in minutes from the cached POS Profile (`posProfile.tableAttention`). Positive minutes only — anything else renders no badge. */
+  attentionThresholdMinutes?: number | null
+  /** Server-anchored "now" (epoch ms) for elapsed-time math; falls back to the device clock while unset. */
+  serverNowMs?: number
   menuOpen?: boolean
   onMenuOpenChange?: (open: boolean) => void
   onMerge?: () => void
@@ -23,6 +28,9 @@ export interface CaptainTableCardProps {
   showCaptainTransfer?: boolean
   canUnmerge?: boolean
   menuLabels?: TableActionsMenuLabels
+  /** Set when the last bill print for this table failed; shows an error icon. */
+  printError?: string | null
+  onShowPrintError?: () => void
 }
 
 const DEFAULT_MENU_LABELS: TableActionsMenuLabels = {
@@ -33,24 +41,13 @@ const DEFAULT_MENU_LABELS: TableActionsMenuLabels = {
   transferCaptain: 'Transfer captain',
 }
 
-const elapsedLabel = (isoTimestamp: string | null): string | null => {
-  if (!isoTimestamp) return null
-  const started = new Date(isoTimestamp).getTime()
-  if (Number.isNaN(started)) return null
-
-  const minutes = Math.max(0, Math.round((Date.now() - started) / 60000))
-  if (minutes < 1) return 'just now'
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  const remainder = minutes % 60
-  return remainder ? `${hours}h ${remainder}m` : `${hours}h`
-}
-
 /**
  * Large, touch-friendly table card for the Captain's mobile "Tables" home
  * screen. Sized for ~44px+ tap targets and readable labels, aligned with POS
  * `TableCard` status coloring (free / mine / other / billed) without cashier
  * chrome. Optional rows stay reserved so free and occupied cards share height.
+ * The attention badge only marks occupied tables past the configured
+ * threshold — it never recolors the card itself.
  */
 const CaptainTableCard = ({
   table,
@@ -59,6 +56,8 @@ const CaptainTableCard = ({
   ownerName,
   mergePartners,
   onTap,
+  attentionThresholdMinutes,
+  serverNowMs,
   menuOpen = false,
   onMenuOpenChange,
   onMerge,
@@ -68,12 +67,21 @@ const CaptainTableCard = ({
   showCaptainTransfer = false,
   canUnmerge = false,
   menuLabels = DEFAULT_MENU_LABELS,
+  printError,
+  onShowPrintError,
 }: CaptainTableCardProps) => {
   const isOccupied = table.occupied === 1
   const isAvailable = table.occupied === 0
   const isBilled = Boolean(order?.invoicePrinted)
   const hasMergePartners = Boolean(mergePartners && mergePartners.length > 0)
-  const elapsed = isOccupied ? elapsedLabel(table.latest_invoice_time) : null
+  const minutesOpen = isOccupied
+    ? minutesSinceTableTime(table.latest_invoice_time, serverNowMs ?? Date.now())
+    : null
+  const elapsed = formatElapsedMinutes(minutesOpen)
+  const attentionMinutes = resolveAttentionThresholdMinutes(attentionThresholdMinutes)
+  const needsAttention =
+    isOccupied && attentionMinutes !== null && minutesOpen !== null && minutesOpen >= attentionMinutes
+  const attentionLabel = `Needs attention — open ${elapsed}`
   const showOwner = isOccupied && ownership !== 'mine' && Boolean(ownerName)
   const showMenu = Boolean(onMenuOpenChange)
 
@@ -119,13 +127,15 @@ const CaptainTableCard = ({
         menuOpen ? 'z-20' : 'z-0'
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <span className="min-w-0 truncate text-xl font-bold leading-tight tracking-tight" title={table.name}>
+      <div className="flex items-start justify-between gap-1">
+        <span
+          className="min-w-0 flex-1 break-words text-lg font-bold leading-tight tracking-tight"
+          title={table.name}
+        >
           {table.name}
         </span>
-        <div className="flex shrink-0 items-center gap-1">
-          {isBilled && <Lock className="h-5 w-5 shrink-0" aria-label="Billed / locked" />}
-          {showMenu && onMenuOpenChange && (
+        {showMenu && onMenuOpenChange && (
+          <div className="-me-2 -mt-1 shrink-0">
             <TableActionsMenu
               isOpen={menuOpen}
               onOpenChange={onMenuOpenChange}
@@ -139,13 +149,13 @@ const CaptainTableCard = ({
               showCaptainTransfer={showCaptainTransfer}
               labels={menuLabels}
             />
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       <p
         className={cn(
-          'mt-1 min-h-[1.25rem] truncate text-sm font-medium opacity-80',
+          'mt-1 min-h-[1.25rem] break-words text-sm font-medium opacity-80',
           hasMergePartners ? undefined : 'invisible'
         )}
         title={hasMergePartners ? `Merged with ${mergePartners!.join(', ')}` : undefined}
@@ -154,9 +164,43 @@ const CaptainTableCard = ({
       </p>
 
       <div className="mt-3 flex flex-1 flex-col justify-end gap-2">
-        <Badge variant={statusBadgeVariant} size="sm" className="w-fit max-w-full truncate text-xs">
-          {statusLabel}
-        </Badge>
+        <div className="flex min-h-6 items-center justify-end gap-2">
+          <div className="flex shrink-0 items-center gap-1">
+            {needsAttention && (
+              <span
+                role="img"
+                aria-label={attentionLabel}
+                title={attentionLabel}
+                className="flex h-5 w-5 shrink-0 select-none items-center justify-center rounded-full bg-red-600 text-[11px] font-bold leading-none text-white"
+              >
+                !
+              </span>
+            )}
+            {printError && (
+              <button
+                type="button"
+                aria-label="Bill print failed. Show error"
+                title="Bill print failed"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onShowPrintError?.()
+                }}
+                onKeyDown={(event) => event.stopPropagation()}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-red-600"
+              >
+                <AlertCircle className="h-5 w-5" />
+              </button>
+            )}
+            {isBilled && <Lock className="h-5 w-5 shrink-0" aria-label="Billed / locked" />}
+          </div>
+          <Badge
+            variant={statusBadgeVariant}
+            size="sm"
+            className="min-w-0 w-fit max-w-full truncate text-xs"
+          >
+            {statusLabel}
+          </Badge>
+        </div>
 
         <span
           className={cn(

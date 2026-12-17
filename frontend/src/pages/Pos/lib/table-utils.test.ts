@@ -1,10 +1,45 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+
+// The shared naturalCompare lives in @ury/core. Until that export lands, fall
+// back to the same contract (Intl.Collator numeric/base, deterministic
+// null/empty and tie handling) so these tests run against identical semantics.
+const { naturalCompareFallback } = vi.hoisted(() => {
+  const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+  const naturalCompareFallback = (
+    a: string | null | undefined,
+    b: string | null | undefined,
+  ): number => {
+    const sa = a ?? '';
+    const sb = b ?? '';
+    if (sa === sb) return 0;
+    if (sa === '') return -1;
+    if (sb === '') return 1;
+    const order = collator.compare(sa, sb);
+    if (order !== 0) return order;
+    return sa < sb ? -1 : 1;
+  };
+  return { naturalCompareFallback };
+});
+
+vi.mock('@ury/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@ury/core')>();
+  return {
+    ...actual,
+    naturalCompare:
+      (actual as { naturalCompare?: typeof naturalCompareFallback }).naturalCompare ??
+      naturalCompareFallback,
+  };
+});
+
 import {
+  filterOperationalTables,
   formatMergedTableLabel,
   formatMergedTableLabelFromGroup,
   getMergeGroupMembers,
   getTableRenderGroups,
   isMergedTable,
+  isOperationalTableVisible,
+  isTableDisabled,
   parseMergedWith,
   sortTablesByMergeGroups,
 } from './table-utils';
@@ -48,6 +83,34 @@ describe('isMergedTable', () => {
   });
 });
 
+describe('table disabled visibility (operational floor grids)', () => {
+  it('isTableDisabled is true only for disabled === 1', () => {
+    expect(isTableDisabled(buildTable({ disabled: 1 }))).toBe(true);
+    expect(isTableDisabled(buildTable({ disabled: 0 }))).toBe(false);
+    // Rows fetched before the field existed carry no value -> operational.
+    expect(isTableDisabled(buildTable({}))).toBe(false);
+    expect(isTableDisabled(buildTable({ disabled: null }))).toBe(false);
+  });
+
+  it('hides a disabled table only while it is free', () => {
+    expect(isOperationalTableVisible(buildTable({ occupied: 0, disabled: 1 }))).toBe(false);
+    expect(isOperationalTableVisible(buildTable({ occupied: 0, disabled: 0 }))).toBe(true);
+    expect(isOperationalTableVisible(buildTable({ occupied: 1, disabled: 1 }))).toBe(true);
+    expect(isOperationalTableVisible(buildTable({ occupied: 0 }))).toBe(true);
+  });
+
+  it('filterOperationalTables keeps disabled occupied tables for settlement', () => {
+    const enabled = buildTable({ name: 'T-1', disabled: 0 });
+    const disabledFree = buildTable({ name: 'T-2', occupied: 0, disabled: 1 });
+    const disabledOccupied = buildTable({ name: 'T-3', occupied: 1, disabled: 1 });
+
+    expect(filterOperationalTables([enabled, disabledFree, disabledOccupied])).toEqual([
+      enabled,
+      disabledOccupied,
+    ]);
+  });
+});
+
 describe('getMergeGroupMembers', () => {
   it('returns just the table itself when it has no merge partners', () => {
     const t1 = buildTable({ name: 'T-1' });
@@ -73,6 +136,14 @@ describe('getMergeGroupMembers', () => {
     const t1 = buildTable({ name: 'T-1', merged_with: 'T-GHOST' });
     expect(getMergeGroupMembers(t1, [t1])).toEqual(['T-1']);
   });
+
+  it('returns merged members in natural order', () => {
+    const t1 = buildTable({ name: 'T-1', merged_with: 'T-2,T-10' });
+    const t2 = buildTable({ name: 'T-2', merged_with: 'T-1' });
+    const t10 = buildTable({ name: 'T-10', merged_with: 'T-1' });
+
+    expect(getMergeGroupMembers(t1, [t1, t2, t10])).toEqual(['T-1', 'T-2', 'T-10']);
+  });
 });
 
 describe('formatMergedTableLabel', () => {
@@ -89,6 +160,13 @@ describe('formatMergedTableLabel', () => {
   it('joins primary + sorted partners with " + "', () => {
     expect(formatMergedTableLabel('T-1', 'T-3,T-2')).toBe('T-1 + T-2 + T-3');
   });
+
+  it('sorts partners in natural order', () => {
+    expect(formatMergedTableLabel('T-1', 'T-10,T-2')).toBe('T-1 + T-2 + T-10');
+    expect(formatMergedTableLabel('Takeaway1', 'Takeaway10,Takeaway2')).toBe(
+      'Takeaway1 + Takeaway2 + Takeaway10',
+    );
+  });
 });
 
 describe('formatMergedTableLabelFromGroup', () => {
@@ -98,6 +176,10 @@ describe('formatMergedTableLabelFromGroup', () => {
 
   it('sorts and joins all members with " + ", regardless of input order', () => {
     expect(formatMergedTableLabelFromGroup(['T-3', 'T-1', 'T-2'])).toBe('T-1 + T-2 + T-3');
+  });
+
+  it('sorts members in natural order', () => {
+    expect(formatMergedTableLabelFromGroup(['T-10', 'T-2', 'T-1'])).toBe('T-1 + T-2 + T-10');
   });
 });
 
@@ -130,6 +212,16 @@ describe('getTableRenderGroups', () => {
     const groups = getTableRenderGroups([tZ, tA]);
     expect(groups.map((g) => g[0].name)).toEqual(['A-Table', 'Z-Table']);
   });
+
+  it('orders clusters and members in natural order', () => {
+    const t2 = buildTable({ name: 'T-2', merged_with: 'T-10' });
+    const t10 = buildTable({ name: 'T-10', merged_with: 'T-2' });
+    const t3 = buildTable({ name: 'T-3' });
+
+    const groups = getTableRenderGroups([t3, t10, t2]);
+
+    expect(groups.map((g) => g.map((t) => t.name))).toEqual([['T-2', 'T-10'], ['T-3']]);
+  });
 });
 
 describe('sortTablesByMergeGroups', () => {
@@ -141,5 +233,42 @@ describe('sortTablesByMergeGroups', () => {
     const sorted = sortTablesByMergeGroups([t3, t2, t1]);
 
     expect(sorted.map((t) => t.name)).toEqual(['T-1', 'T-2', 'T-3']);
+  });
+
+  it('orders unmerged tables naturally (T-1 < T-2 < T-10)', () => {
+    const t10 = buildTable({ name: 'T-10' });
+    const t2 = buildTable({ name: 'T-2' });
+    const t1 = buildTable({ name: 'T-1' });
+
+    const sorted = sortTablesByMergeGroups([t10, t2, t1]);
+
+    expect(sorted.map((t) => t.name)).toEqual(['T-1', 'T-2', 'T-10']);
+  });
+
+  it('orders takeaway tables naturally (Takeaway1 < Takeaway2 < Takeaway10)', () => {
+    const tables = ['Takeaway10', 'Takeaway2', 'Takeaway1'].map((name) => buildTable({ name }));
+
+    const sorted = sortTablesByMergeGroups(tables);
+
+    expect(sorted.map((t) => t.name)).toEqual(['Takeaway1', 'Takeaway2', 'Takeaway10']);
+  });
+
+  it('compares every numeric section in a name', () => {
+    const a10b1 = buildTable({ name: 'A-10-B-1' });
+    const a2b9 = buildTable({ name: 'A-2-B-9' });
+    const a2b10 = buildTable({ name: 'A-2-B-10' });
+
+    const sorted = sortTablesByMergeGroups([a10b1, a2b10, a2b9]);
+
+    expect(sorted.map((t) => t.name)).toEqual(['A-2-B-9', 'A-2-B-10', 'A-10-B-1']);
+  });
+
+  it('compares case-insensitively while keeping numeric order', () => {
+    const lowerBig = buildTable({ name: 'a-2' });
+    const upperSmall = buildTable({ name: 'A-10' });
+
+    const sorted = sortTablesByMergeGroups([lowerBig, upperSmall]);
+
+    expect(sorted.map((t) => t.name)).toEqual(['a-2', 'A-10']);
   });
 });

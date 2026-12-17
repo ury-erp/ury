@@ -18,7 +18,7 @@ cannot run the side effects more than once.
 import frappe
 import redis.exceptions
 
-from ury.ury.doctype.ury_order.ury_order import release_merge_cluster_tables
+from ury.ury.doctype.ury_order.ury_order import _get_table_group, release_tables_without_open_order
 from ury.ury.printing.notifications import notify_print_failure
 from ury.ury.printing.print_job_monitor import get_print_job, update_print_job
 from ury.ury.printing.state_machine import CANCELED, COMPLETED, FAILED, UNKNOWN
@@ -139,12 +139,14 @@ def _finalize_bill(print_job_id, final_state, metadata, failure_reason):
             frappe.db.set_value("POS Invoice", invoice, "invoice_printed", 1)
 
         if restaurant_table:
-            release_merge_cluster_tables(restaurant_table)
+            release_tables_without_open_order(_get_table_group(restaurant_table), exclude_invoices=[invoice])
+            frappe.db.commit()
 
         frappe.publish_realtime(
             "invoice_print_completed",
             {
                 "invoice": invoice,
+                "restaurant_table": restaurant_table,
                 "print_job_id": print_job_id,
             },
         )
@@ -198,6 +200,7 @@ def _finalize_bill(print_job_id, final_state, metadata, failure_reason):
             "invoice_print_failed",
             {
                 "invoice": invoice,
+                "restaurant_table": restaurant_table,
                 "print_job_id": print_job_id,
                 "reason": failure_reason,
                 "job_owner": job_owner,

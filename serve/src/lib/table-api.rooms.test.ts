@@ -64,6 +64,16 @@ describe('resolveAllowedRooms (RN multi-cashier parity)', () => {
     ).toEqual([])
   })
 
+  it('does not restore a disabled assigned room through the fallback', () => {
+    expect(
+      resolveAllowedRooms({
+        multipleCashier: true,
+        assignedRooms: [{ name: 'Disabled Hall', branch: 'Main', disabled: 1 }],
+        branchRooms: [],
+      })
+    ).toEqual([])
+  })
+
   it('falls back to assigned names when branch list is still empty', () => {
     expect(
       resolveAllowedRooms({

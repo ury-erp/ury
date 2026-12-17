@@ -286,11 +286,6 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
                   {t('pos_opening.branch')}: {context.branch}
                 </Badge>
               )}
-              {context?.restaurant && (
-                <Badge variant="secondary" size="sm">
-                  {t('pos_opening.restaurant')}: {context.restaurant}
-                </Badge>
-              )}
               {(context?.user || user?.full_name || user?.name) && (
                 <Badge variant="secondary" size="sm">
                   {t('pos_opening.cashier')}: {context?.user_full_name || user?.full_name || user?.name}

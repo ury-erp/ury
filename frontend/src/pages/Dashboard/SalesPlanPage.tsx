@@ -1716,7 +1716,7 @@ export const SalesPlanPage: React.FC = () => {
                 <DialogTitle>{currentBackwardAction.label}</DialogTitle>
                 <p className="text-sm text-text-tertiary">{planName || __('Sales Plan')}</p>
               </DialogHeader>
-              <div className="px-6">
+              <div className="px-6 pb-5">
                 <label htmlFor="backward-action-reason" className="mb-2 block text-sm font-medium text-foreground">
                   {__('Reason for')} {currentBackwardAction.label.toLowerCase()}
                 </label>

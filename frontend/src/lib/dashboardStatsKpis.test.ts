@@ -56,6 +56,23 @@ describe('buildDashboardStatsKpiItems', () => {
     expect(items[2].value).toBe('Rs. 100 · Rs. 20');
   });
 
+  it('hides Today\'s Sales when the user role is masked, keeping other KPIs', () => {
+    const stats = {
+      todays_sales: 1200,
+      orders_today: 8,
+      avg_order_value: 150,
+      active_tables: 2,
+      total_tables: 10,
+    };
+    const byOption = buildDashboardStatsKpiItems(stats, { maskSales: true });
+    expect(byOption[0].value).toBe('—');
+    expect(byOption[1].value).toBe('8');
+    expect(byOption[2].value).toBe('Rs. 150');
+
+    const byServer = buildDashboardStatsKpiItems({ ...stats, todays_sales: null, sales_masked: true });
+    expect(byServer[0].value).toBe('—');
+  });
+
   it('returns placeholders while loading', () => {
     const items = buildDashboardStatsKpiItems(null, { loading: true });
     expect(items.every((item) => item.value === '—')).toBe(true);

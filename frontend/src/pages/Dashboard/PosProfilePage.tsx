@@ -37,6 +37,7 @@ interface PosProfileRecord {
   custom_enable_multiple_cashier?: number;
   custom_enable_kot_reprint?: number;
   custom_daily_pos_close?: number;
+  validate_outdated_pos_opening?: number;
   custom_edit_order_type?: number;
   custom_enable_payment_without_printing?: number;
   paid_limit?: number;
@@ -164,8 +165,6 @@ export const PosProfilePage: React.FC = () => {
       let defaultCurrency = '';
       let defaultCostCenter = '';
       let writeOffAccount = '';
-      let restaurant = '';
-      let restBranch = '';
       if (addForm.company) {
         try {
           const compDoc = await call<any>('frappe.client.get', {
@@ -195,14 +194,6 @@ export const PosProfilePage: React.FC = () => {
              if (records.length > 0) writeOffAccount = records[0].name;
            } catch(e) {}
         }
-        try {
-           const restList = await call<any>('frappe.client.get_list', { doctype: 'URY Restaurant', filters: [['company', '=', addForm.company]], fields: ['name', 'branch'], limit_page_length: 1 });
-           const records = restList.message || restList || [];
-           if (records.length > 0) {
-             restaurant = records[0].name;
-             restBranch = records[0].branch;
-           }
-        } catch(e) {}
       }
 
       // ERPNext's standard POS Profile validation requires every payment mode
@@ -224,13 +215,12 @@ export const PosProfilePage: React.FC = () => {
           pos_profile_name: addForm.name,
           company: addForm.company,
           warehouse: addForm.warehouse,
-          branch: addForm.branch || restBranch || undefined,
+          branch: addForm.branch || undefined,
           selling_price_list: addForm.selling_price_list || 'Standard Selling',
           currency: defaultCurrency || undefined,
           cost_center: defaultCostCenter || `Main - ${addForm.company}`,
           write_off_account: writeOffAccount || `Write Off - ${addForm.company}`,
           write_off_cost_center: defaultCostCenter || `Main - ${addForm.company}`,
-          restaurant: restaurant || undefined,
           print_format: addForm.print_format || undefined,
           custom_kot_naming_series: addForm.custom_kot_naming_series || undefined,
           applicable_for_users: addForm.applicable_for_users.filter(u => u.user).map(u => ({ user: u.user, default: u.default })),
@@ -255,7 +245,8 @@ export const PosProfilePage: React.FC = () => {
         filters: activeBranchId !== 'all' ? [['branch', '=', activeBranchId]] : [],
         fields: ['name', 'branch', 'company', 'warehouse', 'selling_price_list', 'print_format',
           'custom_enable_discount', 'custom_enable_multiple_cashier',
-          'custom_enable_kot_reprint', 'custom_daily_pos_close', 'custom_edit_order_type',
+          'custom_enable_kot_reprint', 'custom_daily_pos_close', 'validate_outdated_pos_opening',
+          'custom_edit_order_type',
           'custom_enable_payment_without_printing',
           'paid_limit', 'table_attention_time', 'custom_reset_order_number_daily', 'disabled'],
         limit: 50,
@@ -286,6 +277,7 @@ export const PosProfilePage: React.FC = () => {
         custom_enable_kot_reprint: profile.custom_enable_kot_reprint || 0,
         custom_enable_multiple_cashier: profile.custom_enable_multiple_cashier || 0,
         custom_daily_pos_close: profile.custom_daily_pos_close || 0,
+        validate_outdated_pos_opening: profile.validate_outdated_pos_opening || 0,
         custom_edit_order_type: profile.custom_edit_order_type || 0,
         custom_enable_payment_without_printing: profile.custom_enable_payment_without_printing || 0,
         paid_limit: profile.paid_limit || '',
@@ -364,6 +356,7 @@ export const PosProfilePage: React.FC = () => {
         custom_enable_kot_reprint: form.custom_enable_kot_reprint ? 1 : 0,
         custom_enable_multiple_cashier: form.custom_enable_multiple_cashier ? 1 : 0,
         custom_daily_pos_close: form.custom_daily_pos_close ? 1 : 0,
+        validate_outdated_pos_opening: form.validate_outdated_pos_opening ? 1 : 0,
         custom_edit_order_type: form.custom_edit_order_type ? 1 : 0,
         custom_enable_payment_without_printing: form.custom_enable_payment_without_printing ? 1 : 0,
         paid_limit: form.paid_limit || '',
@@ -390,8 +383,6 @@ export const PosProfilePage: React.FC = () => {
     try {
       let defaultCostCenter = '';
       let writeOffAccount = '';
-      let restaurant = '';
-      let restBranch = '';
       if (profileForm.company) {
         try {
           const compDoc = await call<any>('frappe.client.get', {
@@ -420,14 +411,6 @@ export const PosProfilePage: React.FC = () => {
              if (records.length > 0) writeOffAccount = records[0].name;
            } catch(e) {}
         }
-        try {
-           const restList = await call<any>('frappe.client.get_list', { doctype: 'URY Restaurant', filters: [['company', '=', profileForm.company]], fields: ['name', 'branch'], limit_page_length: 1 });
-           const records = restList.message || restList || [];
-           if (records.length > 0) {
-             restaurant = records[0].name;
-             restBranch = records[0].branch;
-           }
-        } catch(e) {}
       }
 
       // Same account-mapping guard as create: any payment mode without a
@@ -449,13 +432,14 @@ export const PosProfilePage: React.FC = () => {
         fieldname: {
           company: profileForm.company,
           warehouse: profileForm.warehouse,
-          branch: profileForm.branch || restBranch || undefined,
+          branch: profileForm.branch || undefined,
           selling_price_list: profileForm.selling_price_list,
           print_format: profileForm.print_format,
           custom_enable_discount: profileForm.custom_enable_discount,
           custom_enable_kot_reprint: profileForm.custom_enable_kot_reprint,
           custom_enable_multiple_cashier: profileForm.custom_enable_multiple_cashier,
           custom_daily_pos_close: profileForm.custom_daily_pos_close,
+          validate_outdated_pos_opening: profileForm.validate_outdated_pos_opening,
           custom_edit_order_type: profileForm.custom_edit_order_type,
           custom_enable_payment_without_printing: profileForm.custom_enable_payment_without_printing,
           paid_limit: profileForm.paid_limit,
@@ -463,7 +447,6 @@ export const PosProfilePage: React.FC = () => {
           custom_reset_order_number_daily: profileForm.custom_reset_order_number_daily,
           write_off_account: writeOffAccount || `Write Off - ${profileForm.company}`,
           write_off_cost_center: defaultCostCenter || `Main - ${profileForm.company}`,
-          restaurant: restaurant || undefined,
         },
       });
 
@@ -516,7 +499,7 @@ export const PosProfilePage: React.FC = () => {
             <div>
               <h2 className="text-lg font-bold text-foreground">{__('POS Profile:')} {selectedProfile.name}</h2>
               <p className="text-xs text-muted-foreground">
-                {__('Company:')} {selectedProfile.company || __('URY Restaurant')} &bull; {__('Branch:')} {selectedProfile.branch || __('Main Branch')}
+                {__('Company:')} {selectedProfile.company || __('Not specified')} &bull; {__('Branch:')} {selectedProfile.branch || __('Main Branch')}
               </p>
             </div>
           </div>
@@ -643,6 +626,7 @@ export const PosProfilePage: React.FC = () => {
                       { key: 'custom_enable_kot_reprint', label: __('Enable KOT Reprint') },
                       { key: 'custom_enable_multiple_cashier', label: __('Enable Multiple Cashier Configuration') },
                       { key: 'custom_daily_pos_close', label: __('Require Daily POS Closing') },
+                      { key: 'validate_outdated_pos_opening', label: __('Validate Outdated POS Opening Entry') },
                       { key: 'custom_edit_order_type', label: __('Enable Order Type Edit') },
                       { key: 'custom_reset_order_number_daily', label: __('Reset Order Number Daily') },
                     ].map(({ key, label }) => (

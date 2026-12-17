@@ -105,7 +105,7 @@
           w-full
           class="w-full max-w-sm rounded border border-gray-200 bg-white shadow dark:border-gray-700 dark:bg-gray-800"
           v-for="table in auth.cashier
-            ? this.table.tables
+            ? this.table.visibleTables
             : this.table.filteredTables"
           :key="table.name"
         >

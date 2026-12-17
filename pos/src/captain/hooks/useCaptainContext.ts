@@ -71,7 +71,6 @@ const buildCapabilityProfileShim = (
     warehouse: '',
     campaign: null,
     company_address: null,
-    restaurant: '',
     branch: ctx.branch ?? '',
     currency: '',
     role_allowed_for_billing: asRows(Boolean(profile?.role_allowed_for_billing)),
@@ -79,6 +78,7 @@ const buildCapabilityProfileShim = (
       Boolean(profile?.role_restricted_for_table_order)
     ),
     transfer_role_permissions: asRows(Boolean(profile?.transfer_role_permissions)),
+    role_allowed_for_table_transfer: asRows(Boolean(profile?.role_allowed_for_table_transfer)),
     waiter: '',
     cashier: '',
     print_format: null,

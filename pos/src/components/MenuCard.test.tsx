@@ -69,3 +69,42 @@ describe('MenuCard availability gating', () => {
     expect(onClick).not.toHaveBeenCalled();
   });
 });
+
+describe('MenuCard image gating', () => {
+  beforeEach(() => {
+    getItemAvailabilityMock.mockReset();
+    getItemAvailabilityMock.mockResolvedValue({
+      item_code: 'ITEM-BIRYANI',
+      sellable: true,
+      available_qty: 5,
+      reason_code: 'AVAILABLE',
+    });
+  });
+
+  it('renders the item image when showImage is true and item_image is provided', async () => {
+    render(
+      <MenuCard
+        {...baseProps}
+        item_image="https://example.com/biryani.jpg"
+        showImage={true}
+      />
+    );
+
+    await waitFor(() => expect(getItemAvailabilityMock).toHaveBeenCalled());
+    expect(screen.getByRole('img', { name: 'Chicken Biryani' })).toBeInTheDocument();
+  });
+
+  it('falls back to initials when showImage is false even if item_image is provided', async () => {
+    render(
+      <MenuCard
+        {...baseProps}
+        item_image="https://example.com/biryani.jpg"
+        showImage={false}
+      />
+    );
+
+    await waitFor(() => expect(getItemAvailabilityMock).toHaveBeenCalled());
+    expect(screen.queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.getByText('CH')).toBeInTheDocument();
+  });
+});

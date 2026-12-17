@@ -101,4 +101,49 @@ describe("OrderTypeSelect", () => {
       expect(button).toHaveAttribute("disabled");
     });
   });
+
+  describe("Enable Order Type Edit while updating an invoice", () => {
+    const editing = (overrides: Record<string, unknown>) =>
+      mockUsePOSStore.mockReturnValue({
+        selectedOrderType: "Take Away",
+        setSelectedOrderType: vi.fn(),
+        changeOrderTypeOnUpdate: vi.fn(),
+        originalOrderType: "Take Away",
+        selectedTable: null,
+        tableOrder: null,
+        posProfile: { edit_order_type: 1 },
+        isUpdatingOrder: true,
+        ...overrides,
+      });
+
+    it("keeps every button locked when the flag is off", () => {
+      editing({ posProfile: { edit_order_type: 0 } });
+      render(<OrderTypeSelect />);
+      screen.getAllByRole("button").forEach((b) => expect(b).toBeDisabled());
+    });
+
+    it("enables every order type and switches via changeOrderTypeOnUpdate", async () => {
+      const changeOrderTypeOnUpdate = vi.fn();
+      const setSelectedOrderType = vi.fn();
+      editing({ changeOrderTypeOnUpdate, setSelectedOrderType });
+      render(<OrderTypeSelect />);
+
+      const buttons = screen.getAllByRole("button");
+      buttons.forEach((b) => expect(b).not.toBeDisabled());
+
+      await userEvent.setup().click(buttons[2]); // Delivery
+      expect(changeOrderTypeOnUpdate).toHaveBeenCalledWith("Delivery");
+      expect(setSelectedOrderType).not.toHaveBeenCalled();
+    });
+
+    it("opens the table dialog when switching to Dine In", async () => {
+      const changeOrderTypeOnUpdate = vi.fn();
+      editing({ changeOrderTypeOnUpdate });
+      render(<OrderTypeSelect />);
+
+      await userEvent.setup().click(screen.getAllByRole("button")[0]); // Dine In
+      expect(changeOrderTypeOnUpdate).toHaveBeenCalledWith("Dine In");
+      expect(screen.getByTestId("table-dialog")).toBeInTheDocument();
+    });
+  });
 });

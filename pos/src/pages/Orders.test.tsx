@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { showToast } from "@ury/ui";
 import Orders from "./Orders";
+import { reprintKot } from "../lib/order-api";
 
 // Mock UI components first
 vi.mock("@ury/ui", () => ({
@@ -57,9 +58,25 @@ vi.mock("../store/root-store", () => ({
 }));
 
 const mockPosStore: {
-  posProfile: { name: string; enable_payment_without_printing?: number } | null;
+  posProfile: {
+    name: string;
+    enable_payment_without_printing?: number;
+    enable_kot_reprint?: number;
+  } | null;
+  resetOrderState: ReturnType<typeof vi.fn>;
+  setSelectedOrderType: ReturnType<typeof vi.fn>;
+  setOrderForUpdate: ReturnType<typeof vi.fn>;
+  setSelectedTable: ReturnType<typeof vi.fn>;
+  setSelectedCustomer: ReturnType<typeof vi.fn>;
+  loadOrderItems: ReturnType<typeof vi.fn>;
 } = {
   posProfile: { name: "POS-001" },
+  resetOrderState: vi.fn(),
+  setSelectedOrderType: vi.fn(),
+  setOrderForUpdate: vi.fn(),
+  setSelectedTable: vi.fn(),
+  setSelectedCustomer: vi.fn(),
+  loadOrderItems: vi.fn(),
 };
 
 vi.mock("../store/pos-store", () => ({
@@ -84,6 +101,8 @@ vi.mock("@ury/core", () => ({
 // Mock order API
 vi.mock("../lib/order-api", () => ({
   splitBill: vi.fn().mockResolvedValue(undefined),
+  cancelOrder: vi.fn().mockResolvedValue(undefined),
+  reprintKot: vi.fn().mockResolvedValue(undefined),
 }));
 
 // Mock invoice API
@@ -137,7 +156,15 @@ vi.mock("../components/BillMergeDialog", () => ({
 }));
 
 vi.mock("../components/OrderActionsMenu", () => ({
-  default: () => <div data-testid="actions-menu" />,
+  default: (props: any) => (
+    <div data-testid="actions-menu">
+      {props.showReprintKOT && (
+        <button type="button" onClick={props.onReprintKOT}>
+          reprint-kot
+        </button>
+      )}
+    </div>
+  ),
 }));
 
 vi.mock("../components/SplitGroupPanel", () => ({
@@ -243,5 +270,124 @@ describe("Orders Page", () => {
 
     expect(showToast.error).not.toHaveBeenCalled();
     expect(screen.getByTestId("payment-dialog")).toBeInTheDocument();
+  });
+
+  describe("KOT reprint", () => {
+    const unbilledOrder = {
+      name: "ACC-PSINV-0001",
+      status: "Unbilled",
+      invoice_printed: 0,
+      rounded_total: 100,
+    } as any;
+
+    it("offers Reprint KOT when the server reports reprint printers", async () => {
+      mockPosStore.posProfile = { name: "POS-001", enable_kot_reprint: 1 };
+      mockRootStoreState.selectedOrder = unbilledOrder;
+
+      render(<Orders />);
+      fireEvent.click(screen.getByRole("button", { name: "reprint-kot" }));
+
+      await waitFor(() => {
+        expect(reprintKot).toHaveBeenCalledWith("ACC-PSINV-0001");
+        expect(showToast.success).toHaveBeenCalledWith("success.kot_reprinted");
+      });
+    });
+
+    it("hides Reprint KOT when no printer is opted in", () => {
+      mockPosStore.posProfile = { name: "POS-001", enable_kot_reprint: 0 };
+      mockRootStoreState.selectedOrder = unbilledOrder;
+
+      render(<Orders />);
+
+      expect(screen.queryByRole("button", { name: "reprint-kot" })).not.toBeInTheDocument();
+    });
+
+    it("shows the server's reason when the reprint fails", async () => {
+      vi.mocked(reprintKot).mockRejectedValueOnce(new Error("No KOT reprint printers configured"));
+      mockPosStore.posProfile = { name: "POS-001", enable_kot_reprint: 1 };
+      mockRootStoreState.selectedOrder = unbilledOrder;
+
+      render(<Orders />);
+      fireEvent.click(screen.getByRole("button", { name: "reprint-kot" }));
+
+      await waitFor(() => {
+        expect(showToast.error).toHaveBeenCalledWith("No KOT reprint printers configured");
+      });
+      expect(showToast.success).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Edit order", () => {
+    it("loads the saved invoice rows into the POS cart and opens the register", async () => {
+      const rows = [
+        {
+          name: "row-a",
+          item_code: "LATTE",
+          item_name: "Latte",
+          description: "",
+          item_group: "Beverages",
+          image: "",
+          qty: 2,
+          comment: "hot",
+          reservation_line_key: "LATTE|||15||0",
+          rate: 15,
+          amount: 30,
+          discount_percentage: 0,
+          discount_amount: 0,
+        },
+        {
+          name: "row-b",
+          item_code: "LATTE",
+          item_name: "Latte",
+          description: "",
+          item_group: "Beverages",
+          image: "",
+          qty: 1,
+          comment: "",
+          reservation_line_key: "LATTE|||15||1",
+          rate: 15,
+          amount: 15,
+          discount_percentage: 0,
+          discount_amount: 0,
+        },
+      ];
+      mockRootStoreState.selectedOrder = {
+        name: "ACC-PSINV-0002",
+        status: "Unbilled",
+        invoice_printed: 0,
+        rounded_total: 45,
+      } as any;
+
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          message: {
+            name: "ACC-PSINV-0002",
+            order_type: "Dine In",
+            customer: "CUST-1",
+            customer_name: "Walk-in",
+            mobile_number: "",
+            restaurant_table: null,
+            items: rows,
+          },
+        }),
+      } as unknown as Response);
+
+      try {
+        render(<Orders />);
+        fireEvent.click(screen.getByRole("button", { name: "orders.edit_order" }));
+
+        await waitFor(() => {
+          expect(navigateMock).toHaveBeenCalledWith("/register");
+        });
+        expect(mockPosStore.loadOrderItems).toHaveBeenCalledWith(rows);
+        expect(fetchSpy).toHaveBeenCalledWith(
+          expect.stringContaining("name=ACC-PSINV-0002")
+        );
+      } finally {
+        fetchSpy.mockRestore();
+        mockRootStoreState.selectedOrder = null;
+      }
+    });
   });
 });

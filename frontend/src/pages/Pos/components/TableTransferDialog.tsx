@@ -9,6 +9,7 @@ import {
 } from '@ury/ui';
 import { Button, Input } from '@ury/ui';
 import { cn } from '@ury/ui';
+import { naturalCompare } from '@ury/core';
 import { t } from '../i18n';
 import { Spinner } from '@ury/ui';
 import { TableShapeIcon } from './TableShapeIcon';
@@ -48,7 +49,7 @@ const TableTransferDialog = ({
     () =>
       [...destinationTables].sort(
         (a, b) =>
-          a.restaurant_room.localeCompare(b.restaurant_room) || a.name.localeCompare(b.name)
+          a.restaurant_room.localeCompare(b.restaurant_room) || naturalCompare(a.name, b.name)
       ),
     [destinationTables]
   );

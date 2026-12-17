@@ -24,10 +24,70 @@ from ury.ury.api.ury_bom_compiler import (
 MOD = "ury.ury.api.ury_bom_compiler"
 
 
+def _usable_bom_headers(bom_names):
+    """Every BOM is submitted and active. These tests mock BOM rows per call
+    and do not model the BOM header query added for the recipe cache."""
+    return {
+        name: frappe._dict(name=name, item=None, company=None, is_active=1, docstatus=1)
+        for name in bom_names
+    }
+
+
+_headers_patch = patch(f"{MOD}._bom_headers", new=_usable_bom_headers)
+
+
+def setUpModule():
+    _headers_patch.start()
+
+
+def tearDownModule():
+    _headers_patch.stop()
+
+
 def _row(item_code, qty_consumed_per_unit, stock_uom="Nos"):
     return frappe._dict(
         item_code=item_code, qty_consumed_per_unit=qty_consumed_per_unit, stock_uom=stock_uom
     )
+
+
+def _with_batched_queries(per_item_get_all, per_item_get_value):
+    """Wrap per-item query stubs so they also answer the batched index queries.
+
+    `get_items_affected_by_component` builds its index with `in` filters
+    (`_build_component_index_batched`): one BOM query for all items, one BOM
+    Item query per tree level, one BOM Explosion Item query for all BOMs. The
+    answers are derived from the per-item stubs, so each test keeps one data
+    definition.
+    """
+
+    def get_all(doctype, filters=None, fields=None, **kwargs):
+        filters = filters or {}
+        if doctype == "URY Item Production Configuration" and fields and "bom" in fields:
+            # The branch index reads each item's configured BOM (Plan v3);
+            # the configured BOM is the stubbed active BOM for the item.
+            items = per_item_get_all(doctype, filters=filters, fields=None, pluck="item") or []
+            return [
+                frappe._dict(item=item, bom=per_item_get_value("BOM", {"item": item})) for item in items
+            ]
+        if doctype == "BOM" and isinstance(filters.get("item"), list):
+            rows = []
+            for item in filters["item"][1]:
+                bom = per_item_get_value("BOM", {"item": item})
+                if bom:
+                    rows.append(frappe._dict(name=bom, item=item))
+            return rows
+        parents = filters.get("parent")
+        if isinstance(parents, list):
+            rows = []
+            for parent in parents[1]:
+                for row in per_item_get_all(doctype, filters={**filters, "parent": parent}, fields=fields) or []:
+                    if doctype == "BOM Item" and not row.get("bom_no"):
+                        continue
+                    rows.append(frappe._dict(row, parent=parent))
+            return rows
+        return per_item_get_all(doctype, filters=filters, fields=fields, **kwargs)
+
+    return get_all
 
 
 def _explosion_only_get_all(explosion_rows):
@@ -272,7 +332,7 @@ class TestSharedComponentIndexPerItemIsolation(unittest.TestCase):
     MADE_TO_ORDER item with no active BOM (a menu item added before its recipe
     is finalised) made `compile_bom_vector` raise inside
     `compile_shared_component_index`, which aborted the entire reverse-index
-    build. `publish_component_stock_fanout`'s outer try/except then swallowed
+    build. `publish_component_stock_change`'s outer try/except then swallowed
     it, so the rich `menu_availability_update_*` realtime event silently
     stopped firing for EVERY item in the branch, with no signal beyond an
     error-log line.
@@ -364,7 +424,7 @@ class TestSharedComponentIndexPerItemIsolation(unittest.TestCase):
 
 
 class TestGetItemsAffectedByComponentIsolatesBrokenItems(unittest.TestCase):
-    """The realtime fan-out lookup must survive one misconfigured branch item."""
+    """The menu availability lookup must survive one misconfigured branch item."""
 
     @patch(f"{MOD}.frappe.get_all")
     @patch(f"{MOD}.frappe.db.get_value")
@@ -388,7 +448,7 @@ class TestGetItemsAffectedByComponentIsolatesBrokenItems(unittest.TestCase):
             }.get((filters or {}).get("parent"), [])
 
         mock_get_value.side_effect = get_value_side_effect
-        mock_get_all.side_effect = get_all_side_effect
+        mock_get_all.side_effect = _with_batched_queries(get_all_side_effect, get_value_side_effect)
 
         affected = get_items_affected_by_component("Cheese Slice", "URY Branch", "URY Co")
 
@@ -551,7 +611,7 @@ class TestGetItemsAffectedByComponent(unittest.TestCase):
                 return "BOM-FRIES-001"
             return None
 
-        mock_get_all.side_effect = get_all_side_effect
+        mock_get_all.side_effect = _with_batched_queries(get_all_side_effect, get_value_side_effect)
         mock_get_value.side_effect = get_value_side_effect
 
         result = get_items_affected_by_component("Cheese Slice", "Delhi Branch", "URY Co")
@@ -579,7 +639,7 @@ class TestGetItemsAffectedByComponent(unittest.TestCase):
                 return "BOM-BURGER-001"
             return None
 
-        mock_get_all.side_effect = get_all_side_effect
+        mock_get_all.side_effect = _with_batched_queries(get_all_side_effect, get_value_side_effect)
         mock_get_value.side_effect = get_value_side_effect
 
         result = get_items_affected_by_component("Bun", "Delhi Branch", "URY Co")
@@ -604,7 +664,7 @@ class TestGetItemsAffectedByComponent(unittest.TestCase):
                 return "BOM-BURGER-001"
             return None
 
-        mock_get_all.side_effect = get_all_side_effect
+        mock_get_all.side_effect = _with_batched_queries(get_all_side_effect, get_value_side_effect)
         mock_get_value.side_effect = get_value_side_effect
 
         result = get_items_affected_by_component("Unused Component", "Delhi Branch", "URY Co")
