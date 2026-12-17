@@ -28,3 +28,23 @@ class TestPOSInvoiceItemUserPermission(FrappeTestCase):
 		)
 		with patch(USER_PERMISSIONS, side_effect=_employee_only_permissions):
 			self.assertTrue(has_user_permission(invoice, "cashier@example.com"))
+
+	def test_target_captain_can_open_order_after_captain_transfer(self):
+		"""captain_transfer() moves only `waiter`; the items keep the first captain's Employee."""
+		invoice = frappe.get_doc(
+			{
+				"doctype": "POS Invoice",
+				"name": "TEST-POS-INV-CAPTAIN-TRANSFER",
+				"waiter": "captain_b@example.com",
+				"custom_waiter_employee": OTHER_EMPLOYEE,
+				"items": [{"doctype": "POS Invoice Item", "custom_entered_by_employee": OTHER_EMPLOYEE}],
+			}
+		)
+		field = frappe.get_meta("POS Invoice Item").get_field("custom_entered_by_employee")
+		with patch(USER_PERMISSIONS, side_effect=_employee_only_permissions):
+			for ptype in ("read", "write"):
+				self.assertTrue(has_user_permission(invoice, "captain_b@example.com", ptype=ptype))
+
+			# Without the flag the target captain is locked out of their own order.
+			with patch.object(field, "ignore_user_permissions", 0):
+				self.assertFalse(has_user_permission(invoice, "captain_b@example.com", ptype="read"))
