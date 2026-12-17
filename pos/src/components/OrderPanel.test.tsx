@@ -1,6 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import OrderPanel from "./OrderPanel";
+import { syncOrder } from "../lib/order-api";
 
 const h = vi.hoisted(() => ({
   state: {} as { activeOrders: any[]; orderId: string | null; profileFlag: number },
@@ -30,6 +31,7 @@ vi.mock("../store/pos-store", () => ({
     resetOrderState: vi.fn(),
     paymentModes: ["Cash"],
     orderId: h.state.orderId,
+    clientRequestId: "cart-1",
     orderComment: "",
     setOrderComment: vi.fn(),
     noOfPax: 2,
@@ -39,9 +41,7 @@ vi.mock("../store/pos-store", () => ({
 }));
 
 vi.mock("../store/root-store", () => ({
-  useRootStore: () => ({
-    user: { name: "user1" },
-  }),
+  useRootStore: (selector: (state: any) => any) => selector({ user: { name: "user1" } }),
 }));
 
 vi.mock("../lib/order-api", () => ({
@@ -129,5 +129,21 @@ describe("OrderPanel", () => {
       expect(screen.queryByTestId("kot-status-badge")).not.toBeInTheDocument();
       expect(h.getOrderKotStatus).not.toHaveBeenCalled();
     });
+  });
+
+  it("sends the order once when the button is tapped twice before it re-renders", async () => {
+    h.state.activeOrders = [{ uniqueId: "a", id: "ITEM-1", item: "ITEM-1", name: "Tea", price: 10, quantity: 1 }];
+    vi.mocked(syncOrder).mockReturnValue(new Promise(() => {}) as any);
+    render(<OrderPanel />);
+    const button = screen.getByRole("button", { name: "cart.add_new_order" });
+
+    await act(async () => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+
+    await waitFor(() => expect(syncOrder).toHaveBeenCalled());
+    expect(syncOrder).toHaveBeenCalledTimes(1);
+    expect(syncOrder).toHaveBeenCalledWith(expect.objectContaining({ client_request_id: "cart-1" }));
   });
 });

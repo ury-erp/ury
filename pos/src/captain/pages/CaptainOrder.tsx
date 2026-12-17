@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../../i18n';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ChevronLeft, ClipboardList, Loader2, UtensilsCrossed } from 'lucide-react';
@@ -69,6 +69,7 @@ export default function CaptainOrder() {
     setSelectedItem,
     isUpdatingOrder,
     orderId,
+    clientRequestId,
     posProfile,
     paymentModes,
     orderComment,
@@ -108,6 +109,7 @@ export default function CaptainOrder() {
   const [editingItemUniqueId, setEditingItemUniqueId] = useState<string | null>(null);
   const [noteEditingLine, setNoteEditingLine] = useState<OrderDeltaLine | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const sendingRef = useRef(false);
 
   // Secondary actions (PLAN.md §5/§6/§10): overflow menu state + the two
   // picker dialogs, reused as-is from the Cashier `Table.tsx` flow.
@@ -198,6 +200,9 @@ export default function CaptainOrder() {
 
   const handleSend = async () => {
     if (!table) return;
+    // The ref blocks a second tap before React re-renders the button as disabled.
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     try {
       if (!posProfile) {
         showToast.error(t('captain.pos_profile_not_found'));
@@ -249,6 +254,7 @@ export default function CaptainOrder() {
         last_invoice: isUpdatingOrder ? orderId : null,
         last_modified_time: isUpdatingOrder ? (lastModifiedTime || undefined) : undefined,
         invoice: isUpdatingOrder ? orderId : null,
+        client_request_id: isUpdatingOrder ? undefined : clientRequestId,
         waiter: user.name,
         comments: orderComment || undefined,
       };
@@ -287,6 +293,7 @@ export default function CaptainOrder() {
         showToast.error(t('captain.send_failed'));
       }
     } finally {
+      sendingRef.current = false;
       setIsSubmitting(false);
     }
   };

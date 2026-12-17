@@ -1,7 +1,8 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { render, screen, cleanup } from '@testing-library/react';
+import { act, fireEvent, render, screen, cleanup, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import OrderPanel from './OrderPanel';
+import { syncOrder } from '../lib/order-api';
 
 vi.mock('../i18n', () => ({
   t: (key: string, params?: any) => key,
@@ -46,6 +47,7 @@ let mockPOSStoreState = {
   resetOrderState: vi.fn(),
   paymentModes: ['Cash'],
   orderId: null,
+  clientRequestId: 'cart-1',
   orderComment: '',
   setOrderComment: vi.fn(),
   noOfPax: 2,
@@ -58,7 +60,7 @@ vi.mock('../store/pos-store', () => ({
 }));
 
 vi.mock('../store/root-store', () => ({
-  useRootStore: () => ({ user: { name: 'cashier@ury.test' } }),
+  useRootStore: (selector: (state: any) => any) => selector({ user: { name: 'cashier@ury.test' } }),
 }));
 
 vi.mock('./CustomerSelect', () => ({
@@ -113,6 +115,7 @@ describe('OrderPanel', () => {
       resetOrderState: vi.fn(),
       paymentModes: ['Cash'],
       orderId: null,
+      clientRequestId: 'cart-1',
       orderComment: '',
       setOrderComment: vi.fn(),
       noOfPax: 2,
@@ -185,5 +188,20 @@ describe('OrderPanel', () => {
     render(<OrderPanel />);
     const commentButtons = screen.getAllByRole('button').filter(b => b.getAttribute('title')?.includes('comment'));
     expect(commentButtons.length).toBeGreaterThan(0);
+  });
+
+  it('sends the order once when the button is tapped twice before it re-renders', async () => {
+    vi.mocked(syncOrder).mockReturnValue(new Promise(() => {}) as any);
+    render(<OrderPanel />);
+    const button = screen.getByRole('button', { name: 'cart.add_new_order' });
+
+    await act(async () => {
+      fireEvent.click(button);
+      fireEvent.click(button);
+    });
+
+    await waitFor(() => expect(syncOrder).toHaveBeenCalled());
+    expect(syncOrder).toHaveBeenCalledTimes(1);
+    expect(syncOrder).toHaveBeenCalledWith(expect.objectContaining({ client_request_id: 'cart-1' }));
   });
 });

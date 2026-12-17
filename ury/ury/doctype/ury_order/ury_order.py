@@ -7,6 +7,7 @@ from collections import defaultdict
 import functools
 
 import frappe
+import redis.exceptions
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt, get_datetime
@@ -2027,6 +2028,35 @@ def _with_request_memos(fn):
     return wrapper
 
 
+NEW_ORDER_REQUEST_TTL_SECONDS = 24 * 60 * 60
+
+
+def _claim_new_order_request(client_request_id, table=None):
+    """Accept each client's new order once, so a repeated send cannot create a second invoice.
+
+    The table check in the POS Invoice `before_insert` hook cannot cover orders
+    without a table. The claim is dropped if the order is rolled back, which
+    lets the user correct and resend it. The table is part of the key because a
+    cart moved to another table is a different order.
+    """
+    request_cache = frappe.cache()
+    key = request_cache.make_key(f"ury_new_order_request:{client_request_id}:{table or ''}")
+    try:
+        claimed = request_cache.set(key, 1, nx=True, ex=NEW_ORDER_REQUEST_TTL_SECONDS)
+    except redis.exceptions.RedisError:
+        # Taking the order matters more than this guard.
+        frappe.log_error(title="New order request check skipped: Redis unavailable")
+        return
+
+    if not claimed:
+        frappe.throw(
+            _("This order has already been sent. Please check the open orders before sending it again."),
+            title=_("Order Already Sent"),
+        )
+
+    frappe.db.after_rollback.add(lambda: request_cache.delete(key))
+
+
 @frappe.whitelist()
 @_with_request_memos
 def sync_order(
@@ -2046,7 +2076,8 @@ def sync_order(
     order_type=None,
     aggregator_id=None,
     room=None,
-    merged_tables=None
+    merged_tables=None,
+    client_request_id=None
 ):
 
     user_role = frappe.get_roles()
@@ -2069,6 +2100,10 @@ def sync_order(
         )
         return {"status": "Failure"}
 
+    # Without an invoice name the client is sending a new cart, even if the table
+    # lookup below finds an open order.
+    is_new_cart = not invoice
+
     order_type_change = _resolve_order_type_change(invoice, order_type, posprofile)
     if order_type_change:
         # Load by name without the table lookup: the price list then comes from
@@ -2078,6 +2113,9 @@ def sync_order(
         table = _apply_order_type_change(invoice, order_type_change, table)
     else:
         invoice = get_order_invoice(table, invoice,order_type)
+
+    if client_request_id and not invoice.name:
+        _claim_new_order_request(client_request_id, table)
 
     if invoice.name and not frappe.has_permission("POS Invoice", "write", doc=invoice):
         frappe.throw(_("Not permitted to modify this order"), frappe.PermissionError)
@@ -2197,7 +2235,11 @@ def sync_order(
             )
             return {"status": "Failure"}
     else:
-        if invoice.name and invoice.invoice_printed == 0 and not billing_user:
+        # Saving a new cart would replace the items of the order already open on
+        # the table, so billing users are stopped too. They may still reuse an
+        # order whose items were all removed: the POS shows that table as empty.
+        overwrites_open_order = is_new_cart and bool(invoice.items)
+        if invoice.name and invoice.invoice_printed == 0 and (not billing_user or overwrites_open_order):
             frappe.msgprint(
                 title="Table occupied ",
                 indicator="red",

@@ -712,6 +712,7 @@ class TestURYOrder(FrappeTestCase):
                     customer="Test Customer",
                     no_of_pax=2,
                     last_invoice=None,
+                    invoice="POS-INV-002",
                     waiter="fake_waiter",
                     pos_profile="Test Profile",
                 )
