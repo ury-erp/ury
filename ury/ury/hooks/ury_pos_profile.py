@@ -1,6 +1,7 @@
 import frappe
 from frappe import _, msgprint
 
+from ury.ury.class_overrides.sales_invoice import is_valid_pos_discount_account
 from ury.ury_pos.default_customer import validate_order_type_customers
 
 
@@ -9,6 +10,18 @@ def validate(doc, method):
     validate_cost_center(doc, method)
     validate_order_type_customers(doc, method)
     validate_exclude_production_units_from_kot_print(doc, method)
+    validate_cash_discount_account(doc, method)
+
+
+def validate_cash_discount_account(doc, method=None):
+    """Cash Discount Account must be a usable postable account of the POS Profile's company."""
+    account = doc.get("cash_discount_account")
+    if not account:
+        return
+
+    valid, reason = is_valid_pos_discount_account(account, doc.get("company"))
+    if not valid:
+        frappe.throw(_("Cash Discount Account {0}: {1}").format(account, reason))
 
 
 def validate_exclude_production_units_from_kot_print(doc, method=None):
