@@ -638,6 +638,21 @@ describe("discount type", () => {
     });
   });
 
+  it("shows the POS currency symbol on the amount toggle, in line with the heading", () => {
+    mockUsePOSStore.mockReturnValue({
+      paymentModes: ["Cash"],
+      fetchPaymentModes: vi.fn(),
+      posProfile: { enable_discount: 1, enable_payment_without_printing: 0 },
+      currencySymbol: "AED",
+    });
+    renderDialog();
+
+    const amountToggle = screen.getByRole("button", { name: "payment.discount_type_amount" });
+    expect(amountToggle).toHaveTextContent("AED");
+    const heading = screen.getByRole("heading", { name: "payment.apply_discount" });
+    expect(heading.parentElement).toContainElement(amountToggle);
+  });
+
   it("opens in amount mode when reopened with a fixed discount amount", () => {
     renderDialog({ discountAmount: 50 });
 

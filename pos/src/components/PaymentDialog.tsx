@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { X, Percent, Coins, Printer } from 'lucide-react';
+import { X, Coins, Printer } from 'lucide-react';
 import { usePOSStore } from '../store/pos-store';
 import { formatCurrency, parseFrappeError } from '@ury/core';
 import { Button, Input, Dialog, DialogContent, showToast } from '@ury/ui';
@@ -45,7 +45,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
   discountPercentage,
   discountAmount
 }) => {
-  const { paymentModes, fetchPaymentModes, posProfile: storePosProfile } = usePOSStore();
+  const { paymentModes, fetchPaymentModes, posProfile: storePosProfile, currencySymbol } = usePOSStore();
   const enablePaymentWithoutPrinting = Boolean(
     Number(storePosProfile?.enable_payment_without_printing) === 1 ||
     Number((storePosProfile as any)?.custom_enable_payment_without_printing) === 1
@@ -270,29 +270,32 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
           {/* Discount Section (conditional) */}
           {storePosProfile?.enable_discount === 1 && (
             <div className="space-y-4 mb-6">
-              <h3 className="text-lg font-semibold flex items-center gap-2">
-                <Percent className="w-5 h-5" />
-                {t('payment.apply_discount')}
-              </h3>
-              <div className="flex gap-2">
-                <Button
-                  type="button"
-                  onClick={() => handleDiscountTypeChange('percentage')}
-                  variant={discountType === 'percentage' ? 'default' : 'outline'}
-                  size="sm"
-                  aria-pressed={discountType === 'percentage'}
-                >
-                  {t('payment.discount_type_percentage')}
-                </Button>
-                <Button
-                  type="button"
-                  onClick={() => handleDiscountTypeChange('amount')}
-                  variant={discountType === 'amount' ? 'default' : 'outline'}
-                  size="sm"
-                  aria-pressed={discountType === 'amount'}
-                >
-                  {t('payment.discount_type_amount')}
-                </Button>
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="text-lg font-semibold">
+                  {t('payment.apply_discount')}
+                </h3>
+                <div className="flex gap-2">
+                  <Button
+                    type="button"
+                    onClick={() => handleDiscountTypeChange('percentage')}
+                    variant={discountType === 'percentage' ? 'default' : 'outline'}
+                    size="sm"
+                    aria-pressed={discountType === 'percentage'}
+                  >
+                    {t('payment.discount_type_percentage')}
+                  </Button>
+                  <Button
+                    type="button"
+                    onClick={() => handleDiscountTypeChange('amount')}
+                    variant={discountType === 'amount' ? 'default' : 'outline'}
+                    size="sm"
+                    aria-pressed={discountType === 'amount'}
+                    aria-label={t('payment.discount_type_amount')}
+                    title={t('payment.discount_type_amount')}
+                  >
+                    {currencySymbol || t('payment.discount_type_amount')}
+                  </Button>
+                </div>
               </div>
               <div className="flex gap-2">
                 <Input
