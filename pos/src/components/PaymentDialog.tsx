@@ -53,17 +53,19 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
   const [isProcessing, setIsProcessing] = useState(false);
   const [printInvoice, setPrintInvoice] = useState(enablePaymentWithoutPrinting);
   const [error, setError] = useState<string | null>(null);
-  const [discountType] = useState<'percentage'>('percentage'); // Only percentage now
-  
-  // Calculate effective percentage if only amount is provided (for invoice-level discounts)
-  const effectivePercentage = discountPercentage 
-    ? discountPercentage 
-    : (discountAmount && grandTotal + discountAmount > 0 
-        ? (discountAmount / (grandTotal + discountAmount)) * 100 
-        : 0);
-        
-  const [discountValue, setDiscountValue] = useState<string>(effectivePercentage > 0 ? String(effectivePercentage) : '');
+  // Reopened orders keep their discount type: percentage wins, otherwise a fixed amount
+  const initialDiscountType: 'percentage' | 'amount' =
+    !discountPercentage && discountAmount && discountAmount > 0 ? 'amount' : 'percentage';
+  const initialDiscountValue = discountPercentage
+    ? String(discountPercentage)
+    : (discountAmount && discountAmount > 0 ? String(discountAmount) : '');
+  const [discountType, setDiscountType] = useState<'percentage' | 'amount'>(initialDiscountType);
+  const [discountValue, setDiscountValue] = useState<string>(initialDiscountValue);
   const [appliedDiscount, setAppliedDiscount] = useState<number>(discountAmount || 0); // Only tracking transaction discount!
+  // The discount value sent to the server: only what was applied, so the payment matches the total shown
+  const [appliedDiscountValue, setAppliedDiscountValue] = useState<number | null>(
+    initialDiscountValue ? parseFloat(initialDiscountValue) : null
+  );
   const [paymentInputs, setPaymentInputs] = useState<{ [mode: string]: string }>({});
 
   useEffect(() => {
@@ -79,12 +81,38 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
       setError(t('errors.invalid_discount'));
       return;
     }
-    if (value > 100) {
-      setError(t('errors.discount_exceeds_max'));
-      return;
+    if (discountType === 'percentage') {
+      if (value > 100) {
+        setError(t('errors.discount_exceeds_max'));
+        return;
+      }
+      setAppliedDiscount((baseTotal * value) / 100);
+    } else {
+      if (value > baseTotal) {
+        setError(t('errors.discount_amount_exceeds_total'));
+        return;
+      }
+      setAppliedDiscount(value);
     }
-    const calculatedDiscount = (baseTotal * value) / 100;
-    setAppliedDiscount(calculatedDiscount);
+    setAppliedDiscountValue(value);
+    setError(null);
+  };
+
+  // Editing the value after Apply drops the applied discount until Apply is clicked again
+  const handleDiscountValueChange = (value: string) => {
+    setDiscountValue(value);
+    if (appliedDiscountValue !== null && parseFloat(value) !== appliedDiscountValue) {
+      setAppliedDiscount(0);
+      setAppliedDiscountValue(null);
+    }
+  };
+
+  const handleDiscountTypeChange = (type: 'percentage' | 'amount') => {
+    if (type === discountType) return;
+    setDiscountType(type);
+    setDiscountValue('');
+    setAppliedDiscount(0);
+    setAppliedDiscountValue(null);
     setError(null);
   };
 
@@ -162,7 +190,8 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
       if (printInvoice) {
         // Step 1: Save draft invoice with discount and payment modes without submitting
         await call.post('ury.ury.doctype.ury_order.ury_order.make_invoice', {
-          additionalDiscount: discountValue ? parseFloat(discountValue) : null,
+          additionalDiscount: appliedDiscountValue,
+          discountType,
           cashier,
           customer,
           invoice,
@@ -197,7 +226,8 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
         });
       } else {
         await call.post('ury.ury.doctype.ury_order.ury_order.make_invoice', {
-          additionalDiscount: discountValue ? parseFloat(discountValue) : null,
+          additionalDiscount: appliedDiscountValue,
+          discountType,
           cashier,
           customer,
           invoice,
@@ -245,11 +275,31 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                 {t('payment.apply_discount')}
               </h3>
               <div className="flex gap-2">
+                <Button
+                  type="button"
+                  onClick={() => handleDiscountTypeChange('percentage')}
+                  variant={discountType === 'percentage' ? 'default' : 'outline'}
+                  size="sm"
+                  aria-pressed={discountType === 'percentage'}
+                >
+                  {t('payment.discount_type_percentage')}
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => handleDiscountTypeChange('amount')}
+                  variant={discountType === 'amount' ? 'default' : 'outline'}
+                  size="sm"
+                  aria-pressed={discountType === 'amount'}
+                >
+                  {t('payment.discount_type_amount')}
+                </Button>
+              </div>
+              <div className="flex gap-2">
                 <Input
                   type="number"
                   value={discountValue}
-                  onChange={(e) => setDiscountValue(e.target.value)}
-                  placeholder={t('payment.discount_placeholder')}
+                  onChange={(e) => handleDiscountValueChange(e.target.value)}
+                  placeholder={discountType === 'amount' ? t('payment.discount_amount_placeholder') : t('payment.discount_placeholder')}
                   size="sm"
                   className="flex-1"
                 />

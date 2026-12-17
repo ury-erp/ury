@@ -670,6 +670,22 @@ class TestValidateAdditionalDiscount(unittest.TestCase):
             )
             self.assertEqual(_validate_additional_discount("12.5", "Test Profile"), 12.5)
 
+    def test_an_amount_discount_above_the_percentage_ceiling_is_allowed(self):
+        profile = MagicMock()
+        profile.custom_enable_discount = 1
+        with ExitStack() as stack:
+            stack.enter_context(patch(f"{MODULE}.frappe.get_doc", return_value=profile))
+            stack.enter_context(
+                patch(f"{MODULE}.frappe.get_roles", return_value=["URY Cashier"])
+            )
+            self.assertEqual(
+                _validate_additional_discount(500, "Test Profile", "amount"), 500
+            )
+
+    def test_an_unknown_discount_type_is_rejected(self):
+        with self.assertRaises(frappe.ValidationError):
+            _validate_additional_discount(10, "Test Profile", "bogus")
+
 
 class TestMakeInvoice(FrappeTestCase):
     """`make_invoice`: payment application, submit, and table release."""
@@ -703,7 +719,7 @@ class TestMakeInvoice(FrappeTestCase):
         return invoice
 
     def _run(self, invoice, payments, stack, discount=None, table="T1", roles=None, submit_invoice=1,
-             closing_user="cashier@example.com"):
+             closing_user="cashier@example.com", discount_type=None):
         stack.enter_context(patch(f"{MODULE}.get_order_invoice", return_value=invoice))
         stack.enter_context(patch(f"{MODULE}._get_closing_user", return_value=closing_user))
         stack.enter_context(
@@ -726,6 +742,7 @@ class TestMakeInvoice(FrappeTestCase):
                     currency="USD",
                     allow_discount_change=1,
                     custom_enable_discount=1,
+                    apply_discount_on="Grand Total",
                 ),
             )
         )
@@ -738,6 +755,7 @@ class TestMakeInvoice(FrappeTestCase):
             additionalDiscount=discount,
             table=table,
             submit_invoice=submit_invoice,
+            discountType=discount_type,
         )
 
     def test_make_invoice_without_submit(self):
@@ -952,6 +970,104 @@ class TestMakeInvoice(FrappeTestCase):
                     )
                 invoice.db_set.assert_not_called()
                 invoice.submit.assert_called_once()
+
+    def test_a_fixed_amount_discount_sets_discount_amount_on_the_grand_total(self):
+        invoice = self._invoice(grand_total=250, net_total=250)
+        profile = MagicMock()
+        profile.custom_enable_discount = 1
+        with ExitStack() as stack:
+            stack.enter_context(patch(f"{MODULE}.frappe.get_doc", return_value=profile))
+            stack.enter_context(patch(f"{MODULE}._free_tables_if_no_open_invoices"))
+            self._run(
+                invoice,
+                [{"mode_of_payment": "Cash", "amount": 200}],
+                stack,
+                discount=50,
+                discount_type="amount",
+            )
+        self.assertEqual(invoice.discount_amount, 50)
+        self.assertEqual(invoice.additional_discount_percentage, 0)
+        self.assertEqual(invoice.apply_discount_on, "Grand Total")
+        invoice.submit.assert_called_once()
+
+    def test_a_fixed_amount_discount_above_the_bill_total_is_rejected(self):
+        invoice = self._invoice(grand_total=250, net_total=250)
+        profile = MagicMock()
+        profile.custom_enable_discount = 1
+        with ExitStack() as stack:
+            stack.enter_context(patch(f"{MODULE}.frappe.get_doc", return_value=profile))
+            stack.enter_context(patch(f"{MODULE}._free_tables_if_no_open_invoices"))
+            with self.assertRaises(frappe.ValidationError):
+                self._run(
+                    invoice,
+                    [{"mode_of_payment": "Cash", "amount": 200}],
+                    stack,
+                    discount=300,
+                    discount_type="amount",
+                )
+        invoice.submit.assert_not_called()
+        invoice.save.assert_not_called()
+
+    def test_a_fixed_amount_discount_on_a_profile_without_discounts_is_rejected(self):
+        invoice = self._invoice(grand_total=250, net_total=250)
+        profile = MagicMock()
+        profile.custom_enable_discount = 0
+        with ExitStack() as stack:
+            stack.enter_context(patch(f"{MODULE}.frappe.get_doc", return_value=profile))
+            with self.assertRaises(frappe.PermissionError):
+                self._run(
+                    invoice,
+                    [{"mode_of_payment": "Cash", "amount": 200}],
+                    stack,
+                    discount=50,
+                    discount_type="amount",
+                )
+        invoice.submit.assert_not_called()
+
+    def test_a_percentage_discount_clears_an_earlier_amount_discount(self):
+        invoice = self._invoice(discount_amount=40)
+        profile = MagicMock()
+        profile.custom_enable_discount = 1
+        with ExitStack() as stack:
+            stack.enter_context(patch(f"{MODULE}.frappe.get_doc", return_value=profile))
+            stack.enter_context(patch(f"{MODULE}._free_tables_if_no_open_invoices"))
+            self._run(
+                invoice,
+                [{"mode_of_payment": "Cash", "amount": 200}],
+                stack,
+                discount=20,
+                discount_type="percentage",
+            )
+        self.assertEqual(invoice.additional_discount_percentage, 20)
+        self.assertEqual(invoice.discount_amount, 0)
+
+    def test_a_legacy_caller_without_discount_type_leaves_discount_amount_alone(self):
+        invoice = self._invoice(discount_amount=40)
+        profile = MagicMock()
+        profile.custom_enable_discount = 1
+        with ExitStack() as stack:
+            stack.enter_context(patch(f"{MODULE}.frappe.get_doc", return_value=profile))
+            stack.enter_context(patch(f"{MODULE}._free_tables_if_no_open_invoices"))
+            self._run(
+                invoice,
+                [{"mode_of_payment": "Cash", "amount": 200}],
+                stack,
+                discount=20,
+            )
+        self.assertEqual(invoice.additional_discount_percentage, 20)
+        self.assertEqual(invoice.discount_amount, 40)
+
+    def test_a_new_caller_with_no_discount_clears_discount_amount(self):
+        invoice = self._invoice(discount_amount=40)
+        with ExitStack() as stack:
+            stack.enter_context(patch(f"{MODULE}._free_tables_if_no_open_invoices"))
+            self._run(
+                invoice,
+                [{"mode_of_payment": "Cash", "amount": 250}],
+                stack,
+                discount_type="percentage",
+            )
+        self.assertEqual(invoice.discount_amount, 0)
 
 
 class TestGetClosingUser(unittest.TestCase):
