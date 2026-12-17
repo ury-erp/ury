@@ -116,9 +116,9 @@ const TableCard = ({
       )}
     >
       <div className="flex flex-1 flex-col">
-        <div className="mb-3 flex items-start justify-between gap-1">
-          <div className="flex min-w-0 items-center gap-2">
-            <div className="shrink-0">
+        <div className="mb-2 flex items-start justify-between gap-1">
+          <div className="flex min-w-0 flex-1 items-start gap-2">
+            <div className="mt-1 hidden shrink-0 md:block">
               <TableShapeIcon
                 shape={table.table_shape || 'Rectangle'}
                 className={cn(
@@ -127,47 +127,14 @@ const TableCard = ({
                 )}
               />
             </div>
-            <span className="shrink-0 text-lg font-semibold text-gray-900" title={mergeGroupLabel ?? table.name}>
+            <span
+              className="min-w-0 flex-1 break-words text-lg font-semibold leading-tight text-gray-900"
+              title={mergeGroupLabel ?? table.name}
+            >
               {table.name}
             </span>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            {isOccupied ? (
-              <>
-                <Badge variant="warning" className="whitespace-nowrap">
-                  {t('tables.occupied')}
-                </Badge>
-                {isLockedByReservation && (
-                  <Badge
-                    variant="outline"
-                    className="whitespace-nowrap text-xs border-primary-200 bg-primary-100 text-primary-800 font-medium"
-                  >
-                    {t('tables.reserved_badge')}
-                  </Badge>
-                )}
-              </>
-            ) : isLockedByReservation ? (
-              <Badge
-                variant="outline"
-                className="whitespace-nowrap text-xs border-primary-200 bg-primary-100 text-primary-800 font-medium"
-              >
-                {t('tables.reserved_badge')}
-              </Badge>
-            ) : (
-              <Badge variant="success" className="whitespace-nowrap">
-                {t('tables.available')}
-              </Badge>
-            )}
-            {needsAttention && (
-              <span
-                role="img"
-                aria-label={t('tables.attention_badge_label')}
-                title={t('tables.attention_badge_tooltip', { minutes: attentionThresholdMinutes ?? 0 })}
-                className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold leading-none text-white"
-              >
-                !
-              </span>
-            )}
+          <div className="-me-2 -mt-1 shrink-0">
             <TableActionsMenu
               table={table}
               isOpen={menuOpen}
@@ -182,24 +149,55 @@ const TableCard = ({
           </div>
         </div>
 
-        <p
-          className={cn(
-            'mb-2 min-h-[1.25rem] truncate text-xs font-medium',
-            mergeGroupLabel && mergeGroupLabel !== table.name
-              ? 'text-primary-700'
-              : 'invisible'
+        <div className="mb-3 flex min-h-6 flex-wrap items-center gap-1">
+          {isOccupied ? (
+            <>
+              <Badge variant="warning" className="whitespace-nowrap">
+                {t('tables.occupied')}
+              </Badge>
+              {isLockedByReservation && (
+                <Badge
+                  variant="outline"
+                  className="whitespace-nowrap text-xs border-primary-200 bg-primary-100 text-primary-800 font-medium"
+                >
+                  {t('tables.reserved_badge')}
+                </Badge>
+              )}
+            </>
+          ) : isLockedByReservation ? (
+            <Badge
+              variant="outline"
+              className="whitespace-nowrap text-xs border-primary-200 bg-primary-100 text-primary-800 font-medium"
+            >
+              {t('tables.reserved_badge')}
+            </Badge>
+          ) : (
+            <Badge variant="success" className="whitespace-nowrap">
+              {t('tables.available')}
+            </Badge>
           )}
-          title={mergeGroupLabel ?? undefined}
-        >
-          {mergeGroupLabel && mergeGroupLabel !== table.name
-            ? t('tables.merged_with_list', { tables: mergeGroupLabel })
-            : ' '}
-        </p>
+          {needsAttention && (
+            <span
+              role="img"
+              aria-label={t('tables.attention_badge_label')}
+              title={t('tables.attention_badge_tooltip', { minutes: attentionThresholdMinutes ?? 0 })}
+              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold leading-none text-white"
+            >
+              !
+            </span>
+          )}
+        </div>
+
+        {mergeGroupLabel && mergeGroupLabel !== table.name && (
+          <p className="mb-2 break-words text-xs font-medium text-primary-700" title={mergeGroupLabel}>
+            {t('tables.merged_with_list', { tables: mergeGroupLabel })}
+          </p>
+        )}
 
         <div className="space-y-2 text-sm text-gray-700">
-          <div className="flex items-center justify-between">
-            <span className="font-medium">{t('tables.room')}</span>
-            <span>{table.restaurant_room}</span>
+          <div className="flex flex-col md:flex-row md:items-start md:justify-between md:gap-3">
+            <span className="shrink-0 font-medium">{t('tables.room')}</span>
+            <span className="min-w-0 break-words md:text-end">{table.restaurant_room}</span>
           </div>
           <div className="flex min-h-[1.25rem] items-center justify-between">
             <span className="font-medium">{t('tables.started_at')}</span>

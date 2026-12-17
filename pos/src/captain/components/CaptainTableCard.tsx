@@ -124,7 +124,7 @@ const CaptainTableCard = ({
       )}
     >
       <div className="flex items-start justify-between gap-2">
-        <span className="truncate text-lg font-bold" title={table.name}>
+        <span className="min-w-0 break-words text-lg font-bold" title={table.name}>
           {table.name}
         </span>
         <div className="flex shrink-0 items-center gap-1">
@@ -144,7 +144,7 @@ const CaptainTableCard = ({
 
       {hasMergePartners && (
         <span
-          className="mt-0.5 truncate text-xs font-medium opacity-80"
+          className="mt-0.5 break-words text-xs font-medium opacity-80"
           title={`Merged with ${mergePartners!.join(', ')}`}
         >
           + {mergePartners!.join(', ')}

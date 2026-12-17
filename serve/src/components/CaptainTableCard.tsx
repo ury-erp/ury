@@ -127,38 +127,15 @@ const CaptainTableCard = ({
         menuOpen ? 'z-20' : 'z-0'
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <span className="min-w-0 truncate text-xl font-bold leading-tight tracking-tight" title={table.name}>
+      <div className="flex items-start justify-between gap-1">
+        <span
+          className="min-w-0 flex-1 break-words text-lg font-bold leading-tight tracking-tight"
+          title={table.name}
+        >
           {table.name}
         </span>
-        <div className="flex shrink-0 items-center gap-1">
-          {needsAttention && (
-            <span
-              role="img"
-              aria-label={attentionLabel}
-              title={attentionLabel}
-              className="flex h-5 w-5 shrink-0 select-none items-center justify-center rounded-full bg-red-600 text-[11px] font-bold leading-none text-white"
-            >
-              !
-            </span>
-          )}
-          {printError && (
-            <button
-              type="button"
-              aria-label="Bill print failed. Show error"
-              title="Bill print failed"
-              onClick={(event) => {
-                event.stopPropagation()
-                onShowPrintError?.()
-              }}
-              onKeyDown={(event) => event.stopPropagation()}
-              className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-red-600"
-            >
-              <AlertCircle className="h-5 w-5" />
-            </button>
-          )}
-          {isBilled && <Lock className="h-5 w-5 shrink-0" aria-label="Billed / locked" />}
-          {showMenu && onMenuOpenChange && (
+        {showMenu && onMenuOpenChange && (
+          <div className="-me-2 -mt-1 shrink-0">
             <TableActionsMenu
               isOpen={menuOpen}
               onOpenChange={onMenuOpenChange}
@@ -172,13 +149,13 @@ const CaptainTableCard = ({
               showCaptainTransfer={showCaptainTransfer}
               labels={menuLabels}
             />
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       <p
         className={cn(
-          'mt-1 min-h-[1.25rem] truncate text-sm font-medium opacity-80',
+          'mt-1 min-h-[1.25rem] break-words text-sm font-medium opacity-80',
           hasMergePartners ? undefined : 'invisible'
         )}
         title={hasMergePartners ? `Merged with ${mergePartners!.join(', ')}` : undefined}
@@ -187,9 +164,43 @@ const CaptainTableCard = ({
       </p>
 
       <div className="mt-3 flex flex-1 flex-col justify-end gap-2">
-        <Badge variant={statusBadgeVariant} size="sm" className="w-fit max-w-full truncate text-xs">
-          {statusLabel}
-        </Badge>
+        <div className="flex min-h-6 items-center justify-between gap-2">
+          <Badge
+            variant={statusBadgeVariant}
+            size="sm"
+            className="min-w-0 w-fit max-w-full truncate text-xs"
+          >
+            {statusLabel}
+          </Badge>
+          <div className="flex shrink-0 items-center gap-1">
+            {needsAttention && (
+              <span
+                role="img"
+                aria-label={attentionLabel}
+                title={attentionLabel}
+                className="flex h-5 w-5 shrink-0 select-none items-center justify-center rounded-full bg-red-600 text-[11px] font-bold leading-none text-white"
+              >
+                !
+              </span>
+            )}
+            {printError && (
+              <button
+                type="button"
+                aria-label="Bill print failed. Show error"
+                title="Bill print failed"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onShowPrintError?.()
+                }}
+                onKeyDown={(event) => event.stopPropagation()}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-red-600"
+              >
+                <AlertCircle className="h-5 w-5" />
+              </button>
+            )}
+            {isBilled && <Lock className="h-5 w-5 shrink-0" aria-label="Billed / locked" />}
+          </div>
+        </div>
 
         <span
           className={cn(
