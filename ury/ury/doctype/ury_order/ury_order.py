@@ -2,7 +2,6 @@
 # For license information, please see license.txt
 
 import json
-from collections import defaultdict
 
 import functools
 
@@ -611,10 +610,9 @@ def _copy_invoice_item_fields(item_row, qty):
         # NOT fall back to its own row name: `_previous_line_snapshot` no
         # longer falls back to `name` either (see B02b), so a name-derived
         # key here would be a bogus, client-unmatchable value that also
-        # poisons `_backfill_previous_line_keys`'s `claimed` set for any
-        # sibling row of the same item_code -- leaving `None` lets the
-        # split invoice's own backfill logic rescue it on the next sync,
-        # the same way an un-split legacy invoice already gets rescued.
+        # stops `_align_line_keys` from adopting the client's key for this
+        # row -- leaving `None` lets the split invoice's own alignment rescue
+        # it on the next sync, the same way an un-split legacy invoice does.
         reservation_line_key=item_row.get("reservation_line_key") or None,
     )
 
@@ -1855,6 +1853,7 @@ def _previous_line_snapshot(invoice_items):
                 "item_name": item.item_name,
                 "qty": item.qty,
                 "comments": "",
+                "saved_comment": item.get("comment") or "",
             }
         )
     return snapshot
@@ -1884,44 +1883,104 @@ def _normalize_current_line_keys(items):
     return items
 
 
-def _backfill_previous_line_keys(previous_items, current_items):
-    """Legacy bridge for orders placed BEFORE line keys were persisted.
+def _align_line_keys(previous_items, current_items):
+    """Give each saved line and its client line one shared `reservation_line_key`.
 
-    Such an invoice's saved rows have no `reservation_line_key`, while the
-    client now sends one for every cart line. Without this, the first edit of
-    a pre-existing order would still diff as remove+add.
+    Clients send different keys for the same saved line (Serve saves
+    "ITEM|||15||0", POS Orders > Edit sends "ITEM-default-no-addons"), and
+    desk rows send no key. Unless the keys agree, an unchanged line diffs as
+    "old line removed + new line added" and its KOT is repeated.
 
-    Adoption is deliberately conservative: a previous unkeyed row inherits a
-    current line's key ONLY when that item_code has exactly one unkeyed
-    previous row and exactly one current line whose key is not already
-    claimed by a keyed previous row. Anything ambiguous (two lines of the
-    same item_code with different comments/courses) is left unkeyed and falls
-    through to context/occurrence matching, so this can never fuse two
-    genuinely distinct lines into one.
+    Matching runs per item_code, in passes. A row matched in one pass is not
+    used by a later pass:
+      1. same non-empty key on both sides: already aligned, left as is.
+      2. same comment: each remaining client line takes the first remaining
+         saved line with an equal comment.
+      3. no key sent: each remaining keyless client line takes the first
+         remaining saved line.
+      4. legacy: an item_code with exactly one saved line without a key and
+         exactly one keyed client line left over pairs those two.
+    A matched pair shares the saved line's key, else the client's key, else a
+    new hash. A keyed client line whose comment matches no remaining saved
+    line stays unmatched on purpose, so a changed instruction shows as a
+    cancel plus a new line.
+
+    Mutates both lists in place and returns (previous_items, current_items).
     """
-    claimed = {p.get("reservation_line_key") for p in previous_items if p.get("reservation_line_key")}
+    previous_items = previous_items or []
+    current_items = current_items or []
+    item_codes = {p.get("item_code") for p in previous_items} | {
+        _client_item_code(c) for c in current_items
+    }
+    for item_code in sorted(code for code in item_codes if code):
+        prev_rows = [p for p in previous_items if p.get("item_code") == item_code]
+        cur_rows = [c for c in current_items if _client_item_code(c) == item_code]
+        for prev, cur in _pair_item_rows(prev_rows, cur_rows):
+            key = _key_of(prev) or _key_of(cur) or frappe.generate_hash(length=10)
+            prev["reservation_line_key"] = key
+            cur["reservation_line_key"] = key
+    return previous_items, current_items
 
-    unkeyed_previous = defaultdict(list)
-    for prev in previous_items:
-        if not prev.get("reservation_line_key"):
-            unkeyed_previous[prev.get("item_code")].append(prev)
 
-    if not unkeyed_previous:
-        return previous_items
+def _pair_item_rows(prev_rows, cur_rows):
+    """Return (saved row, client row) pairs for one item_code; see `_align_line_keys`."""
+    # Pass 1: keys present on both sides are already aligned.
+    shared = {_key_of(p) for p in prev_rows if _key_of(p)} & {_key_of(c) for c in cur_rows if _key_of(c)}
+    free_prev = [p for p in prev_rows if _key_of(p) not in shared]
+    free_cur = [c for c in cur_rows if _key_of(c) not in shared]
+    pairs = []
 
-    available_current = defaultdict(list)
-    for cur in current_items or []:
-        key = cur.get("reservation_line_key")
-        if not key or key in claimed:
-            continue
-        available_current[cur.get("item") or cur.get("item_code")].append(key)
+    # Pass 2: same comment.
+    unmatched_cur = []
+    for cur in free_cur:
+        saved, free_prev = _take_first(free_prev, lambda p: _saved_comment(p) == _client_comment(cur))
+        if saved is None:
+            unmatched_cur.append(cur)
+        else:
+            pairs.append((saved, cur))
+    free_cur = unmatched_cur
 
-    for item_code, prev_rows in unkeyed_previous.items():
-        candidates = available_current.get(item_code) or []
-        if len(prev_rows) == 1 and len(candidates) == 1:
-            prev_rows[0]["reservation_line_key"] = candidates[0]
+    # Pass 3: client sent no key.
+    unmatched_cur = []
+    for cur in free_cur:
+        if _key_of(cur) or not free_prev:
+            unmatched_cur.append(cur)
+        else:
+            pairs.append((free_prev.pop(0), cur))
+    free_cur = unmatched_cur
 
-    return previous_items
+    # Pass 4: legacy saved row without a key, one keyed client line left.
+    unkeyed_saved = [p for p in prev_rows if not _key_of(p)]
+    keyed_client = [c for c in free_cur if _key_of(c)]
+    if len(unkeyed_saved) == 1 and len(keyed_client) == 1:
+        if any(p is unkeyed_saved[0] for p in free_prev):
+            pairs.append((unkeyed_saved[0], keyed_client[0]))
+
+    return pairs
+
+
+def _take_first(rows, predicate):
+    """Return (first row matching `predicate` or None, the other rows)."""
+    for index, row in enumerate(rows):
+        if predicate(row):
+            return row, rows[:index] + rows[index + 1 :]
+    return None, rows
+
+
+def _key_of(row):
+    return row.get("reservation_line_key")
+
+
+def _client_item_code(row):
+    return row.get("item") or row.get("item_code")
+
+
+def _saved_comment(row):
+    return str(row.get("saved_comment") or "").strip()
+
+
+def _client_comment(row):
+    return str(row.get("comment") or row.get("comments") or "").strip()
 
 
 def _resolve_order_type_change(invoice_name, order_type, posprofile):
@@ -2327,7 +2386,7 @@ def sync_order(
     # AND so a quantity change on an existing line matches its own previous
     # line instead of diffing as remove+add (B02b).
     items = _normalize_current_line_keys(items)
-    past_item = _backfill_previous_line_keys(past_item, items)
+    past_item, items = _align_line_keys(past_item, items)
 
     # Reduction/removal permission: gate any decrease in a previously-sent
     # item's quantity (including full removal) by POS Profile `remove_items`,

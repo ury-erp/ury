@@ -10,7 +10,7 @@ from unittest.mock import patch, MagicMock
 
 from ury.ury.doctype.ury_order.ury_order import cancel_order, sync_order, price_items_for_invoice, reconcile_order_reservations, _resolve_or_create_pos_invoice, split_bill
 from ury.ury.doctype.ury_order.ury_order import (
-    _backfill_previous_line_keys,
+    _align_line_keys,
     _normalize_current_line_keys,
     _previous_line_snapshot,
 )
@@ -2465,9 +2465,9 @@ class TestSplitBillReservations(FrappeTestCase):
         # row (like item_a here, built with reservation_line_key=None) is
         # left None on the new invoice too, rather than being given a
         # bogus name-derived key that a client can never match and that
-        # would poison _backfill_previous_line_keys' claimed set for any
-        # sibling row of the same item_code. The split invoice's own
-        # backfill logic is expected to rescue it on the next real sync,
+        # would stop _align_line_keys from adopting the client's key for
+        # this row. The split invoice's own alignment is expected to rescue
+        # it on the next real sync,
         # the same way an un-split legacy invoice already gets rescued --
         # that rescue path isn't exercised by split_bill()'s mocked
         # reconcile_order_reservations() call here, so both this row-level
@@ -2751,8 +2751,32 @@ class TestSyncOrderLineIdentity(unittest.TestCase):
         rows and the client's payload, returning (past_item, items)."""
         past_item = _previous_line_snapshot(invoice_items)
         items = _normalize_current_line_keys(client_items)
-        past_item = _backfill_previous_line_keys(past_item, items)
+        past_item, items = _align_line_keys(past_item, items)
         return past_item, items
+
+    def _kot_lines(self, previous, current):
+        """Return (new, cancelled) item_code -> qty, as kot_execute derives them.
+
+        Same comparison as kot_execute: a line whose qty rose, or whose key is
+        new, is new; a line whose qty fell, or whose key is gone, is cancelled.
+        """
+        from frappe.utils import flt
+        from ury.ury.api.ury_kot_generate import _line_keyed_items
+
+        previous_lines = _line_keyed_items(previous)
+        current_lines = _line_keyed_items(current)
+        new, cancelled = {}, {}
+        for key, cur in current_lines.items():
+            prev_qty = flt(previous_lines[key]["qty"]) if key in previous_lines else 0
+            delta = flt(cur["qty"]) - prev_qty
+            if delta > 0:
+                new[cur["item_code"]] = new.get(cur["item_code"], 0) + delta
+            elif delta < 0:
+                cancelled[cur["item_code"]] = cancelled.get(cur["item_code"], 0) - delta
+        for key, prev in previous_lines.items():
+            if key not in current_lines:
+                cancelled[prev["item_code"]] = cancelled.get(prev["item_code"], 0) + flt(prev["qty"])
+        return new, cancelled
 
     # --- snapshot / normalization units -------------------------------
 
@@ -2871,10 +2895,9 @@ class TestSyncOrderLineIdentity(unittest.TestCase):
         self.assertEqual(removed, {})
         self.assertEqual(list(changed.values()), [1])
 
-    def test_legacy_backfill_refuses_ambiguous_same_item_lines(self):
-        """Two unkeyed previous lines of one item_code cannot be attributed
-        to specific client lines, so neither may adopt a key -- guessing
-        would silently fuse two distinct kitchen lines."""
+    def test_legacy_same_item_lines_adopt_their_keys_by_comment(self):
+        """Two unkeyed previous lines of one item_code whose comments match
+        client lines one-to-one adopt those lines' keys."""
         previous, _ = self._sync(
             [
                 _FakeInvoiceItem("ITEM-ROW-1", "Biryani", "Biryani", 1, None, comment="less spicy"),
@@ -2885,7 +2908,156 @@ class TestSyncOrderLineIdentity(unittest.TestCase):
                 {"item": "Biryani", "qty": 1, "comment": "extra spicy", "reservation_line_key": "LINE-B"},
             ],
         )
+        self.assertEqual([p["reservation_line_key"] for p in previous], ["LINE-A", "LINE-B"])
+
+    def test_legacy_same_item_lines_adopt_nothing_when_comments_differ(self):
+        """Two unkeyed previous lines of one item_code with comments that match
+        no client line cannot be attributed, so neither may adopt a key --
+        guessing would silently fuse two distinct kitchen lines."""
+        previous, _ = self._sync(
+            [
+                _FakeInvoiceItem("ITEM-ROW-1", "Biryani", "Biryani", 1, None, comment="less spicy"),
+                _FakeInvoiceItem("ITEM-ROW-2", "Biryani", "Biryani", 1, None, comment="extra spicy"),
+            ],
+            [
+                {"item": "Biryani", "qty": 1, "comment": "no salt", "reservation_line_key": "LINE-A"},
+                {"item": "Biryani", "qty": 1, "comment": "no onion", "reservation_line_key": "LINE-B"},
+            ],
+        )
         self.assertEqual([p["reservation_line_key"] for p in previous], [None, None])
+
+    # --- client key formats and comment-based alignment ----------------
+
+    def test_serve_saved_keys_are_kept_when_client_sends_pos_keys(self):
+        """Serve saves "ITEM|||15||0"; POS Orders > Edit sends "ITEM-default-no-addons".
+        Unchanged lines must not be repeated on the KOT."""
+        previous, current = self._sync(
+            [
+                _FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "LATTE|||15||0"),
+                _FakeInvoiceItem("ITEM-ROW-2", "CAPP", "CAPP", 1, "CAPP|||15||0"),
+            ],
+            [
+                {"item": "LATTE", "qty": 1, "reservation_line_key": "LATTE-default-no-addons"},
+                {"item": "CAPP", "qty": 1, "reservation_line_key": "CAPP-default-no-addons"},
+                {"item": "TEA", "qty": 1, "reservation_line_key": "TEA-default-no-addons"},
+            ],
+        )
+        self.assertEqual(current[0]["reservation_line_key"], "LATTE|||15||0")
+        self.assertEqual(self._kot_lines(previous, current), ({"TEA": 1}, {}))
+
+    def test_quantity_increase_with_pos_key_is_a_kot_delta(self):
+        previous, current = self._sync(
+            [_FakeInvoiceItem("ITEM-ROW-1", "TOAST", "TOAST", 1, "TOAST|||15||0")],
+            [{"item": "TOAST", "qty": 2, "reservation_line_key": "TOAST-default-no-addons"}],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({"TOAST": 1}, {}))
+
+    def test_quantity_decrease_with_pos_key_is_a_cancel_delta(self):
+        previous, current = self._sync(
+            [_FakeInvoiceItem("ITEM-ROW-1", "TOAST", "TOAST", 3, "TOAST|||15||0")],
+            [{"item": "TOAST", "qty": 1, "reservation_line_key": "TOAST-default-no-addons"}],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({}, {"TOAST": 2}))
+
+    def test_pos_saved_keys_with_keyless_client_rows_are_not_repeated(self):
+        previous, current = self._sync(
+            [
+                _FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "LATTE-default-no-addons"),
+                _FakeInvoiceItem("ITEM-ROW-2", "CAPP", "CAPP", 1, "CAPP-default-no-addons"),
+            ],
+            [
+                {"item": "LATTE", "qty": 1},
+                {"item": "CAPP", "qty": 1},
+                {"item": "TEA", "qty": 1},
+            ],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({"TEA": 1}, {}))
+
+    def test_keyless_client_rows_keep_comment_matched_lines(self):
+        previous, current = self._sync(
+            [
+                _FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, None, comment="hot"),
+                _FakeInvoiceItem("ITEM-ROW-2", "CAPP", "CAPP", 1, None),
+            ],
+            [
+                {"item": "LATTE", "qty": 1, "comment": "hot"},
+                {"item": "CAPP", "qty": 1},
+                {"item": "TEA", "qty": 1},
+            ],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({"TEA": 1}, {}))
+
+    def test_desk_form_rows_with_only_a_name_are_not_repeated(self):
+        """Desk rows carry a `name` but no key; a name is never a line identity."""
+        previous, current = self._sync(
+            [
+                _FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, None),
+                _FakeInvoiceItem("ITEM-ROW-2", "CAPP", "CAPP", 1, None),
+            ],
+            [
+                {"item": "LATTE", "qty": 1, "name": "r1"},
+                {"item": "CAPP", "qty": 1, "name": "r2"},
+                {"item": "TEA", "qty": 1, "name": "r3"},
+            ],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({"TEA": 1}, {}))
+
+    def test_client_sending_only_one_of_two_lines_cancels_only_the_other(self):
+        previous, current = self._sync(
+            [
+                _FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "LATTE|||15||0"),
+                _FakeInvoiceItem("ITEM-ROW-2", "CAPP", "CAPP", 1, "CAPP|||15||0"),
+            ],
+            [{"item": "LATTE", "qty": 1, "reservation_line_key": "LATTE-default-no-addons"}],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({}, {"CAPP": 1}))
+
+    def test_same_item_lines_match_by_comment_regardless_of_client_order(self):
+        previous, current = self._sync(
+            [
+                _FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "A", comment="hot"),
+                _FakeInvoiceItem("ITEM-ROW-2", "LATTE", "LATTE", 1, "B", comment="iced"),
+            ],
+            [
+                {"item": "LATTE", "qty": 1, "comment": "iced", "reservation_line_key": "X"},
+                {"item": "LATTE", "qty": 2, "comment": "hot", "reservation_line_key": "Y"},
+            ],
+        )
+        self.assertEqual(current[0]["reservation_line_key"], "B")
+        self.assertEqual(current[1]["reservation_line_key"], "A")
+        self.assertEqual(self._kot_lines(previous, current), ({"LATTE": 1}, {}))
+
+    def test_changed_instruction_on_a_same_item_line_is_cancel_plus_new(self):
+        previous, current = self._sync(
+            [_FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "A", comment="hot")],
+            [{"item": "LATTE", "qty": 1, "comment": "iced", "reservation_line_key": "B"}],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({"LATTE": 1}, {"LATTE": 1}))
+
+    def test_same_key_with_changed_comment_keeps_todays_behaviour(self):
+        previous, current = self._sync(
+            [_FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "A", comment="hot")],
+            [{"item": "LATTE", "qty": 1, "comment": "iced", "reservation_line_key": "A"}],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({}, {}))
+
+    def test_added_second_line_of_the_same_item_is_a_new_line(self):
+        previous, current = self._sync(
+            [_FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "LATTE|||15||0")],
+            [
+                {"item": "LATTE", "qty": 1, "reservation_line_key": "LATTE|||15||0"},
+                {"item": "LATTE", "qty": 1, "reservation_line_key": "LATTE-default-no-addons"},
+            ],
+        )
+        self.assertEqual(self._kot_lines(previous, current), ({"LATTE": 1}, {}))
+
+    def test_keyless_client_row_without_comment_keeps_the_saved_line_key(self):
+        previous, current = self._sync(
+            [_FakeInvoiceItem("ITEM-ROW-1", "LATTE", "LATTE", 1, "A", comment="hot")],
+            [{"item": "LATTE", "qty": 1}],
+        )
+        self.assertEqual(current[0]["reservation_line_key"], "A")
+        self.assertEqual(self._kot_lines(previous, current), ({}, {}))
 
     def test_legacy_backfill_never_steals_a_key_already_held_by_another_line(self):
         previous, _ = self._sync(
