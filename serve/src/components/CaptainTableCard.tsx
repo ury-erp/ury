@@ -164,14 +164,7 @@ const CaptainTableCard = ({
       </p>
 
       <div className="mt-3 flex flex-1 flex-col justify-end gap-2">
-        <div className="flex min-h-6 items-center justify-between gap-2">
-          <Badge
-            variant={statusBadgeVariant}
-            size="sm"
-            className="min-w-0 w-fit max-w-full truncate text-xs"
-          >
-            {statusLabel}
-          </Badge>
+        <div className="flex min-h-6 items-center justify-end gap-2">
           <div className="flex shrink-0 items-center gap-1">
             {needsAttention && (
               <span
@@ -200,6 +193,13 @@ const CaptainTableCard = ({
             )}
             {isBilled && <Lock className="h-5 w-5 shrink-0" aria-label="Billed / locked" />}
           </div>
+          <Badge
+            variant={statusBadgeVariant}
+            size="sm"
+            className="min-w-0 w-fit max-w-full truncate text-xs"
+          >
+            {statusLabel}
+          </Badge>
         </div>
 
         <span

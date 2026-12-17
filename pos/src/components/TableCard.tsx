@@ -149,7 +149,17 @@ const TableCard = ({
           </div>
         </div>
 
-        <div className="mb-3 flex min-h-6 flex-wrap items-center gap-1">
+        <div className="mb-3 flex min-h-6 flex-wrap items-center justify-end gap-1">
+          {needsAttention && (
+            <span
+              role="img"
+              aria-label={t('tables.attention_badge_label')}
+              title={t('tables.attention_badge_tooltip', { minutes: attentionThresholdMinutes ?? 0 })}
+              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold leading-none text-white"
+            >
+              !
+            </span>
+          )}
           {isOccupied ? (
             <>
               <Badge variant="warning" className="whitespace-nowrap">
@@ -175,16 +185,6 @@ const TableCard = ({
             <Badge variant="success" className="whitespace-nowrap">
               {t('tables.available')}
             </Badge>
-          )}
-          {needsAttention && (
-            <span
-              role="img"
-              aria-label={t('tables.attention_badge_label')}
-              title={t('tables.attention_badge_tooltip', { minutes: attentionThresholdMinutes ?? 0 })}
-              className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-red-500 text-[10px] font-bold leading-none text-white"
-            >
-              !
-            </span>
           )}
         </div>
 
