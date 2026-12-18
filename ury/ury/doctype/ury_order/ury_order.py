@@ -9,6 +9,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt, get_datetime
+from erpnext.accounts.doctype.pricing_rule.utils import apply_pricing_rule_on_transaction
 from erpnext.controllers.queries import item_query
 from ury.ury_pos.api import getBranch, getBranchRoom, getRoom, posOpening
 from ury.ury.utils.branch_settings import (
@@ -3020,6 +3021,104 @@ def _check_discount_allowed(pos_prof):
         frappe.throw(_("Not permitted to apply discounts"), frappe.PermissionError)
 
 
+def _check_discount_limit(pos_prof, discount_amount, discount_percentage):
+    """Enforce the POS Profile Max Discount % and Max Discount Amount (0 = no limit).
+
+    Applies to the cashier's manual discount only; pricing rule discounts are
+    not counted.
+    """
+    max_pct = flt(pos_prof.get("custom_max_discount_percentage"))
+    max_amount = flt(pos_prof.get("custom_max_discount_amount"))
+    if max_pct and flt(discount_percentage, 2) > max_pct:
+        frappe.throw(
+            _("Discount {0}% is above the limit of {1}% on POS Profile {2}.").format(
+                flt(discount_percentage, 2), max_pct, pos_prof.name
+            ),
+            title=_("Discount Limit"),
+        )
+    if max_amount and flt(discount_amount, 2) > max_amount:
+        frappe.throw(
+            _("Discount {0} is above the limit of {1} on POS Profile {2}.").format(
+                frappe.format_value(flt(discount_amount, 2), {"fieldtype": "Currency", "options": pos_prof.get("currency")}),
+                frappe.format_value(max_amount, {"fieldtype": "Currency", "options": pos_prof.get("currency")}),
+                pos_prof.name,
+            ),
+            title=_("Discount Limit"),
+        )
+
+
+def _apply_transaction_pricing_rules(invoice):
+    """Apply transaction-level Pricing Rules to the in-memory invoice, as ERPNext's
+    validate does on save, and return the names of those that apply.
+
+    ERPNext does not apply them when an order is first inserted, only on later
+    saves, so the stored rows alone can miss a rule. Whatever applies here
+    replaces any manual invoice discount when the invoice is saved.
+    """
+    if invoice.get("ignore_pricing_rule"):
+        return []
+    apply_pricing_rule_on_transaction(invoice)
+    rules = _transaction_pricing_rules(invoice)
+    if rules and flt(invoice.get("additional_discount_percentage")):
+        # ERPNext only overwrites the fields a rule sets, and a percentage wins over
+        # an amount. Clear a manual percentage left on the invoice when no applied
+        # rule sets one, so the rule's amount is what is charged.
+        rule_sets_percentage = frappe.get_all(
+            "Pricing Rule",
+            filters={"name": ["in", rules], "discount_percentage": [">", 0]},
+            limit=1,
+            pluck="name",
+        )
+        if not rule_sets_percentage:
+            invoice.additional_discount_percentage = 0
+            # Apply again so the rule's amount replaces the one computed from the percentage
+            apply_pricing_rule_on_transaction(invoice)
+    return rules
+
+
+def _matches_rule_discount(invoice, value, discount_type):
+    """True when a manual discount value is the discount a pricing rule already set."""
+    value = flt(value)
+    discount_amount = flt(invoice.get("discount_amount"))
+    if discount_type == "amount":
+        return abs(value - discount_amount) < 0.01
+    if abs(value - flt(invoice.get("additional_discount_percentage"))) < 0.01:
+        return True
+    # Older clients send an amount rule's discount back as an effective percentage
+    base = flt(invoice.get("grand_total")) + discount_amount
+    return bool(base) and abs(value - discount_amount * 100 / base) < 0.01
+
+
+def _transaction_pricing_rules(invoice):
+    """Transaction-level Pricing Rules recorded on the invoice (rows without an item)."""
+    if invoice.get("ignore_pricing_rule"):
+        return []
+    return sorted(
+        {
+            d.pricing_rule
+            for d in invoice.get("pricing_rules") or []
+            if d.pricing_rule and not d.get("item_code") and not d.get("child_docname")
+        }
+    )
+
+
+@frappe.whitelist()
+def get_invoice_discount_state(invoice):
+    """Discount state of a POS Invoice for the payment dialog.
+
+    Transaction pricing rules are evaluated in memory (nothing is saved), so the
+    dialog shows the discount the invoice will carry when it is paid.
+    """
+    doc = frappe.get_doc("POS Invoice", invoice)
+    doc.check_permission("read")
+    rules = _apply_transaction_pricing_rules(doc)
+    return {
+        "pricing_rules": rules,
+        "additional_discount_percentage": flt(doc.get("additional_discount_percentage")),
+        "discount_amount": flt(doc.get("discount_amount")),
+    }
+
+
 # Method for URY POS
 @frappe.whitelist()
 def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1, discountType=None):
@@ -3037,8 +3136,21 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
     closing_user = _get_closing_user(pos_prof)
     invoice.company = pos_prof.company
     invoice.currency = pos_prof.currency
-    
-    if additionalDiscount and discount_type == "amount":
+
+    rules = _apply_transaction_pricing_rules(invoice)
+    if rules:
+        # A transaction-level Pricing Rule sets the invoice discount and ERPNext
+        # re-applies it on save. A manual discount equal to the rule's (a client
+        # sending back its prefilled value) is accepted; a different one is refused
+        # so the payment is not worked out on a discount that will not be charged.
+        if additionalDiscount and not _matches_rule_discount(invoice, additionalDiscount, discount_type):
+            frappe.throw(
+                _("Pricing Rule {0} sets the discount on this invoice, so a manual discount cannot be applied.").format(
+                    ", ".join(rules)
+                ),
+                title=_("Discount Limit"),
+            )
+    elif additionalDiscount and discount_type == "amount":
         _check_discount_allowed(pos_prof)
         # Fixed-amount invoice discount: a standard ERPNext discount_amount,
         # applied on the POS Profile's "Apply Discount On".
@@ -3055,6 +3167,11 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
                     additionalDiscount, discount_base
                 )
             )
+        _check_discount_limit(
+            pos_prof,
+            flt(additionalDiscount),
+            flt(additionalDiscount) * 100 / discount_base if discount_base else 100,
+        )
         invoice.discount_amount = flt(additionalDiscount)
     elif additionalDiscount:
         discount_val = frappe.utils.flt(additionalDiscount)
@@ -3065,6 +3182,8 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
         if discountType:
             # New POS clients: a percentage replaces any earlier amount discount.
             invoice.discount_amount = 0
+        invoice.calculate_taxes_and_totals()
+        _check_discount_limit(pos_prof, invoice.get("discount_amount"), discount_val)
     else:
         invoice.additional_discount_percentage = 0
         if discountType:
