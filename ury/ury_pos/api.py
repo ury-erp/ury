@@ -2,7 +2,7 @@ import frappe
 import json
 from frappe import _
 from datetime import date, datetime, timedelta
-from frappe.utils import validate_phone_number
+from frappe.utils import flt, validate_phone_number
 
 from ury.ury_pos.default_customer import get_default_customer_config
 from ury.ury.utils.branch_settings import get_branch_menu
@@ -824,6 +824,8 @@ def getPosProfile():
         "paid_limit":paid_limit,
         "disable_rounded_total":disable_rounded_total,
         "enable_discount":enable_discount,
+        "max_discount_percentage": flt(pos_profiles.get("custom_max_discount_percentage")),
+        "max_discount_amount": flt(pos_profiles.get("custom_max_discount_amount")),
         "multiple_cashier":multiple_cashier,
         "owner":owner,
         "edit_order_type":edit_order_type,
