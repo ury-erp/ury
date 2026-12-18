@@ -2926,13 +2926,13 @@ DISCOUNT_ALLOWED_ROLES = frozenset(
 MAX_DISCOUNT_PERCENTAGE = 100
 
 
-def _validate_additional_discount(additional_discount, pos_profile):
+def _validate_additional_discount(additional_discount, pos_profile, discount_type="percentage"):
     """Server-side authorization for the discount applied in make_invoice.
 
     The client-side gate (POS Profile "Enable Discount" checkbox) is only a
     UI convenience; this check is authoritative. Returns the sanitized
-    discount percentage (0 when no discount is applied). Raises before any
-    invoice state is mutated on failure.
+    discount value (a percentage or an amount, per `discount_type`; 0 when no
+    discount is applied). Raises before any invoice state is mutated on failure.
     """
     if additional_discount in (None, ""):
         return 0
@@ -2948,6 +2948,9 @@ def _validate_additional_discount(additional_discount, pos_profile):
     if discount <= 0:
         return 0
 
+    if discount_type not in ("percentage", "amount"):
+        frappe.throw(_("Invalid discount type: {0}").format(discount_type), frappe.ValidationError)
+
     profile = frappe.get_doc("POS Profile", pos_profile)
 
     if not profile.custom_enable_discount:
@@ -2956,7 +2959,7 @@ def _validate_additional_discount(additional_discount, pos_profile):
             frappe.PermissionError,
         )
 
-    if discount > MAX_DISCOUNT_PERCENTAGE:
+    if discount_type == "percentage" and discount > MAX_DISCOUNT_PERCENTAGE:
         frappe.throw(
             _("Discount of {0}% exceeds the maximum allowed discount of {1}%.").format(
                 discount, MAX_DISCOUNT_PERCENTAGE
@@ -3007,11 +3010,22 @@ def _set_closing_owner(invoice, closing_user):
         invoice.db_set("owner", closing_user, update_modified=False)
 
 
+def _check_discount_allowed(pos_prof):
+    if not pos_prof.get("allow_discount_change") and not pos_prof.get("custom_enable_discount"):
+        frappe.throw(_("Discount is not allowed for this POS Profile"))
+
+    allowed_roles = {"Administrator", "System Manager", "URY Admin", "URY Manager", "URY Cashier"}
+    user_roles = set(frappe.get_roles(frappe.session.user))
+    if not allowed_roles.intersection(user_roles):
+        frappe.throw(_("Not permitted to apply discounts"), frappe.PermissionError)
+
+
 # Method for URY POS
 @frappe.whitelist()
-def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1):
+def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1, discountType=None):
     submit_invoice = frappe.utils.cint(submit_invoice) if submit_invoice is not None else 1
-    additionalDiscount = _validate_additional_discount(additionalDiscount, pos_profile)
+    discount_type = (discountType or "percentage").strip().lower()
+    additionalDiscount = _validate_additional_discount(additionalDiscount, pos_profile, discount_type)
 
     order_type =  invoice_name = frappe.get_value("POS Invoice",invoice , "order_type")
     invoice = get_order_invoice(table, invoice, order_type, "Payments")
@@ -3024,23 +3038,39 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
     invoice.company = pos_prof.company
     invoice.currency = pos_prof.currency
     
-    if additionalDiscount:
+    if additionalDiscount and discount_type == "amount":
+        _check_discount_allowed(pos_prof)
+        # Fixed-amount invoice discount: a standard ERPNext discount_amount,
+        # applied on the POS Profile's "Apply Discount On".
+        invoice.additional_discount_percentage = 0
+        invoice.discount_amount = 0
+        invoice.apply_discount_on = pos_prof.get("apply_discount_on") or "Grand Total"
+        invoice.calculate_taxes_and_totals()
+        discount_base = flt(
+            invoice.net_total if invoice.apply_discount_on == "Net Total" else invoice.grand_total
+        )
+        if flt(additionalDiscount) > discount_base:
+            frappe.throw(
+                _("Discount amount {0} cannot be more than the bill total {1}.").format(
+                    additionalDiscount, discount_base
+                )
+            )
+        invoice.discount_amount = flt(additionalDiscount)
+    elif additionalDiscount:
         discount_val = frappe.utils.flt(additionalDiscount)
         if discount_val < 0 or discount_val > 100:
             frappe.throw(_("Discount percentage must be between 0 and 100"))
-        
-        if not pos_prof.get("allow_discount_change") and not pos_prof.get("custom_enable_discount"):
-            frappe.throw(_("Discount is not allowed for this POS Profile"))
-        
-        allowed_roles = {"Administrator", "System Manager", "URY Admin", "URY Manager", "URY Cashier"}
-        user_roles = set(frappe.get_roles(frappe.session.user))
-        if not allowed_roles.intersection(user_roles):
-            frappe.throw(_("Not permitted to apply discounts"), frappe.PermissionError)
-
+        _check_discount_allowed(pos_prof)
         invoice.additional_discount_percentage = discount_val
+        if discountType:
+            # New POS clients: a percentage replaces any earlier amount discount.
+            invoice.discount_amount = 0
     else:
         invoice.additional_discount_percentage = 0
-        
+        if discountType:
+            # New POS clients send discountType; no discount clears an earlier amount.
+            invoice.discount_amount = 0
+
     invoice.calculate_taxes_and_totals()
 
     invoice.set("payments", [])
