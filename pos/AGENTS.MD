@@ -58,7 +58,8 @@ pos/
 │   │   ├── MenuList.tsx      # Grid of MenuCard items
 │   │   ├── MenuCard.tsx      # Single menu item card
 │   │   ├── OrderPanel.tsx    # Right panel: cart, totals, submit
-│   │   ├── PaymentDialog.tsx # Split-payment modal
+│   │   ├── PaymentDialog.tsx # Split-payment modal (hosts LoyaltyPanel when Happiol is installed)
+│   │   ├── LoyaltyPanel.tsx  # Optional Happiol loyalty at the bill: member lookup, balance, earn preview, redeem / remove points
 │   │   ├── ProductDialog.tsx # Item variant/add-on customisation modal
 │   │   ├── CustomerSelect.tsx# Customer search + new customer form
 │   │   ├── OrderTypeSelect.tsx # Dine In / Takeaway / Aggregators toggle
@@ -87,6 +88,7 @@ pos/
 │   │   ├── order-api.ts      # syncOrder, cancelOrder, getTableOrder
 │   │   ├── payment-api.ts    # getPaymentModes
 │   │   ├── invoice-api.ts    # printInvoice, makePayment
+│   │   ├── loyalty-api.ts    # happiol.integrations.ury.cashier_api wrappers + pure helpers (used only when frappe.boot.happiol_installed)
 │   │   ├── pos-profile-api.ts# getCombinedPosProfile, getCurrencyInfo
 │   │   ├── pos-opening-api.ts# checkPOSOpening
 │   │   ├── customer-api.ts   # searchCustomers, addCustomer
