@@ -81,6 +81,8 @@ export const Header: React.FC = () => {
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [userInfo, setUserInfo] = useState({ fullName: 'Admin User', email: 'admin@urypos.com' });
+  // "Open POS" only for people the POS lets in; others would land on its Access Denied card.
+  const [canOpenPos, setCanOpenPos] = useState(false);
 
   const userMenuRef = useRef<HTMLDivElement>(null);
   const branchMenuRef = useRef<HTMLDivElement>(null);
@@ -121,6 +123,18 @@ export const Header: React.FC = () => {
       }
     };
     fetchUser();
+  }, []);
+
+  useEffect(() => {
+    const fetchCanOpenPos = async () => {
+      try {
+        const res = await call.get('ury.ury.api.session_user.can_open_pos');
+        setCanOpenPos(Boolean(res?.message));
+      } catch {
+        setCanOpenPos(false);
+      }
+    };
+    fetchCanOpenPos();
   }, []);
 
   useEffect(() => {
@@ -359,13 +373,15 @@ export const Header: React.FC = () => {
           </div>
 
           {/* Open POS */}
-          <a
-            href="/pos"
-            className={buttonVariants({ variant: 'chrome', size: 'xs', className: 'gap-2' })}
-          >
-            <ExternalLink className="w-4 h-4" />
-            <span>{__('Open POS')}</span>
-          </a>
+          {canOpenPos && (
+            <a
+              href="/pos"
+              className={buttonVariants({ variant: 'chrome', size: 'xs', className: 'gap-2' })}
+            >
+              <ExternalLink className="w-4 h-4" />
+              <span>{__('Open POS')}</span>
+            </a>
+          )}
 
           {/* Notifications Bell */}
           <button
