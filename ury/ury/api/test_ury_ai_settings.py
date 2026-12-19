@@ -68,8 +68,10 @@ class TestURYAISettingsUpdateAgentConfig(FrappeTestCase):
 
 
 class TestURYAISettingsPermissions(FrappeTestCase):
-    """Every whitelisted function in this module calls require_manager()
-    first; a non-manager caller must get frappe.PermissionError.
+    """Every whitelisted function in this module except get_ai_settings()
+    calls require_manager() first; a non-manager caller must get
+    frappe.PermissionError. get_ai_settings() is called on every app load,
+    so a non-manager gets {"enabled": False} instead.
     """
 
     def setUp(self):
@@ -86,13 +88,14 @@ class TestURYAISettingsPermissions(FrappeTestCase):
     def _create_user(self, email, roles):
         return make_user(email=email, roles=roles, first_name=email.split("@")[0], enabled=1)
 
-    def test_non_manager_cannot_get_ai_settings(self):
+    def test_non_manager_gets_ai_disabled(self):
+        ury_ai_settings.set_ai_enabled(1)
         frappe.set_user(TEST_NON_MANAGER)
         try:
-            with self.assertRaises(frappe.PermissionError):
-                ury_ai_settings.get_ai_settings()
+            self.assertEqual(ury_ai_settings.get_ai_settings(), {"enabled": False})
         finally:
             frappe.set_user("Administrator")
+            ury_ai_settings.set_ai_enabled(0)
 
     def test_non_manager_cannot_set_ai_enabled(self):
         frappe.set_user(TEST_NON_MANAGER)
