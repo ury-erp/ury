@@ -5,7 +5,9 @@
   URY Manager already has Material Request create, Item read, Supplier read,
   Warehouse read and Branch read, so those are not granted again.
 - Purchase Manager needs Warehouse read to pick the receiving warehouse and
-  the stock scope, and Branch read because the schedule's branch is required.
+  the stock scope, Branch read because the schedule's branch is required, and
+  Item read because ERPNext's Material Request validation checks it for the
+  user who runs the cycle.
 - Stock Manager and Purchase User need Branch read for the same reason.
 
 Only rows that are missing are added. Idempotent: an existing rule is kept, and
@@ -26,6 +28,8 @@ READ = ("select", "read", "report")
 GRANTS = [
 	(SCHEDULE, "URY Manager", FULL_ACCESS),
 	("Warehouse", "Purchase Manager", READ),
+	# ERPNext's Material Request validation checks Item read for the user who runs the cycle.
+	("Item", "Purchase Manager", READ),
 	("Branch", "Purchase Manager", READ),
 	("Branch", "Stock Manager", READ),
 	("Branch", "Purchase User", READ),

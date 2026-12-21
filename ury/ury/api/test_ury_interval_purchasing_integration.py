@@ -475,6 +475,9 @@ class TestIntervalPurchasingRealRecords(_SettingsMixin, FrappeTestCase):
 	def test_purchase_manager_cycle_excludes_expired_batch_stock(self):
 		"""System computation: a Purchase Manager without Batch read runs a due-day cycle
 		for a batch item. The expired batch is excluded from the projected stock."""
+		from ury.patches.v3_57 import grant_purchase_schedule_role_access
+
+		grant_purchase_schedule_role_access.execute()
 		today = nowdate()
 		item = make_item(f"{self.suffix}-PMB")
 		item_doc = frappe.get_doc("Item", item)
