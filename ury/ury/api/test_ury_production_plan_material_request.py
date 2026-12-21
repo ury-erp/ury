@@ -920,3 +920,135 @@ class TestApplyPurchaseUom(FrappeTestCase):
 		with patch(f"{MOD}._purchase_uom_config", side_effect=lambda item_code: configs[item_code]):
 			_apply_purchase_uom(allocations)
 		self.assertEqual([(a["purchase_qty"], a["purchase_uom"], a["qty"]) for a in allocations], [(5.0, "Packet", 25.0), (2.0, "Case", 24.0)])
+
+
+def _shared_warehouse_departments(warehouses, required_qty):
+	"""One department per ``{department: warehouse}`` entry, each needing
+	``required_qty`` of EGG (stock UOM Nos) for its own dish."""
+	departments = {}
+	for department, warehouse in warehouses.items():
+		vector = [{"item_code": "EGG", "required_qty": required_qty, "stock_uom": "Nos"}]
+		departments[department] = {
+			"department": department,
+			"warehouse": warehouse,
+			"targets": [
+				{
+					"item_code": f"{department}-DISH",
+					"stock_uom": "Nos",
+					"component_vector": vector,
+					"raw_material_vector": vector,
+				}
+			],
+			"external_receipt_targets": [],
+		}
+	return departments
+
+
+def _netting_from_created_mrs():
+	"""Outstanding qty the next run reads: ``stock_qty`` (= ``qty`` x
+	``conversion_factor``, as ERPNext computes it) of every created Purchase MR
+	row, keyed by ``(production_plan, item_code)`` and by ``item_code``."""
+	by_plan_item, by_item = {}, {}
+	for doc in _FakeMaterialRequestDoc._created:
+		for item in doc.fields["items"]:
+			stock_qty = item["qty"] * item["conversion_factor"]
+			key = (item["production_plan"], item["item_code"])
+			by_plan_item[key] = by_plan_item.get(key, 0.0) + stock_qty
+			by_item[item["item_code"]] = by_item.get(item["item_code"], 0.0) + stock_qty
+	return by_plan_item, by_item
+
+
+class TestSharedWarehousePacketRounding(FrappeTestCase):
+	"""Two allocations of one item into one warehouse must round up once, not
+	once each (two rows of 1 Nos with Box = 3 Nos is 1 Box, not 2)."""
+
+	_run = TestGeneratePurchaseMaterialRequest._run
+	CONFIG = _packet_config(3.0, whole=False, uom="Box", stock_whole=True)
+
+	def setUp(self):
+		_FakeMaterialRequestDoc._created = []
+		_FakeChildRow._counter = 0
+		self.plan_docs = {}
+		self.plans = {"Main Kitchen": {"name": "MFG-PP-0001"}, "Tandoor": {"name": "MFG-PP-0002"}}
+
+	def _purchased_packets(self, result):
+		return sum(row["purchase_qty"] for row in result["rows"])
+
+	def test_store_mode_two_departments_into_store_buy_one_box(self):
+		departments = _shared_warehouse_departments(
+			{"Main Kitchen": "Main Kitchen - WH", "Tandoor": "Tandoor - WH"}, required_qty=1.0
+		)
+		with patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", return_value=0.0):
+			result = self._run(departments, self.plans, mode="Store", uom_config=self.CONFIG)
+
+		self.assertEqual(self._purchased_packets(result), 1.0)
+		self.assertEqual(sum(row["qty"] for row in result["rows"]), 3.0)
+
+		# Second run reads the stored stock_qty and creates nothing.
+		by_plan_item, by_item = _netting_from_created_mrs()
+		created_before = len(_FakeMaterialRequestDoc._created)
+		with patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", return_value=0.0):
+			second = self._run(departments, self.plans, mode="Store", uom_config=self.CONFIG, outstanding_by_item=by_item)
+		self.assertEqual(second["rows"], [])
+		self.assertEqual(len(_FakeMaterialRequestDoc._created), created_before)
+
+	def test_store_first_two_departments_share_department_warehouse_buy_one_box(self):
+		departments = _shared_warehouse_departments(
+			{"Main Kitchen": "SHARED - WH", "Tandoor": "SHARED - WH"}, required_qty=1.0
+		)
+		with patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", return_value=0.0):
+			result = self._run(
+				departments, self.plans, mode="Department", store_first=True, uom_config=self.CONFIG
+			)
+
+		self.assertEqual(self._purchased_packets(result), 1.0)
+		self.assertEqual(sum(row["qty"] for row in result["rows"]), 3.0)
+
+	def test_bypass_two_departments_share_department_warehouse_buy_one_box(self):
+		departments = _shared_warehouse_departments(
+			{"Main Kitchen": "SHARED - WH", "Tandoor": "SHARED - WH"}, required_qty=1.0
+		)
+		with patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", return_value=0.0):
+			result = self._run(
+				departments, self.plans, mode="Department", store_first=False, uom_config=self.CONFIG
+			)
+
+		self.assertEqual(self._purchased_packets(result), 1.0)
+		self.assertEqual(sum(row["qty"] for row in result["rows"]), 3.0)
+		self.assertEqual(len(_FakeMaterialRequestDoc._created), 1)
+		self.assertEqual(sum(item["qty"] for item in _FakeMaterialRequestDoc._created[0].fields["items"]), 1.0)
+
+		# Each row keeps its own plan link, and the next run nets the stored
+		# stock_qty per plan, so nothing is bought again.
+		by_plan_item, _ = _netting_from_created_mrs()
+		created_before = len(_FakeMaterialRequestDoc._created)
+		with patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", return_value=0.0):
+			second = self._run(
+				departments, self.plans, mode="Department", store_first=False, uom_config=self.CONFIG,
+				outstanding_by_plan_item=by_plan_item,
+			)
+		self.assertEqual(second["rows"], [])
+		self.assertEqual(len(_FakeMaterialRequestDoc._created), created_before)
+
+	def test_bypass_uneven_shares_on_one_warehouse_round_group_total_once(self):
+		departments = _shared_warehouse_departments(
+			{"Main Kitchen": "SHARED - WH", "Tandoor": "SHARED - WH"}, required_qty=1.0
+		)
+		departments["Tandoor"]["targets"][0]["component_vector"][0]["required_qty"] = 5.0
+		departments["Tandoor"]["targets"][0]["raw_material_vector"][0]["required_qty"] = 5.0
+		with patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", return_value=0.0):
+			result = self._run(
+				departments, self.plans, mode="Department", store_first=False, uom_config=self.CONFIG
+			)
+
+		# 6 Nos in total is exactly 2 Box; per-row rounding would buy 3 Box.
+		self.assertEqual(self._purchased_packets(result), 2.0)
+		by_plan_item, _ = _netting_from_created_mrs()
+		created_before = len(_FakeMaterialRequestDoc._created)
+		with patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", return_value=0.0):
+			second = self._run(
+				departments, self.plans, mode="Department", store_first=False, uom_config=self.CONFIG,
+				outstanding_by_plan_item=by_plan_item,
+			)
+		self.assertEqual(second["rows"], [])
+		self.assertEqual(len(_FakeMaterialRequestDoc._created), created_before)

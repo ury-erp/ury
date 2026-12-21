@@ -204,6 +204,8 @@ def generate_purchase_material_request_for_sales_plan(sales_plan):
 		allocation["production_plan"] = plan_row["name"]
 		allocation["warehouse"] = allocation["department_warehouse"] if department_mode else store_warehouse
 		allocations.append(allocation)
+	# Round per item and warehouse, not per department row (see the helper).
+	allocations = _net_and_share_by_warehouse(allocations)
 	# Same raw material on one department plan must be one Purchase row
 	# (lemon 0.1 + 0.1 → 0.2).
 	allocations = _consolidate_allocations_by_item_and_plan(allocations)
@@ -310,6 +312,54 @@ def _group_allocations_by_plan(allocations):
 	return by_plan
 
 
+def _net_and_share_by_warehouse(allocations):
+	"""Net each ``(item_code, warehouse)`` group once and hand out whole packets.
+
+	Rows for one item into one warehouse from different department plans (a
+	shared department warehouse in bypass mode) would each round up to a whole
+	packet on their own: two rows of 1 Nos with Box = 3 Nos would buy 2 Box.
+	The rows stay separate so each keeps its plan link. The group's requirement
+	is its gross qty minus the outstanding qty of its own plans, rounded once,
+	and whole packets are split by ``_distribute_packets``. A plan that gets no
+	packet is dropped; the next run's netting sees the group's stock qty.
+
+	Each allocation's ``qty`` is the netted stock qty on return. Groups with no
+	packet rounding are netted per row.
+	"""
+	groups = {}
+	for allocation in allocations:
+		groups.setdefault((allocation["item_code"], allocation["warehouse"]), []).append(allocation)
+
+	shared = []
+	for (item_code, _warehouse), group in groups.items():
+		config = _purchase_uom_config(item_code)
+		outstanding_by_plan = {}
+		for allocation in group:
+			outstanding_by_plan[allocation["production_plan"]] = flt(allocation.get("outstanding"))
+
+		if config["missing"] or not (config["whole"] or config.get("stock_whole")):
+			for allocation in group:
+				qty = max(0.0, flt(allocation["qty"]) - flt(allocation.get("outstanding")))
+				if qty > 0:
+					allocation["qty"] = qty
+					shared.append(allocation)
+			continue
+
+		requirement = max(
+			0.0,
+			sum(flt(allocation["qty"]) for allocation in group) - sum(outstanding_by_plan.values()),
+		)
+		unit = _packet_unit(config["conversion_factor"]) if config.get("stock_whole") else 1
+		packets = _to_purchase_qty(requirement, config) / unit
+		counts = _distribute_packets(packets, [flt(allocation["qty"]) for allocation in group])
+		for allocation, count in zip(group, counts):
+			if count <= 0:
+				continue
+			allocation["qty"] = _stock_qty_of(count * unit, config)
+			shared.append(allocation)
+	return shared
+
+
 def _consolidate_allocations_by_item_and_plan(allocations):
 	"""Merge allocations that share ``(item_code, production_plan)`` by summing qty.
 
@@ -333,10 +383,12 @@ def _consolidate_allocations_by_item_and_plan(allocations):
 def _bypass_allocations(readiness_rows, plan_by_department, outstanding_by_plan_item):
 	"""Department-warehouse bypass mode (Store ignored).
 
-	Per readiness row, the requirement is the department's own shortage minus
+	Per readiness row, the gross requirement is the department's own shortage;
 	the outstanding Purchase qty already on that department's Production Plan
-	for that item. ``store_shortage`` is not read. A department without a live
-	plan nets nothing here and is then reported by the caller's plan check.
+	for that item is returned alongside and netted by
+	``_net_and_share_by_warehouse``. ``store_shortage`` is not read. A
+	department without a live plan carries no outstanding and is then reported
+	by the caller's plan check.
 	"""
 	allocations = []
 	for row in readiness_rows:
@@ -344,16 +396,14 @@ def _bypass_allocations(readiness_rows, plan_by_department, outstanding_by_plan_
 			continue
 		plan_row = plan_by_department.get(row["department"]) or {}
 		outstanding = outstanding_by_plan_item.get((plan_row.get("name"), row["item_code"]), 0.0)
-		qty = max(0.0, flt(row["department_shortage"]) - outstanding)
-		if qty <= 0:
-			continue
 		allocations.append(
 			{
 				"item_code": row["item_code"],
 				"department": row["department"],
 				"department_warehouse": row["department_warehouse"],
 				"stock_uom": row["stock_uom"],
-				"qty": qty,
+				"qty": flt(row["department_shortage"]),
+				"outstanding": flt(outstanding),
 			}
 		)
 	return allocations
