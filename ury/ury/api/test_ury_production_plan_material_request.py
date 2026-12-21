@@ -810,6 +810,15 @@ class TestBufferStockPurchase(FrappeTestCase):
 		self.assertEqual(result["rows"], [])
 		self.assertEqual(_FakeMaterialRequestDoc._created, [])
 
+	def test_recorded_buffer_never_exceeds_the_netted_row(self):
+		# 22 needed (20 + 2 buffer), 21 already requested: the row is 1, all of it buffer.
+		result = self._run(
+			_single_department(required_qty=20.0), self.plans, mode="Department", store_first=False,
+			bin_qty={}, buffer_pcts=self.pcts, outstanding_by_plan_item={("MFG-PP-0001", "RICE"): 21.0},
+		)
+		self.assertEqual([row["qty"] for row in result["rows"]], [1.0])
+		self.assertEqual(self.plan_docs["MFG-PP-0001"].mr_items[0].fields["custom_ury_buffer_qty"], 1.0)
+
 	def test_readiness_output_is_not_changed_by_buffer(self):
 		from ury.ury.api.ury_production_readiness import compute_readiness
 

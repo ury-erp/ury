@@ -231,6 +231,11 @@ def generate_purchase_material_request_for_sales_plan(sales_plan):
 	# Same raw material on one department plan must be one Purchase row
 	# (lemon 0.1 + 0.1 → 0.2).
 	allocations = _consolidate_allocations_by_item_and_plan(allocations)
+	# The recorded buffer is the part included in the row, so netting caps it
+	# (docs/features/buffer_stock.md), as the Transfer request does.
+	for allocation in allocations:
+		if "buffer_qty" in allocation:
+			allocation["buffer_qty"] = min(flt(allocation["buffer_qty"]), flt(allocation["qty"]))
 	blockers.extend(_apply_purchase_uom(allocations))
 
 	if not allocations:
