@@ -3039,6 +3039,7 @@ Skipped: no comparable day,تم التخطي: لا يوجد يوم مماثل ل
 The branch is marked closed on this date. Suggestions are still shown.,الفرع مُعلَّم كمغلق في هذا التاريخ. لا تزال الاقتراحات معروضة.,
 This date is marked as a holiday. Suggestions are based on normal days; adjust quantities manually.,هذا التاريخ مُعلَّم كعطلة. تستند الاقتراحات إلى الأيام العادية؛ عدّل الكميات يدوياً.,
 Opening hours are changed on this date. Suggestions are not scaled.,تم تغيير ساعات الفتح في هذا التاريخ. لا يتم تحجيم الاقتراحات.,
+Low sales,مبيعات منخفضة,
 Low sales day: suggestions reduced by {0}%.,يوم مبيعات منخفضة: تم تخفيض الاقتراحات بنسبة {0}%.,
 Before low-sales-day reduction: {0},قبل تخفيض يوم المبيعات المنخفضة: {0},
 URY Sales Event,حدث مبيعات URY,

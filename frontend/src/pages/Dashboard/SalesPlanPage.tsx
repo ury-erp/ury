@@ -129,12 +129,18 @@ const cssSafeId = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '-');
 const ROW_TRUNCATE_LIMIT = 10;
 
 const dayBadgeText = (day: ComparableHistoryDay): string | null => {
+  if (day.holiday) {
+    if (day.state === 'closed') return `${__('Holiday')} · ${__('Closed')}`;
+    if (day.state === 'modified_hours') return `${__('Holiday')} · ${__('Modified hours')}`;
+    return __('Holiday');
+  }
+  if (day.dip) return __('Low sales');
   switch (day.state) {
     case 'closed': return __('Closed');
     case 'modified_hours': return __('Modified hours');
-    case 'exceptional_demand': return day.holiday ? __('Holiday') : __('Exceptional day');
+    case 'exceptional_demand': return __('Exceptional day');
     case 'no_trading_recorded': return __('No sales recorded');
-    default: return day.holiday ? __('Holiday') : null;
+    default: return null;
   }
 };
 
@@ -201,7 +207,12 @@ const HistoryModal: React.FC<HistoryModalProps> = ({ item, onClose }) => {
                       <span className="inline-flex flex-wrap items-center gap-2">
                         <span className={muted ? 'text-text-tertiary' : undefined}>{slotText}</span>
                         {badgeText && (
-                          <Badge size="tag" variant="tagWarning" title={row.labels?.length ? row.labels.join(' · ') : badgeText}>
+                          <Badge
+                            size="tag"
+                            variant="tagWarning"
+                            title={row.labels?.length ? row.labels.join(' · ') : badgeText}
+                            aria-label={[badgeText, ...(row.labels ?? [])].join(' · ')}
+                          >
                             {badgeText}
                           </Badge>
                         )}
@@ -559,14 +570,18 @@ export const SalesPlanPage: React.FC = () => {
   }, [filteredItems]);
 
   const totalPlannedQty = items.reduce((total, item) => total + item.planned_qty, 0);
-  const planBanner = (() => {
+  const planBannerLines = (() => {
     const ex = planDateException;
-    if (!ex) return null;
-    if (ex.closed) return __('The branch is marked closed on this date. Suggestions are still shown.');
-    if (ex.holiday) return __('This date is marked as a holiday. Suggestions are based on normal days; adjust quantities manually.');
-    if (ex.modified_hours) return __('Opening hours are changed on this date. Suggestions are not scaled.');
-    if (ex.dip_percent > 0) return __('Low sales day: suggestions reduced by {0}%.', [ex.dip_percent]);
-    return null;
+    if (!ex) return [];
+    const primary = ex.closed
+      ? __('The branch is marked closed on this date. Suggestions are still shown.')
+      : ex.holiday
+        ? __('This date is marked as a holiday. Suggestions are based on normal days; adjust quantities manually.')
+        : ex.modified_hours
+          ? __('Opening hours are changed on this date. Suggestions are not scaled.')
+          : null;
+    const dip = ex.dip_percent > 0 ? __('Low sales day: suggestions reduced by {0}%.', [ex.dip_percent]) : null;
+    return [primary, dip].filter((line): line is string => Boolean(line));
   })();
   const totalHistoryQty = items.reduce((total, item) => total + item.average_qty, 0);
   const totalPlannedAmount = getPlanAmount(items);
@@ -1399,9 +1414,11 @@ export const SalesPlanPage: React.FC = () => {
         </Section>
       ) : (
         <Section>
-          {planBanner && (
+          {planBannerLines.length > 0 && (
             <div className="mb-3 rounded-md border border-warning-tint-border bg-warning-tint px-3 py-2 text-sm text-warning" role="status">
-              <p>{planBanner}</p>
+              {planBannerLines.map((line) => (
+                <p key={line}>{line}</p>
+              ))}
               {planDateException && planDateException.labels.length > 0 && (
                 <p className="mt-0.5 text-xs">{planDateException.labels.join(' · ')}</p>
               )}

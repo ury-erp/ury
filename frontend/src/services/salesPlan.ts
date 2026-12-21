@@ -32,6 +32,8 @@ export interface ComparableHistoryDay {
   state?: DayState;
   /** True when the slot date is a holiday. */
   holiday?: boolean;
+  /** True when the slot date was marked as an Expected Low Sales (Dip) day. */
+  dip?: boolean;
   /** Reasons for a tooltip. */
   labels?: string[];
 }
@@ -69,6 +71,8 @@ export interface ForecastWeek {
   substituted?: boolean;
   state?: DayState;
   holiday?: boolean;
+  /** True when the slot date was marked as an Expected Low Sales (Dip) day. */
+  dip?: boolean;
   /** Reasons for a tooltip. */
   labels?: string[];
 }
@@ -212,6 +216,7 @@ export const normalizeHistoryResponse = (payload: unknown): ComparableHistoryRes
           substituted: Boolean(week.substituted),
           state: normalizeDayState(week.state),
           holiday: Boolean(week.holiday),
+          dip: Boolean(week.dip),
           labels: normalizeLabels(week.labels),
         }))
       : [],
@@ -243,6 +248,7 @@ export const normalizeHistoryResponse = (payload: unknown): ComparableHistoryRes
               substituted: Boolean(day.substituted),
               state: normalizeDayState(day.state),
               holiday: Boolean(day.holiday),
+              dip: Boolean(day.dip),
               labels: normalizeLabels(day.labels),
             };
           })

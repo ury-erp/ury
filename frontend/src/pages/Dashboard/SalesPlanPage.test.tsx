@@ -214,6 +214,48 @@ describe('SalesPlanPage', () => {
       expect(within(dialog).getByText('Replaced by 2026-08-01')).toBeInTheDocument();
     });
 
+    it('shows "Holiday · Closed" for a closed holiday row', async () => {
+      withException(null, [
+        { date: '2026-08-08', slot_date: '2026-08-08', state: 'closed', holiday: true, qty: 0, weeks_ago: 3, weight: 20, used: false },
+        { date: '2026-08-15', qty: 74, weeks_ago: 2, weight: 30, used: true },
+      ]);
+      render(<SalesPlanPage />);
+      const dialog = await openModal();
+      expect(within(dialog).getByText('Holiday · Closed')).toBeInTheDocument();
+      expect(within(dialog).getByText('Holiday · Closed')).toHaveAttribute('aria-label', 'Holiday · Closed');
+      expect(within(dialog).queryByText('Closed')).not.toBeInTheDocument();
+    });
+
+    it('shows only "Holiday" for a no-trading holiday row', async () => {
+      withException(null, [
+        { date: '2026-08-08', slot_date: '2026-08-08', state: 'no_trading_recorded', holiday: true, qty: 0, weeks_ago: 3, weight: 20, used: true },
+        { date: '2026-08-15', qty: 74, weeks_ago: 2, weight: 30, used: true },
+      ]);
+      render(<SalesPlanPage />);
+      const dialog = await openModal();
+      expect(within(dialog).getByText('Holiday')).toBeInTheDocument();
+      expect(within(dialog).queryByText('No sales recorded')).not.toBeInTheDocument();
+    });
+
+    it('shows a "Low sales" badge for a dip row', async () => {
+      withException(null, [
+        { date: '2026-08-08', slot_date: '2026-08-08', state: 'normal', dip: true, qty: 30, weeks_ago: 3, weight: 20, used: true },
+        { date: '2026-08-15', qty: 74, weeks_ago: 2, weight: 30, used: true },
+      ]);
+      render(<SalesPlanPage />);
+      const dialog = await openModal();
+      expect(within(dialog).getByText('Low sales')).toHaveAttribute('aria-label', 'Low sales');
+    });
+
+    it('shows the holiday text and the dip reduction together in the banner', async () => {
+      withException({ closed: false, holiday: true, modified_hours: false, dip_percent: 20, labels: [] });
+      render(<SalesPlanPage />);
+      const banner = (await screen.findByText('Low sales day: suggestions reduced by 20%.')).closest('[role="status"]');
+      expect(banner).not.toBeNull();
+      expect(banner).toHaveTextContent('This date is marked as a holiday.');
+      expect(banner).toHaveTextContent('reduced by 20%');
+    });
+
     it('shows a skipped row without a substitute', async () => {
       withException(null, [
         { date: '2026-08-08', slot_date: '2026-08-08', state: 'closed', qty: 0, weeks_ago: 3, weight: 20, used: false },

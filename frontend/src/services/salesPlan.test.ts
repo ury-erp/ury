@@ -48,6 +48,24 @@ describe('salesPlan service helpers', () => {
     });
   });
 
+  it('normalizes the dip flag on forecast weeks and history days, defaulting a missing flag to false', () => {
+    const present = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      forecast_weeks: [{ weeks_ago: 1, date: '2026-08-22', weight: 50, effective_weight: 50, used: true, dip: true }],
+      items: [{ item_code: 'ITEM-001', average_qty: 10, history: [{ date: '2026-08-22', qty: 5, dip: true }] }],
+    });
+    expect(present.forecast_weeks[0].dip).toBe(true);
+    expect(present.items[0].history[0].dip).toBe(true);
+
+    const missing = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      forecast_weeks: [{ weeks_ago: 1, date: '2026-08-22', weight: 50, effective_weight: 50, used: true }],
+      items: [{ item_code: 'ITEM-001', average_qty: 10, history: [{ date: '2026-08-22', qty: 5 }] }],
+    });
+    expect(missing.forecast_weeks[0].dip).toBe(false);
+    expect(missing.items[0].history[0].dip).toBe(false);
+  });
+
   it('uses saved draft quantities before rounded comparable averages', () => {
     const draft = buildSalesPlanDraft(
       normalizeHistoryResponse({
@@ -355,9 +373,9 @@ describe('normalizeHistoryResponse weighted forecast', () => {
     });
 
     expect(history.forecast_weeks).toEqual([
-      { weeks_ago: 1, date: '2026-08-22', weight: 50, effective_weight: 0, used: false, slot_date: '2026-08-22', substituted: false, state: 'normal', holiday: false, labels: [] },
-      { weeks_ago: 2, date: '2026-08-15', weight: 30, effective_weight: 0.6, used: true, slot_date: '2026-08-15', substituted: false, state: 'normal', holiday: false, labels: [] },
-      { weeks_ago: 3, date: '2026-08-08', weight: 20, effective_weight: 0.4, used: true, slot_date: '2026-08-08', substituted: false, state: 'normal', holiday: false, labels: [] },
+      { weeks_ago: 1, date: '2026-08-22', weight: 50, effective_weight: 0, used: false, slot_date: '2026-08-22', substituted: false, state: 'normal', holiday: false, dip: false, labels: [] },
+      { weeks_ago: 2, date: '2026-08-15', weight: 30, effective_weight: 0.6, used: true, slot_date: '2026-08-15', substituted: false, state: 'normal', holiday: false, dip: false, labels: [] },
+      { weeks_ago: 3, date: '2026-08-08', weight: 20, effective_weight: 0.4, used: true, slot_date: '2026-08-08', substituted: false, state: 'normal', holiday: false, dip: false, labels: [] },
     ]);
     expect(history.items[0].forecast_qty).toBe(72.4);
     expect(history.items[0].average_qty).toBe(72.4);
@@ -395,7 +413,7 @@ describe('normalizeHistoryResponse weighted forecast', () => {
     });
 
     expect(history.forecast_weeks).toEqual([
-      { weeks_ago: 1, date: '2026-12-07', weight: 50, effective_weight: 100, used: true, slot_date: '2026-12-07', substituted: false, state: 'normal', holiday: false, labels: [] },
+      { weeks_ago: 1, date: '2026-12-07', weight: 50, effective_weight: 100, used: true, slot_date: '2026-12-07', substituted: false, state: 'normal', holiday: false, dip: false, labels: [] },
     ]);
   });
 });
@@ -462,6 +480,7 @@ describe('normalizeHistoryResponse day states and plan date exception', () => {
         substituted: true,
         state: 'closed',
         holiday: true,
+        dip: false,
         labels: ['Christmas'],
       },
     ]);
