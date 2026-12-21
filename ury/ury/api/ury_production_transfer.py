@@ -117,6 +117,8 @@ native mapper, and it is what keeps Material Request progress
 (``per_ordered``, status) updating for free.
 """
 
+from math import ceil
+
 import frappe
 from frappe import _
 from frappe.utils import flt, nowdate
@@ -210,17 +212,30 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 		}
 
 	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in readiness["rows"]})
+	whole_uoms = _whole_number_uoms({row["stock_uom"] for row in readiness["rows"]})
 	allocations = []
 	for row in readiness["rows"]:
 		shortage, buffer_qty = buffered_department_shortage(row, buffer_pcts.get(row["item_code"]))
 		requirement = max(0.0, shortage - outstanding_by_item.get(row["item_code"], 0.0))
 		if requirement <= 0:
 			continue
+		base_demand_qty = flt(row.get("required_qty"))
+		if row["stock_uom"] in whole_uoms:
+			# A whole-number stock UOM cannot take a fractional Material Request
+			# qty (ERPNext raises UOMMustBeIntegerError), with or without a buffer.
+			# The rounding is absorbed by the buffer when there is one, else by
+			# base demand, so base + buffer still equals the requested qty.
+			rounded = ceil(flt(requirement, 9))
+			if buffer_qty > 0:
+				buffer_qty = buffer_qty + rounded - requirement
+			else:
+				base_demand_qty = base_demand_qty + rounded - requirement
+			requirement = rounded
 		allocations.append({
 			"item_code": row["item_code"],
 			"stock_uom": row["stock_uom"],
 			"qty": requirement,
-			"base_demand_qty": flt(row.get("required_qty")),
+			"base_demand_qty": base_demand_qty,
 			"buffer_qty": buffer_qty,
 		})
 	# Same raw material shared by multiple finished goods in this department
@@ -304,6 +319,47 @@ def _existing_transfer_qty_by_item(production_plan_names):
 		.groupby(MaterialRequestItem.item_code)
 	).run(as_dict=True)
 	return {row["item_code"]: flt(row["qty"]) for row in rows}
+
+
+def _whole_number_uoms(uoms):
+	"""Subset of ``uoms`` whose UOM has ``must_be_whole_number`` set.
+
+	One batched ORM read per call. Non-whole UOMs and unknown names are left out.
+	"""
+	uoms = {uom for uom in uoms if uom}
+	if not uoms:
+		return set()
+	rows = frappe.get_all(
+		"UOM",
+		filters={"name": ["in", list(uoms)]},
+		fields=["name", "must_be_whole_number"],
+	)
+	return {row["name"] for row in rows if row["must_be_whole_number"]}
+
+
+def _with_whole_stock_rounded_rows(rows, buffer_pcts):
+	"""``with_buffered_rows`` plus the whole-number rounding the Transfer MR
+	generator applies, so the executor's store check sees the same qty the
+	Material Request carries. Non-whole UOMs are left as
+	``with_buffered_rows`` returns them.
+	"""
+	rows = with_buffered_rows(rows, buffer_pcts)
+	whole_uoms = _whole_number_uoms({row["stock_uom"] for row in rows})
+	by_item = {}
+	for row in rows:
+		by_item.setdefault(row["item_code"], []).append(row)
+	for item_rows in by_item.values():
+		if item_rows[0]["stock_uom"] not in whole_uoms:
+			continue
+		for row in item_rows:
+			row["department_shortage"] = ceil(flt(row["department_shortage"], 9))
+		store_shortage = max(
+			0.0,
+			sum(flt(row["department_shortage"]) for row in item_rows) - flt(item_rows[0].get("store_available")),
+		)
+		for row in item_rows:
+			row["store_shortage"] = store_shortage
+	return rows
 
 
 def _consolidate_allocations_by_item_code(allocations):
@@ -453,7 +509,7 @@ def execute_store_to_department_transfer(production_plan):
 	# pays for a lock it will not use).
 	blockers, rows = _run_readiness(sales_plan_doc, department, store_warehouse, production_plan)
 	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in rows})
-	rows = with_buffered_rows(rows, buffer_pcts)
+	rows = _with_whole_stock_rounded_rows(rows, buffer_pcts)
 	shortage_rows = [row for row in rows if row["store_shortage"] > 0]
 	if shortage_rows:
 		return {
@@ -473,7 +529,7 @@ def execute_store_to_department_transfer(production_plan):
 	# 3. Revalidate under the locks (D17). A picture that changed since step 1
 	# aborts here, still before any write.
 	blockers, rows = _run_readiness(sales_plan_doc, department, store_warehouse, production_plan)
-	rows = with_buffered_rows(rows, buffer_pcts)
+	rows = _with_whole_stock_rounded_rows(rows, buffer_pcts)
 	shortage_rows = [row for row in rows if row["store_shortage"] > 0]
 	if shortage_rows:
 		return {
