@@ -26,11 +26,11 @@ WEEK5 = "2026-11-09"
 WEEK6 = "2026-11-02"
 WEEK7 = "2026-10-26"
 WEEK8 = "2026-10-19"
-NORMAL = {"state": "normal", "holiday": False, "labels": []}
+NORMAL = {"state": "normal", "holiday": False, "dip": False, "labels": []}
 
 
-def _state(state, holiday=False, labels=None):
-	return {"state": state, "holiday": holiday, "labels": labels or []}
+def _state(state, holiday=False, labels=None, dip=False):
+	return {"state": state, "holiday": holiday, "dip": dip, "labels": labels or []}
 
 
 def _normal_states(*days):
@@ -277,6 +277,7 @@ class TestComputeWeightedForecast(UnitTestCase):
 				"substituted": False,
 				"state": "normal",
 				"holiday": False,
+				"dip": False,
 				"labels": [],
 			},
 		)
@@ -565,6 +566,10 @@ class TestComparableHistoryQueryBuilders(UnitTestCase):
 		self.assertIn("`DOCSTATUS`=1", sql)
 		for day in dates:
 			self.assertIn(f"'{day.isoformat()}'", sql)
+		# Hours 0: the posting_date prefilter is an IN list of exactly the requested days.
+		self.assertRegex(sql, r"POSTING_DATE`\s+IN\s*\(\s*'2026-11-30'\s*,\s*'2026-12-07'\s*\)")
+		self.assertNotIn("POSTING_DATE`>=", sql)
+		self.assertNotIn("SUBTIME", sql)
 
 		self.assertEqual(self._param_for(raw, params, "branch"), "Branch A")
 		self.assertEqual(self._param_for(raw, params, "company"), "Company A")
@@ -582,8 +587,8 @@ class TestComparableHistoryQueryBuilders(UnitTestCase):
 		sql = " ".join(raw.split()).upper()
 		self.assertIn("SUBTIME", sql)
 		self.assertIn("POSTING_DATE", sql)
-		# Prefilter reaches one extra posting day.
-		self.assertIn("'2026-12-08'", sql)
+		# Prefilter is an IN list of the requested day and the following posting day.
+		self.assertRegex(sql, r"POSTING_DATE`\s+IN\s*\(\s*'2026-12-07'\s*,\s*'2026-12-08'\s*\)")
 
 	def test_item_day_rows_uses_plain_posting_date_without_hours(self):
 		dates = [date(2026, 12, 7)]
@@ -660,3 +665,28 @@ class TestHistoryOnlyListsActiveMenuItems(UnitTestCase):
 		result, _get_off_menu = self._wrap(set())
 
 		self.assertEqual({i["item_code"] for i in result["items"]}, {"ON-MENU", "OFF-MENU"})
+
+
+class TestHistoricalDipFlag(UnitTestCase):
+	def test_dip_day_is_flagged_on_slot_week_and_history(self):
+		weeks = _week_dates(PLAN_DATE, DEFAULT_WEEKS)
+		states = _normal_states(WEEK2, WEEK3)
+		states[WEEK1] = _state("normal", dip=True, labels=["Expected Low Sales (Dip)"])
+		slots = assign_forecast_slots(weeks, [], states)
+
+		self.assertTrue(slots[0]["slot_dip"])
+		self.assertFalse(slots[1]["slot_dip"])
+
+		rows = [_row("ITEM-1", WEEK1, 10), _row("ITEM-1", WEEK2, 20), _row("ITEM-1", WEEK3, 30)]
+		result = _forecast_from_slots(rows, slots)
+
+		self.assertTrue(result["weeks"][0]["dip"])
+		self.assertFalse(result["weeks"][1]["dip"])
+		self.assertTrue(result["items"][0]["history"][0]["dip"])
+		self.assertFalse(result["items"][0]["history"][1]["dip"])
+		self.assertNotIn("slot_dip", result["weeks"][0])
+		self.assertNotIn("slot_dip", result["items"][0]["history"][0])
+
+	def test_unknown_date_is_not_dip(self):
+		slots = assign_forecast_slots(_week_dates(PLAN_DATE, DEFAULT_WEEKS), [], {})
+		self.assertFalse(any(s["slot_dip"] for s in slots))

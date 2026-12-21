@@ -8,6 +8,7 @@ Not whitelisted: callers must already have checked branch access.
 """
 
 import frappe
+from frappe import _
 from frappe.query_builder import CustomFunction
 from frappe.utils import add_days, flt, getdate
 
@@ -44,18 +45,24 @@ def classify_day(exception, events, traded):
 	holiday = False
 
 	if exception:
-		reason = exception.get("reason") or exception.get("reason_category")
-		if reason:
-			labels.append(reason)
-		if exception.get("reason_category") in HOLIDAY_REASON_CATEGORIES:
+		# Free-text reason is kept as entered; the fixed category is translated.
+		category = exception.get("reason_category")
+		if exception.get("reason"):
+			labels.append(exception["reason"])
+		elif category:
+			labels.append(_(category))
+		if category in HOLIDAY_REASON_CATEGORIES:
 			holiday = True
 
 	has_hours = bool(exception and exception.get("open_time") and exception.get("close_time"))
 	if exception and not exception.get("is_closed") and has_hours:
-		labels.append(f"Opening hours {_fmt_time(exception['open_time'])}-{_fmt_time(exception['close_time'])}")
+		labels.append(
+			_("Opening hours {0}-{1}").format(_fmt_time(exception["open_time"]), _fmt_time(exception["close_time"]))
+		)
 
 	for event in events:
-		label = event.get("event_type") or ""
+		event_type = event.get("event_type") or ""
+		label = _(event_type) if event_type else ""
 		if event.get("notes"):
 			label = f"{label}: {event['notes']}" if label else event["notes"]
 		if label:
@@ -101,6 +108,19 @@ def business_date_field(PInv, hours):
 		return PInv.posting_date
 	# SUBTIME with an 'HH:00:00' string avoids pypika's INTERVAL rendering, which is not MariaDB-safe.
 	return _Date(_SubTime(_Timestamp(PInv.posting_date, PInv.posting_time), f"{int(hours):02d}:00:00"))
+
+
+def candidate_posting_dates(days, hours):
+	"""Return the sorted POS Invoice posting dates that can hold sales of the given business days.
+
+	With no business day offset a business date is its posting date. With an offset,
+	an invoice posted after midnight belongs to the previous business day, so each
+	day also needs its following posting date.
+	"""
+	dates = {getdate(d) for d in days or []}
+	if hours and hours > 0:
+		dates |= {add_days(d, 1) for d in dates}
+	return sorted(dates)
 
 
 def business_date_range(dates, hours):
@@ -155,7 +175,7 @@ def get_traded_business_dates(branch, dates, company=None):
 	hours = get_business_day_hours(branch)
 	PInv = frappe.qb.DocType("POS Invoice")
 	bdate = business_date_field(PInv, hours)
-	date_from, date_to = business_date_range(days, hours)
+	posting_days = candidate_posting_dates(days, hours)
 
 	query = (
 		frappe.qb.from_(PInv)
@@ -164,8 +184,7 @@ def get_traded_business_dates(branch, dates, company=None):
 		.where(PInv.docstatus == 1)
 		.where(PInv.status.isin(SALES_INVOICE_STATUSES))
 		.where(PInv.branch == branch)
-		.where(PInv.posting_date >= date_from)
-		.where(PInv.posting_date <= date_to)
+		.where(PInv.posting_date.isin(posting_days))
 	)
 	if company:
 		query = query.where(PInv.company == company)

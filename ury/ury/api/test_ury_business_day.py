@@ -104,6 +104,48 @@ class TestPlanDateContext(UnitTestCase):
 		self.assertEqual(r["dip_percent"], 0)
 
 
+class TestCandidatePostingDates(UnitTestCase):
+	def test_zero_hours_returns_requested_days_sorted_and_unique(self):
+		days = ["2026-12-03", date(2026, 12, 1), "2026-12-03"]
+		self.assertEqual(bd.candidate_posting_dates(days, 0), [date(2026, 12, 1), date(2026, 12, 3)])
+
+	def test_no_hours_value_behaves_like_zero(self):
+		self.assertEqual(bd.candidate_posting_dates(["2026-12-01"], None), [date(2026, 12, 1)])
+
+	def test_offset_adds_following_posting_day(self):
+		days = ["2026-12-03", date(2026, 12, 1)]
+		self.assertEqual(
+			bd.candidate_posting_dates(days, 5),
+			[date(2026, 12, 1), date(2026, 12, 2), date(2026, 12, 3), date(2026, 12, 4)],
+		)
+
+	def test_empty_days(self):
+		self.assertEqual(bd.candidate_posting_dates([], 5), [])
+
+
+class TestTradedBusinessDatesQuery(UnitTestCase):
+	def _capture(self, hours, dates):
+		with (
+			patch.object(bd, "get_business_day_hours", return_value=hours),
+			patch.object(bd.frappe.db, "sql", return_value=[]) as sql,
+		):
+			bd.get_traded_business_dates("BR1", dates, "C")
+		return sql.call_args.args[0]
+
+	def test_zero_hours_uses_in_list_of_requested_days(self):
+		raw = self._capture(0, ["2026-12-01", "2026-12-03"])
+		sql = " ".join(raw.split()).upper()
+		self.assertRegex(sql, r"POSTING_DATE`\s+IN\s*\(\s*'2026-12-01'\s*,\s*'2026-12-03'\s*\)")
+		self.assertNotIn("SUBTIME", sql)
+		self.assertNotIn("POSTING_DATE`>=", sql)
+
+	def test_offset_hours_include_following_day_and_subtime(self):
+		raw = self._capture(5, ["2026-12-01"])
+		sql = " ".join(raw.split()).upper()
+		self.assertIn("SUBTIME", sql)
+		self.assertRegex(sql, r"POSTING_DATE`\s+IN\s*\(\s*'2026-12-01'\s*,\s*'2026-12-02'\s*\)")
+
+
 class TestBusinessDate(UnitTestCase):
 	def test_field(self):
 		import frappe

@@ -9,7 +9,7 @@ from ury.ury.api.ury_business_day import (
 	DAY_NORMAL,
 	DAY_NO_TRADING,
 	business_date_field,
-	business_date_range,
+	candidate_posting_dates,
 	get_business_day_hours,
 	get_day_states,
 	get_plan_date_context,
@@ -148,7 +148,7 @@ def _fetch_item_day_rows(branch, company, dates, item_codes=None):
 
 	hours = get_business_day_hours(branch)
 	days = {getdate(day) for day in dates}
-	date_from, date_to = business_date_range(days, hours)
+	posting_days = candidate_posting_dates(days, hours)
 
 	PInv = frappe.qb.DocType("POS Invoice")
 	PItem = frappe.qb.DocType("POS Invoice Item")
@@ -164,8 +164,7 @@ def _fetch_item_day_rows(branch, company, dates, item_codes=None):
 		.where(PInv.status.isin(SALES_INVOICE_STATUSES))
 		.where(PInv.branch == branch)
 		.where(PInv.company == company)
-		.where(PInv.posting_date >= date_from)
-		.where(PInv.posting_date <= date_to)
+		.where(PInv.posting_date.isin(posting_days))
 		.groupby(PItem.item_code, bdate)
 		.orderby(bdate)
 		.orderby(PItem.item_code)
@@ -195,8 +194,8 @@ def _fetch_traded_dates(branch, company, dates):
 def _day_state_info(day_states, day):
 	info = (day_states or {}).get(getdate(day).isoformat())
 	if isinstance(info, str):
-		return {"state": info, "holiday": False, "labels": []}
-	return info or {"state": DAY_NO_TRADING, "holiday": False, "labels": []}
+		return {"state": info, "holiday": False, "dip": False, "labels": []}
+	return info or {"state": DAY_NO_TRADING, "holiday": False, "dip": False, "labels": []}
 
 
 def assign_forecast_slots(week_dates, pool_dates, day_states, max_extra=MAX_SUBSTITUTE_WEEKS):
@@ -214,7 +213,7 @@ def assign_forecast_slots(week_dates, pool_dates, day_states, max_extra=MAX_SUBS
 
 	Returns:
 		List of dicts: weeks_ago, weight, slot_date, slot_state, slot_holiday,
-		slot_labels, date (date used or None), substituted, used, date_state.
+		slot_dip, slot_labels, date (date used or None), substituted, used, date_state.
 	"""
 	pool = [getdate(day) for day in (pool_dates or [])][: max(max_extra, 0)]
 	pool_iter = iter(day for day in pool if _day_state_info(day_states, day)["state"] == DAY_NORMAL)
@@ -237,6 +236,7 @@ def assign_forecast_slots(week_dates, pool_dates, day_states, max_extra=MAX_SUBS
 			"slot_date": slot_date,
 			"slot_state": info["state"],
 			"slot_holiday": bool(info.get("holiday")),
+			"slot_dip": bool(info.get("dip")),
 			"slot_labels": list(info.get("labels") or []),
 			"date": used_date,
 			"substituted": substituted,
@@ -276,6 +276,7 @@ def _forecast_from_slots(rows, slots):
 			"used": slot["used"],
 			"state": slot["slot_state"],
 			"holiday": slot["slot_holiday"],
+			"dip": slot["slot_dip"],
 			"labels": list(slot["slot_labels"]),
 		}
 
@@ -343,6 +344,7 @@ def compute_weighted_forecast(rows, week_dates, traded_dates):
 		getdate(day).isoformat(): {
 			"state": DAY_NORMAL if getdate(day) in traded else DAY_NO_TRADING,
 			"holiday": False,
+			"dip": False,
 			"labels": [],
 		}
 		for _weeks_ago, _weight, day in week_dates
