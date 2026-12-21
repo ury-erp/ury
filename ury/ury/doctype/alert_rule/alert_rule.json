@@ -42,10 +42,10 @@
    "label": "Enabled"
   },
   {
+   "description": "One Role per line. Leave empty to use the default roles for the alert type.",
    "fieldname": "notify_roles",
-   "fieldtype": "Table",
-   "label": "Notify Roles",
-   "options": "Alert Rule Role"
+   "fieldtype": "Small Text",
+   "label": "Notify Roles"
   },
   {
    "fieldname": "branch",
