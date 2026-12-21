@@ -295,6 +295,24 @@ def _bin_actual_qty(item_code, warehouse):
 # --- blockers -----------------------------------------------------------------
 
 
+def allow_negative_stock_enabled():
+	"""True when Stock Settings > Allow Negative Stock is on (ERPNext v16 has
+	no Item-level override)."""
+	return bool(cint(frappe.db.get_single_value("Stock Settings", "allow_negative_stock")))
+
+
+def store_shortage_blocking_rows(rows):
+	"""Readiness rows whose Store shortage must block Prepare Production.
+
+	With Allow Negative Stock on, the Store may go negative, so a Store
+	shortage never blocks (the shortage figures on ``rows`` are unchanged;
+	the chef UI and Purchase Material Requests still read them).
+	"""
+	if allow_negative_stock_enabled():
+		return []
+	return [row for row in rows if row["store_shortage"] > 0]
+
+
 def store_shortage_blocker(row):
 	"""Blocker dict for a readiness row with ``store_shortage`` > 0."""
 	shortage = _stock_qty(row["store_shortage"])

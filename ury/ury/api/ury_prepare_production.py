@@ -108,7 +108,11 @@ from frappe.utils.background_jobs import is_job_enqueued
 
 from ury.ury.api.ury_production_plan_auto_work_order import execute_department_targets
 from ury.ury.api.ury_production_plan_quantities import apply_production_plan_quantities
-from ury.ury.api.ury_production_readiness import compute_readiness, store_shortage_blocker
+from ury.ury.api.ury_production_readiness import (
+	compute_readiness,
+	store_shortage_blocker,
+	store_shortage_blocking_rows,
+)
 from ury.ury.api.ury_production_settings import get_store_warehouse, production_job_stale_minutes
 from ury.ury.api.ury_production_target_compiler import compile_production_targets
 from ury.ury.api.ury_production_transfer import execute_store_to_department_transfer
@@ -223,7 +227,7 @@ def prepare_production(production_plan):
 	)
 
 	blockers = list(compile_blockers) + list(readiness["blockers"])
-	blockers += [store_shortage_blocker(row) for row in readiness["rows"] if row["store_shortage"] > 0]
+	blockers += [store_shortage_blocker(row) for row in store_shortage_blocking_rows(readiness["rows"])]
 
 	if blockers:
 		_write_blocked_state(plan_doc, blockers, stage="preflight")

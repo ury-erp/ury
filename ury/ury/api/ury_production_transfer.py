@@ -118,7 +118,11 @@ from erpnext.stock.doctype.material_request.material_request import (
 )
 from frappe.query_builder.functions import Sum
 
-from ury.ury.api.ury_production_readiness import compute_readiness, store_shortage_blocker
+from ury.ury.api.ury_production_readiness import (
+	compute_readiness,
+	store_shortage_blocker,
+	store_shortage_blocking_rows,
+)
 from ury.ury.api.ury_production_settings import (
 	PURCHASE_WAREHOUSE_DEPARTMENT,
 	get_store_warehouse,
@@ -430,7 +434,7 @@ def execute_store_to_department_transfer(production_plan):
 	# its own, but still worth doing first so an already-known shortage never
 	# pays for a lock it will not use).
 	blockers, rows = _run_readiness(sales_plan_doc, department, store_warehouse, production_plan)
-	shortage_rows = [row for row in rows if row["store_shortage"] > 0]
+	shortage_rows = store_shortage_blocking_rows(rows)
 	if shortage_rows:
 		return {
 			"production_plan": production_plan,
@@ -449,7 +453,7 @@ def execute_store_to_department_transfer(production_plan):
 	# 3. Revalidate under the locks (D17). A picture that changed since step 1
 	# aborts here, still before any write.
 	blockers, rows = _run_readiness(sales_plan_doc, department, store_warehouse, production_plan)
-	shortage_rows = [row for row in rows if row["store_shortage"] > 0]
+	shortage_rows = store_shortage_blocking_rows(rows)
 	if shortage_rows:
 		return {
 			"production_plan": production_plan,
