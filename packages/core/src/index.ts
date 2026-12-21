@@ -51,6 +51,8 @@ export type {
 } from './utils/defaultCustomer';
 export { validateFieldValue } from './utils/validateField';
 export { naturalCompare } from './utils/naturalCompare';
+export { createSendGuard, isServerAnswer } from './utils/sendGuard';
+export type { SendGuard } from './utils/sendGuard';
 export { TABLE_OCCUPANCY_EVENT, applyTableOccupancyUpdate } from './utils/tableOccupancy';
 export type { TableOccupancyUpdate, TableOccupancyUpdateResult } from './utils/tableOccupancy';
 export type { ValidationMessages } from './utils/validateField';

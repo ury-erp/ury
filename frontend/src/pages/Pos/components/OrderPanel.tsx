@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Trash2, Edit, FrownIcon, Loader2, MessageSquare } from 'lucide-react';
 import { usePOSStore } from '../store/pos-store';
 import { cn } from '@ury/ui';
-import { formatCurrency } from '@ury/core';
+import { createSendGuard, formatCurrency, isServerAnswer } from '@ury/core';
 import { CustomerSelect } from './CustomerSelect';
 import ProductDialog from './ProductDialog';
 import OrderTypeSelect from './OrderTypeSelect';
@@ -46,6 +46,8 @@ const OrderPanel = () => {
   const user = useRootStore((state: RootState) => state.user);
   const [editingItem, setEditingItem] = useState<typeof activeOrders[0] | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Taken synchronously at the top of the send handler; `isSubmitting` lags a fast second tap.
+  const [sendGuard] = useState(createSendGuard);
   const [showCommentDialog, setShowCommentDialog] = useState(false);
 
   // B04: real-time cart capacity headroom, keyed by item_code. Display-only
@@ -83,6 +85,7 @@ const OrderPanel = () => {
   };
 
   const handleSubmit = async () => {
+    if (!sendGuard.tryAcquire()) return;
     try {
       if (!posProfile) {
         throw new Error(t('errors.pos_profile_not_found'));
@@ -138,7 +141,9 @@ const OrderPanel = () => {
         comments: orderComment || undefined
       };
 
-      const result = await syncOrder(orderData);
+      const result = await syncOrder({ ...orderData, request_id: sendGuard.requestIdFor(orderData) });
+      // The server answered (accepted or rejected): the next send is a new request.
+      sendGuard.settle();
 
       // sync_order returns { status: 'Failure' } instead of throwing when the
       // write is rejected (stale last_modified_time, table already occupied,
@@ -152,6 +157,7 @@ const OrderPanel = () => {
       resetOrderState();
       showToast.success(isUpdatingOrder ? t('success.order_updated') : t('success.order_created'));
     } catch (error) {
+      if (isServerAnswer(error)) sendGuard.settle();
       console.error('Failed to sync order:', error);
       // Frappe API error handling
       if (error && typeof error === 'object' && '_server_messages' in error && typeof (error as any)._server_messages === 'string') {
@@ -168,6 +174,7 @@ const OrderPanel = () => {
         showToast.error(t('errors.failed_process_order'));
       }
     } finally {
+      sendGuard.release();
       setIsSubmitting(false);
     }
   };

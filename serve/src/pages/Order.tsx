@@ -13,7 +13,7 @@ import {
   cn,
   showToast,
 } from '@ury/ui'
-import { formatCurrency } from '@ury/core'
+import { createSendGuard, formatCurrency } from '@ury/core'
 import { useServeStore } from '../store/serve-store'
 import { useRootStore, type RootState } from '../store/root-store'
 import {
@@ -118,6 +118,8 @@ export default function OrderPage() {
   const [orderNoteOpen, setOrderNoteOpen] = useState(false)
   const [mode, setMode] = useState<Mode>('order')
   const initializedTable = useRef<string | null>(null)
+  // Taken before the first await in handleSend; `submitting` state lags behind a fast second tap.
+  const [sendGuard] = useState(createSendGuard)
   const [noteLine, setNoteLine] = useState<OrderDeltaLine | null>(null)
   const [isActionsOpen, setIsActionsOpen] = useState(false)
   const [isReprintingKot, setIsReprintingKot] = useState(false)
@@ -300,7 +302,8 @@ export default function OrderPage() {
   }
 
   const handleSend = async () => {
-    if (submitting || needsReconcile) return
+    if (submitting || needsReconcile || !sendGuard.tryAcquire()) return
+    setSubmitting(true)
     try {
       if (!posProfile || !user?.name) {
         showToast.error('Session or POS profile missing.')
@@ -388,18 +391,24 @@ export default function OrderPage() {
         waiter: user.name,
         comments: orderComment ?? '',
       }
+      // Same id for the same payload until the server answers, so a retry after a
+      // dropped response is recognised instead of creating a second invoice.
+      orderData.request_id = sendGuard.requestIdFor(orderData)
 
       let result: Awaited<ReturnType<typeof syncOrder>>
       try {
         result = await syncOrder(orderData)
       } catch (error) {
         const thrown = classifySyncThrownError(error)
+        // A definite failure rolled the order back; an unclear one keeps the id for a safe retry.
+        if (thrown.kind === 'failure') sendGuard.settle()
         enterReconcileGate(thrown.kind, thrown.message)
         return
       }
 
       const outcome = classifySyncOutcome(result)
       if (outcome.kind === 'failure') {
+        sendGuard.settle()
         enterReconcileGate(
           'failure',
           isTakeaway
@@ -419,6 +428,7 @@ export default function OrderPage() {
       }
 
       // Success only when backend returned invoice.as_dict() with name
+      sendGuard.settle()
       clearTableOrder()
       showToast.success(isUpdatingOrder ? 'Order updated.' : 'Order sent to kitchen.')
       navigate('/')
@@ -429,6 +439,7 @@ export default function OrderPage() {
         error instanceof Error ? error.message : 'Failed to send order.'
       )
     } finally {
+      sendGuard.release()
       setSubmitting(false)
     }
   }
