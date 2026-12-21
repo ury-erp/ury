@@ -109,6 +109,15 @@ def _wrap_comparable_weekday_history(plan_date, branch, company, rows):
 		entry["total_qty"] += net_qty
 		entry["history"].append({"date": str(posting_date), "qty": net_qty})
 
+	# Sales Plan takes sellable items only: drop history for items that are not
+	# on an enabled menu of this branch (no-op when
+	# require_active_menu_for_planning is off). Same rule as
+	# search_branch_items and the approval gate.
+	from ury.ury.api.ury_sales_plan import get_off_menu_items
+
+	for off_menu_code in get_off_menu_items(branch, list(items_by_code.keys())):
+		items_by_code.pop(off_menu_code, None)
+
 	item_codes = list(items_by_code.keys())
 	item_meta = {}
 	if item_codes:
