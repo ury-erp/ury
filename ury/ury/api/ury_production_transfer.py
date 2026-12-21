@@ -128,13 +128,16 @@ from ury.ury.api.ury_production_settings import (
 	get_store_warehouse,
 	purchase_request_warehouse_mode,
 )
-from ury.ury.api.ury_production_blocks import compile_plan_bucket, is_block_plan
+from ury.ury.api.ury_production_blocks import BLOCK_DOCTYPE, compile_plan_bucket, is_block_plan
 from ury.ury.api.ury_production_plan_quantities import apply_production_plan_quantities
 from ury.ury.api.ury_production_target_compiler import compile_production_targets
 from ury.ury.api.ury_sales_plan_production_plan import (
+	PP_BLOCK_FIELD,
 	PP_DEPARTMENT_FIELD,
 	PP_DEPARTMENT_WAREHOUSE_FIELD,
+	PP_HASH_FIELD,
 	PP_SALES_PLAN_FIELD,
+	get_live_production_plans,
 )
 
 SALES_PLAN_DOCTYPE = "URY Sales Plan"
@@ -195,7 +198,12 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 		# readiness/settings and must not form an import cycle with this one.
 		from ury.ury.api.ury_production_plan_material_request import department_purchase_qty_by_item
 
-		purchase_by_item = department_purchase_qty_by_item(production_plan, department_warehouse)
+		if is_block_plan(production_plan):
+			purchase_by_item = _block_purchase_remaining_by_item(
+				sales_plan_doc, department, production_plan, department_warehouse, store_warehouse
+			)
+		else:
+			purchase_by_item = department_purchase_qty_by_item(production_plan, department_warehouse)
 		outstanding_by_item = {
 			item_code: flt(outstanding_by_item.get(item_code, 0.0)) + flt(purchase_by_item.get(item_code, 0.0))
 			for item_code in set(outstanding_by_item) | set(purchase_by_item)
@@ -237,6 +245,76 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 
 	rows = [{"item_code": allocation["item_code"], "qty": allocation["qty"]} for allocation in allocations]
 	return {"production_plan": production_plan, "material_request": mr_name, "rows": rows, "blockers": blockers}
+
+
+def _block_purchase_remaining_by_item(sales_plan_doc, department, production_plan, department_warehouse, store_warehouse):
+	"""Department Warehouse purchase still free for this block, ``{item_code: qty}``.
+
+	Purchase of a block department hangs on the first block plan (bypass mode)
+	or on the block that raised it, so a later block's own lookup misses the
+	day's purchase and would request the same supply from Store twice. The free
+	qty of block k is the purchase linked to blocks 1..k, minus what each earlier
+	block j < k consumed: ``consumed_j = min(department_shortage_j, free_j)``.
+	Purchase linked to a later block is never free for an earlier one. For the
+	first block nothing is consumed, so this is its own linked purchase, as before.
+
+	Residual risk (accepted, no stored consumed field): ``department_shortage_j``
+	is recomputed live. Once earlier stock lands in the department and production
+	then consumes it, the shortage can read smaller than it was when block j was
+	planned, so consumption is understated and block k's transfer is overstated.
+	"""
+	from ury.ury.api.ury_production_plan_material_request import department_purchase_qty_by_item_for_plans
+
+	block_plans = _department_block_plan_names(production_plan)
+	consumed = {}
+	for index, plan_name in enumerate(block_plans):
+		linked = department_purchase_qty_by_item_for_plans(block_plans[: index + 1], department_warehouse)
+		free = {item_code: flt(qty) - consumed.get(item_code, 0.0) for item_code, qty in linked.items()}
+		if plan_name == production_plan:
+			return free
+
+		bucket, _blockers = _compile_department_bucket(sales_plan_doc, department, plan_name)
+		readiness = compute_readiness({department: bucket}, store_warehouse=store_warehouse)
+		shortage_by_item = {}
+		for row in readiness["rows"]:
+			shortage_by_item[row["item_code"]] = shortage_by_item.get(row["item_code"], 0.0) + flt(row["department_shortage"])
+		for item_code, shortage in shortage_by_item.items():
+			take = min(shortage, max(0.0, free.get(item_code, 0.0)))
+			consumed[item_code] = consumed.get(item_code, 0.0) + take
+	return {}
+
+
+def _department_block_plan_names(production_plan):
+	"""Live block plans of ``production_plan``'s department for the same Sales Plan
+	and snapshot generation, ordered by block sequence, ending with
+	``production_plan`` itself. One plan per block (newest wins)."""
+	plan = frappe.db.get_value(
+		PRODUCTION_PLAN_DOCTYPE,
+		production_plan,
+		[PP_SALES_PLAN_FIELD, PP_DEPARTMENT_FIELD, PP_HASH_FIELD],
+		as_dict=True,
+	)
+	live = [
+		row
+		for row in get_live_production_plans(plan[PP_SALES_PLAN_FIELD])
+		if row.get(PP_BLOCK_FIELD)
+		and row.get(PP_DEPARTMENT_FIELD) == plan[PP_DEPARTMENT_FIELD]
+		and row.get(PP_HASH_FIELD) == plan[PP_HASH_FIELD]
+	]
+	plan_by_block = {}
+	for row in live:  # newest first: the first row per block wins
+		plan_by_block.setdefault(row[PP_BLOCK_FIELD], row["name"])
+	sequences = {
+		row["name"]: row["sequence"]
+		for row in frappe.get_all(
+			BLOCK_DOCTYPE, filters={"name": ["in", list(plan_by_block)]}, fields=["name", "sequence"]
+		)
+	} if plan_by_block else {}
+	ordered = sorted(plan_by_block, key=lambda block: sequences.get(block, float("inf")))
+	names = [plan_by_block[block] for block in ordered]
+	if production_plan not in names:
+		names.append(production_plan)
+	return names[: names.index(production_plan) + 1]
 
 
 def _compile_department_bucket(sales_plan_doc, department, production_plan=None):

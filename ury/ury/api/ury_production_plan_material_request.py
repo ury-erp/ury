@@ -626,6 +626,18 @@ def department_purchase_qty_by_item(production_plan, department_warehouse):
 	return {row["item_code"]: flt(row["qty"]) for row in rows}
 
 
+def department_purchase_qty_by_item_for_plans(plan_names, department_warehouse):
+	"""``{item_code: qty}`` of submitted Purchase Material Request rows linked
+	(via ``production_plan``) to any of ``plan_names`` whose MR Item ``warehouse``
+	is ``department_warehouse``. Used by a block's Transfer, whose day purchase
+	may hang on an earlier block's plan (see ``department_purchase_qty_by_item``).
+	"""
+	if not plan_names or not department_warehouse:
+		return {}
+	rows = _purchase_qty_rows(list(plan_names), group_by_plan=False, warehouse=department_warehouse)
+	return {row["item_code"]: flt(row["qty"]) for row in rows}
+
+
 # --- writes: mr_items + one Purchase MR per plan ------------------------------
 
 

@@ -1,0 +1,212 @@
+# Copyright (c) 2026, Tridz Technologies Pvt. Ltd. and contributors
+# For license information, please see license.txt
+
+"""Block transfers net the day's Department Warehouse purchase.
+
+Purchase rows of a department's blocks are linked to the first block plan
+(bypass mode), so a later block's own Purchase lookup finds nothing. The
+Transfer of block N must net the purchase already inbound for blocks 1..N,
+minus what the earlier blocks consumed. Real records, same fixtures as
+``test_ury_production_blocks_integration``.
+"""
+
+import frappe
+from frappe.utils import flt
+
+from ury.ury.api.test_ury_production_blocks_integration import (
+	MANUAL_OVERRIDE,
+	PLAN,
+	IntegrationCase,
+)
+from ury.ury.api.ury_production_blocks import refresh_block_plan
+from ury.ury.api.ury_production_transfer import generate_transfer_material_request_for_production_plan
+from ury.ury.api.ury_sales_plan_production_plan import create_or_get_department_production_plans
+from ury.ury.tests import batch_fixtures as fx
+
+MR = "Material Request"
+MR_ITEM = "Material Request Item"
+SETTINGS = "URY Production Settings"
+DEPARTMENT_WAREHOUSE = "Department Warehouse"
+STORE_WAREHOUSE = "Store"
+
+
+class DepartmentBlockCase(IntegrationCase):
+	"""Block department (40% block 1, 60% block 2) with no stock on hand.
+
+	At lock the whole day is bought (Department Warehouse, bypass mode), so the
+	Purchase rows of the day sit on block 1's plan. Raw is 1:1 with item_a.
+	"""
+
+	RAW_STOCK = 0
+	PURCHASE_MODE = DEPARTMENT_WAREHOUSE
+
+	def setUp(self):
+		super().setUp()
+		self.store = fx.warehouse("ZZ Netting Store")
+		frappe.db.set_single_value(SETTINGS, "store_warehouse", self.store)
+		frappe.db.set_single_value(SETTINGS, "purchase_request_warehouse", self.PURCHASE_MODE)
+		frappe.db.set_single_value(SETTINGS, "use_store_stock_before_purchase", 0)
+
+	def lock_day(self, submit=False):
+		_, result = self.lock([self.row((self.item_a, self.bom_a), 100)], submit=submit)
+		return self.plans_by_block(result)
+
+	def mr_items(self, plan_names, mr_type, item_code=None):
+		"""Material Request Item rows (with their own name) of ``mr_type`` linked to the plans."""
+		filters = {"production_plan": ["in", plan_names], "parenttype": MR}
+		if item_code:
+			filters["item_code"] = item_code
+		rows = frappe.get_all(MR_ITEM, filters=filters, fields=["name", "parent", "qty", "production_plan"])
+		typed = set(
+			frappe.get_all(MR, filters={"name": ["in", list({r.parent for r in rows}) or [""]],
+				"material_request_type": mr_type}, pluck="name")
+		)
+		return [r for r in rows if r.parent in typed]
+
+	def purchase_total(self, plan_names):
+		return flt(sum(r.qty for r in self.mr_items(plan_names, "Purchase", self.raw)))
+
+	def transfer_qty(self, plan_name):
+		return flt(sum(r.qty for r in self.mr_items([plan_name], "Material Transfer", self.raw)))
+
+	def transfer_mr_names(self, plan_name):
+		return {r.parent for r in self.mr_items([plan_name], "Material Transfer", self.raw)}
+
+	def set_purchase_qty(self, plan_name, qty):
+		"""Make the day's purchase (single raw row on block 1's plan) cover only ``qty``."""
+		rows = self.mr_items([plan_name], "Purchase", self.raw)
+		self.assertEqual(len(rows), 1)
+		frappe.db.set_value(MR_ITEM, rows[0].name, {"qty": qty, "stock_qty": qty})
+
+
+class TestPurchaseCoversWholeDay(DepartmentBlockCase):
+	"""Test 1: purchase covers the whole day -> block 2 transfer is none."""
+
+	def test_block2_transfer_is_none_when_purchase_covers_day(self):
+		plans = self.lock_day()
+		self.assertAlmostEqual(self.purchase_total(list(plans.values())), 100, places=6)
+
+		result = generate_transfer_material_request_for_production_plan(plans[self.block2])
+
+		self.assertIsNone(result["material_request"])
+		self.assertEqual(self.transfer_qty(plans[self.block2]), 0)
+
+
+class TestPurchaseCoversPartOfDay(DepartmentBlockCase):
+	"""Test 2: purchase covers part of the day -> block 2 transfer is the remainder.
+
+	Purchase 70 of a 100 day: block 1 (need 40) is covered; 30 is left for block 2 (need 60).
+	"""
+
+	def test_block2_transfer_is_exact_remainder(self):
+		plans = self.lock_day()
+		self.set_purchase_qty(plans[self.block1], 70)
+
+		result = generate_transfer_material_request_for_production_plan(plans[self.block2])
+
+		self.assertIsNotNone(result["material_request"])
+		self.assertAlmostEqual(self.transfer_qty(plans[self.block2]), 30, places=6)
+
+
+class TestStoreModeUnchanged(DepartmentBlockCase):
+	"""Test 3: Store mode ignores Department Warehouse purchase, as before."""
+
+	PURCHASE_MODE = STORE_WAREHOUSE
+
+	def test_store_mode_block2_transfer_unchanged(self):
+		plans = self.lock_day()
+		self.set_purchase_qty(plans[self.block1], 70)
+
+		generate_transfer_material_request_for_production_plan(plans[self.block2])
+
+		# Store mode nets no Department purchase: the full block 2 shortage is transferred.
+		self.assertAlmostEqual(self.transfer_qty(plans[self.block2]), 60, places=6)
+
+
+class TestNonBlockDepartmentUnchanged(DepartmentBlockCase):
+	"""Test 4: a non-block department plan keeps the existing Department netting."""
+
+	def test_non_block_department_transfer_unchanged(self):
+		wh2 = fx.warehouse("ZZ Netting Kitchen 2")
+		dept2 = fx.make_department("NET2", wh2)
+		unit2 = fx.make_unit("NET2", dept2, wh2)
+		raw2 = fx.make_item("NETRAW2").name
+		item_n = fx.make_item("NETN").name
+		bom_n = fx.make_bom(item_n, [(raw2, 1)]).name
+		fx.make_config(item_n, "PRE_PRODUCED", bom_n, dept2, unit2, batch_size=0, production_cut=0, production_blocks=[])
+		row_n = {
+			"item_code": item_n, "qty": 50, "stock_uom": "Nos", "department": dept2,
+			"production_unit": unit2, "production_policy": "PRE_PRODUCED", "bom": bom_n,
+		}
+		_, result = self.lock([self.row((self.item_a, self.bom_a), 100), row_n], submit=True)
+		plan_n = next(r["production_plan"] for r in result["production_plans"] if r.get("department") == dept2)
+
+		rows = self.mr_items([plan_n], "Purchase", raw2)
+		self.assertEqual(len(rows), 1)
+		frappe.db.set_value(MR_ITEM, rows[0].name, {"qty": 20, "stock_qty": 20})
+
+		generate_transfer_material_request_for_production_plan(plan_n)
+
+		# Existing formula: department shortage 50 - purchase on this plan 20.
+		transfer = flt(sum(r.qty for r in self.mr_items([plan_n], "Material Transfer", raw2)))
+		self.assertAlmostEqual(transfer, 30, places=6)
+
+
+class TestRepeatCallCreatesNothing(DepartmentBlockCase):
+	"""Test 5: a second block 2 call with an unchanged picture creates no second MR."""
+
+	def test_repeat_block2_call_creates_no_second_mr(self):
+		plans = self.lock_day()
+		self.set_purchase_qty(plans[self.block1], 70)
+		generate_transfer_material_request_for_production_plan(plans[self.block2])
+		names = self.transfer_mr_names(plans[self.block2])
+		self.assertEqual(len(names), 1)
+
+		result = generate_transfer_material_request_for_production_plan(plans[self.block2])
+
+		self.assertIsNone(result["material_request"])
+		self.assertEqual(self.transfer_mr_names(plans[self.block2]), names)
+		self.assertAlmostEqual(self.transfer_qty(plans[self.block2]), 30, places=6)
+
+
+class TestBlockOneUnchanged(DepartmentBlockCase):
+	"""Test 6: block 1 nets exactly its own linked purchase, as before."""
+
+	def test_block1_transfer_unchanged(self):
+		plans = self.lock_day()
+		self.set_purchase_qty(plans[self.block1], 70)
+
+		result = generate_transfer_material_request_for_production_plan(plans[self.block1])
+
+		# Block 1 need 40 is covered by its own purchase of 70: no transfer.
+		self.assertIsNone(result["material_request"])
+		self.assertEqual(self.transfer_qty(plans[self.block1]), 0)
+
+
+class TestCarriedBlockTopUpAndTransfer(DepartmentBlockCase):
+	"""Test 7: block 2 grows by a carry; its top-up purchase and its transfer
+	together cover the shortage net of purchase remaining, with no double count.
+
+	Block 1 is short by 7, carried into block 2 (67). The top-up Purchase is
+	linked to block 1's plan (first block of the department, bypass mode), so
+	it is before block 2 and is in block 2's pool.
+	"""
+
+	def test_top_up_and_transfer_equal_shortage_minus_remaining(self):
+		plans = self.lock_day()
+		self.submit(plans[self.block1])  # deferred: no requests on this submit
+		planned = flt(self.po_row(plans[self.block1], self.item_a).planned_qty)
+		self.set_produced(plans[self.block1], self.item_a, planned - 7)
+		refresh_block_plan(plans[self.block2])
+		self.assertAlmostEqual(flt(self.po_row(plans[self.block2], self.item_a).planned_qty), 67, places=6)
+
+		# Real submit: the hook raises the top-up Purchase, then the Transfer.
+		doc = frappe.get_doc(PLAN, plans[self.block2])
+		doc.custom_ury_release_override_reason = MANUAL_OVERRIDE
+		doc.submit()
+
+		names = list(plans.values())
+		top_up = self.purchase_total(names) - 100
+		self.assertAlmostEqual(top_up, 7, places=6)
+		# Block 2 shortage 67 minus purchase remaining 60 (100 - block 1 need 40) = 7.
+		self.assertAlmostEqual(top_up + self.transfer_qty(plans[self.block2]), 7, places=6)
