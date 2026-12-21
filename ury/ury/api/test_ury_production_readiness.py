@@ -415,12 +415,6 @@ class TestNoWrites(FrappeTestCase):
 		self.assertNotIn("frappe.get_doc(", source)
 
 
-if __name__ == "__main__":
-	import unittest
-
-	unittest.main()
-
-
 class TestStoreShortageBlockingRows(FrappeTestCase):
 	ROWS = [
 		{"item_code": "RICE", "store_shortage": 5.0},
@@ -456,3 +450,9 @@ class TestStoreShortageBlockingRows(FrappeTestCase):
 		with patch(f"{MOD}.frappe.db.get_single_value", return_value=1) as read:
 			self.assertTrue(ury_production_readiness.allow_negative_stock_enabled())
 		read.assert_called_once_with("Stock Settings", "allow_negative_stock")
+
+
+if __name__ == "__main__":
+	import unittest
+
+	unittest.main()
