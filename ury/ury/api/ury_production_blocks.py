@@ -24,7 +24,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, format_datetime, get_time, getdate, now_datetime
+from frappe.utils import cint, flt, format_datetime, get_datetime, get_time, getdate, now_datetime
 
 BLOCK_DOCTYPE = "URY Production Block"
 IPC_DOCTYPE = "URY Item Production Configuration"
@@ -406,7 +406,7 @@ def release_status(plan_doc, now=None):
 	reasons = []
 	if gate["previous_open"]:
 		reasons.append(_("Previous block plan {0} is not submitted.").format(previous.name))
-	elif _needs_refresh(plan_doc, previous):
+	elif _needs_refresh(plan_doc, gate):
 		reasons.append(_("Refresh quantities before submitting."))
 	if gate["too_early"]:
 		reasons.append(_("Not released before {0}.").format(format_datetime(gate["release_at"])))
@@ -418,11 +418,24 @@ def release_status(plan_doc, now=None):
 	}
 
 
-def _needs_refresh(plan_doc, previous):
-	"""A later block must be refreshed before submit; refresh needs the previous
-	block submitted, so a refreshed later block always carries its real result.
-	The first block (no previous plan) is sized at lock."""
-	return previous is not None and not plan_doc.get(PLAN_REFRESHED_FIELD)
+def _needs_refresh(plan_doc, gate):
+	"""A later block must be refreshed before submit.
+
+	Refresh needs the previous block submitted. A refresh made before the
+	previous block's due time is stale only once that due time has passed,
+	since the carry has opened after it. Before then it is current (carry 0),
+	so an early release can go through. The first block (no previous plan) is
+	sized at lock.
+	"""
+	if gate["previous_plan"] is None:
+		return False
+	refreshed = plan_doc.get(PLAN_REFRESHED_FIELD)
+	if not refreshed:
+		return True
+	carry_opens_at = gate["carry_opens_at"]
+	if carry_opens_at is None or gate["now"] < carry_opens_at:
+		return False
+	return get_datetime(refreshed) < carry_opens_at
 
 
 def check_block_release(doc, method=None):
@@ -433,6 +446,10 @@ def check_block_release(doc, method=None):
 	"""
 	if not doc.get(PLAN_BLOCK_FIELD):
 		return
+	# Same live check as the Board submit path, so a stale Draft is refused on Desk too.
+	from ury.ury.api.ury_chef_ui import _assert_live
+
+	_assert_live(doc)
 	assert_department_head(doc)
 	gate = _gate(doc)
 	if gate["previous_open"]:
@@ -442,7 +459,7 @@ def check_block_release(doc, method=None):
 			),
 			frappe.ValidationError,
 		)
-	if _needs_refresh(doc, gate["previous_plan"]):
+	if _needs_refresh(doc, gate):
 		frappe.throw(
 			_("Block plan {0} is refused: refresh its quantities first, so they include the previous block's result.").format(
 				doc.name
@@ -481,7 +498,8 @@ def refresh_block_plan(production_plan):
 	assert_department_head(plan)
 
 	sales_plan_doc = frappe.get_doc(SALES_PLAN_DOCTYPE, plan.get(PLAN_SALES_PLAN_FIELD))
-	gate = _gate(plan)
+	now = now_datetime()
+	gate = _gate(plan, now)
 	# The carried shortfall is only known once the previous block is submitted;
 	# refreshing earlier would freeze an incomplete picture.
 	if gate["previous_open"]:
@@ -492,7 +510,8 @@ def refresh_block_plan(production_plan):
 			frappe.ValidationError,
 		)
 	snapshot = _demand_snapshot(plan)
-	carried = _carried_shortfalls(gate["previous_plan"], plan.get(PLAN_WAREHOUSE_FIELD))
+	carry_open = gate["carry_opens_at"] is not None and now >= gate["carry_opens_at"]
+	carried = _carried_shortfalls(gate["previous_plan"], plan.get(PLAN_WAREHOUSE_FIELD), carry_open)
 	for key, qty in _sales_running_ahead(plan, sales_plan_doc, snapshot, gate["earlier_plans"]).items():
 		carried[key] = flt(carried.get(key)) + qty
 
@@ -500,11 +519,11 @@ def refresh_block_plan(production_plan):
 	before = _planned_by_item(plan)
 	_replace_po_items(plan, bucket, sales_plan_doc.get("plan_date"))
 	plan.set(PLAN_STOCK_OFFSET_FIELD, encode_offsets(offsets, warehouse=bucket.get("warehouse")))
-	plan.set(PLAN_REFRESHED_FIELD, now_datetime())
+	plan.set(PLAN_REFRESHED_FIELD, now)
 	plan.save()
 	_comment_refresh(plan, before)
 
-	status = release_status(plan)
+	status = release_status(plan, now)
 	return {
 		"production_plan": plan.name,
 		"rows": [_row_summary(row) for row in plan.get("po_items")],
@@ -521,13 +540,22 @@ def _gate(plan_doc, now=None):
 	release_at = compute_release_at(plan_date, block["due_time"], block["release_lead_minutes"])
 	previous = previous_block_plan(blocks, block["sequence"], live)
 	earlier = [item for item in blocks if cint(item["sequence"]) < block["sequence"]]
+	now = now or now_datetime()
 	return {
+		"now": now,
 		"release_at": release_at,
 		"previous_plan": previous,
 		"previous_open": previous is not None and cint(previous.docstatus) != 1,
+		"carry_opens_at": _carry_opens_at(previous, plan_date) if previous is not None else None,
 		"earlier_plans": [live[item["name"]] for item in earlier if item["name"] in live],
-		"too_early": (now or now_datetime()) < release_at,
+		"too_early": now < release_at,
 	}
+
+
+def _carry_opens_at(previous, plan_date):
+	"""Moment the previous block's shortfall may carry: its own due time on plan_date."""
+	previous_block = _block_row(previous[PLAN_BLOCK_FIELD])
+	return datetime.datetime.combine(getdate(plan_date), previous_block["due_time"])
 
 
 def _block_row(block_name):
@@ -597,9 +625,13 @@ def _demand_snapshot(plan_doc):
 	return dict(snapshot, items=items)
 
 
-def _carried_shortfalls(previous, warehouse):
-	"""Unproduced quantity of the previous block plan, keyed by (item, warehouse)."""
-	if not previous:
+def _carried_shortfalls(previous, warehouse, carry_open):
+	"""Unproduced quantity of the previous block plan, keyed by (item, warehouse).
+
+	Before the previous block's due time its output is still being produced, so
+	the carry is 0 and the refresh is redone once the carry opens.
+	"""
+	if not previous or not carry_open:
 		return {}
 	carried = {}
 	rows = frappe.get_all(
