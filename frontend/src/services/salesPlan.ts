@@ -133,7 +133,10 @@ export const buildSalesPlanDraftKey = (params: Pick<LoadSalesPlanParams, 'branch
   ].join(':');
 };
 
-const optionalNumber = (value: unknown): number | undefined => (value === undefined ? undefined : Number(value));
+const optionalNumber = (value: unknown): number | undefined =>
+  value === undefined || value === null ? undefined : Number(value);
+
+const isRecord = (value: unknown): value is Record<string, any> => typeof value === 'object' && value !== null;
 
 export const normalizeHistoryResponse = (payload: unknown): ComparableHistoryResponse => {
   const response = ((payload as any)?.message ?? payload ?? {}) as Partial<ComparableHistoryResponse>;
@@ -145,7 +148,7 @@ export const normalizeHistoryResponse = (payload: unknown): ComparableHistoryRes
     company: response.company,
     sample_dates: Array.isArray(response.sample_dates) ? response.sample_dates.map(String) : [],
     forecast_weeks: Array.isArray(response.forecast_weeks)
-      ? response.forecast_weeks.map((week: any) => ({
+      ? response.forecast_weeks.filter(isRecord).map((week: any) => ({
           weeks_ago: Number(week.weeks_ago),
           date: String(week.date || ''),
           weight: Number(week.weight),
@@ -167,7 +170,7 @@ export const normalizeHistoryResponse = (payload: unknown): ComparableHistoryRes
       sample_days: Number(item.sample_days ?? item.history?.length ?? 0),
       total_qty: Number(item.total_qty ?? 0),
       history: Array.isArray(item.history)
-        ? item.history.map((day: any) => ({
+        ? item.history.filter(isRecord).map((day: any) => ({
             date: String(day.date || day.posting_date || ''),
             label: day.label,
             qty: Number(day.qty ?? day.net_qty ?? day.quantity ?? 0),

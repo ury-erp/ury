@@ -148,7 +148,9 @@ class TestComparableWeekdayHistory(UnitTestCase):
 			"ury.ury.api.ury_dashboard._fetch_item_day_rows", return_value=[]
 		) as fetch_rows, patch(
 			"ury.ury.api.ury_dashboard._fetch_traded_dates", return_value=set()
-		), patch("ury.ury.api.ury_sales_plan.get_off_menu_items", return_value=set()):
+		), patch("ury.ury.api.ury_sales_plan.get_off_menu_items", return_value=set()), patch(
+			"ury.ury.api.ury_dashboard.frappe.db.get_all", return_value=[]
+		), patch("ury.ury.api.ury_sales_plan_rate.resolve_item_rates", return_value={}):
 			get_comparable_weekday_history(PLAN_DATE, "Branch A", "Company A", '["ITEM-1", "ITEM-2"]')
 
 		self.assertEqual(fetch_rows.call_args.args[3], ["ITEM-1", "ITEM-2"])

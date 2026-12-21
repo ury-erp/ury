@@ -376,4 +376,26 @@ describe('normalizeHistoryResponse weighted forecast', () => {
     expect(history.items[0].average_qty).toBe(72);
     expect(history.items[0].history[0]).toMatchObject({ date: '2026-08-08', qty: 70, weeks_ago: undefined, used: undefined });
   });
+
+  it('treats a null forecast_qty as absent so average_qty applies', () => {
+    const history = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      items: [{ item_code: 'ITEM-001', forecast_qty: null, average_qty: 5, sample_days: 1, history: [] }],
+    });
+
+    expect(history.items[0].forecast_qty).toBeUndefined();
+    expect(history.items[0].average_qty).toBe(5);
+  });
+
+  it('skips null entries in forecast_weeks instead of throwing', () => {
+    const history = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      forecast_weeks: [null, { weeks_ago: 1, date: '2026-12-07', weight: 50, effective_weight: 100, used: true }],
+      items: [],
+    });
+
+    expect(history.forecast_weeks).toEqual([
+      { weeks_ago: 1, date: '2026-12-07', weight: 50, effective_weight: 100, used: true },
+    ]);
+  });
 });
