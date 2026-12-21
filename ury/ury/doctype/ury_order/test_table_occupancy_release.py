@@ -12,6 +12,7 @@ import frappe
 from ury.ury.doctype.ury_order.ury_order import (
 	TABLE_OCCUPANCY_RELEASE_FIELDS,
 	TABLE_RELEASE_FIELDS,
+	_has_open_pos_invoices_for_cluster,
 	_invoices_holding_table,
 	cancel_order,
 	release_tables_without_open_order,
@@ -137,6 +138,17 @@ class TestReleaseHooks(unittest.TestCase):
 
 class _Stop(Exception):
 	"""Ends a call once the step under test has run."""
+
+
+class TestHasOpenInvoicesForCluster(unittest.TestCase):
+	@patch(f"{ORDER}.frappe.get_all")
+	def test_a_merged_partner_named_like_the_table_does_not_hold_it(self, mock_get_all):
+		# T1's order is merged with T32; the prefilter LIKE '%T3%' also returns it.
+		mock_get_all.return_value = [_row("A", restaurant_table="T1", custom_merged_tables="T32")]
+
+		self.assertFalse(_has_open_pos_invoices_for_cluster(["T3"]))
+		self.assertTrue(_has_open_pos_invoices_for_cluster(["T32"]))
+		self.assertEqual(mock_get_all.call_args.kwargs["filters"]["invoice_printed"], 0)
 
 
 def _transfer_docs(open_invoice="A"):

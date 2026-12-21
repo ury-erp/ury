@@ -480,47 +480,8 @@ def release_tables_after_print(invoice):
 
 
 def _has_open_pos_invoices_for_cluster(tables):
-
-    if not tables:
-        return False
-
-    for table in tables:
-
-        invoices = frappe.get_all(
-            "POS Invoice",
-            filters={
-                "docstatus": 0,
-                "restaurant_table": table,
-            },
-            fields=[
-                "name",
-                "invoice_printed",
-            ],
-        )
-
-        for inv in invoices:
-            if inv.invoice_printed == 0:
-                return True
-
-
-        merged = frappe.get_all(
-            "POS Invoice",
-            filters={
-                "docstatus": 0,
-                "custom_merged_tables": ["like", f"%{table}%"],
-            },
-            fields=[
-                "name",
-                "invoice_printed",
-            ],
-        )
-
-        for inv in merged:
-
-            if inv.invoice_printed == 0:
-                return True
-
-    return False
+    """True when an open, unprinted order holds any of `tables` (matched exactly)."""
+    return any(_invoices_holding_table(table, unprinted_only=True) for table in tables or [])
 
 
 @frappe.whitelist()
@@ -1540,15 +1501,7 @@ def get_table_order_context(table):
 
     # Resolve the active order the same way get_order_invoice does: a draft,
     # not-yet-printed POS Invoice on this table or a table merged into it.
-    invoices = frappe.get_all(
-        "POS Invoice",
-        filters={"docstatus": 0, "invoice_printed": 0},
-        or_filters={
-            "restaurant_table": table,
-            "custom_merged_tables": ["like", f"%{table}%"],
-        },
-        limit=1,
-    )
+    invoices = _invoices_holding_table(table, unprinted_only=True)
     invoice_name = invoices[0].name if invoices else None
 
     order = None
