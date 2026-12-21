@@ -20,7 +20,6 @@ vi.mock("@ury/core", () => ({
   parseFrappeError: vi.fn((err: any, fallback: string) => err?.message || fallback),
   call: {
     post: vi.fn().mockResolvedValue({ ok: true }),
-    get: vi.fn().mockResolvedValue({ message: { pricing_rules: [] } }),
   },
 }));
 
@@ -652,104 +651,6 @@ describe("discount type", () => {
     expect(amountToggle).toHaveTextContent("AED");
     const heading = screen.getByRole("heading", { name: "payment.apply_discount" });
     expect(heading.parentElement).toContainElement(amountToggle);
-  });
-
-  describe("limits and pricing rules", () => {
-    const withProfile = (profile: Record<string, any>) =>
-      mockUsePOSStore.mockReturnValue({
-        paymentModes: ["Cash"],
-        fetchPaymentModes: vi.fn(),
-        posProfile: { enable_discount: 1, enable_payment_without_printing: 1, ...profile },
-      });
-
-    it("refuses a percentage above the profile's max discount %", () => {
-      withProfile({ max_discount_percentage: 10 });
-      renderDialog({ grandTotal: 500, roundedTotal: 500 });
-
-      fireEvent.change(screen.getByPlaceholderText("payment.discount_placeholder"), { target: { value: "15" } });
-      fireEvent.click(screen.getByText("common.apply"));
-
-      expect(screen.getByText('errors.discount_above_limit: {"limit":"10%"}')).toBeInTheDocument();
-      expect(screen.queryByText(/^-Rs\./)).not.toBeInTheDocument();
-    });
-
-    it("refuses an amount above the profile's max discount amount", () => {
-      withProfile({ max_discount_amount: 40 });
-      renderDialog({ grandTotal: 500, roundedTotal: 500 });
-
-      fireEvent.click(screen.getByRole("button", { name: "payment.discount_type_amount" }));
-      fireEvent.change(screen.getByPlaceholderText("payment.discount_amount_placeholder"), { target: { value: "45" } });
-      fireEvent.click(screen.getByText("common.apply"));
-
-      expect(screen.getByText('errors.discount_above_limit: {"limit":"Rs. 40.00"}')).toBeInTheDocument();
-    });
-
-    it("refuses a percentage whose amount is above the max amount", () => {
-      withProfile({ max_discount_percentage: 10, max_discount_amount: 40 });
-      renderDialog({ grandTotal: 500, roundedTotal: 500 });
-
-      fireEvent.change(screen.getByPlaceholderText("payment.discount_placeholder"), { target: { value: "10" } });
-      fireEvent.click(screen.getByText("common.apply"));
-
-      expect(screen.getByText('errors.discount_above_limit: {"limit":"Rs. 40.00"}')).toBeInTheDocument();
-    });
-
-    it("applies a discount within the limits and shows the limit hint", () => {
-      withProfile({ max_discount_percentage: 10, max_discount_amount: 40 });
-      renderDialog({ grandTotal: 500, roundedTotal: 500 });
-
-      expect(screen.getByText('payment.discount_limit_hint: {"limit":"10% · Rs. 40.00"}')).toBeInTheDocument();
-      fireEvent.change(screen.getByPlaceholderText("payment.discount_placeholder"), { target: { value: "8" } });
-      fireEvent.click(screen.getByText("common.apply"));
-
-      expect(screen.getByText("-Rs. 40.00")).toBeInTheDocument();
-    });
-
-    it("locks the discount and sends none when a pricing rule applies", async () => {
-      withProfile({});
-      (call.get as any).mockResolvedValueOnce({
-        message: { pricing_rules: ["PRLE-0001"], additional_discount_percentage: 5, discount_amount: 25 },
-      });
-      renderDialog({ grandTotal: 475, roundedTotal: 475, discountPercentage: 5, discountAmount: 25, order: { invoice_printed: 1 } });
-
-      await screen.findByText('payment.pricing_rule_discount: {"rules":"PRLE-0001"}');
-      expect(screen.getByPlaceholderText("payment.discount_placeholder")).toBeDisabled();
-      expect(screen.getByText("common.apply")).toBeDisabled();
-      expect(screen.getByRole("button", { name: "payment.discount_type_amount" })).toBeDisabled();
-
-      fireEvent.click(screen.getByText(/payment.pay_button/));
-      await waitFor(() => {
-        expect(call.post).toHaveBeenCalledWith(
-          "ury.ury.doctype.ury_order.ury_order.make_invoice",
-          expect.objectContaining({
-            additionalDiscount: null,
-            payments: [{ mode_of_payment: "Cash", amount: 475 }],
-          })
-        );
-      });
-    });
-  });
-
-  it("shows a pricing rule's discount that the saved order does not carry yet", async () => {
-    mockUsePOSStore.mockReturnValue({
-      paymentModes: ["Cash"],
-      fetchPaymentModes: vi.fn(),
-      posProfile: { enable_discount: 1, enable_payment_without_printing: 1 },
-    });
-    (call.get as any).mockResolvedValueOnce({
-      message: { pricing_rules: ["PRLE-0001"], additional_discount_percentage: 5, discount_amount: 25 },
-    });
-    renderDialog({ grandTotal: 500, roundedTotal: 500, order: { invoice_printed: 1 } });
-
-    await screen.findByText("-Rs. 25.00");
-    expect((screen.getByPlaceholderText("payment.discount_placeholder") as HTMLInputElement).value).toBe("5");
-    fireEvent.click(screen.getByText(/payment.pay_button/));
-    await waitFor(() => {
-      expect(call.post).toHaveBeenCalledWith(
-        "ury.ury.doctype.ury_order.ury_order.make_invoice",
-        expect.objectContaining({ additionalDiscount: null, payments: [{ mode_of_payment: "Cash", amount: 475 }] })
-      );
-    });
   });
 
   it("opens in amount mode when reopened with a fixed discount amount", () => {

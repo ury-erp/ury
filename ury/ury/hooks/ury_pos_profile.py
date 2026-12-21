@@ -11,17 +11,6 @@ def validate(doc, method):
     validate_order_type_customers(doc, method)
     validate_exclude_production_units_from_kot_print(doc, method)
     validate_cash_discount_account(doc, method)
-    validate_discount_limits(doc, method)
-
-
-def validate_discount_limits(doc, method=None):
-    """Max Discount % and Max Discount Amount: 0 means no limit."""
-    max_pct = frappe.utils.flt(doc.get("custom_max_discount_percentage"))
-    max_amount = frappe.utils.flt(doc.get("custom_max_discount_amount"))
-    if max_pct < 0 or max_pct > 100:
-        frappe.throw(_("Max Discount % must be between 0 and 100."))
-    if max_amount < 0:
-        frappe.throw(_("Max Discount Amount cannot be negative."))
 
 
 def validate_cash_discount_account(doc, method=None):
