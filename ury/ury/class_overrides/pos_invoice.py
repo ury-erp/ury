@@ -114,7 +114,40 @@ def set_packed_item_warehouses(doc):
 			packed.projected_qty = flt(bin_data.projected_qty) if bin_data else 0
 
 
+# Old URY POS behaviour (grillax): when the POS Profile has a Cash Discount Account the
+# cashier may take up to this much less than the bill. The difference is booked to that
+# account by Sales Invoice.round_off_journal_entry when the invoice is consolidated.
+# Keep in step with CASH_DISCOUNT_LIMIT in pos/src/components/PaymentDialog.tsx.
+CASH_DISCOUNT_LIMIT = 5
+
+
+def is_cash_discount_shortfall(invoice_total, paid_amount, has_cash_discount_account, precision=2):
+	"""True when the payment is short of the bill by at most CASH_DISCOUNT_LIMIT and the
+	POS Profile has an account to book the difference to."""
+	if not has_cash_discount_account:
+		return False
+	shortfall = round(flt(invoice_total) - flt(paid_amount), precision)
+	return 0 < shortfall <= CASH_DISCOUNT_LIMIT
+
+
 class CustomPOSInvoice(POSInvoice):
+	def validate_full_payment(self):
+		# ERPNext rejects a short-paid POS Invoice unless the POS Profile allows partial
+		# payment. A shortfall inside the cash discount limit is not a partial payment.
+		if self.is_within_cash_discount_limit():
+			return
+		super().validate_full_payment()
+
+	def is_within_cash_discount_limit(self):
+		if self.is_return or not self.pos_profile:
+			return False
+		return is_cash_discount_shortfall(
+			flt(self.rounded_total) or flt(self.grand_total),
+			self.paid_amount,
+			frappe.db.get_value("POS Profile", self.pos_profile, "cash_discount_account"),
+			self.precision("grand_total"),
+		)
+
 	def validate_pos_opening_entry(self):
 		# POS Profile "Validate Outdated POS Opening Entry" off: allow orders on an
 		# opening entry started on an earlier date (e.g. sessions running past midnight).
