@@ -241,6 +241,16 @@ def _wrap_comparable_weekday_history(plan_date, branch, company, forecast):
 	forecast_items = forecast["items"]
 	item_codes = [entry["item_code"] for entry in forecast_items]
 
+	# Sales Plan takes sellable items only: drop history for items that are not
+	# on an enabled menu of this branch (no-op when
+	# require_active_menu_for_planning is off). Same rule as
+	# search_branch_items and the approval gate.
+	from ury.ury.api.ury_sales_plan import get_off_menu_items
+
+	off_menu = get_off_menu_items(branch, item_codes)
+	forecast_items = [entry for entry in forecast_items if entry["item_code"] not in off_menu]
+	item_codes = [entry["item_code"] for entry in forecast_items]
+
 	item_meta = {}
 	if item_codes:
 		for meta in frappe.db.get_all(

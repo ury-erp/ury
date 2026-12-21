@@ -9,6 +9,7 @@ from frappe.utils import add_days, getdate
 from ury.ury.api.ury_dashboard import (
 	_fetch_item_day_rows,
 	_fetch_traded_dates,
+	_wrap_comparable_weekday_history,
 	compute_weighted_forecast,
 	get_comparable_weekday_history,
 )
@@ -147,7 +148,7 @@ class TestComparableWeekdayHistory(UnitTestCase):
 			"ury.ury.api.ury_dashboard._fetch_item_day_rows", return_value=[]
 		) as fetch_rows, patch(
 			"ury.ury.api.ury_dashboard._fetch_traded_dates", return_value=set()
-		):
+		), patch("ury.ury.api.ury_sales_plan.get_off_menu_items", return_value=set()):
 			get_comparable_weekday_history(PLAN_DATE, "Branch A", "Company A", '["ITEM-1", "ITEM-2"]')
 
 		self.assertEqual(fetch_rows.call_args.args[3], ["ITEM-1", "ITEM-2"])
@@ -189,7 +190,7 @@ class TestComparableWeekdayHistory(UnitTestCase):
 			"ury.ury.api.ury_dashboard.frappe.db.get_all", side_effect=fake_get_all
 		), patch(
 			"ury.ury.api.ury_sales_plan_rate.resolve_item_rates", return_value={"ITEM-1": 12.5}
-		):
+		), patch("ury.ury.api.ury_sales_plan.get_off_menu_items", return_value=set()):
 			result = get_comparable_weekday_history(PLAN_DATE, "Branch A", "Company A")
 
 		self.assertEqual(result["plan_date"], PLAN_DATE)
@@ -437,3 +438,33 @@ class TestComparableHistoryQueryBuilders(UnitTestCase):
 
 		self.assertEqual(result, set())
 		sql.assert_not_called()
+
+
+class TestHistoryOnlyListsActiveMenuItems(UnitTestCase):
+	def _forecast(self):
+		rows = [_row("ON-MENU", WEEK1, 4), _row("OFF-MENU", WEEK1, 9)]
+		return compute_weighted_forecast(rows, _week_dates(PLAN_DATE, DEFAULT_WEEKS), {date(2026, 12, 7)})
+
+	def _wrap(self, off_menu):
+		with patch(
+			"ury.ury.api.ury_sales_plan.get_off_menu_items", return_value=off_menu
+		) as get_off_menu, patch(
+			"ury.ury.api.ury_dashboard.frappe.db.get_all", return_value=[]
+		), patch(
+			"ury.ury.api.ury_sales_plan_rate.resolve_item_rates", return_value={}
+		):
+			result = _wrap_comparable_weekday_history("2026-09-12", "Branch A", "Company A", self._forecast())
+		return result, get_off_menu
+
+	def test_items_off_the_active_menu_are_dropped(self):
+		result, get_off_menu = self._wrap({"OFF-MENU"})
+
+		self.assertEqual([i["item_code"] for i in result["items"]], ["ON-MENU"])
+		args = get_off_menu.call_args.args
+		self.assertEqual(args[0], "Branch A")
+		self.assertEqual(set(args[1]), {"ON-MENU", "OFF-MENU"})
+
+	def test_nothing_dropped_when_every_item_is_on_the_menu(self):
+		result, _get_off_menu = self._wrap(set())
+
+		self.assertEqual({i["item_code"] for i in result["items"]}, {"ON-MENU", "OFF-MENU"})
