@@ -224,6 +224,17 @@ class TestRoles(Base):
 		self.m.on_user_validate(d)
 		self.assertEqual(len(d["roles"]), 1)
 
+	def test_noop_with_insights_2_without_dashboard_v3(self):
+		self.fk.doctypes = {"Insights Dashboard"}  # Insights 2.x
+		self.assertEqual(self.m.apply(), {"skipped": True})
+		self.assertFalse(self.fk.shares)
+		d = Doc(name="mgr@x", enabled=1, user_type="System User")
+		d.append("roles", {"role": "URY Manager"})
+		self.m.on_user_validate(d)
+		self.m.on_user_update(d)
+		self.assertEqual(len(d["roles"]), 1)
+		self.assertFalse(self.fk.errors)
+
 	def test_missing_insights_role_skips(self):
 		self.fk.roles.discard("Insights User")
 		self.m.apply()
@@ -302,7 +313,7 @@ class TestPerms(Base):
 		self.assertNotIn(["URY Admin", "POS Invoice"], self.m._load_marker()["perms"])
 
 	def test_missing_doctype_skipped(self):
-		self.fk.doctypes = {"POS Invoice"}
+		self.fk.doctypes = {"Insights Dashboard v3", "POS Invoice"}
 		self.m.apply()
 		self.assertEqual([k for k in self.fk.perms if k[1] == "URY Owner"], [("POS Invoice", "URY Owner")])
 
