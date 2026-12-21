@@ -32,6 +32,7 @@ import json
 
 import frappe
 from frappe import _
+from frappe.utils import flt
 
 from ury.ury.api.ury_issue_authorization import ISSUE_AUTH_DOCTYPE
 
@@ -39,12 +40,12 @@ from ury.ury.api.ury_issue_authorization import ISSUE_AUTH_DOCTYPE
 WASTAGE_DOCTYPE = "URY Wastage"
 
 # Roles permitted to capture (create) a wastage record.
-CAPTURE_ROLES = {"System Manager", "Production Manager"}
+CAPTURE_ROLES = {"System Manager", "Production Manager", "URY Manager"}
 
 # Roles permitted to approve/reject a captured wastage record. Kept distinct
-# from CAPTURE_ROLES (except the System Manager escape hatch) so approval is
-# never rubber-stamped by the same actor class that captured it.
-APPROVE_ROLES = {"System Manager", "Stock Manager"}
+# from CAPTURE_ROLES except for System Manager and URY Manager (owner decision
+# OB-9: the restaurant manager runs both steps).
+APPROVE_ROLES = {"System Manager", "Stock Manager", "URY Manager"}
 
 REASON_CATEGORIES = {"Spoilage", "Preparation Error", "Dropped/Damaged", "Expired", "Other"}
 
@@ -147,8 +148,8 @@ def _resolve_wastage(wastage, actor, approve):
     if doc.get("status") != "Draft":
         frappe.throw(_("Only Draft wastage records can be approved or rejected"), frappe.ValidationError)
 
-    doc_items = doc.get("items")
-    qty = doc_items[0].qty if doc_items else 0
+    # The record total is the sum over all rows; the held check and audit use it.
+    qty = sum(flt(row.qty) for row in (doc.get("items") or []))
 
     if approve:
         if doc.get("issue_authorization"):

@@ -33,11 +33,11 @@ import { __ } from '../../i18n';
  * `DEPARTMENT_STOCK_ALLOWED_ROLES` in `DepartmentStockPage.tsx`, since
  * `URY Wastage` shares its permission model with the department
  * stock/issue authorization screens. */
-export const WASTAGE_ALLOWED_ROLES = ['Production Manager', 'Stock Manager', 'System Manager'];
+export const WASTAGE_ALLOWED_ROLES = ['Production Manager', 'Stock Manager', 'System Manager', 'URY Manager'];
 
 /** Roles permitted to approve/reject a captured wastage record. Mirrors
  * `ury.ury.api.ury_wastage.APPROVE_ROLES`. */
-const APPROVE_ROLES = ['Stock Manager', 'System Manager'];
+const APPROVE_ROLES = ['Stock Manager', 'System Manager', 'URY Manager'];
 
 const getDefaultFromDate = () => {
   const d = new Date();

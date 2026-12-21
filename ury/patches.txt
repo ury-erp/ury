@@ -57,3 +57,4 @@ ury.patches.v3_51.backfill_kot_order_no
 ury.patches.v3_52.remove_legacy_pos_checklist_field
 ury.patches.v3_53.repair_moved_doctype_schema
 ury.patches.v3_54.split_table_transfer_roles
+ury.patches.v3_56.add_ury_manager_wastage_permissions
