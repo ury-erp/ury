@@ -5,10 +5,22 @@ from frappe.query_builder import Case
 from frappe.query_builder.functions import Abs, Sum
 from frappe.utils import add_days, flt, get_datetime, datetime, add_to_date, getdate, today
 
+from ury.ury.api.ury_business_day import (
+	DAY_NORMAL,
+	DAY_NO_TRADING,
+	business_date_field,
+	business_date_range,
+	get_business_day_hours,
+	get_day_states,
+	get_plan_date_context,
+)
 from ury.ury.api.ury_production_settings import get_sales_forecast_weeks
 from ury.ury_pos.api import getBranch
 
 SALES_INVOICE_STATUSES = ("Consolidated", "Paid")
+
+# Extra older same weekdays searched when a configured slot is skipped.
+MAX_SUBSTITUTE_WEEKS = 4
 
 
 def _has_dashboard_cross_branch_access():
@@ -48,9 +60,11 @@ def get_comparable_weekday_history(plan_date, branch, company=None, items=None):
 	For each (weeks_ago, weight) pair in URY Production Settings the target date
 	is plan_date minus 7 * weeks_ago days. An item's forecast is the weighted
 	average of its net fulfilled qty on those dates. Weights are renormalised
-	over the target dates that had POS Invoice sales at the branch, so an
-	untraded day is excluded rather than counted as zero. A traded day with no
-	sale of the item counts as zero.
+	over the usable dates. Only normal business days are usable: closed,
+	modified-hours, exceptional-demand and untraded days are skipped and the slot
+	takes the next older same weekday (up to MAX_SUBSTITUTE_WEEKS extra weeks),
+	keeping its weight. A normal day with no sale of the item counts as zero.
+	A low-sales-day plan date lowers the suggestion by its dip percent.
 
 	company is server-derived from branch when the caller omits it (the
 	frontend branch context has no company field to send); a client-supplied
@@ -71,14 +85,41 @@ def get_comparable_weekday_history(plan_date, branch, company=None, items=None):
 	plan_date = getdate(plan_date)
 	weeks = get_sales_forecast_weeks()
 	week_dates = [(weeks_ago, weight, add_days(plan_date, -7 * weeks_ago)) for weeks_ago, weight in weeks]
-	target_dates = [day for _weeks_ago, _weight, day in week_dates]
+	max_weeks_ago = max((weeks_ago for weeks_ago, _weight in weeks), default=0)
+	pool_dates = (
+		[add_days(plan_date, -7 * (max_weeks_ago + extra)) for extra in range(1, MAX_SUBSTITUTE_WEEKS + 1)]
+		if weeks
+		else []
+	)
+	candidate_dates = [day for _weeks_ago, _weight, day in week_dates] + pool_dates
+
+	# One call classifies every candidate date; only normal days feed the forecast.
+	day_states = get_day_states(branch, candidate_dates, company)
+	slots = assign_forecast_slots(week_dates, pool_dates, day_states)
 
 	item_codes = frappe.parse_json(items) if isinstance(items, str) else (items or [])
-	rows = _fetch_item_day_rows(branch, company, target_dates, item_codes)
-	traded_dates = _fetch_traded_dates(branch, company, target_dates)
-	forecast = compute_weighted_forecast(rows, week_dates, traded_dates)
+	rows = _fetch_item_day_rows(branch, company, candidate_dates, item_codes)
+	forecast = _forecast_from_slots(rows, slots)
 
-	return _wrap_comparable_weekday_history(plan_date, branch, company, forecast)
+	ctx = get_plan_date_context(branch, plan_date)
+	closed = bool(ctx.get("closed"))
+	dip_percent = 0 if closed else flt(ctx.get("dip_percent"))
+	if dip_percent > 0:
+		for entry in forecast["items"]:
+			entry["base_forecast_qty"] = entry["forecast_qty"]
+			entry["forecast_qty"] = flt(entry["forecast_qty"] * (1 - dip_percent / 100))
+
+	plan_date_exception = {
+		"closed": closed,
+		"holiday": bool(ctx.get("holiday")),
+		"modified_hours": bool(ctx.get("modified_hours")),
+		"dip_percent": dip_percent,
+		"labels": list(ctx.get("labels") or []),
+	}
+
+	return _wrap_comparable_weekday_history(
+		plan_date, branch, company, forecast, plan_date_exception=plan_date_exception
+	)
 
 
 def _apply_sales_invoice_scope(query, PInv, branch, company, dates):
@@ -93,7 +134,10 @@ def _apply_sales_invoice_scope(query, PInv, branch, company, dates):
 
 
 def _fetch_item_day_rows(branch, company, dates, item_codes=None):
-	"""Return net fulfilled qty per (item_code, posting_date) for the given dates.
+	"""Return net fulfilled qty per (item_code, business date) for the given dates.
+
+	The business date follows the branch's business day start hour; it is
+	returned under the key ``posting_date``.
 
 	Returns are subtracted by absolute quantity. Only submitted POS Invoices with
 	status Consolidated or Paid are counted. item_codes, when given, limits the
@@ -102,26 +146,35 @@ def _fetch_item_day_rows(branch, company, dates, item_codes=None):
 	if not dates:
 		return []
 
+	hours = get_business_day_hours(branch)
+	days = {getdate(day) for day in dates}
+	date_from, date_to = business_date_range(days, hours)
+
 	PInv = frappe.qb.DocType("POS Invoice")
 	PItem = frappe.qb.DocType("POS Invoice Item")
+	bdate = business_date_field(PInv, hours)
 	net_qty = Sum(Case().when(PInv.is_return == 1, -Abs(PItem.qty)).else_(PItem.qty)).as_("net_qty")
 
 	query = (
 		frappe.qb.from_(PItem)
 		.inner_join(PInv)
 		.on(PInv.name == PItem.parent)
-		.select(PItem.item_code, PInv.posting_date, net_qty)
-	)
-	query = (
-		_apply_sales_invoice_scope(query, PInv, branch, company, dates)
-		.groupby(PItem.item_code, PInv.posting_date)
-		.orderby(PInv.posting_date)
+		.select(PItem.item_code, bdate.as_("posting_date"), net_qty)
+		.where(PInv.docstatus == 1)
+		.where(PInv.status.isin(SALES_INVOICE_STATUSES))
+		.where(PInv.branch == branch)
+		.where(PInv.company == company)
+		.where(PInv.posting_date >= date_from)
+		.where(PInv.posting_date <= date_to)
+		.groupby(PItem.item_code, bdate)
+		.orderby(bdate)
 		.orderby(PItem.item_code)
 	)
 	if item_codes:
 		query = query.where(PItem.item_code.isin(item_codes))
 
-	return query.run(as_dict=True)
+	rows = query.run(as_dict=True)
+	return [row for row in rows if getdate(_row_value(row, "posting_date")) in days]
 
 
 def _fetch_traded_dates(branch, company, dates):
@@ -139,31 +192,64 @@ def _fetch_traded_dates(branch, company, dates):
 	return {getdate(_row_value(row, "posting_date")) for row in rows}
 
 
-def compute_weighted_forecast(rows, week_dates, traded_dates):
-	"""Compute a weighted per-item forecast from item-day net quantities.
+def _day_state_info(day_states, day):
+	info = (day_states or {}).get(getdate(day).isoformat())
+	if isinstance(info, str):
+		return {"state": info, "holiday": False, "labels": []}
+	return info or {"state": DAY_NO_TRADING, "holiday": False, "labels": []}
+
+
+def assign_forecast_slots(week_dates, pool_dates, day_states, max_extra=MAX_SUBSTITUTE_WEEKS):
+	"""Assign a usable date to each configured slot. Pure, no DB calls.
 
 	Args:
-		rows: Iterable of dicts or objects with item_code, posting_date and net_qty.
-		week_dates: Sorted (weeks_ago, weight, day) triples; weights are percentages
-			summing to 100 and ``day`` is the target date, plan_date minus 7 * weeks_ago.
-		traded_dates: Dates with qualifying sales at the branch. A target date not in
-			this set is unused, and the remaining weights are renormalised.
+		week_dates: (weeks_ago, weight, slot_date) triples in ascending weeks_ago.
+		pool_dates: Older same weekdays, nearest first, offered as substitutes
+			(at most ``max_extra`` are considered).
+		day_states: {date_iso: classify_day result}. A date missing from it is
+			treated as untraded. Only DAY_NORMAL dates are usable.
+
+	A skipped slot takes, in slot order, the next unused usable pool date and
+	keeps its own weight. When the pool runs out the slot stays unused.
 
 	Returns:
-		Dict with ``weeks`` (per configured week: date, weight, effective_weight,
-		used), ``sample_dates`` (used dates, ascending) and ``items`` (per item:
-		item_code, forecast_qty, total_qty, sample_days, history). Items are limited
-		to those with a row on a used date, in order of first appearance. No DB calls.
+		List of dicts: weeks_ago, weight, slot_date, slot_state, slot_holiday,
+		slot_labels, date (date used or None), substituted, used, date_state.
 	"""
-	traded = {getdate(day) for day in (traded_dates or [])}
+	pool = [getdate(day) for day in (pool_dates or [])][: max(max_extra, 0)]
+	pool_iter = iter(day for day in pool if _day_state_info(day_states, day)["state"] == DAY_NORMAL)
 
-	used_weeks = []
-	for weeks_ago, weight, day in week_dates:
-		day = getdate(day)
-		used_weeks.append((weeks_ago, weight, day, day in traded))
+	slots = []
+	for weeks_ago, weight, slot_date in week_dates:
+		slot_date = getdate(slot_date)
+		info = _day_state_info(day_states, slot_date)
+		used_date = None
+		substituted = False
+		if info["state"] == DAY_NORMAL:
+			used_date = slot_date
+		else:
+			used_date = next(pool_iter, None)
+			substituted = used_date is not None
 
-	used_weight_total = sum(weight for _weeks_ago, weight, _day, used in used_weeks if used)
-	used_dates = {day for _weeks_ago, _weight, day, used in used_weeks if used}
+		slots.append({
+			"weeks_ago": weeks_ago,
+			"weight": weight,
+			"slot_date": slot_date,
+			"slot_state": info["state"],
+			"slot_holiday": bool(info.get("holiday")),
+			"slot_labels": list(info.get("labels") or []),
+			"date": used_date,
+			"substituted": substituted,
+			"used": used_date is not None,
+			"date_state": _day_state_info(day_states, used_date)["state"] if used_date else None,
+		})
+	return slots
+
+
+def _forecast_from_slots(rows, slots):
+	"""Compute the weighted per-item forecast from assigned slots. No DB calls."""
+	used_weight_total = sum(slot["weight"] for slot in slots if slot["used"])
+	used_dates = {slot["date"] for slot in slots if slot["used"]}
 
 	qty_by_item_date = {}
 	item_codes = []
@@ -180,6 +266,19 @@ def compute_weighted_forecast(rows, week_dates, traded_dates):
 		day_qty = qty_by_item_date[item_code]
 		day_qty[posting_date] = day_qty.get(posting_date, 0) + flt(_row_value(row, "net_qty"))
 
+	def slot_fields(slot):
+		return {
+			"weeks_ago": slot["weeks_ago"],
+			"weight": slot["weight"],
+			"slot_date": str(slot["slot_date"]),
+			"date": str(slot["date"] or slot["slot_date"]),
+			"substituted": slot["substituted"],
+			"used": slot["used"],
+			"state": slot["slot_state"],
+			"holiday": slot["slot_holiday"],
+			"labels": list(slot["slot_labels"]),
+		}
+
 	items = []
 	for item_code in item_codes:
 		day_qty = qty_by_item_date[item_code]
@@ -188,20 +287,14 @@ def compute_weighted_forecast(rows, week_dates, traded_dates):
 		total_qty = 0
 		sample_days = 0
 
-		for weeks_ago, weight, day, used in used_weeks:
-			# day_qty only holds used dates, so an unused week reads as 0.
-			qty = day_qty.get(day, 0)
-			history.append({
-				"date": str(day),
-				"weeks_ago": weeks_ago,
-				"weight": weight,
-				"qty": qty,
-				"used": used,
-			})
-			if not used:
+		for slot in slots:
+			# An unused slot reads as 0.
+			qty = day_qty.get(slot["date"], 0) if slot["used"] else 0
+			history.append({**slot_fields(slot), "qty": qty})
+			if not slot["used"]:
 				continue
 
-			forecast_qty += (weight / used_weight_total) * qty
+			forecast_qty += (slot["weight"] / used_weight_total) * qty
 			total_qty += qty
 			if qty:
 				sample_days += 1
@@ -217,26 +310,56 @@ def compute_weighted_forecast(rows, week_dates, traded_dates):
 	return {
 		"weeks": [
 			{
-				"weeks_ago": weeks_ago,
-				"date": str(day),
-				"weight": weight,
-				"effective_weight": weight / used_weight_total * 100 if used else 0,
-				"used": used,
+				**slot_fields(slot),
+				"effective_weight": slot["weight"] / used_weight_total * 100 if slot["used"] else 0,
 			}
-			for weeks_ago, weight, day, used in used_weeks
+			for slot in slots
 		],
 		"sample_dates": sorted(str(day) for day in used_dates),
 		"items": items,
 	}
 
 
-def _wrap_comparable_weekday_history(plan_date, branch, company, forecast):
+def compute_weighted_forecast(rows, week_dates, traded_dates):
+	"""Compute a weighted per-item forecast from item-day net quantities.
+
+	Phase 1 entry point: a date in ``traded_dates`` is normal, any other is
+	untraded, and there are no substitutes. See assign_forecast_slots and
+	_forecast_from_slots for the full path.
+
+	Args:
+		rows: Iterable of dicts or objects with item_code, posting_date and net_qty.
+		week_dates: Sorted (weeks_ago, weight, day) triples; weights are percentages
+			summing to 100 and ``day`` is the target date, plan_date minus 7 * weeks_ago.
+		traded_dates: Dates with qualifying sales at the branch.
+
+	Returns:
+		Dict with ``weeks``, ``sample_dates`` (used dates, ascending) and ``items``
+		(item_code, forecast_qty, total_qty, sample_days, history). Items are limited
+		to those with a row on a used date, in order of first appearance.
+	"""
+	traded = {getdate(day) for day in (traded_dates or [])}
+	day_states = {
+		getdate(day).isoformat(): {
+			"state": DAY_NORMAL if getdate(day) in traded else DAY_NO_TRADING,
+			"holiday": False,
+			"labels": [],
+		}
+		for _weeks_ago, _weight, day in week_dates
+	}
+	slots = assign_forecast_slots(week_dates, [], day_states)
+	return _forecast_from_slots(rows, slots)
+
+
+def _wrap_comparable_weekday_history(plan_date, branch, company, forecast, plan_date_exception=None):
 	"""Enrich a compute_weighted_forecast result with item and production metadata.
 
 	Returns the payload the frontend's ``normalizeHistoryResponse`` expects:
 	``{plan_date, branch, company, sample_dates, forecast_weeks, items}``. Each item
 	carries ``forecast_qty`` plus ``average_qty`` (equal to ``forecast_qty``, kept
-	for backward compatibility), ``sample_days``, ``total_qty`` and ``history``.
+	for backward compatibility), ``sample_days``, ``total_qty`` and ``history``,
+	plus ``base_forecast_qty`` when a plan-date reduction was applied. The payload
+	also carries ``plan_date_exception`` when given.
 	"""
 	forecast_items = forecast["items"]
 	item_codes = [entry["item_code"] for entry in forecast_items]
@@ -285,7 +408,7 @@ def _wrap_comparable_weekday_history(plan_date, branch, company, forecast):
 		item_code = entry["item_code"]
 		meta = item_meta.get(item_code, {})
 		config = production_config_map.get(item_code, {})
-		items.append({
+		item = {
 			"item_code": item_code,
 			"item_name": meta.get("item_name") or item_code,
 			"stock_uom": meta.get("stock_uom") or "Nos",
@@ -299,9 +422,12 @@ def _wrap_comparable_weekday_history(plan_date, branch, company, forecast):
 			"sample_days": entry["sample_days"],
 			"total_qty": entry["total_qty"],
 			"history": entry["history"],
-		})
+		}
+		if "base_forecast_qty" in entry:
+			item["base_forecast_qty"] = entry["base_forecast_qty"]
+		items.append(item)
 
-	return {
+	payload = {
 		"plan_date": str(plan_date),
 		"branch": branch,
 		"company": company,
@@ -309,6 +435,9 @@ def _wrap_comparable_weekday_history(plan_date, branch, company, forecast):
 		"forecast_weeks": forecast["weeks"],
 		"items": items,
 	}
+	if plan_date_exception is not None:
+		payload["plan_date_exception"] = plan_date_exception
+	return payload
 
 
 @frappe.whitelist(methods=["GET"])
