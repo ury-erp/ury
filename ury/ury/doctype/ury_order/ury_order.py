@@ -2650,10 +2650,12 @@ def table_transfer(table, newTable, invoice):
         new_table.name,
         {"occupied": 1, "latest_invoice_time": pos_invoice.creation},
     )
-    frappe.db.set_value(
-        "URY Table",
-        current_table.name,
-        {"occupied": 0, "latest_invoice_time": None},
+    # The old table stays occupied when another open order is still on it, e.g.
+    # a printed bill moved away after new guests ordered on the same table.
+    release_tables_without_open_order(
+        [current_table.name],
+        exclude_invoices=[pos_invoice.name],
+        fields=TABLE_OCCUPANCY_RELEASE_FIELDS,
     )
 
     pos_invoice.restaurant_table = new_table.name
@@ -2858,8 +2860,16 @@ def cancel_order(invoice_id, reason):
     # commit=False: the release must roll back with the rest of the cancellation
     # if a later step (KOT cancel, submit, cancel) throws; otherwise the table
     # shows free while the order is still open. The request commits on success.
+    # Skipped when another open order still holds one of these tables (e.g. new
+    # guests ordered after this bill was printed): they stay occupied and merged.
     if pos_invoice.restaurant_table:
-        release_merge_cluster_tables(pos_invoice.restaurant_table, commit=False)
+        tables = _get_table_group(pos_invoice.restaurant_table, pos_invoice.custom_merged_tables)
+        held = any(
+            _invoices_holding_table(table, exclude=[pos_invoice.name], unprinted_only=True)
+            for table in tables
+        )
+        if not held:
+            release_merge_cluster_tables(tables, commit=False)
 
     # KOT cancellation is part of the order-cancellation transaction. If it
     # fails, stop immediately so the invoice is not cancelled while the KOT
