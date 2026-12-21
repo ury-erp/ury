@@ -216,31 +216,33 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 	allocations = []
 	for row in readiness["rows"]:
 		shortage, buffer_qty = buffered_department_shortage(row, buffer_pcts.get(row["item_code"]))
-		requirement = max(0.0, shortage - outstanding_by_item.get(row["item_code"], 0.0))
-		if requirement <= 0:
-			continue
-		base_demand_qty = flt(row.get("required_qty"))
-		if row["stock_uom"] in whole_uoms:
-			# A whole-number stock UOM cannot take a fractional Material Request
-			# qty (ERPNext raises UOMMustBeIntegerError), with or without a buffer.
-			# The rounding is absorbed by the buffer when there is one, else by
-			# base demand, so base + buffer still equals the requested qty.
-			rounded = ceil(flt(requirement, 9))
-			if buffer_qty > 0:
-				buffer_qty = buffer_qty + rounded - requirement
-			else:
-				base_demand_qty = base_demand_qty + rounded - requirement
-			requirement = rounded
 		allocations.append({
 			"item_code": row["item_code"],
 			"stock_uom": row["stock_uom"],
-			"qty": requirement,
-			"base_demand_qty": base_demand_qty,
+			"qty": shortage,
+			"base_demand_qty": flt(row.get("required_qty")),
 			"buffer_qty": buffer_qty,
 		})
 	# Same raw material shared by multiple finished goods in this department
 	# must become one Transfer MR row with summed qty (e.g. lemon 0.1 + 0.1 → 0.2).
+	# Consolidate before netting and rounding: per-row rounding would turn two
+	# 0.1 Nos rows into 2 Nos instead of 1, and per-row netting would
+	# under-transfer when one row's shortage is below the outstanding qty.
 	allocations = _consolidate_allocations_by_item_code(allocations)
+	netted = []
+	for allocation in allocations:
+		remaining = max(0.0, flt(allocation["qty"]) - flt(outstanding_by_item.get(allocation["item_code"], 0.0)))
+		if remaining <= 0:
+			continue
+		# Base demand stays the gross collected demand; only qty is netted, and
+		# the buffer is capped by what is still owed (docs/features/buffer_stock.md).
+		allocation["qty"] = remaining
+		allocation["buffer_qty"] = min(flt(allocation["buffer_qty"]), remaining)
+		netted.append(allocation)
+	allocations = netted
+	for allocation in allocations:
+		if allocation["stock_uom"] in whole_uoms:
+			_round_whole_stock_allocation(allocation)
 
 	if not allocations:
 		return {"production_plan": production_plan, "material_request": None, "rows": [], "blockers": blockers}
@@ -337,11 +339,30 @@ def _whole_number_uoms(uoms):
 	return {row["name"] for row in rows if row["must_be_whole_number"]}
 
 
+def _round_whole_stock_allocation(allocation):
+	"""Round one consolidated allocation up to a whole stock qty, in place.
+
+	A whole-number stock UOM cannot take a fractional Material Request qty
+	(ERPNext raises UOMMustBeIntegerError), with or without a buffer. The
+	rounding goes to the buffer when the row carries one, so the buffer shows
+	what the MR qty includes. Otherwise only qty changes and base demand stays
+	the collected demand (docs/features/buffer_stock.md).
+	"""
+	requirement = flt(allocation["qty"])
+	rounded = ceil(flt(requirement, 9))
+	if flt(allocation.get("buffer_qty")) > 0:
+		allocation["buffer_qty"] = flt(allocation["buffer_qty"]) + rounded - requirement
+	allocation["qty"] = rounded
+
+
 def _with_whole_stock_rounded_rows(rows, buffer_pcts):
 	"""``with_buffered_rows`` plus the whole-number rounding the Transfer MR
 	generator applies, so the executor's store check sees the same qty the
 	Material Request carries. Non-whole UOMs are left as
 	``with_buffered_rows`` returns them.
+
+	The store shortage of a whole-number item is rounded once after summing
+	its department rows, matching the consolidated Transfer MR row.
 	"""
 	rows = with_buffered_rows(rows, buffer_pcts)
 	whole_uoms = _whole_number_uoms({row["stock_uom"] for row in rows})
@@ -351,12 +372,8 @@ def _with_whole_stock_rounded_rows(rows, buffer_pcts):
 	for item_rows in by_item.values():
 		if item_rows[0]["stock_uom"] not in whole_uoms:
 			continue
-		for row in item_rows:
-			row["department_shortage"] = ceil(flt(row["department_shortage"], 9))
-		store_shortage = max(
-			0.0,
-			sum(flt(row["department_shortage"]) for row in item_rows) - flt(item_rows[0].get("store_available")),
-		)
+		total_demand = ceil(flt(sum(flt(row["department_shortage"]) for row in item_rows), 9))
+		store_shortage = max(0.0, total_demand - flt(item_rows[0].get("store_available")))
 		for row in item_rows:
 			row["store_shortage"] = store_shortage
 	return rows

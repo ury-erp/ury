@@ -432,7 +432,8 @@ class TestTransferBufferStock(FrappeTestCase):
 		self.assertEqual(mr_item["qty"], 12.0)
 		self.assertEqual(mr_item["custom_ury_buffer_qty"], 0.0)
 		plan_row = self.plan_doc.mr_items[0].fields
-		self.assertAlmostEqual(plan_row["custom_ury_base_demand_qty"], 12.0)
+		# Base stays the collected demand (docs/features/buffer_stock.md); only qty rounds up.
+		self.assertAlmostEqual(plan_row["custom_ury_base_demand_qty"], 11.5)
 		self.assertEqual(plan_row["custom_ury_buffer_qty"], 0.0)
 
 	def test_unbuffered_non_whole_stock_uom_unchanged(self):
@@ -446,6 +447,80 @@ class TestTransferBufferStock(FrappeTestCase):
 			result = self._run(departments)
 		self.assertEqual(result["rows"][0]["qty"], 11.5)
 		self.assertEqual(_FakeMaterialRequestDoc._created[0].fields["items"][0]["qty"], 11.5)
+
+	def _readiness_rows(self, stock_uom, required_qty, count):
+		return [
+			{
+				"item_code": "NUT",
+				"stock_uom": stock_uom,
+				"required_qty": required_qty,
+				"department_available": 0.0,
+				"department_shortage": required_qty,
+				"store_available": 0.0,
+				"store_shortage": required_qty,
+			}
+			for _ in range(count)
+		]
+
+	def _run_with_readiness_rows(self, rows, **kwargs):
+		departments = self._departments()
+		with patch(f"{MOD}.compute_readiness", return_value={"rows": rows, "blockers": []}):
+			return self._run(departments, **kwargs)
+
+	def test_same_whole_uom_item_from_two_rows_rounds_once_after_summing(self):
+		# Two finished goods each need 0.1 Nos of NUT. Rounding each row first
+		# gives 1 + 1 = 2; rounding the summed 0.2 once gives 1.
+		with self._whole_uoms("Nos"):
+			result = self._run_with_readiness_rows(self._readiness_rows("Nos", 0.1, 2))
+		self.assertEqual(len(result["rows"]), 1)
+		self.assertEqual(result["rows"][0]["qty"], 1.0)
+		mr_items = _FakeMaterialRequestDoc._created[0].fields["items"]
+		self.assertEqual(len(mr_items), 1)
+		self.assertEqual(mr_items[0]["qty"], 1.0)
+		plan_row = self.plan_doc.mr_items[0].fields
+		# Base is the summed collected demand; only qty is rounded.
+		self.assertAlmostEqual(plan_row["custom_ury_base_demand_qty"], 0.2)
+		self.assertAlmostEqual(plan_row["custom_ury_buffer_qty"], 0.0)
+
+	def test_same_whole_uom_item_from_two_rows_with_buffer_rounds_once(self):
+		# Each row: 0.1 x 1.2 = 0.12 buffered. Summed 0.24 -> one Nos, buffer absorbs 0.76.
+		with self._whole_uoms("Nos"):
+			result = self._run_with_readiness_rows(
+				self._readiness_rows("Nos", 0.1, 2), buffer_pcts={"NUT": 20.0}
+			)
+		self.assertEqual(len(result["rows"]), 1)
+		self.assertEqual(result["rows"][0]["qty"], 1.0)
+		plan_row = self.plan_doc.mr_items[0].fields
+		self.assertAlmostEqual(plan_row["custom_ury_base_demand_qty"] + plan_row["custom_ury_buffer_qty"], 1.0)
+
+	def test_same_non_whole_uom_item_from_two_rows_stays_fractional(self):
+		with self._whole_uoms("Nos"):
+			result = self._run_with_readiness_rows(self._readiness_rows("Kg", 0.1, 2))
+		self.assertAlmostEqual(result["rows"][0]["qty"], 0.2)
+
+	def test_outstanding_is_netted_once_per_item_after_summing_rows(self):
+		# Rows 6 + 6 = 12 owed; 10 already outstanding -> 2 still owed. Netting
+		# each row first would request 0.
+		with self._whole_uoms("Nos"):
+			result = self._run_with_readiness_rows(
+				self._readiness_rows("Nos", 6.0, 2), outstanding_by_item={"NUT": 10.0}
+			)
+		self.assertEqual(len(result["rows"]), 1)
+		self.assertEqual(result["rows"][0]["qty"], 2.0)
+
+	def test_outstanding_netting_keeps_gross_base_and_caps_buffer(self):
+		# Rows 6 + 6 with 20% buffer: shortage 7.2 + 7.2 = 14.4, buffer 2.4.
+		# Outstanding 10 nets qty to 4.4; buffer stays min(2.4, 4.4) = 2.4 and
+		# base stays the gross collected demand 12 (docs/features/buffer_stock.md).
+		result = self._run_with_readiness_rows(
+			self._readiness_rows("Kg", 6.0, 2),
+			outstanding_by_item={"NUT": 10.0},
+			buffer_pcts={"NUT": 20.0},
+		)
+		self.assertAlmostEqual(result["rows"][0]["qty"], 4.4)
+		plan_row = self.plan_doc.mr_items[0].fields
+		self.assertAlmostEqual(plan_row["custom_ury_base_demand_qty"], 12.0)
+		self.assertAlmostEqual(plan_row["custom_ury_buffer_qty"], 2.4)
 
 
 class TestExistingTransferQtyByItem(FrappeTestCase):
