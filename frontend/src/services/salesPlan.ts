@@ -1,5 +1,19 @@
 import { call } from '@ury/core';
 
+/** State of a configured slot date, as the backend classifies it. */
+export type DayState = 'normal' | 'closed' | 'modified_hours' | 'exceptional_demand' | 'no_trading_recorded';
+
+/** Plan-date exception flags for the Sales Plan date (drives badges/tooltips). */
+export interface PlanDateException {
+  closed: boolean;
+  holiday: boolean;
+  modified_hours: boolean;
+  /** Low-sales-day reduction applied to forecasts, in percent. */
+  dip_percent: number;
+  /** Reasons for a tooltip. */
+  labels: string[];
+}
+
 export interface ComparableHistoryDay {
   date: string;
   label?: string;
@@ -10,6 +24,16 @@ export interface ComparableHistoryDay {
   weight?: number;
   /** False when the branch had no sales that day and the week was skipped. */
   used?: boolean;
+  /** Date actually used (the substitute when `substituted`, else the slot date). */
+  slot_date?: string;
+  /** True when a substitute date stands in for the configured slot date. */
+  substituted?: boolean;
+  /** State of the slot date. */
+  state?: DayState;
+  /** True when the slot date is a holiday. */
+  holiday?: boolean;
+  /** Reasons for a tooltip. */
+  labels?: string[];
 }
 
 export interface ComparableHistoryItem {
@@ -29,6 +53,8 @@ export interface ComparableHistoryItem {
   /** Number of used weeks in which the item sold. */
   sample_days: number;
   total_qty?: number;
+  /** Forecast before a low-sales-day reduction. */
+  base_forecast_qty?: number;
   history: ComparableHistoryDay[];
 }
 
@@ -38,6 +64,13 @@ export interface ForecastWeek {
   weight: number;
   effective_weight: number;
   used: boolean;
+  /** Configured slot date; `date` differs from it when `substituted`. */
+  slot_date?: string;
+  substituted?: boolean;
+  state?: DayState;
+  holiday?: boolean;
+  /** Reasons for a tooltip. */
+  labels?: string[];
 }
 
 export interface ComparableHistoryResponse {
@@ -47,6 +80,7 @@ export interface ComparableHistoryResponse {
   sample_dates: string[];
   forecast_weeks: ForecastWeek[];
   items: ComparableHistoryItem[];
+  plan_date_exception: PlanDateException | null;
 }
 
 export interface SalesPlanItem extends ComparableHistoryItem {
@@ -138,6 +172,26 @@ const optionalNumber = (value: unknown): number | undefined =>
 
 const isRecord = (value: unknown): value is Record<string, any> => typeof value === 'object' && value !== null;
 
+const DAY_STATES: readonly DayState[] = ['normal', 'closed', 'modified_hours', 'exceptional_demand', 'no_trading_recorded'];
+
+/** Unknown or missing state strings fall back to 'normal'. */
+const normalizeDayState = (value: unknown): DayState =>
+  (DAY_STATES as readonly unknown[]).includes(value) ? (value as DayState) : 'normal';
+
+const normalizeLabels = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((label): label is string => typeof label === 'string') : [];
+
+const normalizePlanDateException = (value: unknown): PlanDateException | null => {
+  if (!isRecord(value) || Array.isArray(value)) return null;
+  return {
+    closed: Boolean(value.closed),
+    holiday: Boolean(value.holiday),
+    modified_hours: Boolean(value.modified_hours),
+    dip_percent: Number(value.dip_percent ?? 0) || 0,
+    labels: normalizeLabels(value.labels),
+  };
+};
+
 export const normalizeHistoryResponse = (payload: unknown): ComparableHistoryResponse => {
   const response = ((payload as any)?.message ?? payload ?? {}) as Partial<ComparableHistoryResponse>;
   const items = Array.isArray(response.items) ? response.items : [];
@@ -154,6 +208,11 @@ export const normalizeHistoryResponse = (payload: unknown): ComparableHistoryRes
           weight: Number(week.weight),
           effective_weight: Number(week.effective_weight),
           used: Boolean(week.used),
+          slot_date: week.slot_date ? String(week.slot_date) : String(week.date || ''),
+          substituted: Boolean(week.substituted),
+          state: normalizeDayState(week.state),
+          holiday: Boolean(week.holiday),
+          labels: normalizeLabels(week.labels),
         }))
       : [],
     items: items.map((item: any) => ({
@@ -169,17 +228,27 @@ export const normalizeHistoryResponse = (payload: unknown): ComparableHistoryRes
       average_qty: Number(item.forecast_qty ?? item.average_qty ?? item.avg_qty ?? 0),
       sample_days: Number(item.sample_days ?? item.history?.length ?? 0),
       total_qty: Number(item.total_qty ?? 0),
+      base_forecast_qty: optionalNumber(item.base_forecast_qty),
       history: Array.isArray(item.history)
-        ? item.history.filter(isRecord).map((day: any) => ({
-            date: String(day.date || day.posting_date || ''),
-            label: day.label,
-            qty: Number(day.qty ?? day.net_qty ?? day.quantity ?? 0),
-            weeks_ago: optionalNumber(day.weeks_ago),
-            weight: optionalNumber(day.weight),
-            used: day.used === undefined ? undefined : Boolean(day.used),
-          }))
+        ? item.history.filter(isRecord).map((day: any) => {
+            const date = String(day.date || day.posting_date || '');
+            return {
+              date,
+              label: day.label,
+              qty: Number(day.qty ?? day.net_qty ?? day.quantity ?? 0),
+              weeks_ago: optionalNumber(day.weeks_ago),
+              weight: optionalNumber(day.weight),
+              used: day.used === undefined ? undefined : Boolean(day.used),
+              slot_date: day.slot_date ? String(day.slot_date) : date,
+              substituted: Boolean(day.substituted),
+              state: normalizeDayState(day.state),
+              holiday: Boolean(day.holiday),
+              labels: normalizeLabels(day.labels),
+            };
+          })
         : [],
     })),
+    plan_date_exception: normalizePlanDateException(response.plan_date_exception),
   };
 };
 
