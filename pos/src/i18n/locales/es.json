@@ -91,6 +91,8 @@
     "processing": "Procesando...",
     "short_by": "Faltan {{amount}}",
     "change_due": "Cambio: {{amount}}",
+    "cash_discount_note": "{{amount}} se registrará como descuento por pago en efectivo",
+    "cash_discount_limit_exceeded": "Límite de redondeo excedido",
     "success": "Pago exitoso: se recibieron {{amount}}"
   },
   "pos": {
