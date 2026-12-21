@@ -177,3 +177,30 @@ class TestURYProductionSettingsDipDownlift(UnitTestCase):
 	def test_getter_clamps_below_zero(self):
 		with patch("ury.ury.api.ury_production_settings.frappe.db.get_single_value", return_value=-5):
 			self.assertEqual(get_dip_downlift_percent(), 0.0)
+
+
+class TestSetDefaultDipDownlift(UnitTestCase):
+	_MODULE = "ury.patches.v3_58.set_default_dip_downlift_percent"
+
+	def _run(self, current):
+		from ury.patches.v3_58.set_default_dip_downlift_percent import execute
+
+		with (
+			patch(f"{self._MODULE}.frappe.reload_doc") as reload_doc,
+			patch(f"{self._MODULE}.frappe.db.get_single_value", return_value=current),
+			patch(f"{self._MODULE}.frappe.db.set_single_value") as set_single_value,
+		):
+			execute()
+		return reload_doc, set_single_value
+
+	def test_unset_value_gets_default(self):
+		_, set_single_value = self._run(None)
+		set_single_value.assert_called_once_with("URY Production Settings", "dip_downlift_percent", 20)
+
+	def test_configured_value_is_kept(self):
+		_, set_single_value = self._run(35)
+		set_single_value.assert_not_called()
+
+	def test_zero_is_kept_as_deliberate_no_reduction(self):
+		_, set_single_value = self._run(0)
+		set_single_value.assert_not_called()
