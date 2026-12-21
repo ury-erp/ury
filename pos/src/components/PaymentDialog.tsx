@@ -67,41 +67,10 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
     initialDiscountValue ? parseFloat(initialDiscountValue) : null
   );
   const [paymentInputs, setPaymentInputs] = useState<{ [mode: string]: string }>({});
-  // Transaction-level Pricing Rules on this invoice: their discount wins, so manual discount is locked
-  const [pricingRules, setPricingRules] = useState<string[]>([]);
-  const discountLocked = pricingRules.length > 0;
-  const maxDiscountPercentage = Number(storePosProfile?.max_discount_percentage) || 0;
-  const maxDiscountAmount = Number(storePosProfile?.max_discount_amount) || 0;
 
   useEffect(() => {
     fetchPaymentModes();
   }, [fetchPaymentModes]);
-
-  useEffect(() => {
-    if (!invoice) return;
-    let cancelled = false;
-    call
-      .get('ury.ury.doctype.ury_order.ury_order.get_invoice_discount_state', { invoice })
-      .then((res: any) => {
-        const data = res?.message ?? res;
-        if (cancelled || !Array.isArray(data?.pricing_rules) || data.pricing_rules.length === 0) return;
-        // The rule's discount is what the invoice will carry, even if the order was saved before it applied
-        const rulePercentage = Number(data.additional_discount_percentage) || 0;
-        const ruleAmount = Number(data.discount_amount) || 0;
-        setPricingRules(data.pricing_rules);
-        setDiscountType(rulePercentage ? 'percentage' : 'amount');
-        setDiscountValue(rulePercentage ? String(rulePercentage) : (ruleAmount ? String(ruleAmount) : ''));
-        setAppliedDiscount(ruleAmount);
-        setAppliedDiscountValue(null);
-        setError(null);
-      })
-      .catch(() => {
-        // Without the state the dialog behaves as before; the server still keeps the rule's discount.
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [invoice]);
 
   // baseTotal represents the amount before any invoice-level discount (like pricing rule or manual discount)
   const baseTotal = grandTotal + (discountAmount || 0);
@@ -112,25 +81,19 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
       setError(t('errors.invalid_discount'));
       return;
     }
-    if (discountType === 'percentage' && value > 100) {
-      setError(t('errors.discount_exceeds_max'));
-      return;
+    if (discountType === 'percentage') {
+      if (value > 100) {
+        setError(t('errors.discount_exceeds_max'));
+        return;
+      }
+      setAppliedDiscount((baseTotal * value) / 100);
+    } else {
+      if (value > baseTotal) {
+        setError(t('errors.discount_amount_exceeds_total'));
+        return;
+      }
+      setAppliedDiscount(value);
     }
-    if (discountType === 'amount' && value > baseTotal) {
-      setError(t('errors.discount_amount_exceeds_total'));
-      return;
-    }
-    const amount = discountType === 'percentage' ? (baseTotal * value) / 100 : value;
-    const percentage = discountType === 'percentage' ? value : (baseTotal > 0 ? (value / baseTotal) * 100 : 100);
-    if (maxDiscountPercentage > 0 && percentage > maxDiscountPercentage + 1e-9) {
-      setError(t('errors.discount_above_limit', { limit: `${maxDiscountPercentage}%` }));
-      return;
-    }
-    if (maxDiscountAmount > 0 && amount > maxDiscountAmount + 0.005) {
-      setError(t('errors.discount_above_limit', { limit: formatCurrency(maxDiscountAmount) }));
-      return;
-    }
-    setAppliedDiscount(amount);
     setAppliedDiscountValue(value);
     setError(null);
   };
@@ -227,7 +190,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
       if (printInvoice) {
         // Step 1: Save draft invoice with discount and payment modes without submitting
         await call.post('ury.ury.doctype.ury_order.ury_order.make_invoice', {
-          additionalDiscount: discountLocked ? null : appliedDiscountValue,
+          additionalDiscount: appliedDiscountValue,
           discountType,
           cashier,
           customer,
@@ -263,7 +226,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
         });
       } else {
         await call.post('ury.ury.doctype.ury_order.ury_order.make_invoice', {
-          additionalDiscount: discountLocked ? null : appliedDiscountValue,
+          additionalDiscount: appliedDiscountValue,
           discountType,
           cashier,
           customer,
@@ -315,7 +278,6 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                   <Button
                     type="button"
                     onClick={() => handleDiscountTypeChange('percentage')}
-                    disabled={discountLocked}
                     variant={discountType === 'percentage' ? 'default' : 'outline'}
                     size="sm"
                     aria-pressed={discountType === 'percentage'}
@@ -325,7 +287,6 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                   <Button
                     type="button"
                     onClick={() => handleDiscountTypeChange('amount')}
-                    disabled={discountLocked}
                     variant={discountType === 'amount' ? 'default' : 'outline'}
                     size="sm"
                     aria-pressed={discountType === 'amount'}
@@ -341,7 +302,6 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                   type="number"
                   value={discountValue}
                   onChange={(e) => handleDiscountValueChange(e.target.value)}
-                  disabled={discountLocked}
                   placeholder={discountType === 'amount' ? t('payment.discount_amount_placeholder') : t('payment.discount_placeholder')}
                   size="sm"
                   className="flex-1"
@@ -350,25 +310,10 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                   onClick={handleApplyDiscount}
                   variant="default"
                   size="sm"
-                  disabled={discountLocked}
                 >
                   {t('common.apply')}
                 </Button>
               </div>
-              {discountLocked ? (
-                <p className="text-sm text-muted-foreground">
-                  {t('payment.pricing_rule_discount', { rules: pricingRules.join(', ') })}
-                </p>
-              ) : (maxDiscountPercentage > 0 || maxDiscountAmount > 0) && (
-                <p className="text-sm text-muted-foreground">
-                  {t('payment.discount_limit_hint', {
-                    limit: [
-                      maxDiscountPercentage > 0 ? `${maxDiscountPercentage}%` : null,
-                      maxDiscountAmount > 0 ? formatCurrency(maxDiscountAmount) : null,
-                    ].filter(Boolean).join(' · '),
-                  })}
-                </p>
-              )}
             </div>
           )}
 

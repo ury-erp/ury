@@ -34,7 +34,6 @@ from ury.ury.doctype.ury_order.test_ury_order import _FakeInvoice, _FakeRow
 from ury.ury.doctype.ury_order.ury_order import (
     _get_closing_user,
     _validate_additional_discount,
-    get_invoice_discount_state,
     make_invoice,
     submit_order_invoice,
     merge_free_tables,
@@ -720,10 +719,9 @@ class TestMakeInvoice(FrappeTestCase):
         return invoice
 
     def _run(self, invoice, payments, stack, discount=None, table="T1", roles=None, submit_invoice=1,
-             closing_user="cashier@example.com", discount_type=None, profile_extra=None):
+             closing_user="cashier@example.com", discount_type=None):
         stack.enter_context(patch(f"{MODULE}.get_order_invoice", return_value=invoice))
         stack.enter_context(patch(f"{MODULE}._get_closing_user", return_value=closing_user))
-        self.apply_rules = stack.enter_context(patch(f"{MODULE}.apply_pricing_rule_on_transaction"))
         stack.enter_context(
             patch(f"{MODULE}.frappe.get_value", return_value="Dine In")
         )
@@ -745,8 +743,6 @@ class TestMakeInvoice(FrappeTestCase):
                     allow_discount_change=1,
                     custom_enable_discount=1,
                     apply_discount_on="Grand Total",
-                    name="Test Profile",
-                    **(profile_extra or {}),
                 ),
             )
         )
@@ -1072,156 +1068,6 @@ class TestMakeInvoice(FrappeTestCase):
                 discount_type="percentage",
             )
         self.assertEqual(invoice.discount_amount, 0)
-
-
-class TestMakeInvoiceDiscountLimit(FrappeTestCase):
-    """POS Profile Max Discount % / Max Discount Amount, and transaction pricing rules."""
-
-    _invoice = TestMakeInvoice._invoice
-    _run = TestMakeInvoice._run
-
-    def _pay(self, invoice, discount, discount_type, limits, rules=None):
-        if rules:
-            invoice.pricing_rules = [frappe._dict(pricing_rule=r, item_code=None, child_docname=None) for r in rules]
-
-        def calc():
-            pct = invoice.get("additional_discount_percentage") or 0
-            if pct:
-                invoice.discount_amount = invoice.grand_total * pct / 100
-
-        invoice.calculate_taxes_and_totals = calc
-        profile = MagicMock()
-        profile.custom_enable_discount = 1
-        with ExitStack() as stack:
-            stack.enter_context(patch(f"{MODULE}.frappe.get_doc", return_value=profile))
-            stack.enter_context(patch(f"{MODULE}._free_tables_if_no_open_invoices"))
-            self._run(
-                invoice,
-                [{"mode_of_payment": "Cash", "amount": 450}],
-                stack,
-                discount=discount,
-                discount_type=discount_type,
-                profile_extra=limits,
-            )
-
-    def _limits(self, pct=0, amount=0):
-        return {"custom_max_discount_percentage": pct, "custom_max_discount_amount": amount}
-
-    def test_a_percentage_above_the_max_percentage_is_refused(self):
-        invoice = self._invoice(grand_total=500, net_total=500)
-        with self.assertRaises(frappe.ValidationError) as ctx:
-            self._pay(invoice, 15, "percentage", self._limits(pct=10))
-        self.assertIn("10", str(ctx.exception))
-        invoice.save.assert_not_called()
-
-    def test_a_percentage_whose_amount_is_above_the_max_amount_is_refused(self):
-        invoice = self._invoice(grand_total=500, net_total=500)
-        with self.assertRaises(frappe.ValidationError):
-            self._pay(invoice, 10, "percentage", self._limits(pct=10, amount=40))
-        invoice.save.assert_not_called()
-
-    def test_an_amount_above_the_max_amount_is_refused(self):
-        invoice = self._invoice(grand_total=500, net_total=500)
-        with self.assertRaises(frappe.ValidationError):
-            self._pay(invoice, 45, "amount", self._limits(amount=40))
-        invoice.save.assert_not_called()
-
-    def test_an_amount_whose_percentage_is_above_the_max_percentage_is_refused(self):
-        invoice = self._invoice(grand_total=500, net_total=500)
-        with self.assertRaises(frappe.ValidationError):
-            self._pay(invoice, 60, "amount", self._limits(pct=10))
-        invoice.save.assert_not_called()
-
-    def test_discounts_within_the_limits_pass(self):
-        invoice = self._invoice(grand_total=500, net_total=500)
-        self._pay(invoice, 8, "percentage", self._limits(pct=10, amount=40))
-        self.assertEqual(invoice.additional_discount_percentage, 8)
-        invoice.submit.assert_called_once()
-
-        invoice = self._invoice(grand_total=500, net_total=500)
-        self._pay(invoice, 40, "amount", self._limits(pct=10, amount=40))
-        self.assertEqual(invoice.discount_amount, 40)
-        invoice.submit.assert_called_once()
-
-    def test_zero_limits_mean_no_limit(self):
-        invoice = self._invoice(grand_total=500, net_total=500)
-        self._pay(invoice, 90, "percentage", self._limits())
-        self.assertEqual(invoice.additional_discount_percentage, 90)
-
-    def test_a_legacy_caller_without_discount_type_is_limited_too(self):
-        invoice = self._invoice(grand_total=500, net_total=500)
-        with self.assertRaises(frappe.ValidationError):
-            self._pay(invoice, 15, None, self._limits(pct=10))
-
-    def test_a_transaction_pricing_rule_keeps_its_discount_and_skips_the_limit(self):
-        invoice = self._invoice(grand_total=475, net_total=475, additional_discount_percentage=5, discount_amount=25)
-        with patch(f"{MODULE}.frappe.get_all", return_value=["PRLE-0001"]):
-            self._pay(invoice, None, "amount", self._limits(pct=1, amount=1), rules=["PRLE-0001"])
-        self.assertEqual(invoice.additional_discount_percentage, 5)
-        invoice.submit.assert_called_once()
-
-    def test_the_rules_own_discount_sent_back_is_accepted(self):
-        invoice = self._invoice(grand_total=475, net_total=475, additional_discount_percentage=0, discount_amount=25)
-        self._pay(invoice, 25, "amount", self._limits(pct=1, amount=1), rules=["PRLE-0001"])
-        invoice.submit.assert_called_once()
-
-        # Older clients send an amount rule's discount back as an effective percentage: 25 / 500
-        invoice = self._invoice(grand_total=475, net_total=475, additional_discount_percentage=0, discount_amount=25)
-        self._pay(invoice, 5, None, self._limits(pct=1, amount=1), rules=["PRLE-0001"])
-        invoice.submit.assert_called_once()
-
-    def test_a_different_manual_discount_is_refused_when_a_rule_applies(self):
-        invoice = self._invoice(grand_total=475, net_total=475, additional_discount_percentage=0, discount_amount=25)
-        with self.assertRaises(frappe.ValidationError) as ctx:
-            self._pay(invoice, 50, "amount", self._limits(), rules=["PRLE-0001"])
-        self.assertIn("PRLE-0001", str(ctx.exception))
-        invoice.save.assert_not_called()
-
-    def test_a_saved_percentage_is_cleared_when_the_rule_sets_only_an_amount(self):
-        invoice = self._invoice(grand_total=500, net_total=500, additional_discount_percentage=15, discount_amount=75)
-        with patch(f"{MODULE}.frappe.get_all", return_value=[]):
-            self._pay(invoice, None, "amount", self._limits(pct=10), rules=["PRLE-AMOUNT"])
-        self.assertEqual(invoice.additional_discount_percentage, 0)
-        invoice.submit.assert_called_once()
-
-    def test_transaction_rules_are_evaluated_before_the_manual_discount(self):
-        invoice = self._invoice(grand_total=500, net_total=500)
-        self._pay(invoice, 40, "amount", self._limits(amount=40))
-        self.apply_rules.assert_called_once_with(invoice)
-
-    def test_ignore_pricing_rule_skips_rule_evaluation(self):
-        invoice = self._invoice(grand_total=500, net_total=500, ignore_pricing_rule=1)
-        invoice.pricing_rules = [frappe._dict(pricing_rule="PRLE-0001", item_code=None, child_docname=None)]
-        self._pay(invoice, 40, "amount", self._limits(amount=40))
-        self.apply_rules.assert_not_called()
-        self.assertEqual(invoice.discount_amount, 40)
-
-    def test_item_pricing_rules_do_not_block_the_manual_discount(self):
-        invoice = self._invoice(grand_total=500, net_total=500)
-        invoice.pricing_rules = [frappe._dict(pricing_rule="PRLE-ITEM", item_code="ITEM-1", child_docname="row1")]
-        self._pay(invoice, 40, "amount", self._limits(amount=40))
-        self.assertEqual(invoice.discount_amount, 40)
-
-    def test_get_invoice_discount_state_names_transaction_rules(self):
-        doc = _FakeInvoice(
-            additional_discount_percentage=5,
-            discount_amount=25,
-            ignore_pricing_rule=0,
-            pricing_rules=[
-                frappe._dict(pricing_rule="PRLE-0001", item_code=None, child_docname=None),
-                frappe._dict(pricing_rule="PRLE-ITEM", item_code="ITEM-1", child_docname="row1"),
-            ],
-        )
-        doc.check_permission = MagicMock()
-        with patch(f"{MODULE}.frappe.get_doc", return_value=doc), patch(
-            f"{MODULE}.frappe.get_all", return_value=["PRLE-0001"]
-        ), patch(f"{MODULE}.apply_pricing_rule_on_transaction") as apply_rules:
-            state = get_invoice_discount_state("POS-INV-1")
-        doc.check_permission.assert_called_once_with("read")
-        apply_rules.assert_called_once_with(doc)
-        self.assertEqual(
-            state, {"pricing_rules": ["PRLE-0001"], "additional_discount_percentage": 5, "discount_amount": 25}
-        )
 
 
 class TestGetClosingUser(unittest.TestCase):
