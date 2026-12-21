@@ -91,6 +91,8 @@
     "processing": "Traitement...",
     "short_by": "Manque {{amount}}",
     "change_due": "Monnaie à rendre : {{amount}}",
+    "cash_discount_note": "{{amount}} sera comptabilisé en escompte de caisse",
+    "cash_discount_limit_exceeded": "Limite d'arrondi dépassée",
     "success": "Paiement réussi : {{amount}} reçu",
     "print_invoice": "Imprimer la facture",
     "payment_not_processed": "Le paiement n'a pas été traité."

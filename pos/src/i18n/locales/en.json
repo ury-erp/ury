@@ -110,6 +110,8 @@
     "processing": "Processing...",
     "short_by": "Short by {{amount}}",
     "change_due": "Change due: {{amount}}",
+    "cash_discount_note": "{{amount}} will be booked as cash discount",
+    "cash_discount_limit_exceeded": "Round Off Limit Exceeded",
     "success": "Payment successful: {{amount}} received",
     "print_invoice": "Print Invoice",
     "payment_not_processed": "Payment was not processed."

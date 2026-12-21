@@ -20,6 +20,8 @@ export interface PosProfileLimited {
   paid_limit: number;
   disable_rounded_total: number;
   enable_discount: number;
+  /** 1 when the POS Profile has a Cash Discount Account, so a payment up to 5 short is allowed. */
+  cash_discount_enabled?: number;
   multiple_cashier: number;
   owner: string;
   edit_order_type?: number;
@@ -102,6 +104,8 @@ export interface PosProfileCombined extends PosProfileFull {
   paid_limit: number;
   disable_rounded_total: number;
   enable_discount: number;
+  /** 1 when the POS Profile has a Cash Discount Account, so a payment up to 5 short is allowed. */
+  cash_discount_enabled?: number;
   multiple_cashier: number;
   edit_order_type?: number;
   /** Computed server-side from printer rows opted in to KOT reprint. */
@@ -175,6 +179,7 @@ export async function getCombinedPosProfile(): Promise<PosProfileCombined> {
     paid_limit: limitedProfile.paid_limit,
     disable_rounded_total: limitedProfile.disable_rounded_total,
     enable_discount: limitedProfile.enable_discount,
+    cash_discount_enabled: limitedProfile.cash_discount_enabled ?? 0,
     multiple_cashier: limitedProfile.multiple_cashier,
     edit_order_type: limitedProfile.edit_order_type,
     enable_kot_reprint: limitedProfile.enable_kot_reprint,

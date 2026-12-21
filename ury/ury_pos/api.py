@@ -742,6 +742,9 @@ def getPosProfile():
         print_format = pos_profiles.print_format
         paid_limit=pos_profiles.paid_limit
         enable_discount = pos_profiles.custom_enable_discount
+        # The POS lets a cashier take up to 5 less than the bill only when the difference
+        # has an account to be booked to (see CASH_DISCOUNT_LIMIT in class_overrides/pos_invoice.py).
+        cash_discount_enabled = 1 if pos_profiles.get("cash_discount_account") else 0
         multiple_cashier = pos_profiles.custom_enable_multiple_cashier
         edit_order_type = pos_profiles.custom_edit_order_type
         enable_kot_reprint = pos_profiles.custom_enable_kot_reprint
@@ -824,6 +827,7 @@ def getPosProfile():
         "paid_limit":paid_limit,
         "disable_rounded_total":disable_rounded_total,
         "enable_discount":enable_discount,
+        "cash_discount_enabled":cash_discount_enabled,
         "multiple_cashier":multiple_cashier,
         "owner":owner,
         "edit_order_type":edit_order_type,
