@@ -3,6 +3,8 @@ from frappe.utils import cint, flt
 
 DEFAULT_FORECAST_WEEKS = ((1, 50.0), (2, 30.0), (3, 20.0))
 MAX_FORECAST_WEEKS_AGO = 12
+DEFAULT_DIP_DOWNLIFT_PERCENT = 20.0
+MAX_DIP_DOWNLIFT_PERCENT = 90.0
 
 
 def get_store_warehouse(company=None):
@@ -78,6 +80,14 @@ def get_sales_forecast_weeks():
 
 	total = sum(weight for _weeks_ago, weight in weeks)
 	return [(weeks_ago, weight * 100.0 / total) for weeks_ago, weight in weeks]
+
+
+def get_dip_downlift_percent():
+	"""Default percent cut for a plan date marked as a dip day (0 to 90)."""
+	value = frappe.db.get_single_value("URY Production Settings", "dip_downlift_percent")
+	if value is None or value == "":
+		return DEFAULT_DIP_DOWNLIFT_PERCENT
+	return min(max(flt(value), 0.0), MAX_DIP_DOWNLIFT_PERCENT)
 
 
 def production_job_stale_minutes():

@@ -3,7 +3,11 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt
 
-from ury.ury.api.ury_production_settings import DEFAULT_FORECAST_WEEKS, MAX_FORECAST_WEEKS_AGO
+from ury.ury.api.ury_production_settings import (
+	DEFAULT_FORECAST_WEEKS,
+	MAX_DIP_DOWNLIFT_PERCENT,
+	MAX_FORECAST_WEEKS_AGO,
+)
 
 WEIGHT_TOTAL = 100.0
 WEIGHT_TOLERANCE = 0.01
@@ -13,6 +17,18 @@ class URYProductionSettings(Document):
 	def validate(self):
 		self.validate_sales_forecast_weeks()
 		self.validate_sales_forecast_week_count()
+		self.validate_dip_downlift_percent()
+
+	def validate_dip_downlift_percent(self):
+		if self.dip_downlift_percent is None or self.dip_downlift_percent == "":
+			return
+		percent = flt(self.dip_downlift_percent)
+		if percent < 0 or percent > MAX_DIP_DOWNLIFT_PERCENT:
+			frappe.throw(
+				_("Low Sales Day Reduction (%) must be between 0 and {0}").format(
+					MAX_DIP_DOWNLIFT_PERCENT
+				)
+			)
 
 	def validate_sales_forecast_week_count(self):
 		count = cint(self.sales_forecast_week_count)

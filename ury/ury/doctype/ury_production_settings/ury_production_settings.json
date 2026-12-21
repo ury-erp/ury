@@ -16,6 +16,7 @@
   "sales_forecast_section",
   "sales_forecast_week_count",
   "sales_forecast_weeks",
+  "dip_downlift_percent",
   "procurement_section",
   "purchase_request_warehouse",
   "use_store_stock_before_purchase",
@@ -100,6 +101,14 @@
    "options": "URY Sales Forecast Week"
   },
   {
+   "default": "20",
+   "description": "Default reduction applied to the Sales Plan suggestion when the plan date is marked Expected Low Sales (Dip) in URY Sales Event. A Sales Event's own Forecast Adjustment overrides it.",
+   "fieldname": "dip_downlift_percent",
+   "fieldtype": "Float",
+   "label": "Low Sales Day Reduction (%)",
+   "non_negative": 1
+  },
+  {
    "fieldname": "procurement_section",
    "fieldtype": "Section Break",
    "label": "Procurement"
@@ -148,7 +157,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-14 15:00:00.000000",
+ "modified": "2026-12-21 12:30:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Production Settings",

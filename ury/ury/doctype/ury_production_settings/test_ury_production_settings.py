@@ -3,15 +3,20 @@ from unittest.mock import patch
 import frappe
 from frappe.tests import UnitTestCase
 
-from ury.ury.api.ury_production_settings import DEFAULT_FORECAST_WEEKS, get_sales_forecast_weeks
+from ury.ury.api.ury_production_settings import (
+	DEFAULT_FORECAST_WEEKS,
+	get_dip_downlift_percent,
+	get_sales_forecast_weeks,
+)
 
 
-def _settings(rows, week_count=None):
+def _settings(rows, week_count=None, dip_downlift_percent=None):
 	return frappe.get_doc(
 		{
 			"doctype": "URY Production Settings",
 			"sales_forecast_week_count": week_count,
 			"sales_forecast_weeks": [{"weeks_ago": weeks, "weight": weight} for weeks, weight in rows],
+			"dip_downlift_percent": dip_downlift_percent,
 		}
 	)
 
@@ -138,3 +143,37 @@ class TestGetSalesForecastWeeks(UnitTestCase):
 		self.assertEqual([weeks_ago for weeks_ago, _ in weeks], [1, 2])
 		self.assertAlmostEqual(weeks[0][1], 62.5)
 		self.assertAlmostEqual(weeks[1][1], 37.5)
+
+
+class TestURYProductionSettingsDipDownlift(UnitTestCase):
+	def test_negative_percent_throws(self):
+		with self.assertRaises(frappe.ValidationError):
+			_settings([], dip_downlift_percent=-1).validate_dip_downlift_percent()
+
+	def test_percent_above_max_throws(self):
+		with self.assertRaises(frappe.ValidationError):
+			_settings([], dip_downlift_percent=91).validate_dip_downlift_percent()
+
+	def test_bounds_pass(self):
+		_settings([], dip_downlift_percent=0).validate_dip_downlift_percent()
+		_settings([], dip_downlift_percent=20).validate_dip_downlift_percent()
+		_settings([], dip_downlift_percent=90).validate_dip_downlift_percent()
+
+	def test_unset_passes(self):
+		_settings([], dip_downlift_percent=None).validate_dip_downlift_percent()
+
+	def test_getter_returns_default_when_unset(self):
+		with patch("ury.ury.api.ury_production_settings.frappe.db.get_single_value", return_value=None):
+			self.assertEqual(get_dip_downlift_percent(), 20.0)
+
+	def test_getter_returns_configured_value(self):
+		with patch("ury.ury.api.ury_production_settings.frappe.db.get_single_value", return_value=35):
+			self.assertEqual(get_dip_downlift_percent(), 35.0)
+
+	def test_getter_clamps_above_max(self):
+		with patch("ury.ury.api.ury_production_settings.frappe.db.get_single_value", return_value=150):
+			self.assertEqual(get_dip_downlift_percent(), 90.0)
+
+	def test_getter_clamps_below_zero(self):
+		with patch("ury.ury.api.ury_production_settings.frappe.db.get_single_value", return_value=-5):
+			self.assertEqual(get_dip_downlift_percent(), 0.0)
