@@ -229,3 +229,55 @@ class TestCarriedShareNotConsumedTwice(DepartmentBlockCase):
 
 		self.assertIsNone(result["material_request"])
 		self.assertEqual(self.transfer_qty(plans[self.block2]), 0)
+
+
+class TestCarryPerFinishedItem(DepartmentBlockCase):
+	"""Test 9: two finished items with different raws; only item A is carried.
+
+	Block 1 plans A 40 (raw A) and C 20 (raw C). A is not produced at all, so its
+	whole block-1 share (40) is carried into block 2; C is produced in full, so
+	nothing of C is carried. Purchase at lock: raw A 100, raw C 50 on block 1;
+	set to raw A 100 and raw C 30, so the purchase is partial for C only.
+
+	Hand computation (exact, per raw):
+	  block 1 keeps A 0 and C 20 -> consumes raw A 0, raw C min(20, 30) = 20
+	  block 2 free: raw A 100 - 0 = 100, raw C 30 - 20 = 10
+	  block 2 need: raw A 100 (A 60 + carry 40), raw C 30 (C 30, no carry)
+	  block 2 transfer: raw A 100 - 100 = 0, raw C 30 - 10 = 20
+	"""
+
+	def test_transfer_per_raw_item_with_only_one_item_carried(self):
+		raw_c = fx.make_item("NETRAWC").name
+		item_c = fx.make_item("NETC").name
+		bom_c = fx.make_bom(item_c, [(raw_c, 1)]).name
+		fx.make_config(
+			item_c, "PRE_PRODUCED", bom_c, self.dept, self.unit, batch_size=0, production_cut=0,
+			production_blocks=[{"production_block": self.block1}, {"production_block": self.block2}],
+		)
+		_, result = self.lock([
+			self.row((self.item_a, self.bom_a), 100),
+			self.row((item_c, bom_c), 50),
+		])
+		plans = self.plans_by_block(result)
+		self.assertAlmostEqual(flt(self.po_row(plans[self.block1], self.item_a).planned_qty), 40, places=6)
+		self.assertAlmostEqual(flt(self.po_row(plans[self.block1], item_c).planned_qty), 20, places=6)
+
+		self.set_purchase_qty_for(plans[self.block1], raw_c, 30)
+		self.submit(plans[self.block1])
+		self.set_produced(plans[self.block1], item_c, 20)  # C fully produced; A not produced
+		refresh_block_plan(plans[self.block2])
+		self.assertAlmostEqual(flt(self.po_row(plans[self.block2], self.item_a).planned_qty), 100, places=6)
+		self.assertAlmostEqual(flt(self.po_row(plans[self.block2], item_c).planned_qty), 30, places=6)
+
+		generate_transfer_material_request_for_production_plan(plans[self.block2])
+
+		self.assertAlmostEqual(self.transfer_qty_for(plans[self.block2], self.raw), 0, places=6)
+		self.assertAlmostEqual(self.transfer_qty_for(plans[self.block2], raw_c), 20, places=6)
+
+	def set_purchase_qty_for(self, plan_name, item_code, qty):
+		rows = self.mr_items([plan_name], "Purchase", item_code)
+		self.assertEqual(len(rows), 1)
+		frappe.db.set_value(MR_ITEM, rows[0].name, {"qty": qty, "stock_qty": qty})
+
+	def transfer_qty_for(self, plan_name, item_code):
+		return flt(sum(r.qty for r in self.mr_items([plan_name], "Material Transfer", item_code)))

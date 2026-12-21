@@ -129,7 +129,10 @@ from ury.ury.api.ury_production_settings import (
 	purchase_request_warehouse_mode,
 )
 from ury.ury.api.ury_production_blocks import BLOCK_DOCTYPE, compile_plan_bucket, is_block_plan
-from ury.ury.api.ury_production_plan_quantities import apply_production_plan_quantities
+from ury.ury.api.ury_production_plan_quantities import (
+	apply_production_plan_quantities,
+	apply_quantities_to_bucket,
+)
 from ury.ury.api.ury_production_target_compiler import compile_production_targets
 from ury.ury.api.ury_sales_plan_production_plan import (
 	PP_BLOCK_FIELD,
@@ -261,7 +264,7 @@ def _block_purchase_remaining_by_item(sales_plan_doc, department, production_pla
 
 	Carry: a block's unproduced quantity can be carried into the next block
 	(``_carried_shortfalls``, which adds it to that block's requirement). Block j
-	only consumes the share it keeps, ``kept_share_j``, so the carried share is
+	only consumes the quantity it keeps (``_kept_bucket``), so the carried share is
 	not counted once here and again in block k's own shortage.
 
 	Residual risk (accepted, no stored consumed field): ``department_shortage_j``
@@ -280,47 +283,53 @@ def _block_purchase_remaining_by_item(sales_plan_doc, department, production_pla
 			return free
 
 		bucket, _blockers = _compile_department_bucket(sales_plan_doc, department, plan_name)
-		readiness = compute_readiness({department: bucket}, store_warehouse=store_warehouse)
+		kept = _kept_bucket(bucket, plan_name, block_plans[index + 1])
+		readiness = compute_readiness({department: kept}, store_warehouse=store_warehouse)
 		shortage_by_item = {}
 		for row in readiness["rows"]:
 			shortage_by_item[row["item_code"]] = shortage_by_item.get(row["item_code"], 0.0) + flt(row["department_shortage"])
-		kept = _kept_share(plan_name, block_plans[index + 1])
 		for item_code, shortage in shortage_by_item.items():
-			take = min(shortage * kept, max(0.0, free.get(item_code, 0.0)))
+			take = min(shortage, max(0.0, free.get(item_code, 0.0)))
 			consumed[item_code] = consumed.get(item_code, 0.0) + take
 	return {}
 
 
-def _kept_share(plan_name, next_plan_name):
-	"""Share of block ``plan_name``'s planned quantity it keeps, ``0..1``.
+def _kept_bucket(bucket, plan_name, next_plan_name):
+	"""Block ``plan_name``'s bucket reduced to the quantity the block keeps.
 
-	The unproduced quantity of a block is carried into the next block when that
-	block is refreshed (its Production Plan Item ``custom_ury_carried_shortfall``).
-	That carried part is no longer this block's need. Kept = planned minus the
-	carried part, where carried per item = min(unproduced, carry recorded on the
-	next block). Without a carry the share is 1.
+	Carry: a block's unproduced quantity is carried into the next block when
+	that block is refreshed (``_carried_shortfalls``), and is recorded there as
+	Production Plan Item ``custom_ury_carried_shortfall`` for the finished item.
+	Per finished Production Plan Item row, carried = min(unproduced, carry still
+	unassigned for that item on the next block); kept = planned - carried. The
+	kept planned qty per (item_code, bom_no) is applied with
+	``apply_quantities_to_bucket``, so each finished item's raw-material vector
+	is scaled exactly, and only the raws that item consumes move. With no carry
+	the kept quantities equal the planned ones and the bucket is unchanged.
 	"""
 	rows = frappe.get_all(
 		PLAN_ITEM_DOCTYPE,
 		filters={"parenttype": PRODUCTION_PLAN_DOCTYPE, "parent": plan_name},
-		fields=["item_code", "planned_qty", "produced_qty"],
+		fields=["item_code", "bom_no", "planned_qty", "produced_qty"],
+		order_by="idx",
 	)
-	carry_into_next = {
-		row["item_code"]: flt(row["custom_ury_carried_shortfall"])
-		for row in frappe.get_all(
-			PLAN_ITEM_DOCTYPE,
-			filters={"parenttype": PRODUCTION_PLAN_DOCTYPE, "parent": next_plan_name},
-			fields=["item_code", "custom_ury_carried_shortfall"],
-		)
-	}
-	planned_total = sum(flt(row["planned_qty"]) for row in rows)
-	if planned_total <= 0:
-		return 1.0
-	carried_total = sum(
-		min(max(0.0, flt(row["planned_qty"]) - flt(row["produced_qty"])), carry_into_next.get(row["item_code"], 0.0))
-		for row in rows
-	)
-	return max(0.0, (planned_total - carried_total) / planned_total)
+	carry_left = {}
+	for row in frappe.get_all(
+		PLAN_ITEM_DOCTYPE,
+		filters={"parenttype": PRODUCTION_PLAN_DOCTYPE, "parent": next_plan_name},
+		fields=["item_code", "custom_ury_carried_shortfall"],
+	):
+		carry_left[row["item_code"]] = carry_left.get(row["item_code"], 0.0) + flt(row["custom_ury_carried_shortfall"])
+
+	kept_by_target = {}
+	for row in rows:
+		planned = flt(row["planned_qty"])
+		unproduced = max(0.0, planned - flt(row["produced_qty"]))
+		carried = min(unproduced, carry_left.get(row["item_code"], 0.0))
+		carry_left[row["item_code"]] = carry_left.get(row["item_code"], 0.0) - carried
+		key = (row["item_code"], row["bom_no"])
+		kept_by_target[key] = flt(kept_by_target.get(key)) + planned - carried
+	return apply_quantities_to_bucket(bucket, kept_by_target)
 
 
 def _department_block_plan_names(production_plan):
