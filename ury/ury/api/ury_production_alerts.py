@@ -8,10 +8,8 @@ Delivery uses `create_system_notification`, which suppresses a repeat of the
 same subject to the same user within five minutes.
 Track sa-batch-production-release-1.
 
-Note: `Alert Rule.notify_roles` is a table inside the `Alert Rule` child table.
-Frappe does not persist grandchild rows, so configured roles are currently
-always empty and DEFAULT_ROLES apply. Recorded in the track as a pre-existing
-defect (it also affects the Cancel Delay and Product Block alerts).
+Note: `Alert Rule.notify_roles` is one role per line (a table inside the `Alert Rule`
+child table would never be saved); `get_alert_rule` returns it as `[{"role": ...}]`.
 """
 
 import frappe
