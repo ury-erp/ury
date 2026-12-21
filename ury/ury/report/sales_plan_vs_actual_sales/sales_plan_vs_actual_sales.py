@@ -6,6 +6,14 @@
 With by_block, planned quantity is split by the block demand of the sales
 plan's Production Plans, and actual lines are bucketed by the block window of
 their posting_time within the item's department.
+
+Actual sales are every submitted POS Invoice of the branch and date range. A
+return is a submitted POS Invoice with is_return set and nets against its sale
+through a negative qty. The original invoice is not filtered by its status,
+because a return changes it to "Credit Note Issued" while it stays submitted;
+a status filter would drop it and lose the sale. Only POS Invoice is read,
+never Sales Invoice: a consolidated POS Invoice gets a Sales Invoice, and
+reading both would count the same sale twice.
 """
 
 import frappe
@@ -21,7 +29,6 @@ POS_INVOICE_ITEM = "POS Invoice Item"
 PRODUCTION_PLAN = "Production Plan"
 PRODUCTION_PLAN_ITEM = "Production Plan Item"
 ITEM_CONFIG = "URY Item Production Configuration"
-PAID_STATUSES = ("Consolidated", "Paid")
 
 
 def execute(filters=None):
@@ -84,7 +91,12 @@ def get_plan_lines(filters):
 
 
 def get_sold_lines(filters):
-	"""Return POS Invoice Item rows sold in the branch and date range."""
+	"""Return POS Invoice Item rows of submitted POS Invoices in the branch and date range.
+
+	Filtering on docstatus = 1 (not on status) keeps invoices that a return moved to
+	"Credit Note Issued", and drops drafts (0) and cancelled invoices (2). Returns
+	keep their is_return flag and count negative in actual_by_key.
+	"""
 	PI = frappe.qb.DocType(POS_INVOICE)
 	PII = frappe.qb.DocType(POS_INVOICE_ITEM)
 	query = (
@@ -93,7 +105,6 @@ def get_sold_lines(filters):
 		.on(PI.name == PII.parent)
 		.select(PI.posting_date, PI.posting_time, PI.is_return, PII.item_code, PII.qty)
 		.where(PI.docstatus == 1)
-		.where(PI.status.isin(list(PAID_STATUSES)))
 		.where(PI.company == filters.company)
 		.where(PI.branch == filters.branch)
 		.where(PI.posting_date.between(filters.from_date, filters.to_date))
