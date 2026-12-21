@@ -124,7 +124,8 @@ CASH_DISCOUNT_LIMIT = 5
 def is_cash_discount_shortfall(invoice_total, paid_amount, has_cash_discount_account, precision=2):
 	"""True when the payment is short of the bill by at most CASH_DISCOUNT_LIMIT and the
 	POS Profile has an account to book the difference to."""
-	if not has_cash_discount_account:
+	# Nothing paid is not a cash discount, even on a bill of 5 or less.
+	if not has_cash_discount_account or flt(paid_amount) <= 0:
 		return False
 	shortfall = round(flt(invoice_total) - flt(paid_amount), precision)
 	return 0 < shortfall <= CASH_DISCOUNT_LIMIT

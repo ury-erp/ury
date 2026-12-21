@@ -39,6 +39,11 @@ class TestCashDiscountShortfall(unittest.TestCase):
 		self.assertFalse(is_cash_discount_shortfall(166, 161, None))
 		self.assertFalse(is_cash_discount_shortfall(166, 161, ""))
 
+	def test_nothing_paid_is_not_a_cash_discount_even_on_a_small_bill(self):
+		self.assertFalse(is_cash_discount_shortfall(5, 0, "Cash Discount - T"))
+		self.assertFalse(is_cash_discount_shortfall(4, 0, "Cash Discount - T"))
+		self.assertTrue(is_cash_discount_shortfall(5, 1, "Cash Discount - T"))
+
 
 class TestValidateFullPayment(unittest.TestCase):
 	def _invoice(self, **values):
