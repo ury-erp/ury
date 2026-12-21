@@ -1,5 +1,6 @@
 import frappe
 from frappe.custom.doctype.custom_field.custom_field import create_custom_field
+from frappe.query_builder.functions import IfNull
 
 # The grillax app kept the cash discount set-up in `custom_` fields; ury uses its own.
 # (doctype, grillax field, ury field, doctype the value links to)
@@ -28,17 +29,20 @@ def execute():
 		if not frappe.db.has_column(doctype, new_field):
 			continue
 
-		table = f"tab{doctype}"
-		linked_table = f"tab{link_doctype}"
-		frappe.db.sql(
-			f"""
-			UPDATE `{table}` t
-			SET t.`{new_field}` = t.`{old_field}`
-			WHERE IFNULL(t.`{new_field}`, '') = ''
-				AND IFNULL(t.`{old_field}`, '') != ''
-				AND EXISTS (SELECT 1 FROM `{linked_table}` l WHERE l.name = t.`{old_field}`)
-			"""
-		)
+		copy_query(doctype, old_field, new_field, link_doctype).run()
+
+
+def copy_query(doctype, old_field, new_field, link_doctype):
+	# A value is only copied while the record it links to still exists.
+	table = frappe.qb.DocType(doctype)
+	linked = frappe.qb.DocType(link_doctype)
+	return (
+		frappe.qb.update(table)
+		.set(table[new_field], table[old_field])
+		.where(IfNull(table[new_field], "") == "")
+		.where(IfNull(table[old_field], "") != "")
+		.where(table[old_field].isin(frappe.qb.from_(linked).select(linked.name)))
+	)
 
 
 def ensure_field(doctype, fieldname):
