@@ -686,11 +686,12 @@ if __name__ == "__main__":
 	unittest.main()
 
 
-def _packet_config(conversion_factor=5.0, whole=True, uom="Packet"):
+def _packet_config(conversion_factor=5.0, whole=True, uom="Packet", stock_whole=False):
 	return {
 		"uom": uom,
 		"conversion_factor": conversion_factor,
 		"whole": whole,
+		"stock_whole": stock_whole,
 		"missing": False,
 		"purchase_uom": uom,
 	}
@@ -754,6 +755,17 @@ class TestToPurchaseQty(FrappeTestCase):
 	def test_non_whole_uom_converts_without_rounding(self):
 		self.assertAlmostEqual(_to_purchase_qty(23.0, _packet_config(5.0, whole=False, uom="Box")), 4.6)
 
+	def test_whole_stock_non_whole_purchase_uom_uses_whole_purchase_units(self):
+		for stock_qty, factor, expected in [
+			(10.0, 3.0, 4.0),  # 3.333 Box refused; 4 Box = 12 Nos
+			(9.0, 3.0, 3.0),  # exact stays exact
+			(10.2, 3.0, 4.0),  # stock rounds up to 11 first
+			(6.0, 2.5, 4.0),  # 3 Box = 7.5 is fractional; 4 Box = 10
+		]:
+			with self.subTest(stock_qty=stock_qty, factor=factor):
+				config = _packet_config(factor, whole=False, uom="Box", stock_whole=True)
+				self.assertEqual(_to_purchase_qty(stock_qty, config), expected)
+
 
 class TestDistributePackets(FrappeTestCase):
 	def test_sums_exactly_and_uses_largest_remainder(self):
@@ -785,6 +797,18 @@ class TestPacketAllocation(FrappeTestCase):
 		with patch(f"{MOD}._purchase_uom_config", return_value=_packet_config(5.0)):
 			allocations = _allocate_purchase_requirement(rows, outstanding_qty=25.0)
 		self.assertEqual([a["qty"] for a in allocations], [5.0])
+
+	def test_whole_stock_store_split_gives_whole_stock_shares(self):
+		rows = [
+			_readiness_row("EGG", "Main Kitchen", department_shortage=6.54, store_shortage=10.0),
+			_readiness_row("EGG", "Tandoor", department_shortage=3.46, store_shortage=10.0),
+		]
+		config = _packet_config(3.0, whole=False, uom="Box", stock_whole=True)
+		with patch(f"{MOD}._purchase_uom_config", return_value=config):
+			allocations = _allocate_purchase_requirement(rows, outstanding_qty=0.0)
+		qtys = [a["qty"] for a in allocations]
+		self.assertTrue(all(float(q).is_integer() for q in qtys), qtys)
+		self.assertEqual(sum(qtys), 12.0)  # 4 Box, rounded once for the store requirement
 
 	def test_item_without_packet_config_keeps_stock_split(self):
 		rows = [_readiness_row("RICE", "Main Kitchen", department_shortage=23.0, store_shortage=23.0)]
@@ -818,6 +842,17 @@ class TestApplyPurchaseUom(FrappeTestCase):
 		row = allocations[0]
 		self.assertEqual((row["purchase_qty"], row["purchase_uom"], row["conversion_factor"], row["qty"]), (23.0, "Kg", 1.0, 23.0))
 
+	def test_stock_uom_whole_flag_is_read_from_uom(self):
+		def fake_cached_value(doctype, name, fieldname=None, as_dict=False):
+			if doctype == "Item":
+				return frappe._dict({"stock_uom": "Nos", "purchase_uom": "Box", "variant_of": None})
+			return 1 if name == "Nos" else 0  # Nos whole-number, Box not
+
+		with patch(f"{MOD}.frappe.get_cached_value", side_effect=fake_cached_value), \
+				patch(f"{MOD}._purchase_conversion_factor", return_value=3.0):
+			config = _purchase_uom_config("EGG")
+		self.assertEqual((config["whole"], config["stock_whole"]), (False, True))
+
 	def test_non_whole_uom_converts_but_keeps_exact_stock_qty(self):
 		allocations = [self._allocation(23.0)]
 		with patch(f"{MOD}._purchase_uom_config", return_value=_packet_config(5.0, whole=False, uom="Box")):
@@ -833,6 +868,51 @@ class TestApplyPurchaseUom(FrappeTestCase):
 			blockers = _apply_purchase_uom(allocations)
 		self.assertEqual([b["type"] for b in blockers], ["purchase_uom_conversion_missing"])
 		self.assertEqual([(a["purchase_uom"], a["purchase_qty"]) for a in allocations], [("Kg", 2.0), ("Kg", 3.0)])
+
+	def test_whole_stock_non_whole_purchase_uom_rounds_to_whole_boxes(self):
+		cases = [(10.0, 3.0, 4.0, 12.0), (9.0, 3.0, 3.0, 9.0), (10.2, 3.0, 4.0, 12.0), (6.0, 2.5, 4.0, 10.0)]
+		for stock_qty, factor, purchase_qty, stock_out in cases:
+			with self.subTest(stock_qty=stock_qty, factor=factor):
+				allocations = [{"item_code": "EGG", "stock_uom": "Nos", "qty": stock_qty}]
+				config = _packet_config(factor, whole=False, uom="Box", stock_whole=True)
+				with patch(f"{MOD}._purchase_uom_config", return_value=config):
+					self.assertEqual(_apply_purchase_uom(allocations), [])
+				row = allocations[0]
+				self.assertEqual((row["purchase_uom"], row["purchase_qty"], row["qty"]), ("Box", purchase_qty, stock_out))
+
+	def _uom_fake(self, item, whole_uoms):
+		def fake_cached_value(doctype, name, fieldname=None, as_dict=False):
+			if doctype == "Item":
+				return frappe._dict(item)
+			return 1 if name in whole_uoms else 0  # UOM.must_be_whole_number
+		return fake_cached_value
+
+	def test_no_purchase_uom_whole_stock_rounds_up(self):
+		item = {"stock_uom": "Nos", "purchase_uom": None, "variant_of": None}
+		allocations = [
+			{"item_code": "EGG", "stock_uom": "Nos", "qty": 11.5},
+			{"item_code": "EGG", "stock_uom": "Nos", "qty": 16.8},  # buffered F-10 case
+		]
+		with patch(f"{MOD}.frappe.get_cached_value", side_effect=self._uom_fake(item, {"Nos"})):
+			blockers = _apply_purchase_uom(allocations)
+		self.assertEqual(blockers, [])
+		self.assertEqual([(a["purchase_qty"], a["qty"]) for a in allocations], [(12.0, 12.0), (17.0, 17.0)])
+
+	def test_missing_conversion_whole_stock_rounds_up_and_blocks(self):
+		item = {"stock_uom": "Nos", "purchase_uom": "Packet", "variant_of": None}
+		allocations = [{"item_code": "EGG", "stock_uom": "Nos", "qty": 11.5}]
+		with patch(f"{MOD}.frappe.get_cached_value", side_effect=self._uom_fake(item, {"Nos"})), \
+				patch(f"{MOD}._purchase_conversion_factor", return_value=0):
+			blockers = _apply_purchase_uom(allocations)
+		self.assertEqual([b["type"] for b in blockers], ["purchase_uom_conversion_missing"])
+		self.assertEqual((allocations[0]["purchase_qty"], allocations[0]["qty"]), (12.0, 12.0))
+
+	def test_non_whole_stock_without_purchase_uom_is_unchanged(self):
+		item = {"stock_uom": "Kg", "purchase_uom": None, "variant_of": None}
+		allocations = [{"item_code": "RICE", "stock_uom": "Kg", "qty": 11.5}]
+		with patch(f"{MOD}.frappe.get_cached_value", side_effect=self._uom_fake(item, {"Nos"})):
+			_apply_purchase_uom(allocations)
+		self.assertEqual((allocations[0]["purchase_qty"], allocations[0]["qty"]), (11.5, 11.5))
 
 	def test_different_packet_sizes_per_item(self):
 		configs = {"RICE": _packet_config(5.0), "OIL": _packet_config(12.0, uom="Case")}

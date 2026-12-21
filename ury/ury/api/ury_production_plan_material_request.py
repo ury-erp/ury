@@ -91,6 +91,7 @@ picture yields nothing new.
 its demand rows; this module never special-cases ``sourcing_mode``.
 """
 
+from fractions import Fraction
 from math import ceil
 
 import frappe
@@ -387,13 +388,15 @@ def _allocate_purchase_requirement(rows_for_item, outstanding_qty):
 		return []
 
 	config = _purchase_uom_config(rows_for_item[0]["item_code"])
-	if config["whole"]:
+	if config["whole"] or config.get("stock_whole"):
 		# Round once for the whole Store requirement, then hand out whole
-		# packets: rounding each department's share would over-buy.
-		packets = _distribute_packets(
-			_to_purchase_qty(requirement, config), [row["department_shortage"] for row in contributing]
+		# packets: rounding each department's share would over-buy. Packets
+		# are handed out in groups of ``unit`` so every share is a whole stock qty.
+		unit = _packet_unit(config["conversion_factor"]) if config.get("stock_whole") else 1
+		groups = _distribute_packets(
+			_to_purchase_qty(requirement, config) / unit, [row["department_shortage"] for row in contributing]
 		)
-		shares = [flt(count * config["conversion_factor"]) for count in packets]
+		shares = [_stock_qty_of(count * unit, config) for count in groups]
 	else:
 		shares = []
 		remaining = requirement
@@ -443,6 +446,7 @@ def _purchase_uom_config(item_code):
 		"uom": item.stock_uom if item else None,
 		"conversion_factor": 1.0,
 		"whole": False,
+		"stock_whole": bool(item and frappe.get_cached_value("UOM", item.stock_uom, "must_be_whole_number")),
 		"missing": False,
 		"purchase_uom": None,
 	}
@@ -458,6 +462,7 @@ def _purchase_uom_config(item_code):
 		uom=item.purchase_uom,
 		conversion_factor=conversion_factor,
 		whole=bool(frappe.get_cached_value("UOM", item.purchase_uom, "must_be_whole_number")),
+		stock_whole=bool(frappe.get_cached_value("UOM", item.stock_uom, "must_be_whole_number")),
 	)
 	return config
 
@@ -476,14 +481,44 @@ def _purchase_conversion_factor(item_code, variant_of, purchase_uom, stock_uom):
 	return flt(get_uom_conv_factor(purchase_uom, stock_uom))
 
 
-def _to_purchase_qty(stock_qty, config):
-	"""``stock_qty`` in the purchase UOM; rounded up when the UOM is whole-number.
+def _packet_unit(conversion_factor):
+	"""Smallest whole number of purchase packets whose stock qty is whole.
 
-	Rounded to the plan-row precision before ``ceil`` so float noise
+	``n / d`` reduced: ``P * n / d`` is whole only when ``d`` divides ``P``.
+	``limit_denominator`` keeps float factors such as 1/3 from producing a
+	huge unit.
+	"""
+	return Fraction(str(conversion_factor)).limit_denominator(1000).denominator
+
+
+def _stock_qty_of(purchase_qty, config):
+	"""Stock qty of ``purchase_qty`` packets; exactly whole for a whole-number stock UOM.
+
+	A float factor such as 0.333333333 would otherwise leave 0.999999999.
+	"""
+	qty = flt(purchase_qty * config["conversion_factor"])
+	return float(round(qty)) if config.get("stock_whole") else qty
+
+
+def _to_purchase_qty(stock_qty, config):
+	"""``stock_qty`` in the purchase UOM, rounded up for whole-number UOMs.
+
+	Whole-number stock UOM (``stock_whole``): the stock requirement is rounded
+	up to whole stock units first, then the packet count is rounded up so that
+	``packets * conversion_factor`` is a whole stock quantity. A non-whole
+	purchase UOM (Box = 3 Nos) therefore buys whole boxes: 10 Nos -> 4 Box.
+
+	Otherwise rounded to the plan-row precision before ``ceil`` so float noise
 	(0.3 / 0.1 = 2.9999999999999996) never buys an extra packet.
 	"""
 	precision = frappe.get_precision("Material Request Plan Item", "quantity")
-	qty = flt(flt(stock_qty) / config["conversion_factor"], precision)
+	conversion_factor = config["conversion_factor"]
+	if config.get("stock_whole"):
+		stock_units = ceil(flt(stock_qty, precision))
+		packets = ceil(flt(stock_units / conversion_factor, precision))
+		unit = _packet_unit(conversion_factor)
+		return float(ceil(packets / unit) * unit)
+	qty = flt(flt(stock_qty) / conversion_factor, precision)
 	return float(ceil(qty)) if config["whole"] else qty
 
 
@@ -506,7 +541,8 @@ def _distribute_packets(total_packets, weights):
 def _apply_purchase_uom(allocations):
 	"""Set ``purchase_uom``, ``conversion_factor`` and ``purchase_qty`` on every
 	allocation (``qty`` stays the stock-UOM quantity). A whole-number purchase
-	UOM rounds up and ``qty`` becomes ``purchase_qty * conversion_factor``.
+	UOM, or a whole-number stock UOM, rounds up and ``qty`` becomes
+	``purchase_qty * conversion_factor`` (always whole for a whole stock UOM).
 
 	Returns ``purchase_uom_conversion_missing`` blockers; such items stay in
 	stock UOM.
@@ -519,9 +555,9 @@ def _apply_purchase_uom(allocations):
 			reported.add(allocation["item_code"])
 			blockers.append(_purchase_uom_conversion_missing_blocker(allocation, config))
 		conversion_factor = config["conversion_factor"]
-		if config["whole"]:
+		if config["whole"] or config.get("stock_whole"):
 			allocation["purchase_qty"] = _to_purchase_qty(allocation["qty"], config)
-			allocation["qty"] = flt(allocation["purchase_qty"] * conversion_factor)
+			allocation["qty"] = _stock_qty_of(allocation["purchase_qty"], config)
 		elif conversion_factor != 1.0:
 			allocation["purchase_qty"] = _to_purchase_qty(allocation["qty"], config)
 		else:
