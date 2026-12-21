@@ -19,8 +19,9 @@ class URYSalesEvent(Document):
 				)
 			)
 
-		if self.forecast_adjustment_percent is not None and not (
-			-90 <= self.forecast_adjustment_percent <= 200
+		# flt: validate() runs before Frappe casts numeric fields, so API input may still be a string.
+		if self.forecast_adjustment_percent not in (None, "") and not (
+			-90 <= flt(self.forecast_adjustment_percent) <= 200
 		):
 			frappe.throw(_("Forecast Adjustment (%) must be between -90 and 200."))
 

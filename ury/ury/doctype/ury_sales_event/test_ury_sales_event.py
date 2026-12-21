@@ -35,6 +35,15 @@ class TestURYSalesEvent(UnitTestCase):
 			with self.subTest(value=value), patch(f"{MODULE}.frappe.get_all", return_value=[]):
 				self.assertRaises(frappe.ValidationError, doc.validate)
 
+	def test_adjustment_given_as_string_is_validated(self):
+		for value, ok in (("-20", True), ("", True), ("-91", False), ("250", False)):
+			doc = _make(forecast_adjustment_percent=value)
+			with self.subTest(value=value), patch(f"{MODULE}.frappe.get_all", return_value=[]):
+				if ok:
+					doc.validate()
+				else:
+					self.assertRaises(frappe.ValidationError, doc.validate)
+
 	def test_adjustment_boundaries_and_none_are_accepted(self):
 		for value in (-90, 200, None):
 			doc = _make(forecast_adjustment_percent=value)
