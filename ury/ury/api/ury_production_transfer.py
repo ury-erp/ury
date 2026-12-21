@@ -142,6 +142,7 @@ from ury.ury.api.ury_sales_plan_production_plan import (
 
 SALES_PLAN_DOCTYPE = "URY Sales Plan"
 PRODUCTION_PLAN_DOCTYPE = "Production Plan"
+PLAN_ITEM_DOCTYPE = "Production Plan Item"
 MATERIAL_REQUEST_DOCTYPE = "Material Request"
 STOCK_ENTRY_DOCTYPE = "Stock Entry"
 BIN_DOCTYPE = "Bin"
@@ -258,6 +259,11 @@ def _block_purchase_remaining_by_item(sales_plan_doc, department, production_pla
 	Purchase linked to a later block is never free for an earlier one. For the
 	first block nothing is consumed, so this is its own linked purchase, as before.
 
+	Carry: a block's unproduced quantity can be carried into the next block
+	(``_carried_shortfalls``, which adds it to that block's requirement). Block j
+	only consumes the share it keeps, ``kept_share_j``, so the carried share is
+	not counted once here and again in block k's own shortage.
+
 	Residual risk (accepted, no stored consumed field): ``department_shortage_j``
 	is recomputed live. Once earlier stock lands in the department and production
 	then consumes it, the shortage can read smaller than it was when block j was
@@ -278,10 +284,43 @@ def _block_purchase_remaining_by_item(sales_plan_doc, department, production_pla
 		shortage_by_item = {}
 		for row in readiness["rows"]:
 			shortage_by_item[row["item_code"]] = shortage_by_item.get(row["item_code"], 0.0) + flt(row["department_shortage"])
+		kept = _kept_share(plan_name, block_plans[index + 1])
 		for item_code, shortage in shortage_by_item.items():
-			take = min(shortage, max(0.0, free.get(item_code, 0.0)))
+			take = min(shortage * kept, max(0.0, free.get(item_code, 0.0)))
 			consumed[item_code] = consumed.get(item_code, 0.0) + take
 	return {}
+
+
+def _kept_share(plan_name, next_plan_name):
+	"""Share of block ``plan_name``'s planned quantity it keeps, ``0..1``.
+
+	The unproduced quantity of a block is carried into the next block when that
+	block is refreshed (its Production Plan Item ``custom_ury_carried_shortfall``).
+	That carried part is no longer this block's need. Kept = planned minus the
+	carried part, where carried per item = min(unproduced, carry recorded on the
+	next block). Without a carry the share is 1.
+	"""
+	rows = frappe.get_all(
+		PLAN_ITEM_DOCTYPE,
+		filters={"parenttype": PRODUCTION_PLAN_DOCTYPE, "parent": plan_name},
+		fields=["item_code", "planned_qty", "produced_qty"],
+	)
+	carry_into_next = {
+		row["item_code"]: flt(row["custom_ury_carried_shortfall"])
+		for row in frappe.get_all(
+			PLAN_ITEM_DOCTYPE,
+			filters={"parenttype": PRODUCTION_PLAN_DOCTYPE, "parent": next_plan_name},
+			fields=["item_code", "custom_ury_carried_shortfall"],
+		)
+	}
+	planned_total = sum(flt(row["planned_qty"]) for row in rows)
+	if planned_total <= 0:
+		return 1.0
+	carried_total = sum(
+		min(max(0.0, flt(row["planned_qty"]) - flt(row["produced_qty"])), carry_into_next.get(row["item_code"], 0.0))
+		for row in rows
+	)
+	return max(0.0, (planned_total - carried_total) / planned_total)
 
 
 def _department_block_plan_names(production_plan):

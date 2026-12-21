@@ -210,3 +210,22 @@ class TestCarriedBlockTopUpAndTransfer(DepartmentBlockCase):
 		self.assertAlmostEqual(top_up, 7, places=6)
 		# Block 2 shortage 67 minus purchase remaining 60 (100 - block 1 need 40) = 7.
 		self.assertAlmostEqual(top_up + self.transfer_qty(plans[self.block2]), 7, places=6)
+
+
+class TestCarriedShareNotConsumedTwice(DepartmentBlockCase):
+	"""Test 8: block 2 is refreshed before block 1 produced anything, so block 2
+	carries block 1's whole plan (40). Block 1 keeps none of it, so it must not
+	consume purchase; the day purchase (100) covers the day need (100) and
+	block 2's transfer is none.
+	"""
+
+	def test_block2_transfer_none_when_carry_is_the_whole_block1_plan(self):
+		plans = self.lock_day()
+		self.submit(plans[self.block1])  # deferred; block 1 produced nothing
+		refresh_block_plan(plans[self.block2])
+		self.assertAlmostEqual(flt(self.po_row(plans[self.block2], self.item_a).planned_qty), 100, places=6)
+
+		result = generate_transfer_material_request_for_production_plan(plans[self.block2])
+
+		self.assertIsNone(result["material_request"])
+		self.assertEqual(self.transfer_qty(plans[self.block2]), 0)
