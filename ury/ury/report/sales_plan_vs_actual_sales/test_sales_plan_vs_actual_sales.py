@@ -14,6 +14,7 @@ from ury.ury.report.sales_plan_vs_actual_sales.sales_plan_vs_actual_sales import
 	planned_by_key,
 	signed_qty,
 	variance_of,
+	with_total_row,
 )
 
 WINDOWS = [("breakfast", 0, 600), ("lunch", 600, 1440)]
@@ -103,6 +104,33 @@ class TestBuildRows(unittest.TestCase):
 		self.assertEqual(rows[0]["variance_pct"], 20.0)
 		self.assertEqual(rows[1]["actual_qty"], 0.0)
 		self.assertEqual(rows[1]["variance_pct"], -100.0)
+
+
+class TestTotalRow(unittest.TestCase):
+	def setUp(self):
+		self.rows = [
+			{"date": "2026-12-10", "item_code": "ITEM-A", "item_name": "Item A", "planned_qty": 10.0,
+			 "actual_qty": 12.0, "variance": 2.0, "variance_pct": 20.0},
+			{"date": "2026-12-10", "item_code": "ITEM-B", "item_name": "Item B", "planned_qty": 4.0,
+			 "actual_qty": 0.0, "variance": -4.0, "variance_pct": -100.0},
+		]
+
+	def test_total_sums_quantities_and_recomputes_percent(self):
+		total = with_total_row(self.rows)[-1]
+		self.assertEqual(total["planned_qty"], 14.0)
+		self.assertEqual(total["actual_qty"], 12.0)
+		self.assertEqual(total["variance"], -2.0)
+		# Recomputed from totals (-2 / 14), not summed from row percents (20 + -100).
+		self.assertEqual(total["variance_pct"], -14.29)
+
+	def test_total_leaves_text_columns_blank(self):
+		total = with_total_row(self.rows)[-1]
+		self.assertEqual(total["item_name"], "Total")
+		self.assertNotIn("item_code", total)
+		self.assertNotIn("date", total)
+
+	def test_no_total_row_for_empty_report(self):
+		self.assertEqual(with_total_row([]), [])
 
 
 if __name__ == "__main__":

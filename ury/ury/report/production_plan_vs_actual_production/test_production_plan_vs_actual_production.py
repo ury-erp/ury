@@ -10,6 +10,7 @@ from ury.ury.report.production_plan_vs_actual_production.production_plan_vs_actu
 	execution_gap,
 	planner_override,
 	sort_rows,
+	with_total_row,
 )
 
 
@@ -82,6 +83,39 @@ class TestSortRows(unittest.TestCase):
 			("2026-12-10", "A"),
 			("2026-12-11", "A"),
 		])
+
+
+class TestTotalRow(unittest.TestCase):
+	def setUp(self):
+		self.rows = [
+			{"suggested_qty": 10.0, "approved_qty": 12.0, "produced_qty": 10.0,
+			 "planner_override": 2.0, "execution_gap": -2.0, "status": "Submitted"},
+			{"suggested_qty": 5.0, "approved_qty": None, "produced_qty": 3.0,
+			 "planner_override": None, "execution_gap": None, "status": "Draft"},
+		]
+
+	def test_total_sums_quantities_over_submitted_rows_for_blank_columns(self):
+		total = with_total_row(self.rows)[-1]
+		self.assertEqual(total["suggested_qty"], 15.0)
+		self.assertEqual(total["produced_qty"], 13.0)
+		# Draft rows have no approved qty, so they add nothing to these columns.
+		self.assertEqual(total["approved_qty"], 12.0)
+		self.assertEqual(total["planner_override"], 2.0)
+		self.assertEqual(total["execution_gap"], -2.0)
+
+	def test_total_blank_when_no_row_is_submitted(self):
+		drafts = [dict(self.rows[1])]
+		total = with_total_row(drafts)[-1]
+		self.assertIsNone(total["approved_qty"])
+		self.assertIsNone(total["execution_gap"])
+
+	def test_total_leaves_text_columns_blank(self):
+		total = with_total_row(self.rows)[-1]
+		self.assertEqual(total["status"], "Total")
+		self.assertNotIn("item_code", total)
+
+	def test_no_total_row_for_empty_report(self):
+		self.assertEqual(with_total_row([]), [])
 
 
 if __name__ == "__main__":

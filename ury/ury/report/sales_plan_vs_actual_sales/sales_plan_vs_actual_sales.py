@@ -30,10 +30,13 @@ PRODUCTION_PLAN = "Production Plan"
 PRODUCTION_PLAN_ITEM = "Production Plan Item"
 ITEM_CONFIG = "URY Item Production Configuration"
 
+# Quantity columns summed into the totals row. Text and percentage columns are not summed.
+TOTAL_FIELDS = ("planned_qty", "actual_qty", "variance")
+
 
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
-	return get_columns(cint(filters.by_block)), get_data(filters)
+	return get_columns(cint(filters.by_block)), with_total_row(get_data(filters))
 
 
 def get_columns(by_block=False):
@@ -233,6 +236,20 @@ def build_rows(planned, actual, departments, item_names, department=None):
 			"variance_pct": variance_pct,
 		})
 	return rows
+
+
+def with_total_row(rows):
+	"""Append the totals row; an empty report stays empty."""
+	if not rows:
+		return rows
+	return rows + [build_total_row(rows)]
+
+
+def build_total_row(rows):
+	"""Return the totals row. Quantities are summed; variance % is recomputed from the totals."""
+	totals = {field: flt(sum(flt(row[field]) for row in rows), 3) for field in TOTAL_FIELDS}
+	_variance, variance_pct = variance_of(totals["planned_qty"], totals["actual_qty"])
+	return {"item_name": _("Total"), **totals, "variance_pct": variance_pct}
 
 
 def variance_of(planned_qty, actual_qty):

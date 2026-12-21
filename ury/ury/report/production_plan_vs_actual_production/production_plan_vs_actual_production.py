@@ -22,7 +22,7 @@ CANCELLED = 2
 
 def execute(filters=None):
 	filters = frappe._dict(filters or {})
-	return get_columns(), get_data(filters)
+	return get_columns(), with_total_row(get_data(filters))
 
 
 def get_columns():
@@ -138,6 +138,29 @@ def execution_gap(produced_qty, approved_qty):
 	if approved_qty is None:
 		return None
 	return flt(produced_qty - approved_qty, 3)
+
+
+def with_total_row(rows):
+	"""Append the totals row; an empty report stays empty."""
+	if not rows:
+		return rows
+	return rows + [build_total_row(rows)]
+
+
+def build_total_row(rows):
+	"""Return the totals row.
+
+	Suggested and produced are summed over every row. Approved, planner override and
+	execution gap are summed over submitted rows only, matching their blank cells, so a
+	draft row adds nothing and an all-draft report leaves them blank.
+	"""
+	totals = {"status": _("Total")}
+	for field in ("suggested_qty", "produced_qty"):
+		totals[field] = flt(sum(flt(row[field]) for row in rows), 3)
+	for field in ("approved_qty", "planner_override", "execution_gap"):
+		values = [row[field] for row in rows if row[field] is not None]
+		totals[field] = flt(sum(values), 3) if values else None
+	return totals
 
 
 def sort_rows(rows):
