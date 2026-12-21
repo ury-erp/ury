@@ -19,13 +19,19 @@ frappe.query_reports["Sales Plan vs Actual Sales"] = {
 			"reqd": 1,
 			"default": function () {
 				var defaultBranch = null;
+				// ury_pos getBranch throws when the user has no URY User row (e.g. Administrator).
+				// Stay silent and leave the filter empty so the report still opens.
 				frappe.call({
-					method: "ury.ury.hooks.user_access_utils.getBranch",
+					method: "ury.ury_pos.api.getBranch",
 					async: false,
+					silent: true,
 					callback: function (r) {
 						if (r.message) {
 							defaultBranch = r.message;
 						}
+					},
+					error: function () {
+						defaultBranch = null;
 					}
 				});
 				return defaultBranch;
