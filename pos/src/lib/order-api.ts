@@ -103,6 +103,11 @@ export interface SyncOrderRequest {
   last_modified_time?: string;
   comments?: string | null;
   room?: string;
+  /**
+   * One id per send. The server returns the first result for a repeated id, so a
+   * retry after a lost response does not create a second invoice.
+   */
+  request_id?: string;
 }
 
 /**
