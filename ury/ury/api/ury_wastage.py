@@ -191,12 +191,11 @@ def _resolve_wastage(wastage, actor, approve):
 def compute_wastage_valuation(wastage_doc, valuation_rate=None):
     """Valuation hook: attribute a cost to approved wastage.
 
-    ``valuation_rate`` is either the argument passed in — approval passes
-    the BOM-based rate from :func:`_resolve_bom_valuation_rate` — or a
-    ``valuation_rate`` value already present on the doc, defaulting to 0 if
-    neither is available. Simply computes ``qty * valuation_rate``.
-    ``valuation_is_estimated`` stays 1 to flag that this number is BOM
-    standard cost, not a rate sourced from live stock valuation layers.
+    Per item row: the rate is the ``valuation_rate`` argument when given
+    (approval passes the BOM-based rate from :func:`_resolve_bom_valuation_rate`),
+    otherwise the row's existing ``rate``, otherwise 0. Sets ``rate`` and
+    ``amount = qty * rate`` on each row and returns the total. The number is a
+    BOM standard cost, not a rate from live stock valuation layers.
     """
     total = 0
     for item in (wastage_doc.get("items") or []):
