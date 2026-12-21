@@ -482,47 +482,8 @@ def release_tables_after_print(invoice):
 
 
 def _has_open_pos_invoices_for_cluster(tables):
-
-    if not tables:
-        return False
-
-    for table in tables:
-
-        invoices = frappe.get_all(
-            "POS Invoice",
-            filters={
-                "docstatus": 0,
-                "restaurant_table": table,
-            },
-            fields=[
-                "name",
-                "invoice_printed",
-            ],
-        )
-
-        for inv in invoices:
-            if inv.invoice_printed == 0:
-                return True
-
-
-        merged = frappe.get_all(
-            "POS Invoice",
-            filters={
-                "docstatus": 0,
-                "custom_merged_tables": ["like", f"%{table}%"],
-            },
-            fields=[
-                "name",
-                "invoice_printed",
-            ],
-        )
-
-        for inv in merged:
-
-            if inv.invoice_printed == 0:
-                return True
-
-    return False
+    """True when an open, unprinted order holds any of `tables` (matched exactly)."""
+    return any(_invoices_holding_table(table, unprinted_only=True) for table in tables or [])
 
 
 @frappe.whitelist()
@@ -1542,15 +1503,7 @@ def get_table_order_context(table):
 
     # Resolve the active order the same way get_order_invoice does: a draft,
     # not-yet-printed POS Invoice on this table or a table merged into it.
-    invoices = frappe.get_all(
-        "POS Invoice",
-        filters={"docstatus": 0, "invoice_printed": 0},
-        or_filters={
-            "restaurant_table": table,
-            "custom_merged_tables": ["like", f"%{table}%"],
-        },
-        limit=1,
-    )
+    invoices = _invoices_holding_table(table, unprinted_only=True)
     invoice_name = invoices[0].name if invoices else None
 
     order = None
@@ -2812,10 +2765,12 @@ def table_transfer(table, newTable, invoice):
         new_table.name,
         {"occupied": 1, "latest_invoice_time": pos_invoice.creation},
     )
-    frappe.db.set_value(
-        "URY Table",
-        current_table.name,
-        {"occupied": 0, "latest_invoice_time": None},
+    # The old table stays occupied when another open order is still on it, e.g.
+    # a printed bill moved away after new guests ordered on the same table.
+    release_tables_without_open_order(
+        [current_table.name],
+        exclude_invoices=[pos_invoice.name],
+        fields=TABLE_OCCUPANCY_RELEASE_FIELDS,
     )
 
     pos_invoice.restaurant_table = new_table.name
@@ -3020,8 +2975,16 @@ def cancel_order(invoice_id, reason):
     # commit=False: the release must roll back with the rest of the cancellation
     # if a later step (KOT cancel, submit, cancel) throws; otherwise the table
     # shows free while the order is still open. The request commits on success.
+    # Skipped when another open order still holds one of these tables (e.g. new
+    # guests ordered after this bill was printed): they stay occupied and merged.
     if pos_invoice.restaurant_table:
-        release_merge_cluster_tables(pos_invoice.restaurant_table, commit=False)
+        tables = _get_table_group(pos_invoice.restaurant_table, pos_invoice.custom_merged_tables)
+        held = any(
+            _invoices_holding_table(table, exclude=[pos_invoice.name], unprinted_only=True)
+            for table in tables
+        )
+        if not held:
+            release_merge_cluster_tables(tables, commit=False)
 
     # KOT cancellation is part of the order-cancellation transaction. If it
     # fails, stop immediately so the invoice is not cancelled while the KOT
