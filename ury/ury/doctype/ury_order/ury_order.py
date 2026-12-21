@@ -4,6 +4,8 @@
 import json
 
 import functools
+import hashlib
+from contextlib import contextmanager
 
 import frappe
 from frappe import _
@@ -2086,6 +2088,87 @@ def _with_request_memos(fn):
     return wrapper
 
 
+# How long a send waits for another send on the same table/order to finish.
+SYNC_ORDER_LOCK_TIMEOUT = 15
+# A request id replays its first result this long (covers a retry after a lost response).
+SYNC_REQUEST_REPLAY_TTL = 300
+# A table-less order with the same content from the same user replays within this window.
+SYNC_DUPLICATE_WINDOW = 10
+
+
+def _sync_order_lock_name(table, invoice, order_type):
+    """Name the lock that serialises sends touching the same table or order.
+
+    A table order locks on the table, so two sends for one table never both
+    pass the "no open invoice here" check. An edit of a table-less order locks
+    on the invoice; a new table-less order locks per user and order type.
+    """
+    if table:
+        scope = f"table:{table}"
+    elif invoice:
+        scope = f"invoice:{invoice}"
+    else:
+        scope = f"user:{frappe.session.user}:{order_type or ''}"
+    return "sync_order_" + hashlib.sha1(scope.encode()).hexdigest()[:20]
+
+
+@contextmanager
+def _serialized_order_sync(lock_name):
+    """Hold the lock for one send and read fresh data once it is held.
+
+    The wait ends only after the earlier send has committed, so the open-invoice
+    lookup inside sees the invoice that send created. The commit on entry ends
+    the transaction opened by the request so its next read is a new snapshot.
+    """
+    from frappe.utils.file_lock import LockTimeoutError
+    from frappe.utils.synchronization import filelock
+
+    try:
+        with filelock(lock_name, timeout=SYNC_ORDER_LOCK_TIMEOUT):
+            if not frappe.flags.in_test:
+                frappe.db.commit()
+            yield
+    except LockTimeoutError:
+        frappe.throw(
+            _(
+                "Another update for this order is still in progress. Wait a moment and check "
+                "the order list before sending again."
+            ),
+            title=_("Order Busy"),
+        )
+
+
+def _request_replay_key(request_id):
+    return f"ury_sync_order_request:{frappe.local.site}:{frappe.session.user}:{request_id}"
+
+
+def _duplicate_window_key(items, customer, order_type):
+    content = json.dumps(
+        [frappe.session.user, order_type, customer, items], sort_keys=True, default=str
+    )
+    digest = hashlib.sha1(content.encode()).hexdigest()
+    return f"ury_sync_order_content:{frappe.local.site}:{digest}"
+
+
+def _recorded_invoice(key, open_only):
+    """Return the invoice an earlier send recorded under `key`, if it still exists."""
+    name = frappe.cache.get_value(key)
+    if not name:
+        return None
+    filters = {"name": name}
+    if open_only:
+        filters["docstatus"] = 0
+    if not frappe.db.exists("POS Invoice", filters):
+        return None
+    return frappe.get_doc("POS Invoice", name)
+
+
+def _record_invoice(key, result, ttl):
+    name = result.get("name") if isinstance(result, dict) else None
+    if name:
+        frappe.cache.set_value(key, name, expires_in_sec=ttl)
+
+
 @frappe.whitelist()
 @_with_request_memos
 def sync_order(
@@ -2105,7 +2188,86 @@ def sync_order(
     order_type=None,
     aggregator_id=None,
     room=None,
-    merged_tables=None
+    merged_tables=None,
+    request_id=None,
+):
+    """Create or update an order, once per request.
+
+    Sends for the same table (or order) run one at a time, so a double tap or a
+    send that overlaps a slow earlier one cannot create a second invoice. A
+    request that carries a `request_id` already handled returns that result
+    instead of running again, which makes a retry after a lost response safe.
+    """
+    if request_id is not None and (not isinstance(request_id, str) or len(request_id) > 64):
+        frappe.throw(_("Invalid request id."), title=_("Invalid Order Request"))
+
+    lock_name = _sync_order_lock_name(table, invoice, order_type)
+
+    with _serialized_order_sync(lock_name):
+        replay_key = _request_replay_key(request_id) if request_id else None
+        if replay_key:
+            earlier = _recorded_invoice(replay_key, open_only=False)
+            if earlier:
+                return earlier.as_dict()
+
+        # Older clients send no request id; for them, an identical new table-less
+        # order inside a few seconds is the same tap, not a second customer.
+        window_key = None
+        if not request_id and not table and not invoice:
+            window_key = _duplicate_window_key(items, customer, order_type)
+            earlier = _recorded_invoice(window_key, open_only=True)
+            if earlier:
+                return earlier.as_dict()
+
+        result = _sync_order(
+            items,
+            cashier,
+            owner,
+            mode_of_payment,
+            customer,
+            no_of_pax,
+            last_invoice,
+            waiter,
+            pos_profile,
+            last_modified_time=last_modified_time,
+            table=table,
+            invoice=invoice,
+            comments=comments,
+            order_type=order_type,
+            aggregator_id=aggregator_id,
+            room=room,
+            merged_tables=merged_tables,
+        )
+
+        if replay_key:
+            _record_invoice(replay_key, result, SYNC_REQUEST_REPLAY_TTL)
+        if window_key:
+            _record_invoice(window_key, result, SYNC_DUPLICATE_WINDOW)
+
+        # Publish the invoice before the lock is released so the next send sees it.
+        if not frappe.flags.in_test:
+            frappe.db.commit()
+        return result
+
+
+def _sync_order(
+    items,
+    cashier,
+    owner,
+    mode_of_payment,
+    customer,
+    no_of_pax,
+    last_invoice,
+    waiter,
+    pos_profile,
+    last_modified_time=None,
+    table=None,
+    invoice=None,
+    comments=None,
+    order_type=None,
+    aggregator_id=None,
+    room=None,
+    merged_tables=None,
 ):
 
     user_role = frappe.get_roles()
