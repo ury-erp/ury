@@ -55,7 +55,12 @@ const historyResponse = {
   plan_date: '2026-08-29',
   branch: 'Kozhikode',
   company: 'URY',
-  sample_dates: ['2026-08-08', '2026-08-15', '2026-08-22'],
+  sample_dates: ['2026-08-08', '2026-08-15'],
+  forecast_weeks: [
+    { weeks_ago: 1, date: '2026-08-22', weight: 50, effective_weight: 0, used: false },
+    { weeks_ago: 2, date: '2026-08-15', weight: 30, effective_weight: 0.6, used: true },
+    { weeks_ago: 3, date: '2026-08-08', weight: 20, effective_weight: 0.4, used: true },
+  ],
   items: [
     {
       item_code: 'ITEM-001',
@@ -64,11 +69,13 @@ const historyResponse = {
       department: 'Indian',
       production_unit: 'Hot Kitchen',
       rate: 0,
+      forecast_qty: 72,
       average_qty: 72,
-      sample_days: 3,
+      sample_days: 2,
       history: [
-        { date: '2026-08-08', qty: 70, invoices: 14 },
-        { date: '2026-08-15', qty: 74, invoices: 16 },
+        { date: '2026-08-08', qty: 70, weeks_ago: 3, weight: 20, used: true },
+        { date: '2026-08-15', qty: 74, weeks_ago: 2, weight: 30, used: true },
+        { date: '2026-08-22', qty: 0, weeks_ago: 1, weight: 50, used: false },
       ],
     },
     {
@@ -78,9 +85,10 @@ const historyResponse = {
       department: 'Chinese',
       production_unit: 'Wok',
       rate: 0,
+      forecast_qty: 44,
       average_qty: 44,
-      sample_days: 3,
-      history: [{ date: '2026-08-08', qty: 40, invoices: 10 }],
+      sample_days: 1,
+      history: [{ date: '2026-08-08', qty: 40, weeks_ago: 3, weight: 20, used: true }],
     },
   ],
 };
@@ -115,7 +123,7 @@ describe('SalesPlanPage', () => {
 
     expect(await screen.findByText('Chicken Biryani')).toBeInTheDocument();
     expect(screen.getByText('Fried Rice')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Last 3 comparable days avg 72/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Weighted forecast 72 Nos \(sold in 2 of 2 weeks\)/i })).toBeInTheDocument();
     expect(getPlanInputForRow('Chicken Biryani')).toHaveValue(72);
 
     const planInput = getPlanInputForRow('Chicken Biryani');
@@ -152,10 +160,10 @@ describe('SalesPlanPage', () => {
   it('opens the history drill-down modal from the history insight', async () => {
     render(<SalesPlanPage />);
 
-    await userEvent.click(await screen.findByRole('button', { name: /Last 3 comparable days avg 72/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /Weighted forecast 72 Nos \(sold in 2 of 2 weeks\)/i }));
 
     expect(screen.getByRole('dialog', { name: 'Chicken Biryani' })).toBeInTheDocument();
-    expect(screen.getByText('Comparable weekday sales history')).toBeInTheDocument();
+    expect(screen.getByText('Same-weekday sales in the configured forecast weeks')).toBeInTheDocument();
     expect(screen.getByText('2026-08-08')).toBeInTheDocument();
     expect(screen.getByText('70')).toBeInTheDocument();
 
@@ -163,10 +171,27 @@ describe('SalesPlanPage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  it('shows weights, weeks ago and skipped weeks in the history modal', async () => {
+    render(<SalesPlanPage />);
+
+    await userEvent.click(await screen.findByRole('button', { name: /Weighted forecast 72 Nos \(sold in 2 of 2 weeks\)/i }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Chicken Biryani' });
+    expect(within(dialog).getByText('Weeks ago')).toBeInTheDocument();
+    // Used weights are 20 and 30 (total 50), so effective weights renormalise to 40% and 60%.
+    // The skipped week's configured 50% is shown as 0% effective and must not appear.
+    expect(within(dialog).getByText('Effective weight')).toBeInTheDocument();
+    expect(within(dialog).getByText('40%')).toBeInTheDocument();
+    expect(within(dialog).getByText('60%')).toBeInTheDocument();
+    expect(within(dialog).getByText('0%')).toBeInTheDocument();
+    expect(within(dialog).queryByText('50%')).not.toBeInTheDocument();
+    expect(within(dialog).getByText('Skipped: no sales at branch')).toBeInTheDocument();
+  });
+
   it('saves draft quantities in branch and date scoped browser storage', async () => {
     render(<SalesPlanPage />);
 
-    await screen.findByRole('button', { name: /Last 3 comparable days avg 72/i });
+    await screen.findByRole('button', { name: /Weighted forecast 72 Nos \(sold in 2 of 2 weeks\)/i });
     const friedRiceInput = getPlanInputForRow('Fried Rice');
     await userEvent.clear(friedRiceInput);
     await userEvent.type(friedRiceInput, '48');

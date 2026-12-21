@@ -392,8 +392,9 @@ def _ensure_item_production_configurations_for_stray_history_items(branch_name, 
 	part of catalog.py's MENU_ITEMS (e.g. legacy/manually created test items
 	such as "Burger"/"Fries"/"Pizza"/"Wings"/"Coffee" seen on this bench).
 	``get_comparable_weekday_history`` (ury/ury/api/ury_dashboard.py) surfaces
-	*any* item with matching-weekday POS Invoice history, not just catalog
-	items, so without this such items show up on the Sales Plan page's
+	items sold on the configured forecast-week dates (same weekday N weeks
+	before the plan date, per URY Production Settings > Sales Forecast Weeks),
+	not just catalog items, so without this such items show up on the Sales Plan page's
 	"Needs Attention" list even though the only intended gap is
 	``NEEDS_ATTENTION_DEMO_ITEMS``. Assigns each a sensible production unit
 	via ITEM_GROUP_TO_DEPARTMENT, falling back to a beverage-keyword check

@@ -1,0 +1,140 @@
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import UnitTestCase
+
+from ury.ury.api.ury_production_settings import DEFAULT_FORECAST_WEEKS, get_sales_forecast_weeks
+
+
+def _settings(rows, week_count=None):
+	return frappe.get_doc(
+		{
+			"doctype": "URY Production Settings",
+			"sales_forecast_week_count": week_count,
+			"sales_forecast_weeks": [{"weeks_ago": weeks, "weight": weight} for weeks, weight in rows],
+		}
+	)
+
+
+def _forecast_weeks(rows, week_count=0):
+	with (
+		patch("ury.ury.api.ury_production_settings.frappe.get_all", return_value=rows),
+		patch("ury.ury.api.ury_production_settings.frappe.db.get_single_value", return_value=week_count),
+	):
+		return get_sales_forecast_weeks()
+
+
+class TestURYProductionSettingsForecastWeeks(UnitTestCase):
+	def test_default_weights_pass(self):
+		_settings([(1, 50), (2, 30), (3, 20)]).validate()
+
+	def test_fractional_weights_within_tolerance_pass(self):
+		_settings([(1, 33.33), (2, 33.33), (3, 33.34)]).validate()
+
+	def test_empty_table_passes(self):
+		_settings([]).validate()
+
+	def test_total_not_100_throws(self):
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			_settings([(1, 50), (2, 30), (3, 10)]).validate()
+		self.assertIn("90", str(ctx.exception))
+
+	def test_duplicate_weeks_ago_throws(self):
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			_settings([(1, 50), (1, 50)]).validate()
+		self.assertIn("more than once", str(ctx.exception))
+
+	def test_weeks_ago_zero_throws(self):
+		with self.assertRaises(frappe.ValidationError):
+			_settings([(0, 50), (2, 50)]).validate()
+
+	def test_weeks_ago_above_max_throws(self):
+		with self.assertRaises(frappe.ValidationError):
+			_settings([(13, 50), (2, 50)]).validate()
+
+	def test_zero_weight_throws(self):
+		with self.assertRaises(frappe.ValidationError):
+			_settings([(1, 0), (2, 100)]).validate()
+
+	def test_negative_weight_throws(self):
+		with self.assertRaises(frappe.ValidationError):
+			_settings([(1, -10), (2, 110)]).validate()
+
+	def test_week_count_within_rows_passes(self):
+		_settings([(1, 50), (2, 30), (3, 20)], week_count=2).validate()
+
+	def test_week_count_above_rows_throws(self):
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			_settings([(1, 50), (2, 30), (3, 20)], week_count=4).validate()
+		self.assertIn("4", str(ctx.exception))
+
+	def test_week_count_above_max_throws(self):
+		with self.assertRaises(frappe.ValidationError):
+			_settings([(1, 50), (2, 30), (3, 20)], week_count=13).validate()
+
+	def test_week_count_with_empty_table_above_default_throws(self):
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			_settings([], week_count=4).validate()
+		self.assertIn("default weeks", str(ctx.exception))
+
+	def test_week_count_zero_passes(self):
+		_settings([(1, 50), (2, 30), (3, 20)], week_count=0).validate()
+
+
+class TestGetSalesForecastWeeks(UnitTestCase):
+	def test_empty_table_returns_default(self):
+		self.assertEqual(_forecast_weeks([]), list(DEFAULT_FORECAST_WEEKS))
+
+	def test_rows_are_returned_sorted(self):
+		rows = [
+			{"weeks_ago": 3, "weight": 20},
+			{"weeks_ago": 1, "weight": 50},
+			{"weeks_ago": 2, "weight": 30},
+		]
+		weeks = _forecast_weeks(rows)
+		self.assertEqual([weeks_ago for weeks_ago, _ in weeks], [1, 2, 3])
+		for (_, actual), expected in zip(weeks, [50.0, 30.0, 20.0]):
+			self.assertAlmostEqual(actual, expected)
+
+	def test_zero_weight_rows_are_skipped(self):
+		rows = [
+			{"weeks_ago": 1, "weight": 0},
+			{"weeks_ago": 2, "weight": 100},
+		]
+		self.assertEqual(_forecast_weeks(rows), [(2, 100.0)])
+
+	def test_week_count_one_keeps_only_most_recent_week(self):
+		rows = [
+			{"weeks_ago": 1, "weight": 50},
+			{"weeks_ago": 2, "weight": 30},
+			{"weeks_ago": 3, "weight": 20},
+		]
+		self.assertEqual(_forecast_weeks(rows, week_count=1), [(1, 100.0)])
+
+	def test_week_count_two_scales_remaining_weights(self):
+		rows = [
+			{"weeks_ago": 1, "weight": 50},
+			{"weeks_ago": 2, "weight": 30},
+			{"weeks_ago": 3, "weight": 20},
+		]
+		weeks = _forecast_weeks(rows, week_count=2)
+		self.assertEqual([weeks_ago for weeks_ago, _ in weeks], [1, 2])
+		self.assertAlmostEqual(weeks[0][1], 62.5)
+		self.assertAlmostEqual(weeks[1][1], 37.5)
+
+	def test_week_count_zero_uses_all_rows(self):
+		rows = [
+			{"weeks_ago": 1, "weight": 50},
+			{"weeks_ago": 2, "weight": 30},
+			{"weeks_ago": 3, "weight": 20},
+		]
+		weeks = _forecast_weeks(rows, week_count=0)
+		self.assertEqual([weeks_ago for weeks_ago, _ in weeks], [1, 2, 3])
+		for (_, actual), expected in zip(weeks, [50.0, 30.0, 20.0]):
+			self.assertAlmostEqual(actual, expected)
+
+	def test_week_count_two_with_empty_table_scales_default(self):
+		weeks = _forecast_weeks([], week_count=2)
+		self.assertEqual([weeks_ago for weeks_ago, _ in weeks], [1, 2])
+		self.assertAlmostEqual(weeks[0][1], 62.5)
+		self.assertAlmostEqual(weeks[1][1], 37.5)

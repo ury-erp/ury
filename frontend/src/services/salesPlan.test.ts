@@ -34,7 +34,7 @@ describe('salesPlan service helpers', () => {
             production_unit: 'Hot Kitchen',
             avg_qty: '72.5',
             sample_days: '3',
-            history: [{ posting_date: '2026-08-08', net_qty: '70', invoices: '12' }],
+            history: [{ posting_date: '2026-08-08', net_qty: '70' }],
           },
         ],
       },
@@ -44,7 +44,7 @@ describe('salesPlan service helpers', () => {
       item_code: 'ITEM-001',
       average_qty: 72.5,
       sample_days: 3,
-      history: [{ date: '2026-08-08', qty: 70, invoices: 12 }],
+      history: [{ date: '2026-08-08', qty: 70 }],
     });
   });
 
@@ -325,5 +325,55 @@ describe('salesPlan rate and amount helpers', () => {
     ]);
     expect(merged.find((i) => i.item_code === 'A')?.rate).toBe(130);
     expect(merged.find((i) => i.item_code === 'E')?.rate).toBe(70);
+  });
+});
+
+describe('normalizeHistoryResponse weighted forecast', () => {
+  it('prefers forecast_qty over average_qty and maps forecast weeks and skipped history days', () => {
+    const history = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      sample_dates: ['2026-08-08', '2026-08-15'],
+      forecast_weeks: [
+        { weeks_ago: '1', date: '2026-08-22', weight: '50', effective_weight: 0, used: false },
+        { weeks_ago: '2', date: '2026-08-15', weight: '30', effective_weight: 0.6, used: true },
+        { weeks_ago: '3', date: '2026-08-08', weight: '20', effective_weight: 0.4, used: 1 },
+      ],
+      items: [
+        {
+          item_code: 'ITEM-001',
+          stock_uom: 'Nos',
+          average_qty: 60,
+          forecast_qty: '72.4',
+          sample_days: 2,
+          history: [
+            { date: '2026-08-08', qty: 70, weeks_ago: 3, weight: 20, used: true },
+            { date: '2026-08-15', qty: 74, weeks_ago: 2, weight: 30, used: true },
+            { date: '2026-08-22', qty: 0, weeks_ago: 1, weight: 50, used: false },
+          ],
+        },
+      ],
+    });
+
+    expect(history.forecast_weeks).toEqual([
+      { weeks_ago: 1, date: '2026-08-22', weight: 50, effective_weight: 0, used: false },
+      { weeks_ago: 2, date: '2026-08-15', weight: 30, effective_weight: 0.6, used: true },
+      { weeks_ago: 3, date: '2026-08-08', weight: 20, effective_weight: 0.4, used: true },
+    ]);
+    expect(history.items[0].forecast_qty).toBe(72.4);
+    expect(history.items[0].average_qty).toBe(72.4);
+    expect(history.items[0].history[2]).toMatchObject({ date: '2026-08-22', weeks_ago: 1, weight: 50, used: false });
+    expect(history.items[0].history[0]).toMatchObject({ weeks_ago: 3, weight: 20, used: true });
+  });
+
+  it('defaults forecast_weeks to an empty list for a legacy payload', () => {
+    const history = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      items: [{ item_code: 'ITEM-001', average_qty: 72, sample_days: 3, history: [{ date: '2026-08-08', qty: 70 }] }],
+    });
+
+    expect(history.forecast_weeks).toEqual([]);
+    expect(history.items[0].forecast_qty).toBeUndefined();
+    expect(history.items[0].average_qty).toBe(72);
+    expect(history.items[0].history[0]).toMatchObject({ date: '2026-08-08', qty: 70, weeks_ago: undefined, used: undefined });
   });
 });

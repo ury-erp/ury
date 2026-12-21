@@ -1,12 +1,36 @@
+import re
+from datetime import date
 from unittest.mock import patch
 
 import frappe
-from frappe.tests.utils import FrappeTestCase
+from frappe.tests import UnitTestCase
+from frappe.utils import add_days, getdate
 
-from ury.ury.api.ury_dashboard import get_comparable_weekday_history
+from ury.ury.api.ury_dashboard import (
+	_fetch_item_day_rows,
+	_fetch_traded_dates,
+	compute_weighted_forecast,
+	get_comparable_weekday_history,
+)
+
+PLAN_DATE = "2026-12-14"
+DEFAULT_WEEKS = [(1, 50.0), (2, 30.0), (3, 20.0)]
+WEEK1 = "2026-12-07"
+WEEK2 = "2026-11-30"
+WEEK3 = "2026-11-23"
+WEEK4 = "2026-11-16"
 
 
-class TestComparableWeekdayHistory(FrappeTestCase):
+def _row(item_code, posting_date, net_qty):
+	return {"item_code": item_code, "posting_date": posting_date, "net_qty": net_qty}
+
+
+def _week_dates(plan_date, weeks):
+	plan = getdate(plan_date)
+	return [(weeks_ago, weight, add_days(plan, -7 * weeks_ago)) for weeks_ago, weight in weeks]
+
+
+class TestComparableWeekdayHistory(UnitTestCase):
 	def _allow_history_access(self):
 		patches = [
 			patch("ury.ury.api.ury_dashboard.frappe.has_permission", return_value=True),
@@ -18,65 +42,72 @@ class TestComparableWeekdayHistory(FrappeTestCase):
 			active_patch.start()
 			self.addCleanup(active_patch.stop)
 
-	def test_query_is_scoped_and_excludes_plan_date(self):
-		self._allow_history_access()
+	def test_target_dates_come_from_configured_weeks(self):
+		with patch(
+			"ury.ury.api.ury_dashboard._validate_comparable_history_access"
+		) as validate, patch(
+			"ury.ury.api.ury_dashboard.get_sales_forecast_weeks", return_value=DEFAULT_WEEKS
+		), patch(
+			"ury.ury.api.ury_dashboard._fetch_item_day_rows", return_value=[]
+		) as fetch_rows, patch(
+			"ury.ury.api.ury_dashboard._fetch_traded_dates", return_value=set()
+		) as fetch_traded, patch(
+			"ury.ury.api.ury_dashboard._wrap_comparable_weekday_history", return_value={"items": []}
+		) as wrap:
+			result = get_comparable_weekday_history(PLAN_DATE, "Branch A", "Company A", ["ITEM-1"])
 
-		with patch("ury.ury.api.ury_dashboard.frappe.db.sql", return_value=[]) as sql:
-			result = get_comparable_weekday_history(
-				"2026-09-12", "Branch A", "Company A", ["ITEM-1"]
-			)
+		self.assertEqual(result, {"items": []})
+		validate.assert_called_once_with("Branch A", "Company A")
 
-		self.assertEqual(
-			result,
-			{
-				"plan_date": "2026-09-12",
-				"branch": "Branch A",
-				"company": "Company A",
-				"sample_dates": [],
-				"items": [],
-			},
-		)
-		query, params = sql.call_args.args[:2]
-		self.assertIn("pi.posting_date < %(plan_date)s", query)
-		self.assertIn("WEEKDAY(pi.posting_date) = WEEKDAY(%(plan_date)s)", query)
-		self.assertIn("pi.branch = %(branch)s", query)
-		self.assertIn("pi.company = %(company)s", query)
-		self.assertEqual(params["plan_date"], "2026-09-12")
-		self.assertEqual(params["branch"], "Branch A")
-		self.assertEqual(params["company"], "Company A")
-		self.assertEqual(params["items"], ("ITEM-1",))
+		expected_dates = [date(2026, 12, 7), date(2026, 11, 30), date(2026, 11, 23)]
+		rows_args = fetch_rows.call_args.args
+		self.assertEqual(rows_args[0], "Branch A")
+		self.assertEqual(rows_args[1], "Company A")
+		self.assertEqual(rows_args[2], expected_dates)
+		self.assertEqual(rows_args[3], ["ITEM-1"])
+
+		self.assertEqual(fetch_traded.call_args.args[2], expected_dates)
+
+		wrap_plan_date, wrap_branch, wrap_company, forecast = wrap.call_args.args
+		self.assertEqual(str(wrap_plan_date), PLAN_DATE)
+		self.assertEqual(wrap_branch, "Branch A")
+		self.assertEqual(wrap_company, "Company A")
+		self.assertEqual(forecast["items"], [])
 
 	def test_missing_scope_fails_closed(self):
-		with self.assertRaises(frappe.ValidationError):
-			get_comparable_weekday_history("2026-09-12", "", "Company A")
+		with patch("ury.ury.api.ury_dashboard._fetch_item_day_rows") as fetch_rows:
+			with self.assertRaises(frappe.ValidationError):
+				get_comparable_weekday_history(PLAN_DATE, "", "Company A")
 
-	def test_permission_denial_fails_before_query(self):
+		fetch_rows.assert_not_called()
+
+	def test_permission_denial_fails_before_fetch(self):
 		with patch(
 			"ury.ury.api.ury_dashboard.frappe.has_permission", return_value=False
 		) as has_permission, patch(
-			"ury.ury.api.ury_dashboard.frappe.db.sql"
-		) as sql:
+			"ury.ury.api.ury_dashboard._fetch_item_day_rows"
+		) as fetch_rows:
 			with self.assertRaises(frappe.PermissionError):
-				get_comparable_weekday_history("2026-09-12", "Branch A", "Company A")
+				get_comparable_weekday_history(PLAN_DATE, "Branch A", "Company A")
 
 		has_permission.assert_called_once_with("POS Invoice", "read")
-		sql.assert_not_called()
+		fetch_rows.assert_not_called()
 
-	def test_missing_company_fails_before_query(self):
+	def test_missing_company_fails_before_fetch(self):
 		with patch(
 			"ury.ury.api.ury_dashboard.frappe.has_permission", return_value=True
 		), patch(
 			"ury.ury.api.ury_dashboard.frappe.db.get_value", return_value=None
 		) as get_value, patch(
-			"ury.ury.api.ury_dashboard.frappe.db.sql"
-		) as sql:
+			"ury.ury.api.ury_dashboard._fetch_item_day_rows"
+		) as fetch_rows:
 			with self.assertRaises(frappe.PermissionError):
-				get_comparable_weekday_history("2026-09-12", "Branch A", "Company A")
+				get_comparable_weekday_history(PLAN_DATE, "Branch A", "Company A")
 
 		get_value.assert_called_once_with("Branch", "Branch A", "company")
-		sql.assert_not_called()
+		fetch_rows.assert_not_called()
 
-	def test_unassigned_branch_fails_before_query(self):
+	def test_unassigned_branch_fails_before_fetch(self):
 		with patch(
 			"ury.ury.api.ury_dashboard.frappe.has_permission", return_value=True
 		), patch(
@@ -86,80 +117,323 @@ class TestComparableWeekdayHistory(FrappeTestCase):
 		), patch(
 			"ury.ury.api.ury_dashboard.getBranch", return_value="Branch B"
 		) as get_branch, patch(
-			"ury.ury.api.ury_dashboard.frappe.db.sql"
-		) as sql:
+			"ury.ury.api.ury_dashboard._fetch_item_day_rows"
+		) as fetch_rows:
 			with self.assertRaises(frappe.PermissionError):
-				get_comparable_weekday_history("2026-09-12", "Branch A", "Company A")
+				get_comparable_weekday_history(PLAN_DATE, "Branch A", "Company A")
 
 		get_branch.assert_called_once()
-		sql.assert_not_called()
+		fetch_rows.assert_not_called()
 
-	def test_company_mismatch_fails_before_query(self):
+	def test_company_mismatch_fails_before_fetch(self):
 		with patch(
 			"ury.ury.api.ury_dashboard.frappe.has_permission", return_value=True
 		), patch(
 			"ury.ury.api.ury_dashboard.frappe.db.get_value", return_value="Company B"
 		), patch(
-			"ury.ury.api.ury_dashboard.frappe.db.sql"
-		) as sql:
+			"ury.ury.api.ury_dashboard._fetch_item_day_rows"
+		) as fetch_rows:
 			with self.assertRaises(frappe.PermissionError):
-				get_comparable_weekday_history("2026-09-12", "Branch A", "Company A")
+				get_comparable_weekday_history(PLAN_DATE, "Branch A", "Company A")
 
-		sql.assert_not_called()
+		fetch_rows.assert_not_called()
 
-	def test_multiple_item_filter_is_parameterized(self):
+	def test_item_filter_json_string_is_parsed_and_passed_through(self):
 		self._allow_history_access()
 
-		with patch("ury.ury.api.ury_dashboard.frappe.db.sql", return_value=[]) as sql:
-			get_comparable_weekday_history(
-				"2026-09-12", "Branch A", "Company A", '["ITEM-1", "ITEM-2"]'
-			)
+		with patch(
+			"ury.ury.api.ury_dashboard.get_sales_forecast_weeks", return_value=DEFAULT_WEEKS
+		), patch(
+			"ury.ury.api.ury_dashboard._fetch_item_day_rows", return_value=[]
+		) as fetch_rows, patch(
+			"ury.ury.api.ury_dashboard._fetch_traded_dates", return_value=set()
+		):
+			get_comparable_weekday_history(PLAN_DATE, "Branch A", "Company A", '["ITEM-1", "ITEM-2"]')
 
-		query, params = sql.call_args.args[:2]
-		self.assertIn("pii.item_code IN %(items)s", query)
-		self.assertNotIn("ITEM-1", query)
-		self.assertNotIn("ITEM-2", query)
-		self.assertEqual(params["items"], ("ITEM-1", "ITEM-2"))
+		self.assertEqual(fetch_rows.call_args.args[3], ["ITEM-1", "ITEM-2"])
 
-	def test_return_net_quantity_sql_contract(self):
-		self._allow_history_access()
-
-		with patch("ury.ury.api.ury_dashboard.frappe.db.sql", return_value=[]) as sql:
-			get_comparable_weekday_history("2026-09-12", "Branch A", "Company A")
-
-		normalized_query = " ".join(sql.call_args.args[0].split())
-		self.assertIn(
-			"SUM(CASE WHEN pi.is_return = 1 THEN -ABS(pii.qty) ELSE pii.qty END) AS net_qty",
-			normalized_query,
-		)
-
-	def test_response_wraps_rows_into_expected_shape(self):
+	def test_response_wraps_forecast_into_expected_shape(self):
 		self._allow_history_access()
 
 		rows = [
-			{"item_code": "ITEM-1", "posting_date": "2026-09-05", "net_qty": 10},
-			{"item_code": "ITEM-1", "posting_date": "2026-08-29", "net_qty": 6},
-			{"item_code": "ITEM-2", "posting_date": "2026-09-05", "net_qty": 3},
+			_row("ITEM-1", WEEK1, 10),
+			_row("ITEM-1", WEEK2, 20),
+			_row("ITEM-1", WEEK3, 30),
+			_row("ITEM-2", WEEK1, 3),
 		]
+		traded = {date(2026, 12, 7), date(2026, 11, 30), date(2026, 11, 23)}
 
-		with patch("ury.ury.api.ury_dashboard.frappe.db.sql", return_value=rows), patch(
-			"ury.ury.api.ury_dashboard.frappe.db.get_all",
-			return_value=[
-				{"item_code": "ITEM-1", "item_name": "Item One", "stock_uom": "Nos"},
-				{"item_code": "ITEM-2", "item_name": "Item Two", "stock_uom": "Nos"},
-			],
+		def fake_get_all(doctype, **kwargs):
+			if doctype == "Item":
+				return [
+					{"item_code": "ITEM-1", "item_name": "Item One", "stock_uom": "Nos"},
+					{"item_code": "ITEM-2", "item_name": "Item Two", "stock_uom": "Nos"},
+				]
+			return [
+				{
+					"item": "ITEM-1",
+					"department": "Kitchen",
+					"production_unit": "Main",
+					"production_policy": "Make to Order",
+					"bom": "BOM-1",
+				}
+			]
+
+		with patch(
+			"ury.ury.api.ury_dashboard.get_sales_forecast_weeks", return_value=DEFAULT_WEEKS
+		), patch(
+			"ury.ury.api.ury_dashboard._fetch_item_day_rows", return_value=rows
+		), patch(
+			"ury.ury.api.ury_dashboard._fetch_traded_dates", return_value=traded
+		), patch(
+			"ury.ury.api.ury_dashboard.frappe.db.get_all", side_effect=fake_get_all
+		), patch(
+			"ury.ury.api.ury_sales_plan_rate.resolve_item_rates", return_value={"ITEM-1": 12.5}
 		):
-			result = get_comparable_weekday_history("2026-09-12", "Branch A", "Company A")
+			result = get_comparable_weekday_history(PLAN_DATE, "Branch A", "Company A")
 
-		self.assertEqual(result["plan_date"], "2026-09-12")
+		self.assertEqual(result["plan_date"], PLAN_DATE)
 		self.assertEqual(result["branch"], "Branch A")
 		self.assertEqual(result["company"], "Company A")
-		self.assertEqual(result["sample_dates"], ["2026-08-29", "2026-09-05"])
+		self.assertEqual(result["sample_dates"], [WEEK3, WEEK2, WEEK1])
+		self.assertEqual(len(result["forecast_weeks"]), 3)
 		self.assertEqual(len(result["items"]), 2)
 
 		item_one = next(i for i in result["items"] if i["item_code"] == "ITEM-1")
 		self.assertEqual(item_one["item_name"], "Item One")
-		self.assertEqual(item_one["sample_days"], 2)
-		self.assertEqual(item_one["total_qty"], 16)
-		self.assertEqual(item_one["average_qty"], 8)
-		self.assertEqual(len(item_one["history"]), 2)
+		self.assertEqual(item_one["department"], "Kitchen")
+		self.assertEqual(item_one["bom"], "BOM-1")
+		self.assertEqual(item_one["rate"], 12.5)
+		self.assertEqual(item_one["forecast_qty"], 17.0)
+		self.assertEqual(item_one["average_qty"], item_one["forecast_qty"])
+		self.assertEqual(item_one["sample_days"], 3)
+		self.assertEqual(item_one["total_qty"], 60)
+		self.assertEqual(len(item_one["history"]), 3)
+
+		item_two = next(i for i in result["items"] if i["item_code"] == "ITEM-2")
+		self.assertEqual(item_two["rate"], 0)
+		self.assertIsNone(item_two["department"])
+		self.assertEqual(item_two["forecast_qty"], 1.5)
+
+
+class TestComputeWeightedForecast(UnitTestCase):
+	def _traded(self, *dates):
+		return {date.fromisoformat(d) for d in dates}
+
+	def test_default_weights_weighted_average(self):
+		rows = [_row("ITEM-1", WEEK1, 10), _row("ITEM-1", WEEK2, 20), _row("ITEM-1", WEEK3, 30)]
+
+		result = compute_weighted_forecast(
+			rows, _week_dates(PLAN_DATE, DEFAULT_WEEKS), self._traded(WEEK1, WEEK2, WEEK3)
+		)
+
+		self.assertEqual(len(result["items"]), 1)
+		item = result["items"][0]
+		self.assertEqual(item["item_code"], "ITEM-1")
+		self.assertEqual(item["forecast_qty"], 17.0)
+		self.assertEqual(item["sample_days"], 3)
+		self.assertEqual(item["total_qty"], 60)
+		self.assertEqual(
+			item["history"][0],
+			{"date": WEEK1, "weeks_ago": 1, "weight": 50.0, "qty": 10, "used": True},
+		)
+		self.assertEqual([h["qty"] for h in item["history"]], [10, 20, 30])
+		self.assertEqual(result["sample_dates"], [WEEK3, WEEK2, WEEK1])
+		self.assertEqual([w["effective_weight"] for w in result["weeks"]], [50.0, 30.0, 20.0])
+
+	def test_custom_four_week_weights(self):
+		weeks = [(1, 25), (2, 25), (3, 25), (4, 25)]
+		rows = [
+			_row("ITEM-1", WEEK1, 10),
+			_row("ITEM-1", WEEK2, 20),
+			_row("ITEM-1", WEEK3, 30),
+			_row("ITEM-1", WEEK4, 40),
+		]
+
+		result = compute_weighted_forecast(
+			rows, _week_dates(PLAN_DATE, weeks), self._traded(WEEK1, WEEK2, WEEK3, WEEK4)
+		)
+
+		item = result["items"][0]
+		self.assertEqual(item["forecast_qty"], 25.0)
+		self.assertEqual(item["sample_days"], 4)
+		self.assertEqual(len(item["history"]), 4)
+
+	def test_single_week_uses_full_weight(self):
+		rows = [_row("ITEM-1", WEEK1, 7)]
+
+		result = compute_weighted_forecast(rows, _week_dates(PLAN_DATE, [(1, 100)]), self._traded(WEEK1))
+
+		item = result["items"][0]
+		self.assertEqual(item["forecast_qty"], 7.0)
+		self.assertEqual(item["sample_days"], 1)
+		self.assertEqual(result["weeks"][0]["effective_weight"], 100)
+
+	def test_untraded_week_renormalises_weights(self):
+		rows = [_row("ITEM-1", WEEK1, 10), _row("ITEM-1", WEEK3, 30)]
+
+		result = compute_weighted_forecast(
+			rows, _week_dates(PLAN_DATE, DEFAULT_WEEKS), self._traded(WEEK1, WEEK3)
+		)
+
+		item = result["items"][0]
+		# 50/70 of week 1 and 20/70 of week 3 (week 2 untraded).
+		self.assertAlmostEqual(item["forecast_qty"], 15.714, places=3)
+		self.assertEqual(item["sample_days"], 2)
+		self.assertEqual(item["total_qty"], 40)
+
+		week2 = result["weeks"][1]
+		self.assertEqual(week2["date"], WEEK2)
+		self.assertFalse(week2["used"])
+		self.assertEqual(week2["effective_weight"], 0)
+
+		self.assertAlmostEqual(result["weeks"][0]["effective_weight"], 71.43, places=2)
+		self.assertAlmostEqual(result["weeks"][2]["effective_weight"], 28.57, places=2)
+		self.assertEqual(result["sample_dates"], [WEEK3, WEEK1])
+
+		week2_history = item["history"][1]
+		self.assertFalse(week2_history["used"])
+		self.assertEqual(week2_history["qty"], 0)
+
+	def test_all_weeks_untraded_returns_no_items(self):
+		rows = [_row("ITEM-1", WEEK1, 10)]
+
+		result = compute_weighted_forecast(rows, _week_dates(PLAN_DATE, DEFAULT_WEEKS), set())
+
+		self.assertEqual(result["items"], [])
+		self.assertEqual(result["sample_dates"], [])
+		self.assertTrue(all(not w["used"] for w in result["weeks"]))
+
+	def test_zero_sale_days_on_traded_dates_count_as_zero(self):
+		rows = [
+			_row("ITEM-1", WEEK1, 10),
+			_row("ITEM-2", WEEK2, 5),
+			_row("ITEM-2", WEEK3, 5),
+		]
+
+		result = compute_weighted_forecast(
+			rows, _week_dates(PLAN_DATE, DEFAULT_WEEKS), self._traded(WEEK1, WEEK2, WEEK3)
+		)
+
+		item_one = next(i for i in result["items"] if i["item_code"] == "ITEM-1")
+		self.assertEqual(item_one["forecast_qty"], 5.0)
+		self.assertEqual(item_one["sample_days"], 1)
+		self.assertEqual(len(item_one["history"]), 3)
+		self.assertEqual([h["qty"] for h in item_one["history"]], [10, 0, 0])
+
+	def test_items_keep_first_appearance_order(self):
+		rows = [
+			_row("ITEM-2", WEEK2, 5),
+			_row("ITEM-1", WEEK1, 10),
+			_row("ITEM-2", WEEK1, 1),
+		]
+
+		result = compute_weighted_forecast(
+			rows, _week_dates(PLAN_DATE, DEFAULT_WEEKS), self._traded(WEEK1, WEEK2, WEEK3)
+		)
+
+		self.assertEqual([i["item_code"] for i in result["items"]], ["ITEM-2", "ITEM-1"])
+
+	def test_negative_net_quantity_reduces_forecast(self):
+		rows = [
+			_row("ITEM-1", WEEK1, 10),
+			_row("ITEM-1", WEEK2, 20),
+			_row("ITEM-1", WEEK3, -5),
+		]
+
+		result = compute_weighted_forecast(
+			rows, _week_dates(PLAN_DATE, DEFAULT_WEEKS), self._traded(WEEK1, WEEK2, WEEK3)
+		)
+
+		item = result["items"][0]
+		# 0.5 * 10 + 0.3 * 20 + 0.2 * -5
+		self.assertEqual(item["forecast_qty"], 10.0)
+		self.assertEqual(item["total_qty"], 25)
+		self.assertEqual(item["history"][2]["qty"], -5)
+
+
+class TestComparableHistoryQueryBuilders(UnitTestCase):
+	"""Run the real qb builders; only frappe.db.sql is patched.
+
+	Values are rendered by frappe's NamedParameterWrapper as %(paramN)s placeholders,
+	so literal values are checked through the params dict passed as the second
+	positional argument of frappe.db.sql.
+	"""
+
+	def _capture(self, fetch, *args):
+		with patch("ury.ury.api.ury_dashboard.frappe.db.sql", return_value=[]) as sql:
+			fetch(*args)
+		raw = sql.call_args.args[0]
+		params = sql.call_args.args[1] if len(sql.call_args.args) > 1 else {}
+		return raw, params
+
+	def _param_for(self, raw, params, column):
+		match = re.search(rf"{column}[`\"]?\s*=\s*%\((param\d+)\)s", raw, re.IGNORECASE)
+		self.assertIsNotNone(match, f"no equality placeholder for {column}")
+		return params[match.group(1)]
+
+	def test_item_day_rows_sql_nets_returns_and_filters_scope(self):
+		dates = [date(2026, 12, 7), date(2026, 11, 30)]
+		raw, params = self._capture(
+			_fetch_item_day_rows, "Branch A", "Company A", dates, ["ITEM-1"]
+		)
+
+		sql = " ".join(raw.split()).upper()
+		self.assertIn("ABS(", sql)
+		self.assertIn("IS_RETURN", sql)
+		self.assertIn("DOCSTATUS", sql)
+		self.assertIn("GROUP BY", sql)
+		# Returns are negated by absolute quantity.
+		self.assertRegex(sql, r"THEN\s*-ABS\(")
+		self.assertRegex(sql, r"-ABS\(")
+
+		# Integers and dates are inlined; only strings are parameterised.
+		self.assertIn("`IS_RETURN`=1", sql)
+		self.assertIn("`DOCSTATUS`=1", sql)
+		for day in dates:
+			self.assertIn(f"'{day.isoformat()}'", sql)
+
+		self.assertEqual(self._param_for(raw, params, "branch"), "Branch A")
+		self.assertEqual(self._param_for(raw, params, "company"), "Company A")
+
+		values = list(params.values())
+		self.assertIn("Consolidated", values)
+		self.assertIn("Paid", values)
+		self.assertIn("ITEM-1", values)
+
+	def test_item_day_rows_returns_early_without_dates(self):
+		with patch("ury.ury.api.ury_dashboard.frappe.db.sql") as sql:
+			result = _fetch_item_day_rows("Branch A", "Company A", [], ["ITEM-1"])
+
+		self.assertEqual(result, [])
+		sql.assert_not_called()
+
+	def test_traded_dates_sql_is_distinct_and_scoped(self):
+		dates = [date(2026, 12, 7), date(2026, 11, 30)]
+		raw, params = self._capture(_fetch_traded_dates, "Branch A", "Company A", dates)
+
+		sql = " ".join(raw.split()).upper()
+		self.assertIn("DISTINCT", sql)
+		self.assertIn("DOCSTATUS", sql)
+		self.assertIn("STATUS", sql)
+		self.assertNotIn("ABS(", sql)
+		self.assertNotIn("GROUP BY", sql)
+
+		# Integers and dates are inlined; only strings are parameterised.
+		self.assertIn("`DOCSTATUS`=1", sql)
+		for day in dates:
+			self.assertIn(f"'{day.isoformat()}'", sql)
+
+		self.assertEqual(self._param_for(raw, params, "branch"), "Branch A")
+		self.assertEqual(self._param_for(raw, params, "company"), "Company A")
+
+		values = list(params.values())
+		self.assertIn("Consolidated", values)
+		self.assertIn("Paid", values)
+
+	def test_traded_dates_returns_early_without_dates(self):
+		with patch("ury.ury.api.ury_dashboard.frappe.db.sql") as sql:
+			result = _fetch_traded_dates("Branch A", "Company A", [])
+
+		self.assertEqual(result, set())
+		sql.assert_not_called()

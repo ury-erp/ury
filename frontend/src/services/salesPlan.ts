@@ -4,7 +4,12 @@ export interface ComparableHistoryDay {
   date: string;
   label?: string;
   qty: number;
-  invoices?: number;
+  /** Position of this week in the configured forecast weeks (1 = last week). */
+  weeks_ago?: number;
+  /** Configured forecast weight of this week, in percent. */
+  weight?: number;
+  /** False when the branch had no sales that day and the week was skipped. */
+  used?: boolean;
 }
 
 export interface ComparableHistoryItem {
@@ -17,10 +22,22 @@ export interface ComparableHistoryItem {
   bom?: string;
   /** Selling rate resolved server-side from the branch menu price lists (0 when unpriced). */
   rate: number;
+  /** Equals `forecast_qty` when the server sends it (weighted forecast). */
   average_qty: number;
+  /** Weighted forecast across the configured forecast weeks. */
+  forecast_qty?: number;
+  /** Number of used weeks in which the item sold. */
   sample_days: number;
   total_qty?: number;
   history: ComparableHistoryDay[];
+}
+
+export interface ForecastWeek {
+  weeks_ago: number;
+  date: string;
+  weight: number;
+  effective_weight: number;
+  used: boolean;
 }
 
 export interface ComparableHistoryResponse {
@@ -28,6 +45,7 @@ export interface ComparableHistoryResponse {
   branch?: string;
   company?: string;
   sample_dates: string[];
+  forecast_weeks: ForecastWeek[];
   items: ComparableHistoryItem[];
 }
 
@@ -115,6 +133,8 @@ export const buildSalesPlanDraftKey = (params: Pick<LoadSalesPlanParams, 'branch
   ].join(':');
 };
 
+const optionalNumber = (value: unknown): number | undefined => (value === undefined ? undefined : Number(value));
+
 export const normalizeHistoryResponse = (payload: unknown): ComparableHistoryResponse => {
   const response = ((payload as any)?.message ?? payload ?? {}) as Partial<ComparableHistoryResponse>;
   const items = Array.isArray(response.items) ? response.items : [];
@@ -124,6 +144,15 @@ export const normalizeHistoryResponse = (payload: unknown): ComparableHistoryRes
     branch: response.branch,
     company: response.company,
     sample_dates: Array.isArray(response.sample_dates) ? response.sample_dates.map(String) : [],
+    forecast_weeks: Array.isArray(response.forecast_weeks)
+      ? response.forecast_weeks.map((week: any) => ({
+          weeks_ago: Number(week.weeks_ago),
+          date: String(week.date || ''),
+          weight: Number(week.weight),
+          effective_weight: Number(week.effective_weight),
+          used: Boolean(week.used),
+        }))
+      : [],
     items: items.map((item: any) => ({
       item_code: String(item.item_code || ''),
       item_name: item.item_name || item.item_code || '',
@@ -133,7 +162,8 @@ export const normalizeHistoryResponse = (payload: unknown): ComparableHistoryRes
       production_policy: item.production_policy,
       bom: item.bom,
       rate: Number(item.rate ?? 0) || 0,
-      average_qty: Number(item.average_qty ?? item.avg_qty ?? 0),
+      forecast_qty: optionalNumber(item.forecast_qty),
+      average_qty: Number(item.forecast_qty ?? item.average_qty ?? item.avg_qty ?? 0),
       sample_days: Number(item.sample_days ?? item.history?.length ?? 0),
       total_qty: Number(item.total_qty ?? 0),
       history: Array.isArray(item.history)
@@ -141,7 +171,9 @@ export const normalizeHistoryResponse = (payload: unknown): ComparableHistoryRes
             date: String(day.date || day.posting_date || ''),
             label: day.label,
             qty: Number(day.qty ?? day.net_qty ?? day.quantity ?? 0),
-            invoices: day.invoices === undefined ? undefined : Number(day.invoices),
+            weeks_ago: optionalNumber(day.weeks_ago),
+            weight: optionalNumber(day.weight),
+            used: day.used === undefined ? undefined : Boolean(day.used),
           }))
         : [],
     })),

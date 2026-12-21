@@ -149,7 +149,7 @@ const HistoryModal: React.FC<HistoryModalProps> = ({ item, onClose }) => {
         <div className="flex items-center justify-between border-b border-border bg-muted px-6 py-4">
           <div>
             <h2 id="history-modal-title" className="text-lg font-semibold text-foreground">{item.item_name || item.item_code}</h2>
-            <p className="mt-1 text-sm text-text-tertiary">{__('Comparable weekday sales history')}</p>
+            <p className="mt-1 text-sm text-text-tertiary">{__('Same-weekday sales in the configured forecast weeks')}</p>
           </div>
           <Button variant="ghost" size="icon" onClick={onClose} aria-label={__('Close history details')}>
             <X className="h-5 w-5" />
@@ -158,11 +158,11 @@ const HistoryModal: React.FC<HistoryModalProps> = ({ item, onClose }) => {
         <div className="p-6">
           <div className="mb-5 grid gap-3 sm:grid-cols-3">
             <div className="rounded-md border border-border p-3">
-              <p className="text-xs font-medium text-text-tertiary">{__('Average')}</p>
+              <p className="text-xs font-medium text-text-tertiary">{__('Weighted forecast')}</p>
               <p className="mt-1 text-xl font-semibold text-foreground">{formatQty(item.average_qty)} {item.stock_uom}</p>
             </div>
             <div className="rounded-md border border-border p-3">
-              <p className="text-xs font-medium text-text-tertiary">{__('Sample Days')}</p>
+              <p className="text-xs font-medium text-text-tertiary">{__('Weeks with sales')}</p>
               <p className="mt-1 text-xl font-semibold text-foreground">{item.sample_days}</p>
             </div>
             <div className="rounded-md border border-border p-3">
@@ -173,14 +173,26 @@ const HistoryModal: React.FC<HistoryModalProps> = ({ item, onClose }) => {
 
           {item.history.length === 0 ? (
             <div className="rounded-md border border-dashed border-border p-8 text-center text-sm text-text-tertiary">
-              {__('No prior comparable weekday sales found for this item.')}
+              {__('No sales for this item in the configured forecast weeks.')}
             </div>
           ) : (
             (() => {
+              const usedWeightTotal = item.history.reduce((sum, day) => sum + (day.used === false ? 0 : day.weight ?? 0), 0);
               const historyColumns: DataTableColumn<typeof item.history[0]>[] = [
                 { key: 'date', header: __('Date'), render: (row) => row.label || row.date },
+                { key: 'weeks_ago', header: __('Weeks ago'), align: 'right', render: (row) => row.weeks_ago ?? '-' },
+                {
+                  key: 'weight',
+                  header: __('Effective weight'),
+                  align: 'right',
+                  render: (row) => {
+                    if (row.weight === undefined) return '-';
+                    if (row.used === false) return '0%';
+                    return `${formatQty(usedWeightTotal ? (row.weight / usedWeightTotal) * 100 : 0)}%`;
+                  },
+                },
                 { key: 'qty', header: __('Net Qty'), align: 'right', render: (row) => formatQty(row.qty) },
-                { key: 'invoices', header: __('Invoices'), align: 'right', render: (row) => row.invoices ?? '-' },
+                { key: 'status', header: __('Status'), render: (row) => (row.used === false ? __('Skipped: no sales at branch') : __('Used')) },
               ];
               return <DataTable columns={historyColumns} rows={item.history} emptyMessage={__('No history found.')} />;
             })()
@@ -1336,7 +1348,7 @@ export const SalesPlanPage: React.FC = () => {
         <Section>
           {isEditable && <div className="mb-3 flex justify-end">{renderAddItemControl()}</div>}
           <Card className="p-10 text-center text-sm text-text-tertiary">
-            {__('No comparable history items found for this plan date. Items with no sales history don\'t show up as a suggestion, but you can still add any catalog item directly using "Add item" above.')}
+            {__('No items sold in the configured forecast weeks for this plan date. Items with no sales in those weeks don\'t show up as a suggestion, but you can still add any catalog item directly using "Add item" above.')}
           </Card>
         </Section>
       ) : (
@@ -1429,7 +1441,7 @@ export const SalesPlanPage: React.FC = () => {
                   >
                     <History className="h-4 w-4" />
                     <span>
-                      {__('Last')} {row.sample_days} {__('comparable days avg')} {formatQty(row.average_qty)} {row.stock_uom}
+                      {__('Weighted forecast {0} {1} (sold in {2} of {3} weeks)', [formatQty(row.average_qty), row.stock_uom ?? '', row.sample_days, row.history.filter((day) => day.used !== false).length])}
                     </span>
                   </button>
                 ),
