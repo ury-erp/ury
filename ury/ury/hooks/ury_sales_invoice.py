@@ -79,6 +79,17 @@ def aggregator_unpaid(doc,method):
         doc.is_pos = 0
         
         
+def log_cash_discount_skipped(doc, diff, reason):
+    """Record why no cash discount Journal Entry was posted for a real difference, so a
+    missing set-up shows up in the Error Log instead of the amount silently staying open."""
+    frappe.log_error(
+        title="Cash Discount Journal Entry skipped",
+        message=f"{doc.name}: difference {diff} was not booked because {reason}.",
+        reference_doctype=doc.doctype,
+        reference_name=doc.name,
+    )
+
+
 def round_off_journal_entry(doc, method=None):
     """Auto-create a Journal Entry for the rounding/cash-discount difference
     between rounded_total and paid_amount, posted against the POS Profile's
@@ -96,12 +107,16 @@ def round_off_journal_entry(doc, method=None):
         # than this, something is misconfigured (e.g. rounding disabled or an
         # unpaid consolidated invoice) — skip rather than write off the invoice.
         if abs(diff) > flt(doc.grand_total) * 0.1:
+            log_cash_discount_skipped(doc, diff, "the difference is more than 10% of the invoice total")
             return
 
         cash_discount_account = frappe.db.get_value(
             "POS Profile", doc.pos_profile, "cash_discount_account"
         )
         if not cash_discount_account:
+            log_cash_discount_skipped(
+                doc, diff, f"POS Profile {doc.pos_profile} has no Cash Discount Account"
+            )
             return
 
         debtors_account = doc.debit_to
