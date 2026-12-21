@@ -72,8 +72,10 @@ class TestComparableWeekdayHistory(UnitTestCase):
 		), patch(
 			"ury.ury.api.ury_dashboard._fetch_item_day_rows", return_value=[]
 		) as fetch_rows, patch(
-			"ury.ury.api.ury_dashboard._fetch_traded_dates", return_value=set()
-		) as fetch_traded, patch(
+			"ury.ury.api.ury_dashboard.get_day_states", return_value={}
+		) as day_states, patch(
+			"ury.ury.api.ury_dashboard.get_plan_date_context", return_value=_plan_ctx()
+		), patch(
 			"ury.ury.api.ury_dashboard._wrap_comparable_weekday_history", return_value={"items": []}
 		) as wrap:
 			result = get_comparable_weekday_history(PLAN_DATE, "Branch A", "Company A", ["ITEM-1"])
@@ -170,7 +172,9 @@ class TestComparableWeekdayHistory(UnitTestCase):
 		), patch(
 			"ury.ury.api.ury_dashboard._fetch_item_day_rows", return_value=[]
 		) as fetch_rows, patch(
-			"ury.ury.api.ury_dashboard._fetch_traded_dates", return_value=set()
+			"ury.ury.api.ury_dashboard.get_day_states", return_value={}
+		), patch(
+			"ury.ury.api.ury_dashboard.get_plan_date_context", return_value=_plan_ctx()
 		), patch("ury.ury.api.ury_sales_plan.get_off_menu_items", return_value=set()), patch(
 			"ury.ury.api.ury_dashboard.frappe.db.get_all", return_value=[]
 		), patch("ury.ury.api.ury_sales_plan_rate.resolve_item_rates", return_value={}):
