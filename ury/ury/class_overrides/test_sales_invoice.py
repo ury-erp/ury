@@ -1,3 +1,4 @@
+import inspect
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -44,15 +45,10 @@ def run_pos_discount_gl(invoice, shares):
 	gl_entries = []
 	with (
 		patch.object(CustomSalesInvoice, "get_gl_dict", side_effect=lambda d, *a, **k: d),
-		patch.object(
-			CustomSalesInvoice,
-			"get_item_income_account",
-			side_effect=lambda item, *a, **k: item.income_account,
-		),
 		patch(f"{MODULE}.get_account_currency", return_value="INR"),
 		patch(f"{MODULE}.get_pos_discount_shares", return_value=shares) as get_shares,
 	):
-		invoice.make_pos_discount_gl_entries(gl_entries, None)
+		invoice.make_pos_discount_gl_entries(gl_entries)
 	return gl_entries, get_shares
 
 
@@ -137,16 +133,60 @@ class TestCustomSalesInvoicePosDiscount(FrappeTestCase):
 		self.assertEqual(gl_entries[1]["account"], "Sales - X")
 		self.assertEqual(gl_entries[1]["credit"], -30.0)
 
+	def test_make_discount_gl_entries_matches_the_erpnext_signature(self):
+		# A mocked parent hid a signature drift once; compare against the real one.
+		self.assertEqual(
+			inspect.signature(CustomSalesInvoice.make_discount_gl_entries),
+			inspect.signature(SalesInvoice.make_discount_gl_entries),
+		)
+
+	def test_make_discount_gl_entries_runs_with_the_real_erpnext_parent(self):
+		invoice = make_invoice([])
+		gl_entries = []
+		with patch("frappe.get_single_value", return_value=0):
+			invoice.make_discount_gl_entries(gl_entries)
+		self.assertEqual(gl_entries, [])
+
+	def test_deferred_revenue_row_credits_the_deferred_revenue_account(self):
+		items = [
+			FakeRow(
+				pos_invoice_item="PII-1",
+				income_account="Sales - X",
+				enable_deferred_revenue=1,
+				deferred_revenue_account="Deferred - X",
+			)
+		]
+
+		gl_entries, _ = run_pos_discount_gl(make_invoice(items), {"PII-1": 10.0})
+
+		self.assertEqual(gl_entries[1]["account"], "Deferred - X")
+
+	def test_deferred_revenue_row_on_a_return_credits_the_income_account(self):
+		items = [
+			FakeRow(
+				pos_invoice_item="PII-1",
+				income_account="Sales - X",
+				enable_deferred_revenue=1,
+				deferred_revenue_account="Deferred - X",
+			)
+		]
+		invoice = make_invoice(items)
+		invoice.is_return = 1
+
+		gl_entries, _ = run_pos_discount_gl(invoice, {"PII-1": -10.0})
+
+		self.assertEqual(gl_entries[1]["account"], "Sales - X")
+
 	def test_make_discount_gl_entries_calls_super_then_pos_method(self):
 		invoice = make_invoice([])
 		with (
 			patch.object(SalesInvoice, "make_discount_gl_entries") as parent_method,
 			patch.object(CustomSalesInvoice, "make_pos_discount_gl_entries") as pos_method,
 		):
-			invoice.make_discount_gl_entries([], None)
+			invoice.make_discount_gl_entries([])
 
-		parent_method.assert_called_once_with([], None)
-		pos_method.assert_called_once_with([], None)
+		parent_method.assert_called_once_with([])
+		pos_method.assert_called_once_with([])
 
 	def test_get_pos_discount_shares_empty_returns_empty_without_query(self):
 		with patch(f"{MODULE}.frappe") as frappe_mock:
