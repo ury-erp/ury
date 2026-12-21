@@ -28,7 +28,7 @@ already-created records and only fill in missing data.
 |--------|-----------------|
 | `catalog` | Items, item prices, URY tables, customers |
 | `profiles` | POS Profile, URY Self Ordering Profile, Mode of Payment accounts, POS Opening Entry |
-| `operations` | Departments, URY Production Units, aggregator settings, URY Report Settings |
+| `operations` | Departments, URY Production Units, aggregator settings, URY Report Settings, sample URY Branch Operating Exceptions and URY Sales Events |
 | `more_seed` | Demo wastage, stock reservations, rooms |
 | `historical_sales` | ~120 days of submitted POS Invoices, cancelled invoices, draft/open orders, Daily P&L |
 | `kot_seed` | URY KOTs across all departments and statuses |
@@ -42,6 +42,12 @@ already-created records and only fill in missing data.
 | `commission_seed` | Commission/loyalty sample data |
 | `feature_flag_seed` | URY Feature Flags |
 | `checklist_seed` | POS Checklist Items and POS Checklist Logs |
+
+Sales calendar samples (`operations._ensure_sales_calendar_samples`) are dated
+relative to the seed date: a closed public holiday (-7 days), a short-hours
+day 12:00-16:00 (-21 days), an unplanned promotion (-14 days) and a
+low-sales dip of -25% (+7 days). They make the Sales Plan history badges
+visible for the demo branch; re-running skips existing records.
 
 ## Tests
 
