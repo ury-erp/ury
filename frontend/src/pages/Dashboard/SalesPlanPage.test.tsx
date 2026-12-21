@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { addDays, differenceInCalendarMonths, format, parseISO } from 'date-fns';
 import SalesPlanPage from './SalesPlanPage';
-import { salesPlanService, type SalesPlanItemIssue } from '../../services/salesPlan';
+import { salesPlanService, type ComparableHistoryResponse, type SalesPlanItemIssue } from '../../services/salesPlan';
 
 vi.mock('../../context/BranchContext', () => ({
   useBranchContext: () => ({ activeBranchId: 'Kozhikode', activeBranch: { id: 'Kozhikode', name: 'Kozhikode Branch' } }),
@@ -51,10 +51,11 @@ vi.mock('@ury/ui', async (importOriginal) => {
   };
 });
 
-const historyResponse = {
+const historyResponse: ComparableHistoryResponse = {
   plan_date: '2026-08-29',
   branch: 'Kozhikode',
   company: 'URY',
+  plan_date_exception: null,
   sample_dates: ['2026-08-08', '2026-08-15'],
   forecast_weeks: [
     { weeks_ago: 1, date: '2026-08-22', weight: 50, effective_weight: 0, used: false },
@@ -186,6 +187,66 @@ describe('SalesPlanPage', () => {
     expect(within(dialog).getByText('0%')).toBeInTheDocument();
     expect(within(dialog).queryByText('50%')).not.toBeInTheDocument();
     expect(within(dialog).getByText('Skipped: no sales at branch')).toBeInTheDocument();
+  });
+
+  describe('holiday and exception markers', () => {
+    const withException = (exception: any, history?: any[]) => {
+      vi.mocked(salesPlanService.getComparableHistory).mockResolvedValue({
+        ...historyResponse,
+        plan_date_exception: exception,
+        items: [{ ...historyResponse.items[0], ...(history ? { history } : {}) }, historyResponse.items[1]],
+      });
+    };
+    const openModal = async () => {
+      await userEvent.click(await screen.findByRole('button', { name: /Weighted forecast 72 Nos/i }));
+      return screen.getByRole('dialog', { name: 'Chicken Biryani' });
+    };
+
+    it('shows a Holiday badge with label tooltip and the replacement date', async () => {
+      withException(null, [
+        { date: '2026-08-01', slot_date: '2026-08-08', substituted: true, state: 'exceptional_demand', holiday: true, labels: ['Onam', 'Public holiday'], qty: 70, weeks_ago: 3, weight: 20, used: true },
+        { date: '2026-08-15', qty: 74, weeks_ago: 2, weight: 30, used: true },
+      ]);
+      render(<SalesPlanPage />);
+      const dialog = await openModal();
+      const badge = within(dialog).getByText('Holiday');
+      expect(badge).toHaveAttribute('title', 'Onam · Public holiday');
+      expect(within(dialog).getByText('Replaced by 2026-08-01')).toBeInTheDocument();
+    });
+
+    it('shows a skipped row without a substitute', async () => {
+      withException(null, [
+        { date: '2026-08-08', slot_date: '2026-08-08', state: 'closed', qty: 0, weeks_ago: 3, weight: 20, used: false },
+        { date: '2026-08-15', qty: 74, weeks_ago: 2, weight: 30, used: true },
+      ]);
+      render(<SalesPlanPage />);
+      const dialog = await openModal();
+      expect(within(dialog).getByText('Skipped: no comparable day')).toBeInTheDocument();
+      expect(within(dialog).getByText('Closed')).toBeInTheDocument();
+    });
+
+    it('shows the low sales day banner', async () => {
+      withException({ closed: false, holiday: false, modified_hours: false, dip_percent: 25, labels: ['Rain'] });
+      render(<SalesPlanPage />);
+      const banner = (await screen.findByText('Low sales day: suggestions reduced by 25%.')).closest('[role="status"]');
+      expect(banner).not.toBeNull();
+      expect(banner).toHaveTextContent('Low sales day: suggestions reduced by 25%.');
+      expect(banner).toHaveTextContent('Rain');
+    });
+
+    it('shows the closed banner', async () => {
+      withException({ closed: true, holiday: false, modified_hours: false, dip_percent: 0, labels: [] });
+      render(<SalesPlanPage />);
+      expect(await screen.findByText('The branch is marked closed on this date. Suggestions are still shown.')).toBeInTheDocument();
+    });
+
+    it('renders no badge or banner for a legacy payload', async () => {
+      render(<SalesPlanPage />);
+      const dialog = await openModal();
+      expect(within(dialog).queryByText('Holiday')).not.toBeInTheDocument();
+      expect(within(dialog).queryByText('Closed')).not.toBeInTheDocument();
+      expect(screen.queryByText(/Low sales day|marked closed|marked as a holiday/)).not.toBeInTheDocument();
+    });
   });
 
   it('saves draft quantities in branch and date scoped browser storage', async () => {

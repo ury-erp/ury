@@ -13,6 +13,8 @@ import {
   buildSalesPlanDraftKey,
   ComparableHistoryItem,
   ComparableHistoryResponse,
+  ComparableHistoryDay,
+  PlanDateException,
   buildItemsFromSavedPlan,
   getPlanAmount,
   getSalesPlanDraftQuantities,
@@ -126,6 +128,18 @@ const cssSafeId = (value: string) => value.replace(/[^a-zA-Z0-9_-]/g, '-');
 // "Show all" toggle instead of rendering every row up front.
 const ROW_TRUNCATE_LIMIT = 10;
 
+const dayBadgeText = (day: ComparableHistoryDay): string | null => {
+  switch (day.state) {
+    case 'closed': return __('Closed');
+    case 'modified_hours': return __('Modified hours');
+    case 'exceptional_demand': return day.holiday ? __('Holiday') : __('Exceptional day');
+    case 'no_trading_recorded': return __('No sales recorded');
+    default: return day.holiday ? __('Holiday') : null;
+  }
+};
+
+const isAbnormalDay = (day: ComparableHistoryDay) => (day.state && day.state !== 'normal') || Boolean(day.holiday);
+
 interface HistoryModalProps {
   item: ComparableHistoryItem | null;
   onClose: () => void;
@@ -179,7 +193,22 @@ const HistoryModal: React.FC<HistoryModalProps> = ({ item, onClose }) => {
             (() => {
               const usedWeightTotal = item.history.reduce((sum, day) => sum + (day.used === false ? 0 : day.weight ?? 0), 0);
               const historyColumns: DataTableColumn<typeof item.history[0]>[] = [
-                { key: 'date', header: __('Date'), render: (row) => row.label || row.date },
+                { key: 'date', header: __('Date'), render: (row) => {
+                    const badgeText = dayBadgeText(row);
+                    const slotText = row.substituted && row.slot_date ? row.slot_date : row.label || row.date;
+                    const muted = row.substituted || row.used === false;
+                    return (
+                      <span className="inline-flex flex-wrap items-center gap-2">
+                        <span className={muted ? 'text-text-tertiary' : undefined}>{slotText}</span>
+                        {badgeText && (
+                          <Badge size="tag" variant="tagWarning" title={row.labels?.length ? row.labels.join(' · ') : badgeText}>
+                            {badgeText}
+                          </Badge>
+                        )}
+                      </span>
+                    );
+                  },
+                },
                 { key: 'weeks_ago', header: __('Weeks ago'), align: 'right', render: (row) => row.weeks_ago ?? '-' },
                 {
                   key: 'weight',
@@ -192,7 +221,12 @@ const HistoryModal: React.FC<HistoryModalProps> = ({ item, onClose }) => {
                   },
                 },
                 { key: 'qty', header: __('Net Qty'), align: 'right', render: (row) => formatQty(row.qty) },
-                { key: 'status', header: __('Status'), render: (row) => (row.used === false ? __('Skipped: no sales at branch') : __('Used')) },
+                { key: 'status', header: __('Status'), render: (row) => {
+                    if (row.substituted) return __('Replaced by {0}', [row.label || row.date]);
+                    if (row.used === false) return isAbnormalDay(row) ? __('Skipped: no comparable day') : __('Skipped: no sales at branch');
+                    return __('Used');
+                  },
+                },
               ];
               return <DataTable columns={historyColumns} rows={item.history} emptyMessage={__('No history found.')} />;
             })()
@@ -350,6 +384,7 @@ export const SalesPlanPage: React.FC = () => {
   const [currentBackwardAction, setCurrentBackwardAction] = useState<{ label: string; targetState: PlanStatus; destructive?: boolean } | null>(null);
   const [csvImportWarning, setCsvImportWarning] = useState<string | null>(null);
   const [query, setQuery] = useState('');
+  const [planDateException, setPlanDateException] = useState<PlanDateException | null>(null);
   const [selectedHistoryItem, setSelectedHistoryItem] = useState<ComparableHistoryItem | null>(null);
   const [selectedItemDetailCode, setSelectedItemDetailCode] = useState<string | null>(null);
   const [highlightedItemCode, setHighlightedItemCode] = useState<string | null>(null);
@@ -407,6 +442,7 @@ export const SalesPlanPage: React.FC = () => {
     setError(null);
     setTransitionError(null);
     setHistoryScope(null);
+    setPlanDateException(null);
     setPlanName(null);
     setItemIssues([]);
     setPlanStatus(null);
@@ -438,6 +474,7 @@ export const SalesPlanPage: React.FC = () => {
           plan_date: history.plan_date,
         };
         setHistoryScope(nextHistoryScope);
+        setPlanDateException(history.plan_date_exception ?? null);
 
         const savedQuantities = getSalesPlanDraftQuantities(buildSalesPlanDraftKey(nextHistoryScope));
         const draft = buildSalesPlanDraft(history, savedQuantities);
@@ -522,6 +559,15 @@ export const SalesPlanPage: React.FC = () => {
   }, [filteredItems]);
 
   const totalPlannedQty = items.reduce((total, item) => total + item.planned_qty, 0);
+  const planBanner = (() => {
+    const ex = planDateException;
+    if (!ex) return null;
+    if (ex.closed) return __('The branch is marked closed on this date. Suggestions are still shown.');
+    if (ex.holiday) return __('This date is marked as a holiday. Suggestions are based on normal days; adjust quantities manually.');
+    if (ex.modified_hours) return __('Opening hours are changed on this date. Suggestions are not scaled.');
+    if (ex.dip_percent > 0) return __('Low sales day: suggestions reduced by {0}%.', [ex.dip_percent]);
+    return null;
+  })();
   const totalHistoryQty = items.reduce((total, item) => total + item.average_qty, 0);
   const totalPlannedAmount = getPlanAmount(items);
 
@@ -1353,6 +1399,14 @@ export const SalesPlanPage: React.FC = () => {
         </Section>
       ) : (
         <Section>
+          {planBanner && (
+            <div className="mb-3 rounded-md border border-warning-tint-border bg-warning-tint px-3 py-2 text-sm text-warning" role="status">
+              <p>{planBanner}</p>
+              {planDateException && planDateException.labels.length > 0 && (
+                <p className="mt-0.5 text-xs">{planDateException.labels.join(' · ')}</p>
+              )}
+            </div>
+          )}
           {(Object.keys(groupedItems).length > 1 || isEditable) && (
             <div className="sticky -top-6 z-20 -mx-6 mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-background/95 px-6 py-2 backdrop-blur">
               <div className="flex flex-wrap items-center gap-2">
@@ -1440,9 +1494,21 @@ export const SalesPlanPage: React.FC = () => {
                     className="inline-flex items-center gap-2 rounded-md px-2 py-1 text-start text-primary hover:bg-primary-tint"
                   >
                     <History className="h-4 w-4" />
-                    <span>
+                    <span title={row.base_forecast_qty !== undefined ? __('Before low-sales-day reduction: {0}', [formatQty(row.base_forecast_qty)]) : undefined}>
                       {__('Weighted forecast {0} {1} (sold in {2} of {3} weeks)', [formatQty(row.average_qty), row.stock_uom ?? '', row.sample_days, row.history.filter((day) => day.used !== false).length])}
                     </span>
+                    {(() => {
+                      const replaced = row.history.filter((day) => day.substituted);
+                      const skipped = row.history.filter((day) => day.used === false && !day.substituted && isAbnormalDay(day));
+                      const note = replaced.length > 0
+                        ? (replaced.length === 1 ? __('1 day replaced') : __('{0} days replaced', [replaced.length]))
+                        : skipped.length > 0 ? (skipped.length === 1 ? __('1 day skipped') : __('{0} days skipped', [skipped.length])) : null;
+                      if (!note) return null;
+                      const detail = [...replaced, ...skipped]
+                        .map((day) => `${day.slot_date || day.date}: ${(day.labels?.length ? day.labels.join(' · ') : dayBadgeText(day)) ?? ''}`)
+                        .join('; ');
+                      return <span className="text-xs text-text-tertiary" title={detail}>{note}</span>;
+                    })()}
                   </button>
                 ),
               },
