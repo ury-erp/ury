@@ -163,44 +163,56 @@ class TestURYProductionSettingsDipDownlift(UnitTestCase):
 		_settings([], dip_downlift_percent=None).validate_dip_downlift_percent()
 
 	def test_getter_returns_default_when_unset(self):
-		with patch("ury.ury.api.ury_production_settings.frappe.db.get_single_value", return_value=None):
+		with patch("ury.ury.api.ury_production_settings.frappe.db.get_singles_dict", return_value={}):
 			self.assertEqual(get_dip_downlift_percent(), 20.0)
 
 	def test_getter_returns_configured_value(self):
-		with patch("ury.ury.api.ury_production_settings.frappe.db.get_single_value", return_value=35):
+		with patch("ury.ury.api.ury_production_settings.frappe.db.get_singles_dict", return_value={"dip_downlift_percent": "35"}):
 			self.assertEqual(get_dip_downlift_percent(), 35.0)
 
 	def test_getter_clamps_above_max(self):
-		with patch("ury.ury.api.ury_production_settings.frappe.db.get_single_value", return_value=150):
+		with patch("ury.ury.api.ury_production_settings.frappe.db.get_singles_dict", return_value={"dip_downlift_percent": "150"}):
 			self.assertEqual(get_dip_downlift_percent(), 90.0)
 
+	def test_getter_stored_zero_means_no_reduction(self):
+		with patch("ury.ury.api.ury_production_settings.frappe.db.get_singles_dict", return_value={"dip_downlift_percent": "0"}):
+			self.assertEqual(get_dip_downlift_percent(), 0.0)
+
+	def test_getter_empty_string_returns_default(self):
+		with patch("ury.ury.api.ury_production_settings.frappe.db.get_singles_dict", return_value={"dip_downlift_percent": ""}):
+			self.assertEqual(get_dip_downlift_percent(), 20.0)
+
 	def test_getter_clamps_below_zero(self):
-		with patch("ury.ury.api.ury_production_settings.frappe.db.get_single_value", return_value=-5):
+		with patch("ury.ury.api.ury_production_settings.frappe.db.get_singles_dict", return_value={"dip_downlift_percent": "-5"}):
 			self.assertEqual(get_dip_downlift_percent(), 0.0)
 
 
 class TestSetDefaultDipDownlift(UnitTestCase):
 	_MODULE = "ury.patches.v3_58.set_default_dip_downlift_percent"
 
-	def _run(self, current):
+	def _run(self, stored):
 		from ury.patches.v3_58.set_default_dip_downlift_percent import execute
 
 		with (
 			patch(f"{self._MODULE}.frappe.reload_doc") as reload_doc,
-			patch(f"{self._MODULE}.frappe.db.get_single_value", return_value=current),
+			patch("ury.ury.api.ury_production_settings.frappe.db.get_singles_dict", return_value=stored),
 			patch(f"{self._MODULE}.frappe.db.set_single_value") as set_single_value,
 		):
 			execute()
 		return reload_doc, set_single_value
 
 	def test_unset_value_gets_default(self):
-		_, set_single_value = self._run(None)
+		_, set_single_value = self._run({})
 		set_single_value.assert_called_once_with("URY Production Settings", "dip_downlift_percent", 20)
 
 	def test_configured_value_is_kept(self):
-		_, set_single_value = self._run(35)
+		_, set_single_value = self._run({"dip_downlift_percent": "35"})
 		set_single_value.assert_not_called()
 
+	def test_empty_string_gets_default(self):
+		_, set_single_value = self._run({"dip_downlift_percent": ""})
+		set_single_value.assert_called_once_with("URY Production Settings", "dip_downlift_percent", 20)
+
 	def test_zero_is_kept_as_deliberate_no_reduction(self):
-		_, set_single_value = self._run(0)
+		_, set_single_value = self._run({"dip_downlift_percent": "0"})
 		set_single_value.assert_not_called()

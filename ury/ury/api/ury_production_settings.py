@@ -82,10 +82,16 @@ def get_sales_forecast_weeks():
 	return [(weeks_ago, weight * 100.0 / total) for weeks_ago, weight in weeks]
 
 
+def _stored_dip_downlift_percent():
+	"""Raw stored value, or None when the field was never saved (get_single_value would return 0.0)."""
+	value = frappe.db.get_singles_dict("URY Production Settings").get("dip_downlift_percent")
+	return None if value is None or value == "" else value
+
+
 def get_dip_downlift_percent():
 	"""Default percent cut for a plan date marked as a dip day (0 to 90)."""
-	value = frappe.db.get_single_value("URY Production Settings", "dip_downlift_percent")
-	if value is None or value == "":
+	value = _stored_dip_downlift_percent()
+	if value is None:
 		return DEFAULT_DIP_DOWNLIFT_PERCENT
 	return min(max(flt(value), 0.0), MAX_DIP_DOWNLIFT_PERCENT)
 
