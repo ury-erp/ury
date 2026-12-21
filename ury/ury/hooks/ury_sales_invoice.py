@@ -92,21 +92,25 @@ def log_cash_discount_skipped(doc, diff, reason):
 
 def round_off_journal_entry(doc, method=None):
     """Auto-create a Journal Entry for the rounding/cash-discount difference
-    between rounded_total and paid_amount, posted against the POS Profile's
+    left outstanding on a POS Sales Invoice, posted against the POS Profile's
     configured cash discount account. Best-effort: never blocks submission."""
     try:
-        if not doc.is_pos or not flt(doc.rounded_total) or not flt(doc.paid_amount):
+        if not doc.is_pos or not flt(doc.paid_amount):
             return
 
-        diff = flt(doc.rounded_total) - flt(doc.paid_amount)
+        # outstanding_amount already allows for change given back and write-off.
+        # rounded_total - paid_amount does not: paid_amount includes the change,
+        # so a cash sale with change due would look overpaid and be reopened.
+        diff = flt(doc.outstanding_amount)
         if abs(diff) < 0.005:
             return
 
         # Safety ceiling, not a business rule: a genuine rounding/cash-discount
         # difference should be a small fraction of the invoice. If it's larger
-        # than this, something is misconfigured (e.g. rounding disabled or an
-        # unpaid consolidated invoice) — skip rather than write off the invoice.
-        if abs(diff) > flt(doc.grand_total) * 0.1:
+        # than this, something is misconfigured (e.g. an unpaid consolidated
+        # invoice) — skip rather than write off the invoice.
+        invoice_total = flt(doc.rounded_total) or flt(doc.grand_total)
+        if abs(diff) > invoice_total * 0.1:
             log_cash_discount_skipped(doc, diff, "the difference is more than 10% of the invoice total")
             return
 
