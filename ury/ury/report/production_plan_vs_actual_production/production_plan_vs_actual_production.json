@@ -64,7 +64,7 @@
  ],
  "idx": 0,
  "is_standard": "Yes",
- "modified": "2026-12-10 12:00:00.000000",
+ "modified": "2026-12-21 07:29:50.599596",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "Production Plan vs Actual Production",
@@ -81,7 +81,7 @@
    "role": "Restaurant Manager"
   },
   {
-   "role": "Stock Manager"
+   "role": "Production Manager"
   }
  ]
 }
