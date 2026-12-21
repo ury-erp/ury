@@ -341,3 +341,20 @@ class TestMtoNotInLaterBlocks(IntegrationCase):
 
 		self.assertIn(mto, self.item_codes(plans[self.block1]))
 		self.assertNotIn(mto, self.item_codes(plans[self.block2]))
+
+
+class TestWholeNumberSplitKeepsDayTotal(IntegrationCase):
+	"""A whole-number item split over blocks keeps the day total (23 -> 14 + 9)."""
+
+	def test_split_23_over_60_40_gives_14_and_9(self):
+		frappe.db.set_value("URY Production Block", self.block1, "demand_share_percent", 60)
+		frappe.db.set_value("URY Production Block", self.block2, "demand_share_percent", 40)
+		self.assertEqual(frappe.db.get_value("UOM", "Nos", "must_be_whole_number"), 1)
+
+		_, result = self.lock([self.row((self.item_a, self.bom_a), 23)])
+		plans = self.plans_by_block(result)
+
+		first = flt(self.po_row(plans[self.block1], self.item_a).planned_qty)
+		second = flt(self.po_row(plans[self.block2], self.item_a).planned_qty)
+		self.assertEqual((first, second), (14, 9))
+		self.assertEqual(first + second, 23)

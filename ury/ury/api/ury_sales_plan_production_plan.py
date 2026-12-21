@@ -359,11 +359,13 @@ def _create_block_plans(sales_plan_doc, department, blocks, snapshot, snapshot_h
 		sales_plan_doc.get("company"),
 	)
 
+	whole_qty = _whole_number_block_qty(pre, shares, [block["name"] for block in blocks])
+
 	results = []
 	for index, block in enumerate(blocks):
 		# Non-batch rows live only in the first block's plan, so the MTO Work
 		# Order link finds exactly one plan row.
-		block_rows = _block_rows(pre, other if index == 0 else [], shares, block["name"])
+		block_rows = _block_rows(pre, other if index == 0 else [], shares, block["name"], whole_qty)
 		if not block_rows:
 			continue
 
@@ -434,16 +436,48 @@ def _split_department_rows(snapshot, department):
 	return pre, other
 
 
-def _block_rows(pre, other, shares, block_name):
+def _whole_number_block_qty(pre, shares, block_names):
+	"""{(item_code, block): whole qty} for whole-number items split over blocks.
+
+	This is the one point where every block's unrounded demand for an item is
+	known (day qty x share), so the split keeps the day total: each block is
+	ceiled, then the excess comes off the last block with qty. The compiler's
+	own ceil then finds a whole number and changes nothing. Batch-size and
+	minimum rules still run after this; if they raise a block, the batch rule
+	wins. The result is stored as the block's demand, so a later refresh of one
+	block reads the already-split quantity and needs no sibling blocks.
+	"""
+	from ury.ury.api.ury_batch_calc import split_whole_number_nets
+
+	result = {}
+	for row in pre:
+		item_code = row.get("item_code")
+		item_shares = shares.get(item_code) or []
+		if len(item_shares) < 2 or not _is_whole_number_item(item_code):
+			continue
+		nets = [flt(row.get("qty")) * _share_of(item_shares, name) for name in block_names]
+		for name, qty in zip(block_names, split_whole_number_nets(nets)):
+			result[(item_code, name)] = qty
+	return result
+
+
+def _is_whole_number_item(item_code):
+	stock_uom = frappe.db.get_value("Item", item_code, "stock_uom")
+	return bool(stock_uom and frappe.db.get_value("UOM", stock_uom, "must_be_whole_number"))
+
+
+def _block_rows(pre, other, shares, block_name, whole_qty=None):
 	"""This block's share of each Pre-Produced row, then ``other`` unchanged.
 
-	Shares come from get_block_shares_for_items. A slice of 1e-9 or less is
+	Shares come from get_block_shares_for_items. A whole-number item takes its
+	quantity from ``whole_qty`` (day total kept). A slice of 1e-9 or less is
 	dropped, so no zero-quantity row reaches the compiler.
 	"""
+	whole_qty = whole_qty or {}
 	rows = []
 	for row in pre:
 		share = _share_of(shares.get(row.get("item_code")) or [], block_name)
-		qty = flt(row.get("qty")) * share
+		qty = whole_qty.get((row.get("item_code"), block_name), flt(row.get("qty")) * share)
 		if qty > 1e-9:
 			rows.append(dict(row, qty=qty))
 	return rows + list(other)

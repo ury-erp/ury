@@ -115,6 +115,32 @@ def size_production(
 	}
 
 
+def split_whole_number_nets(nets) -> list[float]:
+	"""Round each block's net up to a whole number without inflating the day total.
+
+	`nets` are the unrounded per-block quantities of one whole-number item, in
+	block order. Each block is ceiled on its own, then the excess over the ceiled
+	day total (ceiling of the sum) is taken off the last block with qty, walking
+	backwards when a block would go below zero. The result sums to the day total.
+
+	>>> split_whole_number_nets([13.8, 9.2])
+	[14.0, 9.0]
+	>>> split_whole_number_nets([0.5, 0.5])
+	[1.0, 0.0]
+	"""
+	blocks = [max(Decimal(0), _d(n)) for n in nets]
+	ceiled = [v.to_integral_value(rounding=ROUND_CEILING) for v in blocks]
+	target = sum(blocks, Decimal(0)).to_integral_value(rounding=ROUND_CEILING)
+	excess = sum(ceiled, Decimal(0)) - target
+	for index in reversed(range(len(ceiled))):
+		if excess <= 0:
+			break
+		taken = min(ceiled[index], excess)
+		ceiled[index] -= taken
+		excess -= taken
+	return [float(v) for v in ceiled]
+
+
 def validate_batch_rules(batch_size, production_cut, minimum_production_qty, whole_number=False) -> None:
 	"""Raise ValidationError when the batch rule values cannot form a valid plan."""
 	batch = _d(batch_size)
