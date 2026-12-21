@@ -451,6 +451,87 @@ describe("PaymentDialog", () => {
     );
   });
 
+  it("keeps Pay disabled when no payment amount is entered", () => {
+    // Non-default mode: "Cash" is auto-filled with the total on mount
+    mockUsePOSStore.mockReturnValue({
+      paymentModes: ["Card"],
+      fetchPaymentModes: vi.fn(),
+      posProfile: { enable_discount: 1, enable_payment_without_printing: 1, print_format: "Standard" },
+    });
+
+    render(
+      <PaymentDialog
+        onClose={vi.fn()}
+        grandTotal={1000}
+        roundedTotal={1000}
+        invoice="INV001"
+        customer="CUST001"
+        posProfile="POS001"
+        table={null}
+        cashier="user1"
+        owner="user1"
+        fetchOrders={vi.fn()}
+        clearSelectedOrder={vi.fn()}
+        order={{ invoice_printed: 1 }}
+      />
+    );
+
+    const input = screen.getByPlaceholderText("payment.amount_placeholder");
+    expect((input as HTMLInputElement).value).toBe("");
+    expect(screen.getByText(/payment.pay_button/).closest("button")).toBeDisabled();
+  });
+
+  it("enables Pay when the entered amount is short of the total and submits it", async () => {
+    mockUsePOSStore.mockReturnValue({
+      paymentModes: ["Cash"],
+      fetchPaymentModes: vi.fn(),
+      posProfile: { enable_discount: 1, enable_payment_without_printing: 1, print_format: "Standard" },
+    });
+
+    render(
+      <PaymentDialog
+        onClose={vi.fn()}
+        grandTotal={1000}
+        roundedTotal={1000}
+        invoice="INV001"
+        customer="CUST001"
+        posProfile="POS001"
+        table={null}
+        cashier="user1"
+        owner="user1"
+        fetchOrders={vi.fn()}
+        clearSelectedOrder={vi.fn()}
+        order={{ invoice_printed: 1 }}
+      />
+    );
+
+    // Uncheck print-first so the single make_invoice submit path is used
+    fireEvent.click(screen.getByRole("checkbox"));
+
+    fireEvent.change(screen.getByPlaceholderText("payment.amount_placeholder"), {
+      target: { value: "997" },
+    });
+
+    // Short-by status is still shown...
+    expect(screen.getByText(/payment.short_by/)).toBeInTheDocument();
+
+    // ...but Pay is not blocked by the shortfall
+    const payButton = screen.getByText(/payment.pay_button/).closest("button") as HTMLButtonElement;
+    expect(payButton).not.toBeDisabled();
+
+    fireEvent.click(payButton);
+
+    await waitFor(() => {
+      expect(call.post).toHaveBeenCalledWith(
+        "ury.ury.doctype.ury_order.ury_order.make_invoice",
+        expect.objectContaining({
+          submit_invoice: 1,
+          payments: [{ mode_of_payment: "Cash", amount: 997 }],
+        })
+      );
+    });
+  });
+
   it("completes payment directly if print invoice is unchecked but invoice was already printed", async () => {
     mockUsePOSStore.mockReturnValue({
       paymentModes: ["Cash"],
