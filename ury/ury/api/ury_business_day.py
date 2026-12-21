@@ -85,10 +85,14 @@ def classify_day(exception, events, traded):
 
 
 def get_business_day_hours(branch):
-	"""Return the business day start hour for the branch (0 when not configured)."""
+	"""Return the business day start hour for the branch (0 when not configured).
+
+	Capped at 23: a business day cannot start more than 23 hours after midnight.
+	The cap also keeps the one extra posting_date day in business_date_range correct.
+	"""
 	hours = frappe.db.get_value("URY Report Settings", {"branch": branch}, "hours")
 	hours = int(hours or 0)
-	return hours if hours > 0 else 0
+	return min(hours, 23) if hours > 0 else 0
 
 
 def business_date_field(PInv, hours):
@@ -170,7 +174,11 @@ def get_traded_business_dates(branch, dates, company=None):
 
 
 def _events_for_date(events, day):
-	return [e for e in events if getdate(e["from_date"]) <= day <= getdate(e["to_date"])]
+	return [
+		e
+		for e in events
+		if getdate(e["from_date"]) <= day <= getdate(e.get("to_date") or e["from_date"])
+	]
 
 
 def get_day_states(branch, dates, company=None):
@@ -188,7 +196,10 @@ def get_day_states(branch, dates, company=None):
 
 
 def get_plan_date_context(branch, plan_date):
-	"""Return holiday/closure/dip context for a plan date."""
+	"""Return holiday/closure/dip context for a plan date.
+
+	A closed plan date can also carry a dip percent, so callers must check `closed` first.
+	"""
 	day = getdate(plan_date)
 	exception = _load_exceptions(branch, [day]).get(day)
 	events = _events_for_date(_load_events(branch, [day]), day)

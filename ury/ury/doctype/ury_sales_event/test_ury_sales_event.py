@@ -71,3 +71,19 @@ class TestURYSalesEvent(UnitTestCase):
 		with patch(f"{MODULE}.today", return_value="2026-12-21"):
 			doc.before_insert()
 		self.assertEqual(doc.recorded_after_event, 0)
+
+	def test_dip_with_positive_adjustment_is_rejected(self):
+		doc = _make(event_type="Expected Low Sales (Dip)", forecast_adjustment_percent=10)
+		with patch(f"{MODULE}.frappe.get_all", return_value=[]):
+			self.assertRaises(frappe.ValidationError, doc.validate)
+
+	def test_dip_with_negative_or_zero_adjustment_is_accepted(self):
+		for value in (-20, 0):
+			doc = _make(event_type="Expected Low Sales (Dip)", forecast_adjustment_percent=value)
+			with self.subTest(value=value), patch(f"{MODULE}.frappe.get_all", return_value=[]):
+				doc.validate()
+
+	def test_non_dip_with_positive_adjustment_is_accepted(self):
+		doc = _make(event_type="Planned Promotion", forecast_adjustment_percent=10)
+		with patch(f"{MODULE}.frappe.get_all", return_value=[]):
+			doc.validate()

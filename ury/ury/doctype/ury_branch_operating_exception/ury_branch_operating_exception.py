@@ -9,6 +9,9 @@ class URYBranchOperatingException(Document):
 		self.validate_opening_hours()
 
 	def validate_unique_branch_date(self):
+		# No DB unique index: existing sites may hold duplicates, and an index would break migrate.
+		# A concurrent-insert race is accepted for this rarely edited record. Readers
+		# (ury_business_day._load_exceptions) pick closed rows first, then the lowest name.
 		duplicate = frappe.db.exists(
 			"URY Branch Operating Exception",
 			{

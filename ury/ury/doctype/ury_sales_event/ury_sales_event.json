@@ -74,7 +74,7 @@
 			"fieldname": "forecast_adjustment_percent",
 			"fieldtype": "Float",
 			"label": "Forecast Adjustment (%)",
-			"description": "Applied when the plan date falls in this event. Negative lowers the suggestion (for example -20 for a dip day). Blank uses the default from URY Production Settings for dip days."
+			"description": "Applied when the plan date falls in this event. Negative lowers the suggestion (for example -20 for a low sales day). 0 uses the default reduction from URY Production Settings for low sales days."
 		},
 		{
 			"fieldname": "recorded_after_event",
@@ -107,7 +107,7 @@
 		}
 	],
 	"is_submittable": 0,
-	"modified": "2026-12-21 12:00:00.000000",
+	"modified": "2026-12-21 13:00:00.000000",
 	"module": "URY",
 	"name": "URY Sales Event",
 	"naming_rule": "Expression (old style)",

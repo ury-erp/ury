@@ -123,3 +123,20 @@ class TestBusinessDate(UnitTestCase):
 		for value, expected in ((None, 0), (6, 6), (-1, 0)):
 			with patch.object(bd.frappe.db, "get_value", return_value=value):
 				self.assertEqual(bd.get_business_day_hours("BR1"), expected)
+
+	def test_hours_capped_at_23(self):
+		with patch.object(bd.frappe.db, "get_value", return_value=30):
+			self.assertEqual(bd.get_business_day_hours("BR1"), 23)
+
+	def test_event_without_to_date_covers_only_from_date(self):
+		d1, d2 = date(2026, 12, 1), date(2026, 12, 2)
+		event = ev("E1", "Public Holiday", EXCL, f="2026-12-01", t="2026-12-01")
+		event["to_date"] = None
+		with (
+			patch.object(bd, "_load_exceptions", return_value={}),
+			patch.object(bd, "_load_events", return_value=[event]),
+			patch.object(bd, "get_traded_business_dates", return_value={d1, d2}),
+		):
+			r = bd.get_day_states("BR1", [d1, d2])
+		self.assertEqual(r["2026-12-01"]["state"], bd.DAY_EXCEPTIONAL)
+		self.assertEqual(r["2026-12-02"]["state"], bd.DAY_NORMAL)

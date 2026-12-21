@@ -1,7 +1,7 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import getdate, today
+from frappe.utils import flt, getdate, today
 
 
 class URYSalesEvent(Document):
@@ -11,6 +11,13 @@ class URYSalesEvent(Document):
 
 		if getdate(self.to_date) < getdate(self.from_date):
 			frappe.throw(_("To Date cannot be before From Date."))
+
+		if self.event_type == "Expected Low Sales (Dip)" and flt(self.forecast_adjustment_percent) > 0:
+			frappe.throw(
+				_(
+					"A low sales day cannot have a positive forecast adjustment. Use a negative value, or 0 for the default reduction."
+				)
+			)
 
 		if self.forecast_adjustment_percent is not None and not (
 			-90 <= self.forecast_adjustment_percent <= 200
