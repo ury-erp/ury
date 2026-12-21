@@ -20,14 +20,16 @@ to ``net_qty`` before the packet conversion. The schedule row's order
 multiple (``purchase_qty``) is likewise treated as a stock UOM quantity.
 
 ``projected_available`` is ``sum(Bin.projected_qty over scope)`` minus active
-URY stock reservations over the same scope.
+URY stock reservations, minus the open qty of in-scope Material Transfer requests
+(ERPNext books it as indented qty on the target Bin, but it is not new supply), minus
+expired batch stock in scope.
 """
 
 from math import ceil
 
 import frappe
 from frappe.query_builder.functions import Sum
-from frappe.utils import add_days, cint, flt, getdate
+from frappe.utils import add_days, cint, flt, getdate, nowdate
 
 from ury.ury.api.ury_buffer_stock import compute_buffer_qty, get_item_buffer_percents
 from ury.ury.api.ury_inventory_projection import active_ury_reservation_qty_by_item
@@ -115,18 +117,120 @@ def get_avg_daily_consumption(item_codes, scope_warehouses, lookback_days, as_of
 # --- projected stock ----------------------------------------------------------
 
 
-def get_projected_available(item_codes, scope_warehouses, company=None):
-	"""``{item_code: {actual_qty, projected_qty, ury_reserved_qty, projected_available}}``.
+def _in_scope_transfer_qty_by_item(item_codes, scope_warehouses):
+	"""``{item_code: qty}``: open stock qty of submitted Material Transfer requests whose
+	source and target are both in scope.
+
+	ERPNext adds the pending qty (``stock_qty - ordered_qty``) to the target Bin as
+	indented qty. Stock that only moves inside the scope is not new supply, so this
+	qty is removed from the scope total. Stopped requests are skipped, as ERPNext does.
+	"""
+	MR = frappe.qb.DocType("Material Request")
+	MRItem = frappe.qb.DocType("Material Request Item")
+	rows = (
+		frappe.qb.from_(MRItem)
+		.inner_join(MR)
+		.on(MR.name == MRItem.parent)
+		.select(MRItem.item_code, MRItem.stock_qty, MRItem.ordered_qty)
+		.where(MR.docstatus == 1)
+		.where(MR.status != "Stopped")
+		.where(MR.material_request_type == "Material Transfer")
+		.where(MRItem.item_code.isin(item_codes))
+		.where(MRItem.warehouse.isin(scope_warehouses))
+		.where(MRItem.from_warehouse.isin(scope_warehouses))
+	).run(as_dict=True)
+	totals = {}
+	for row in rows:
+		pending = max(0.0, flt(row["stock_qty"]) - flt(row["ordered_qty"]))
+		totals[row["item_code"]] = totals.get(row["item_code"], 0.0) + pending
+	return totals
+
+
+def _expired_batch_qty_by_item(item_codes, scope_warehouses, as_of_date):
+	"""``{item_code: qty}`` of batch stock in scope whose batch expiry is before `as_of_date`.
+
+	System computation: it reads the stock tables directly so it does not depend on
+	the caller's Batch or Stock Ledger permissions (a Purchase Manager runs cycles).
+	Batch quantities come from Serial and Batch Entry (bundled entries, signed by the
+	bundle's type of transaction) and from Stock Ledger Entry rows with no bundle.
+	Batches are netted per batch across the scope. Batches with no expiry date are
+	never expired.
+	"""
+	Batch = frappe.qb.DocType("Batch")
+	expired = (
+		frappe.qb.from_(Batch)
+		.select(Batch.name, Batch.item)
+		.where(Batch.item.isin(item_codes))
+		.where(Batch.expiry_date.isnotnull())
+		.where(Batch.expiry_date < as_of_date)
+	).run(as_dict=True)
+	if not expired:
+		return {}
+	batch_item = {row["name"]: row["item"] for row in expired}
+	batch_names = list(batch_item)
+
+	Entry = frappe.qb.DocType("Serial and Batch Entry")
+	Bundle = frappe.qb.DocType("Serial and Batch Bundle")
+	bundled = (
+		frappe.qb.from_(Entry)
+		.inner_join(Bundle)
+		.on(Bundle.name == Entry.parent)
+		.select(Entry.batch_no, Entry.qty, Bundle.type_of_transaction)
+		.where(Bundle.docstatus == 1)
+		.where(Bundle.is_cancelled == 0)
+		.where(Entry.is_cancelled == 0)
+		.where(Bundle.warehouse.isin(scope_warehouses))
+		.where(Entry.batch_no.isin(batch_names))
+	).run(as_dict=True)
+
+	SLE = frappe.qb.DocType("Stock Ledger Entry")
+	unbundled = (
+		frappe.qb.from_(SLE)
+		.select(SLE.batch_no, SLE.actual_qty.as_("qty"))
+		.where(SLE.is_cancelled == 0)
+		.where(SLE.warehouse.isin(scope_warehouses))
+		.where(SLE.batch_no.isin(batch_names))
+		.where(SLE.serial_and_batch_bundle.isnull() | (SLE.serial_and_batch_bundle == ""))
+	).run(as_dict=True)
+
+	qty_by_batch = {}
+	for row in bundled:
+		qty = abs(flt(row["qty"]))
+		signed = -qty if row["type_of_transaction"] == "Outward" else qty
+		qty_by_batch[row["batch_no"]] = qty_by_batch.get(row["batch_no"], 0.0) + signed
+	for row in unbundled:
+		qty_by_batch[row["batch_no"]] = qty_by_batch.get(row["batch_no"], 0.0) + flt(row["qty"])
+
+	totals = {}
+	for batch_name, qty in qty_by_batch.items():
+		if qty > 0:
+			item_code = batch_item[batch_name]
+			totals[item_code] = totals.get(item_code, 0.0) + qty
+	return totals
+
+
+def get_projected_available(item_codes, scope_warehouses, company=None, as_of_date=None):
+	"""``{item_code: {actual_qty, projected_qty, ury_reserved_qty, transfer_qty,
+	expired_qty, projected_available}}``.
 
 	Bin quantities are summed over the scope in one query; active URY
-	reservations come from one batched query
-	(`active_ury_reservation_qty_by_item`). ``projected_available =
-	projected_qty - ury_reserved_qty``. Items without a Bin report zeros.
+	reservations come from one batched query (`active_ury_reservation_qty_by_item`),
+	in-scope transfer requests from `_in_scope_transfer_qty_by_item` and expired
+	batch stock from `_expired_batch_qty_by_item` (expiry checked against
+	`as_of_date`, default today). ``projected_available = projected_qty -
+	ury_reserved_qty - transfer_qty - expired_qty``. Items without a Bin report zeros.
 	"""
 	item_codes = list({code for code in (item_codes or []) if code})
 	scope_warehouses = list({wh for wh in (scope_warehouses or []) if wh})
 	result = {
-		code: {"actual_qty": 0.0, "projected_qty": 0.0, "ury_reserved_qty": 0.0, "projected_available": 0.0}
+		code: {
+			"actual_qty": 0.0,
+			"projected_qty": 0.0,
+			"ury_reserved_qty": 0.0,
+			"transfer_qty": 0.0,
+			"expired_qty": 0.0,
+			"projected_available": 0.0,
+		}
 		for code in item_codes
 	}
 	if not item_codes or not scope_warehouses:
@@ -145,9 +249,16 @@ def get_projected_available(item_codes, scope_warehouses, company=None):
 		result[row["item_code"]]["projected_qty"] = flt(row["projected_qty"], PRECISION)
 
 	reserved = active_ury_reservation_qty_by_item(item_codes, scope_warehouses, company)
+	transfers = _in_scope_transfer_qty_by_item(item_codes, scope_warehouses)
+	expired = _expired_batch_qty_by_item(item_codes, scope_warehouses, getdate(as_of_date or nowdate()))
 	for item_code, entry in result.items():
 		entry["ury_reserved_qty"] = flt(reserved.get(item_code), PRECISION)
-		entry["projected_available"] = flt(entry["projected_qty"] - entry["ury_reserved_qty"], PRECISION)
+		entry["transfer_qty"] = flt(transfers.get(item_code), PRECISION)
+		entry["expired_qty"] = flt(expired.get(item_code), PRECISION)
+		entry["projected_available"] = flt(
+			entry["projected_qty"] - entry["ury_reserved_qty"] - entry["transfer_qty"] - entry["expired_qty"],
+			PRECISION,
+		)
 	return result
 
 
@@ -278,7 +389,9 @@ def build_projection(schedule_doc, as_of_date, rows=None):
 	consumption = get_avg_daily_consumption(
 		item_codes, scope, cint(schedule_doc.get("consumption_lookback_days")) or 28, as_of_date
 	)
-	available = get_projected_available(item_codes, scope, schedule_doc.get("company"))
+	available = get_projected_available(
+		item_codes, scope, schedule_doc.get("company"), as_of_date=as_of_date
+	)
 
 	out = []
 	for row in rows:

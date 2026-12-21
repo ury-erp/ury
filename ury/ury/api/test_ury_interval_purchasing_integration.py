@@ -88,6 +88,23 @@ def _make_bom(item_code, components, company):
 	return doc.name
 
 
+def _make_supplier(name):
+	"""Unique supplier per run so the class does not depend on suppliers already on the site."""
+	if not frappe.db.exists("Supplier", name):
+		group = frappe.db.get_value("Supplier Group", {"is_group": 0}, "name") or frappe.db.get_value(
+			"Supplier Group", {}, "name"
+		)
+		frappe.get_doc(
+			{
+				"doctype": "Supplier",
+				"supplier_name": name,
+				"supplier_group": group,
+				"supplier_type": "Company",
+			}
+		).insert(ignore_permissions=True)
+	return name
+
+
 def _stock_entry(kind, item_code, qty, company, cost_center, posting_date=None, source=None, target=None):
 	row = {"item_code": item_code, "qty": qty, "basic_rate": 1, "cost_center": cost_center}
 	if source:
@@ -263,6 +280,60 @@ class TestBufferStockRealRecords(_SettingsMixin, FrappeTestCase):
 		self._save_buffer(30)
 
 
+def _setup_interval_fixtures(cls):
+	frappe.set_user("Administrator")
+	cls.company, cls.branch, cls.cost_center = _site_scope()
+	cls.suffix = _uniq("INT")
+	if not frappe.db.exists("UOM", "Packet"):
+		frappe.get_doc({"doctype": "UOM", "uom_name": "Packet", "must_be_whole_number": 1}).insert(ignore_permissions=True)
+	elif not frappe.db.get_value("UOM", "Packet", "must_be_whole_number"):
+		frappe.db.set_value("UOM", "Packet", "must_be_whole_number", 1)
+
+	cls.recv = make_warehouse(f"{cls.suffix} Recv", cls.company)
+	cls.second = make_warehouse(f"{cls.suffix} Second", cls.company)
+	cls.item_a = make_item(f"{cls.suffix}-A")
+	cls.item_b = make_item(f"{cls.suffix}-B")
+	a = frappe.get_doc("Item", cls.item_a)
+	a.purchase_uom = "Packet"
+	a.lead_time_days = 2
+	a.custom_ury_buffer_stock_percent = 10
+	a.append("uoms", {"uom": "Packet", "conversion_factor": 5})
+	a.save(ignore_permissions=True)
+	b = frappe.get_doc("Item", cls.item_b)
+	b.lead_time_days = 2
+	b.save(ignore_permissions=True)
+
+	today = nowdate()
+	for item in (cls.item_a, cls.item_b):
+		_stock_entry("Material Receipt", item, 30, cls.company, cls.cost_center, add_days(today, -25), target=cls.recv)
+		_stock_entry("Material Transfer", item, 5, cls.company, cls.cost_center, add_days(today, -20), source=cls.recv, target=cls.second)
+		_stock_entry("Material Issue", item, 14, cls.company, cls.cost_center, add_days(today, -12), source=cls.recv)
+		_stock_entry("Material Issue", item, 11, cls.company, cls.cost_center, add_days(today, -8), source=cls.recv)
+		_stock_entry("Material Issue", item, 3, cls.company, cls.cost_center, add_days(today, -6), source=cls.second)
+
+	cls.supplier_a = _make_supplier(f"{cls.suffix} Supplier A")
+	cls.supplier_b = _make_supplier(f"{cls.suffix} Supplier B")
+	cls.schedule = frappe.get_doc(
+		{
+			"doctype": "URY Purchase Schedule",
+			"schedule_name": f"{cls.suffix} Weekly",
+			"enabled": 1,
+			"company": cls.company,
+			"branch": cls.branch,
+			"warehouse": cls.recv,
+			"schedule_type": "Weekly",
+			"weekday": getdate(today).strftime("%A"),
+			"repeat_every_weeks": 1,
+			"consumption_lookback_days": 28,
+			"stock_scope_warehouses": [{"warehouse": cls.recv}, {"warehouse": cls.second}],
+			"items": [
+				{"item_code": cls.item_b, "supplier": cls.supplier_b, "purchase_qty": 2},
+				{"item_code": cls.item_a, "supplier": cls.supplier_a},
+			],
+		}
+	).insert(ignore_permissions=True)
+
+
 class TestIntervalPurchasingRealRecords(_SettingsMixin, FrappeTestCase):
 	"""Weekly schedule over two raw materials with real stock history.
 
@@ -279,57 +350,7 @@ class TestIntervalPurchasingRealRecords(_SettingsMixin, FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
-		frappe.set_user("Administrator")
-		cls.company, cls.branch, cls.cost_center = _site_scope()
-		cls.suffix = _uniq("INT")
-		if not frappe.db.exists("UOM", "Packet"):
-			frappe.get_doc({"doctype": "UOM", "uom_name": "Packet", "must_be_whole_number": 1}).insert(ignore_permissions=True)
-		elif not frappe.db.get_value("UOM", "Packet", "must_be_whole_number"):
-			frappe.db.set_value("UOM", "Packet", "must_be_whole_number", 1)
-
-		cls.recv = make_warehouse(f"{cls.suffix} Recv", cls.company)
-		cls.second = make_warehouse(f"{cls.suffix} Second", cls.company)
-		cls.item_a = make_item(f"{cls.suffix}-A")
-		cls.item_b = make_item(f"{cls.suffix}-B")
-		a = frappe.get_doc("Item", cls.item_a)
-		a.purchase_uom = "Packet"
-		a.lead_time_days = 2
-		a.custom_ury_buffer_stock_percent = 10
-		a.append("uoms", {"uom": "Packet", "conversion_factor": 5})
-		a.save(ignore_permissions=True)
-		b = frappe.get_doc("Item", cls.item_b)
-		b.lead_time_days = 2
-		b.save(ignore_permissions=True)
-
-		today = nowdate()
-		for item in (cls.item_a, cls.item_b):
-			_stock_entry("Material Receipt", item, 30, cls.company, cls.cost_center, add_days(today, -25), target=cls.recv)
-			_stock_entry("Material Transfer", item, 5, cls.company, cls.cost_center, add_days(today, -20), source=cls.recv, target=cls.second)
-			_stock_entry("Material Issue", item, 14, cls.company, cls.cost_center, add_days(today, -12), source=cls.recv)
-			_stock_entry("Material Issue", item, 11, cls.company, cls.cost_center, add_days(today, -8), source=cls.recv)
-			_stock_entry("Material Issue", item, 3, cls.company, cls.cost_center, add_days(today, -6), source=cls.second)
-
-		cls.supplier_a = "Manam"
-		cls.supplier_b = "JOHN'S STORES"
-		cls.schedule = frappe.get_doc(
-			{
-				"doctype": "URY Purchase Schedule",
-				"schedule_name": f"{cls.suffix} Weekly",
-				"enabled": 1,
-				"company": cls.company,
-				"branch": cls.branch,
-				"warehouse": cls.recv,
-				"schedule_type": "Weekly",
-				"weekday": getdate(today).strftime("%A"),
-				"repeat_every_weeks": 1,
-				"consumption_lookback_days": 28,
-				"stock_scope_warehouses": [{"warehouse": cls.recv}, {"warehouse": cls.second}],
-				"items": [
-					{"item_code": cls.item_b, "supplier": cls.supplier_b, "purchase_qty": 2},
-					{"item_code": cls.item_a, "supplier": cls.supplier_a},
-				],
-			}
-		).insert(ignore_permissions=True)
+		_setup_interval_fixtures(cls)
 
 	def setUp(self):
 		frappe.set_user("Administrator")
@@ -362,6 +383,180 @@ class TestIntervalPurchasingRealRecords(_SettingsMixin, FrappeTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			clash.insert(ignore_permissions=True)
 
+	def test_manual_run_refused_when_schedule_disabled(self):
+		# F-2: the scheduler skips disabled schedules, so a manual run must be refused too.
+		frappe.db.set_value("URY Purchase Schedule", self.schedule.name, "enabled", 0)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			create_purchase_cycle(self.schedule.name, nowdate())
+		self.assertIn("disabled", str(ctx.exception).lower())
+		self.assertFalse(
+			frappe.db.exists("Material Request", {"custom_ury_purchase_schedule": self.schedule.name, "docstatus": ("<", 2)})
+		)
+
+	def test_manual_run_refused_on_non_due_day(self):
+		# F-3: the schedule is weekly on today's weekday, so tomorrow is not due.
+		tomorrow = add_days(nowdate(), 1)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			create_purchase_cycle(self.schedule.name, tomorrow)
+		self.assertIn("not due", str(ctx.exception).lower())
+		self.assertIn(str(getdate(add_days(nowdate(), 7))), str(ctx.exception))
+		self.assertFalse(
+			frappe.db.exists("Material Request", {"custom_ury_purchase_schedule": self.schedule.name, "docstatus": ("<", 2)})
+		)
+
+	def test_in_scope_transfer_is_not_supply(self):
+		# F-6: an open transfer between two scope warehouses adds indented qty to the target
+		# Bin. It moves stock inside the scope, so projected availability must not change.
+		baseline = get_projected_available([self.item_a], [self.recv, self.second])[self.item_a]
+		transfer = frappe.get_doc(
+			{
+				"doctype": "Material Request",
+				"material_request_type": "Material Transfer",
+				"company": self.company,
+				"schedule_date": nowdate(),
+				"items": [
+					{
+						"item_code": self.item_a,
+						"qty": 3,
+						"schedule_date": nowdate(),
+						"from_warehouse": self.recv,
+						"warehouse": self.second,
+					}
+				],
+			}
+		).insert(ignore_permissions=True)
+		transfer.submit()
+
+		after = get_projected_available([self.item_a], [self.recv, self.second])[self.item_a]
+		self.assertEqual(flt(after["transfer_qty"]), 3.0)
+		self.assertEqual(flt(after["projected_available"]), 2.0)
+		self.assertEqual(flt(after["projected_available"]), flt(baseline["projected_available"]))
+
+	def test_expired_batch_stock_is_not_available(self):
+		# L-6: batch stock past its expiry date in scope is not available to the projection.
+		item = make_item(f"{self.suffix}-BATCH")
+		item_doc = frappe.get_doc("Item", item)
+		item_doc.has_batch_no = 1
+		item_doc.has_expiry_date = 1
+		item_doc.save(ignore_permissions=True)
+		# ERPNext refuses to receive an expired batch, so it is received fresh and expired after.
+		expired = frappe.get_doc(
+			{"doctype": "Batch", "item": item, "batch_id": f"{self.suffix}-OLD", "expiry_date": add_days(nowdate(), 30)}
+		).insert(ignore_permissions=True)
+		fresh = frappe.get_doc(
+			{"doctype": "Batch", "item": item, "batch_id": f"{self.suffix}-NEW", "expiry_date": add_days(nowdate(), 30)}
+		).insert(ignore_permissions=True)
+		for batch, qty in ((expired.name, 10), (fresh.name, 4)):
+			entry = frappe.get_doc(
+				{
+					"doctype": "Stock Entry",
+					"stock_entry_type": "Material Receipt",
+					"company": self.company,
+					"items": [
+						{
+							"item_code": item,
+							"qty": qty,
+							"basic_rate": 1,
+							"cost_center": self.cost_center,
+							"t_warehouse": self.recv,
+							"batch_no": batch,
+						}
+					],
+				}
+			).insert(ignore_permissions=True)
+			entry.submit()
+
+		frappe.db.set_value("Batch", expired.name, "expiry_date", add_days(nowdate(), -1))
+		row = get_projected_available([item], [self.recv])[item]
+		self.assertEqual(flt(row["projected_qty"]), 14.0)
+		self.assertEqual(flt(row["expired_qty"]), 10.0)
+		self.assertEqual(flt(row["projected_available"]), 4.0)
+
+	def test_purchase_manager_cycle_excludes_expired_batch_stock(self):
+		"""System computation: a Purchase Manager without Batch read runs a due-day cycle
+		for a batch item. The expired batch is excluded from the projected stock."""
+		today = nowdate()
+		item = make_item(f"{self.suffix}-PMB")
+		item_doc = frappe.get_doc("Item", item)
+		item_doc.has_batch_no = 1
+		item_doc.has_expiry_date = 1
+		item_doc.save(ignore_permissions=True)
+		# The fresh batch is created first and expires first: ERPNext's automatic batch choice
+		# for the issue follows that order.
+		new = frappe.get_doc(
+			{"doctype": "Batch", "item": item, "batch_id": f"{self.suffix}-PMNEW", "expiry_date": add_days(today, 30)}
+		).insert(ignore_permissions=True)
+		old = frappe.get_doc(
+			{"doctype": "Batch", "item": item, "batch_id": f"{self.suffix}-PMOLD", "expiry_date": add_days(today, 60)}
+		).insert(ignore_permissions=True)
+
+		def batch_entry(kind, batch, qty, posting, source=None, target=None):
+			row = {"item_code": item, "qty": qty, "basic_rate": 1, "cost_center": self.cost_center}
+			if batch:
+				row["batch_no"] = batch
+			if source:
+				row["s_warehouse"] = source
+			if target:
+				row["t_warehouse"] = target
+			entry = frappe.get_doc(
+				{
+					"doctype": "Stock Entry",
+					"stock_entry_type": kind,
+					"company": self.company,
+					"posting_date": posting,
+					"set_posting_time": 1,
+					"items": [row],
+				}
+			).insert(ignore_permissions=True)
+			entry.submit()
+
+		# 34 fresh and 10 old received; the issue of 28 (27 days ago, 1.0 per day over 28 days)
+		# takes the fresh batch, leaving 6 fresh. The old batch expires afterwards.
+		batch_entry("Material Receipt", new.name, 34, add_days(today, -30), target=self.recv)
+		batch_entry("Material Receipt", old.name, 10, add_days(today, -29), target=self.recv)
+		batch_entry("Material Issue", None, 28, add_days(today, -27), source=self.recv)
+		frappe.db.set_value("Batch", old.name, "expiry_date", add_days(today, -1))
+
+		schedule = frappe.get_doc(
+			{
+				"doctype": "URY Purchase Schedule",
+				"schedule_name": f"{self.suffix} PM Batch",
+				"enabled": 1,
+				"company": self.company,
+				"branch": self.branch,
+				"warehouse": self.recv,
+				"schedule_type": "Weekly",
+				"weekday": getdate(today).strftime("%A"),
+				"repeat_every_weeks": 1,
+				"consumption_lookback_days": 28,
+				"stock_scope_warehouses": [{"warehouse": self.recv}],
+				"items": [{"item_code": item, "supplier": self.supplier_a, "lead_time_days": 2}],
+			}
+		).insert(ignore_permissions=True)
+
+		# Purchase Manager only: no URY roles, no Batch read.
+		user = f"pm-{self.suffix.lower()}@example.com"
+		if not frappe.db.exists("User", user):
+			frappe.get_doc(
+				{
+					"doctype": "User",
+					"email": user,
+					"first_name": "Purchase",
+					"send_welcome_email": 0,
+					"roles": [{"role": "Purchase Manager"}],
+				}
+			).insert(ignore_permissions=True)
+		self.addCleanup(frappe.set_user, "Administrator")
+		frappe.set_user(user)
+		self.assertFalse(frappe.has_permission("Batch", "read", user=user))
+
+		result = create_purchase_cycle(schedule.name, today)
+		self.assertIsNotNone(result["material_request"], result)
+		mr = frappe.get_doc("Material Request", result["material_request"])
+		# forecast 1.0 x 9 days = 9; available excluding the expired 10 = 6; net 3.
+		self.assertEqual(flt(mr.items[0].qty), 3.0)
+		self.assertEqual(flt(mr.items[0].custom_ury_projected_available), 6.0)
+
 	def test_due_rules_on_real_schedule(self):
 		today = nowdate()
 		schedule = frappe.get_doc("URY Purchase Schedule", self.schedule.name)
@@ -372,6 +567,20 @@ class TestIntervalPurchasingRealRecords(_SettingsMixin, FrappeTestCase):
 		self.assertEqual(len(due_rows(schedule, today)), 2)
 		schedule.last_cycle_date = add_days(today, -3)
 		self.assertFalse(is_schedule_due(schedule, today))  # too recent
+
+
+
+class TestIntervalPurchaseCycleCommits(_SettingsMixin, FrappeTestCase):
+	"""Runs `run_material_request_purchase_order_job`, which commits. It has its own
+	fixtures so its committed documents do not change the other interval tests."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		_setup_interval_fixtures(cls)
+
+	def setUp(self):
+		frappe.set_user("Administrator")
 
 	def test_cycle_projection_material_request_and_draft_purchase_orders(self):
 		today = nowdate()

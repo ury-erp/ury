@@ -215,7 +215,8 @@ class TestCreateCycle(FrappeTestCase):
 		m["get_doc"].assert_not_called()
 		m["comment"].assert_called_once_with(None, "SCH-1", result["skipped"])
 		m["notify"].assert_not_called()
-		m["set_value"].assert_called_once()
+		# L-3: a cycle with no request does not stamp last_cycle_date
+		m["set_value"].assert_not_called()
 
 	def test_schedule_dates_set(self):
 		_, m = self.run_cycle([proj("A")])
@@ -231,16 +232,66 @@ class TestCreateCycle(FrappeTestCase):
 
 
 class TestManualRun(FrappeTestCase):
-	def test_manual_excludes_draft_items_only(self):
-		doc = schedule(items=[row("A"), row("B")])
+	def run_manual(self, doc, cycle, existing=None):
 		with patch(f"{MOD}.frappe.has_permission"), \
 				patch(f"{MOD}.frappe.get_doc", return_value=doc), \
+				patch(f"{MOD}._existing_cycle_material_request", return_value=existing), \
 				patch(f"{MOD}._draft_item_codes", return_value={"A"}), \
 				patch(f"{MOD}._create_cycle", return_value={"material_request": "MR-1"}) as create:
-			ps.create_purchase_cycle("SCH-1", "2026-12-08")
+			result = ps.create_purchase_cycle("SCH-1", cycle)
+		return result, create
+
+	def test_manual_excludes_draft_items_only(self):
+		doc = schedule(items=[row("A"), row("B")])
+		# 2026-12-07 is a Monday, the schedule's due weekday
+		_, create = self.run_manual(doc, "2026-12-07")
 		_, cycle_date, rows = create.call_args.args
-		self.assertEqual(cycle_date, getdate("2026-12-08"))
+		self.assertEqual(cycle_date, getdate("2026-12-07"))
 		self.assertEqual([r.item_code for r in rows], ["B"])
+
+	def test_disabled_schedule_is_refused(self):
+		# F-2: the scheduler ignores disabled schedules; a manual run must too.
+		doc = schedule(items=[row("A")], enabled=0)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			self.run_manual(doc, "2026-12-07")
+		self.assertIn("disabled", str(ctx.exception).lower())
+		self.assertIn("SCH-1", str(ctx.exception))
+
+	def test_disabled_schedule_creates_nothing(self):
+		doc = schedule(items=[row("A")], enabled=0)
+		with patch(f"{MOD}._create_cycle") as create, self.assertRaises(frappe.ValidationError):
+			with patch(f"{MOD}.frappe.has_permission"), patch(f"{MOD}.frappe.get_doc", return_value=doc):
+				ps.create_purchase_cycle("SCH-1", "2026-12-07")
+		create.assert_not_called()
+
+	def test_not_due_day_is_refused_with_next_due_date(self):
+		# F-3: Friday is not the Monday weekday; the message names the next due date.
+		doc = schedule(items=[row("A")])
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			_, create = self.run_manual(doc, "2026-12-11")
+		self.assertIn("2026-12-14", str(ctx.exception))
+		self.assertIn("not due", str(ctx.exception).lower())
+
+	def test_not_due_day_creates_nothing(self):
+		doc = schedule(items=[row("A")])
+		with patch(f"{MOD}._create_cycle") as create, self.assertRaises(frappe.ValidationError):
+			with patch(f"{MOD}.frappe.has_permission"), patch(f"{MOD}.frappe.get_doc", return_value=doc), \
+					patch(f"{MOD}._existing_cycle_material_request", return_value=None):
+				ps.create_purchase_cycle("SCH-1", "2026-12-11")
+		create.assert_not_called()
+
+	def test_repeat_click_on_not_due_day_returns_existing(self):
+		# The request made on the due day is still returned on a repeat click, not refused.
+		doc = schedule(items=[row("A")], last_cycle_date="2026-12-07")
+		result, create = self.run_manual(doc, "2026-12-07", existing="MR-OLD")
+		self.assertEqual(result, {"material_request": "MR-OLD", "skipped": [], "existing": True})
+		create.assert_not_called()
+
+	def test_due_day_manual_run_still_works(self):
+		doc = schedule(items=[row("A"), row("B")])
+		result, create = self.run_manual(doc, "2026-12-07")
+		self.assertEqual(result["material_request"], "MR-1")
+		create.assert_called_once()
 
 
 class TestOnSubmit(FrappeTestCase):

@@ -107,15 +107,33 @@ def compute_next_cycle_date(schedule, today):
 
 @frappe.whitelist()
 def create_purchase_cycle(schedule, cycle_date=None):
-	"""Manual run: all rows (except items already on a draft MR of this schedule)."""
+	"""Manual run. Same guards as the scheduler: the schedule must be enabled and
+	`cycle_date` must be a due date; rows are the due rows minus items already on a draft MR."""
 	frappe.has_permission("Material Request", "create", throw=True)
 	frappe.has_permission(SCHEDULE, "read", doc=schedule, throw=True)
 
 	schedule_doc = frappe.get_doc(SCHEDULE, schedule)
 	cycle_date = getdate(cycle_date or nowdate())
-	return _create_cycle(
-		schedule_doc, cycle_date, _exclude_draft_items(schedule_doc, list(schedule_doc.get("items") or []))
-	)
+	if not schedule_doc.enabled:
+		frappe.throw(
+			_("{0} is disabled. Enable it before creating a purchase request.").format(schedule_doc.name),
+			title=_("Schedule Disabled"),
+		)
+
+	# A repeat click returns the request this cycle already made, even though its items
+	# are no longer due, so this check runs before the due check.
+	existing = _existing_cycle_material_request(schedule_doc.name, cycle_date)
+	if existing:
+		return {"material_request": existing, "skipped": [], "existing": True}
+
+	if not is_schedule_due(schedule_doc, cycle_date):
+		next_date = compute_next_cycle_date(schedule_doc, cycle_date)
+		message = _("{0} is not due on {1}.").format(schedule_doc.name, cycle_date)
+		if next_date:
+			message += " " + _("Next due date: {0}.").format(next_date)
+		frappe.throw(message, title=_("Not Due"))
+
+	return _create_cycle(schedule_doc, cycle_date, due_rows(schedule_doc, cycle_date))
 
 
 def _existing_cycle_material_request(schedule_name, cycle_date):
@@ -178,14 +196,15 @@ def _create_cycle(schedule_doc, cycle_date, rows):
 				"items": items,
 			}
 		)
-		mr.insert(ignore_permissions=True)
+		mr.insert()
 		mr_name = mr.name
 
 	if skipped:
 		_add_skipped_comment(mr_name, schedule_doc.name, skipped)
 
-	_stamp_schedule_dates(schedule_doc, cycle_date, today)
+	# A cycle that created no request is not a cycle: the stamp would count it as done.
 	if mr_name:
+		_stamp_schedule_dates(schedule_doc, cycle_date, today)
 		_notify_purchase_managers(schedule_doc, mr_name, cycle_date, len(items), len(skipped))
 	return {"material_request": mr_name, "skipped": skipped, "existing": False}
 
