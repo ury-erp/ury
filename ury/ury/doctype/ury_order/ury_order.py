@@ -3031,6 +3031,9 @@ def cancel_order(invoice_id, reason):
     if pos_invoice.docstatus == 2:
         frappe.throw(_("Invoice {0} is already cancelled.").format(invoice_id))
 
+    # A merged pair link each other, which would block cancelling a paid one.
+    _detach_merged_bill(pos_invoice)
+
     # Draft invoice: submit first so it can follow standard document lifecycle cancellation.
     # The submit is only a step towards docstatus=2, not a settlement, so the
     # print-before-submit rule (validate_invoice_print) must not apply: a table
@@ -3038,7 +3041,6 @@ def cancel_order(invoice_id, reason):
     if pos_invoice.docstatus == 0:
         pos_invoice.flags.ignore_mandatory = True
         pos_invoice.flags.ury_cancel_order = True
-        _detach_merged_bill(pos_invoice)
         _fill_full_payment(pos_invoice)
         pos_invoice.submit()
 
@@ -3047,22 +3049,26 @@ def cancel_order(invoice_id, reason):
     pos_invoice.db_set("cancel_reason", reason)
 
 def _detach_merged_bill(invoice):
-    """Unlink a merged draft pair so submitting one for cancellation leaves the other alone."""
+    """Unlink a merged pair so cancelling one bill leaves the other on its own."""
     partner_name = invoice.custom_merged_pos_invoice
     if not partner_name:
         return
 
     partner = frappe.get_doc("POS Invoice", partner_name)
-    if partner.docstatus == 0:
+    if partner.docstatus == 1:
+        partner.db_set({"custom_merged_pos_invoice": None, "custom_merged_total": 0})
+    elif partner.docstatus == 0:
         partner.custom_merged_pos_invoice = None
         partner.custom_merged_total = 0
         partner.set("custom_merged_pos_invoice_details", [])
         partner.flags.ignore_version = True
         partner.save(ignore_permissions=True)
 
-    invoice.custom_merged_pos_invoice = None
-    invoice.custom_merged_total = 0
-    invoice.set("custom_merged_pos_invoice_details", [])
+    # A draft is about to be submitted; unlink it too so the other bill is not submitted with it.
+    if invoice.docstatus == 0:
+        invoice.custom_merged_pos_invoice = None
+        invoice.custom_merged_total = 0
+        invoice.set("custom_merged_pos_invoice_details", [])
 
 
 def _fill_full_payment(invoice):
