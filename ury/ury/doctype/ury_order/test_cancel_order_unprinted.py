@@ -18,6 +18,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ury.ury.class_overrides.pos_invoice import CustomPOSInvoice
 from ury.ury.doctype.ury_order.ury_order import cancel_order
 from ury.ury.hooks.ury_pos_invoice import validate_invoice_print
 
@@ -91,3 +92,12 @@ class TestCancelOrderUnprinted(FrappeTestCase):
 		doc = _unprinted_table_invoice()
 		doc.flags.ury_cancel_order = True
 		validate_invoice_print(doc, "before_submit")  # must not raise
+
+
+class TestCancelOrderUnpaid(FrappeTestCase):
+	@patch("ury.ury.class_overrides.pos_invoice.POSInvoice.validate_full_payment")
+	def test_full_payment_not_required_when_cancelling(self, erpnext_check):
+		doc = MagicMock()
+		doc.flags = frappe._dict(ury_cancel_order=True)
+		CustomPOSInvoice.validate_full_payment(doc)
+		erpnext_check.assert_not_called()
