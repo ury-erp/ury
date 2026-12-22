@@ -170,7 +170,14 @@ class URYWastage(Document):
             if not account:
                 raise Exception(f"Stock Adjustment Account is not set in Company {self.company}")
 
-            cost_center = frappe.db.exists("Cost Center", {"branch": self.branch})
+            cost_center = None
+            if self.get("department"):
+                cost_center = frappe.db.get_value("URY Production Department", self.department, "cost_center")
+            if not cost_center:
+                # A branch can also be tagged on another company's cost center.
+                cost_center = frappe.db.exists(
+                    "Cost Center", {"branch": self.branch, "company": self.company, "is_group": 0, "disabled": 0}
+                )
             if not cost_center:
                 cost_center = frappe.get_value("Company", self.company, "cost_center")
             if not cost_center:
