@@ -207,15 +207,13 @@ class TestBlockOneUnchanged(DepartmentBlockCase):
 
 
 class TestCarriedBlockTopUpAndTransfer(DepartmentBlockCase):
-	"""Test 7: block 2 grows by a carry; its top-up purchase and its transfer
-	together cover the shortage net of purchase remaining, with no double count.
+	"""Test 7: block 2 grows by a carry and nothing more is bought or transferred.
 
-	Block 1 is short by 7, carried into block 2 (67). The top-up Purchase is
-	linked to block 1's plan (first block of the department, bypass mode), so
-	it is before block 2 and is in block 2's pool.
+	Block 1 is short by 7, carried into block 2 (67). The day still needs 100
+	(33 kept by block 1 and 67 in block 2), which the 100 bought at lock covers.
 	"""
 
-	def test_top_up_and_transfer_equal_shortage_minus_remaining(self):
+	def test_carry_is_not_topped_up_or_transferred_again(self):
 		plans = self.lock_day()
 		self.submit(plans[self.block1])  # deferred: no requests on this submit
 		planned = flt(self.po_row(plans[self.block1], self.item_a).planned_qty)
@@ -229,10 +227,9 @@ class TestCarriedBlockTopUpAndTransfer(DepartmentBlockCase):
 		doc.submit()
 
 		names = list(plans.values())
-		top_up = self.purchase_total(names) - 100
-		self.assertAlmostEqual(top_up, 7, places=6)
-		# Block 2 shortage 67 minus purchase remaining 60 (100 - block 1 need 40) = 7.
-		self.assertAlmostEqual(top_up + self.transfer_qty(plans[self.block2]), 7, places=6)
+		self.assertAlmostEqual(self.purchase_total(names), 100, places=6)
+		# Block 2 shortage 67 is within the purchase remaining (100 - block 1's 33).
+		self.assertAlmostEqual(self.transfer_qty(plans[self.block2]), 0, places=6)
 
 
 class TestCarriedShareNotConsumedTwice(DepartmentBlockCase):

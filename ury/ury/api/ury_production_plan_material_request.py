@@ -383,9 +383,21 @@ def _block_department_bucket(sales_plan_doc, department, plan_rows):
 	"""Merge of every block plan's own bucket for one block department.
 
 	Draft and submitted block plans both count: a block's quantities are fixed
-	at lock, so waiting for submit would leave part of the day uncovered.
+	at lock, so waiting for submit would leave part of the day uncovered. Each
+	block counts only what it keeps: a shortfall carried into a later block is
+	already in that block's quantity (``_kept_bucket``).
 	"""
-	buckets = [compile_plan_bucket(sales_plan_doc, department, row["name"])[0] for row in plan_rows]
+	# Imported here: the Transfer module imports this one inside functions.
+	from ury.ury.api.ury_production_transfer import _carry_taken_by_plan, _kept_bucket
+
+	names = [row["name"] for row in plan_rows]
+	taken_by_plan = _carry_taken_by_plan(names, sales_plan_doc.get("plan_date"))
+	buckets = [
+		_kept_bucket(
+			compile_plan_bucket(sales_plan_doc, department, name)[0], name, taken_by_plan.get(name, {})
+		)
+		for name in names
+	]
 	return _merge_buckets(buckets)
 
 
