@@ -220,6 +220,7 @@ def _generate_transfer(production_plan):
 	store_warehouse = get_store_warehouse(plan_doc.get("company"))
 	readiness = compute_readiness({department: bucket}, store_warehouse=store_warehouse)
 	blockers.extend(readiness["blockers"])
+	_reserve_earlier_block_stock(sales_plan_doc, department, production_plan, store_warehouse, readiness["rows"])
 
 	if is_block_plan(production_plan) and purchase_request_warehouse_mode() == PURCHASE_WAREHOUSE_DEPARTMENT:
 		outstanding_by_item = _block_supply_by_item(
@@ -283,6 +284,45 @@ def _generate_transfer(production_plan):
 
 	rows = [{"item_code": allocation["item_code"], "qty": allocation["qty"]} for allocation in allocations]
 	return {"production_plan": production_plan, "material_request": mr_name, "rows": rows, "blockers": blockers}
+
+
+def _reserve_earlier_block_stock(sales_plan_doc, department, production_plan, store_warehouse, rows):
+	"""Take earlier blocks' unconsumed material out of a block plan's department stock, in place.
+
+	The department's blocks share one warehouse. What an earlier submitted block
+	keeps (``_kept_bucket``) and its Work Orders have not consumed yet is still
+	that block's, so this block must not count it as its own stock.
+	"""
+	if not is_block_plan(production_plan):
+		return
+	from ury.ury.api.ury_production_plan_material_request import consumed_totals
+
+	block_plans = _department_block_plan_names(production_plan)
+	if not block_plans[:-1]:
+		return
+	submitted = set(
+		frappe.get_all(
+			PRODUCTION_PLAN_DOCTYPE, filters={"name": ["in", block_plans[:-1]], "docstatus": 1}, pluck="name"
+		)
+	)
+	if not submitted:
+		return
+	taken_by_plan = _carry_taken_by_plan(block_plans, sales_plan_doc.get("plan_date"))
+	consumed = consumed_totals(list(submitted), group_by_plan=True)
+	reserved = {}
+	for plan_name in submitted:
+		bucket, _blockers = _compile_department_bucket(sales_plan_doc, department, plan_name)
+		kept = _kept_bucket(bucket, plan_name, taken_by_plan.get(plan_name, {}))
+		for row in compute_readiness({department: kept}, store_warehouse=store_warehouse)["rows"]:
+			item_code = row["item_code"]
+			unused = max(0.0, flt(row["required_qty"]) - consumed.get((plan_name, item_code), 0.0))
+			reserved[item_code] = reserved.get(item_code, 0.0) + unused
+	for row in rows:
+		if not reserved.get(row["item_code"]):
+			continue
+		row["department_available"] = max(0.0, flt(row["department_available"]) - reserved[row["item_code"]])
+		row["department_shortage"] = max(0.0, flt(row["required_qty"]) - row["department_available"])
+		row["store_shortage"] = max(0.0, row["department_shortage"] - flt(row.get("store_available")))
 
 
 def _block_supply_by_item(sales_plan_doc, department, production_plan, department_warehouse, store_warehouse, readiness_rows):
@@ -859,6 +899,8 @@ def _run_readiness(sales_plan_doc, department, store_warehouse, production_plan=
 	blockers = list(blockers)
 	readiness = compute_readiness({department: bucket}, store_warehouse=store_warehouse)
 	blockers.extend(readiness["blockers"])
+	if production_plan:
+		_reserve_earlier_block_stock(sales_plan_doc, department, production_plan, store_warehouse, readiness["rows"])
 	return blockers, readiness["rows"]
 
 

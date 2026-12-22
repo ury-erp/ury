@@ -313,12 +313,25 @@ class TestConsumptionStoredAtSubmit(DepartmentBlockCase):
 	keeps it at 10. Block 2: shortage 60 - 10 stock = 50, less free 10 = 40.
 	"""
 
+	def use_in_block1(self, plan_name, qty):
+		"""Record ``qty`` of the raw as consumed by a Work Order of ``plan_name``."""
+		work_order = frappe.get_doc({
+			"doctype": "Work Order", "name": "ZZ-NET-WO", "production_plan": plan_name, "docstatus": 1,
+		})
+		work_order.db_insert()
+		frappe.get_doc({
+			"doctype": "Work Order Item", "name": "ZZ-NET-WOI", "parent": work_order.name,
+			"parenttype": "Work Order", "parentfield": "required_items",
+			"item_code": self.raw, "consumed_qty": qty, "docstatus": 1,
+		}).db_insert()
+
 	def test_block2_transfer_uses_consumption_recorded_at_block1_submit(self):
 		plans = self.lock_day()
 		self.set_purchase_qty(plans[self.block1], 50)
 		self.submit(plans[self.block1])  # deferred: no requests on this submit
 		generate_transfer_material_request_for_production_plan(plans[self.block1])  # as the submit hook does
 		fx.receive(self.raw, 10, self.wh)  # 50 landed, 40 used by block 1's production
+		self.use_in_block1(plans[self.block1], 40)
 
 		generate_transfer_material_request_for_production_plan(plans[self.block2])
 
@@ -331,6 +344,7 @@ class TestConsumptionStoredAtSubmit(DepartmentBlockCase):
 		generate_transfer_material_request_for_production_plan(plans[self.block1])
 		frappe.db.set_value(PLAN, plans[self.block1], "custom_ury_purchase_consumed", None)
 		fx.receive(self.raw, 10, self.wh)
+		self.use_in_block1(plans[self.block1], 40)
 
 		generate_transfer_material_request_for_production_plan(plans[self.block2])
 

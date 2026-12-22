@@ -21,6 +21,8 @@ from ury.ury.api.ury_production_blocks import refresh_block_plan
 from ury.ury.api.ury_production_plan_material_request import generate_purchase_material_request_for_sales_plan
 from ury.ury.api.ury_production_transfer import (
 	_transfer_supply_by_item,
+	execute_store_to_department_transfer,
+	generate_transfer_material_request_for_production_plan,
 )
 from ury.ury.tests import batch_fixtures as fx
 
@@ -145,3 +147,31 @@ class TestConsumptionCreditPerDepartment(NettingCase):
 		generate_purchase_material_request_for_sales_plan(sales_plan.name)
 
 		self.assertAlmostEqual(self.purchase_total(list(plans.values())), 25, places=6)
+
+
+class TestEarlierBlockStockIsReserved(NettingCase):
+	def test_block2_does_not_reuse_block1_unconsumed_stock(self):
+		self.set_shares(50, 50)
+		fx.receive(self.raw, 20, self.store)
+		plans = self.lock_day_qty(20)
+		self.submit(plans[self.block1])
+		generate_transfer_material_request_for_production_plan(plans[self.block1])
+		self.assertTrue(execute_store_to_department_transfer(plans[self.block1])["stock_entries"])
+		self.submit_block2_early(plans)
+
+		generate_transfer_material_request_for_production_plan(plans[self.block2])
+
+		self.assertAlmostEqual(self.transfer_qty(plans[self.block2]), 10, places=6)
+		self.assertTrue(execute_store_to_department_transfer(plans[self.block2])["stock_entries"])
+
+	def lock_day_qty(self, qty):
+		_, result = self.lock([self.row((self.item_a, self.bom_a), qty)])
+		return self.plans_by_block(result)
+
+
+class TestEarlierBlockStockIsReservedDepartmentMode(TestEarlierBlockStockIsReserved):
+	PURCHASE_MODE = "Department Warehouse"
+
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_single_value("URY Production Settings", "use_store_stock_before_purchase", 1)
