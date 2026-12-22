@@ -82,12 +82,18 @@ def aggregator_unpaid(doc,method):
 def round_off_journal_entry(doc, method=None):
     """Auto-create a Journal Entry for the rounding/cash-discount difference
     between rounded_total and paid_amount, posted against the POS Profile's
-    configured cash discount account. Best-effort: never blocks submission."""
+    configured cash discount account. Best-effort: never blocks submission.
+    Any write_off_amount is already posted by ERPNext, so it is excluded here,
+    and change_amount (cash handed back) is not counted as paid."""
     try:
         if not doc.is_pos or not flt(doc.rounded_total) or not flt(doc.paid_amount):
             return
 
-        diff = flt(doc.rounded_total) - flt(doc.paid_amount)
+        diff = (
+            flt(doc.rounded_total)
+            - (flt(doc.paid_amount) - flt(doc.change_amount))
+            - flt(doc.write_off_amount)
+        )
         if abs(diff) < 0.005:
             return
 

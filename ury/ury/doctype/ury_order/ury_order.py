@@ -3285,6 +3285,10 @@ def submit_order_invoice(invoice):
     if doc.docstatus == 1:
         return {"name": doc.name, "status": "Submitted"}
 
+    if doc.custom_merged_pos_invoice:
+        # make_invoice already split payments across both merged bills when the draft was saved; skip re-sync on submit.
+        doc.flags.ignore_payment_sync = True
+
     _submit_and_release_tables(doc)
     return {"name": doc.name, "status": "Submitted"}
         
