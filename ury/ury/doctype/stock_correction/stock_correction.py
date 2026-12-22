@@ -7,6 +7,11 @@ from datetime import datetime, timedelta
 
 from erpnext.stock.utils import get_incoming_rate, get_stock_balance
 
+# Corrections with this many rows or more post their Stock Entries in the background.
+BACKGROUND_ROW_COUNT = 10
+MAX_POSTING_ATTEMPTS = 3
+
+
 class OpeningEntryAccountError(frappe.ValidationError):
 	pass
 
@@ -31,88 +36,65 @@ class StockCorrection(StockController):
 
 
 
-	def before_save(self):	
-		self.set_rate_for_outgoing_items(self)
-		for item in self.items:
-			response = get_stock_balance_for(
-				item_code=item.item_code,
-				warehouse=item.warehouse,
-				posting_date=self.posting_date,
-				posting_time=self.posting_time,
-				with_valuation_rate=True,
-				row=self.as_dict()  # Pass the doc as a dictionary
-			)
-
-			# Set the values in the document similar to the JS code
-			if response:
-				item.current_qty = flt(response.get("qty"))
-				item.quantity_difference = flt(item.qty) - flt(item.current_qty)
-
+	def before_save(self):
+		self.refresh_current_stock()
 
 	def before_submit(self):
-		# self.remove_items_with_no_change()
-		self.set_rate_for_outgoing_items(self)
+		self.refresh_current_stock()
+
+	def refresh_current_stock(self):
+		"""Re-read live stock for every row. Quantities come first because the
+		amounts set by `set_rate_for_outgoing_items` depend on them."""
 		for item in self.items:
-			response = get_stock_balance_for(
+			stock = get_stock_balance_for(
 				item_code=item.item_code,
 				warehouse=item.warehouse,
 				posting_date=self.posting_date,
 				posting_time=self.posting_time,
 				with_valuation_rate=True,
-				row=self.as_dict()  # Pass the doc as a dictionary
 			)
+			item.current_qty = flt(stock.get("qty"))
+			item.quantity_difference = flt(item.qty) - flt(item.current_qty)
+		self.set_rate_for_outgoing_items()
 
-			# Set the values in the document similar to the JS code
-			if response:
-					item.current_qty = flt(response.get("qty"))
-					item.quantity_difference = flt(item.qty) - flt(item.current_qty)
-
-			
 	def submit(self):
-		if len(self.items) > 100:
-			msgprint(
-				_(
-					"The task has been enqueued as a background job. In case there is any issue on processing in background, the system will add a comment about the error on this Stock Correction and revert to the Draft stage"
-				)
-			)
-			self.queue_action("submit", timeout=4600)
-		else:
-			
-		
-			self._submit()
-			if self.status not in ["Queued", "Submitted"]:
-				self.enqueue_create_stock_entries()
+		self._submit()
+		# `create_stock_entries` saves the submitted document again to record its
+		# entries, with the status already moved on, so it does not re-enter here.
+		if self.status not in ["Queued", "Submitted"]:
+			self.enqueue_create_stock_entries()
 
 	def cancel(self):
-		if len(self.items) > 100:
-			msgprint(
-				_(
-					"The task has been enqueued as a background job. In case there is any issue on processing in background, the system will add a comment about the error on this Stock Correction and revert to the Submitted stage"
-				)
+		if self.status == "Queued":
+			frappe.throw(
+				_("Stock Correction {0} is still posting its Stock Entries. Try again when it has finished.").format(
+					bold(self.name)
+				),
+				title=_("Stock Correction Is Posting"),
 			)
-			self.queue_action("cancel", timeout=2000)
-		else:
-			self._cancel()
-			self.cancel_stock_entry()
+		self._cancel()
+		self.cancel_stock_entry()
+		self.db_set("status", "Cancelled")
+
 	def cancel_stock_entry(self):
-		try:
-			stock_entries = self.correction_stock_entries
-			for entry in stock_entries:
-				stock_entry_name = entry.get('stock_entry')
-				if stock_entry_name:
-					stock_entry_doc = frappe.get_doc("Stock Entry", stock_entry_name)
-				if stock_entry_doc.docstatus == 1:
-					stock_entry_doc.cancel()
-		except Exception as e:
-			frappe.log_error(message=f"Error occurred while cancelling stock entry({self.name}): {str(e)}", title="Stock Correction Cancel Error")
+		"""Reverse every Stock Entry this correction created. Any failure is raised
+		so the correction is never left Cancelled with its stock still posted."""
+		for row in self.correction_stock_entries:
+			if not row.stock_entry:
+				continue
+			stock_entry = frappe.get_doc("Stock Entry", row.stock_entry)
+			if stock_entry.docstatus == 1:
+				# Cancel permission was checked on this Stock Correction; users who
+				# may cancel it do not need cancel rights on every Stock Entry.
+				stock_entry.flags.ignore_permissions = True
+				stock_entry.cancel()
+
 	def enqueue_create_stock_entries(self):
-		items = self.items
-		if len(items) >= 10 :
-			self.status="Queued"
-			frappe.db.set_value("Stock Correction", self.name, "status", "Queued",update_modified=False)
-			frappe.enqueue(self.create_stock_entries, queue='long', job_name='create_stock_entries')
-		else:
+		if len(self.items) < BACKGROUND_ROW_COUNT:
 			self.create_stock_entries()
+			return
+		self.db_set("status", "Queued", update_modified=False)
+		enqueue_stock_entries(self.name)
 
 	def set_rate_for_outgoing_items(self, reset_outgoing_rate=True, raise_error_if_no_rate=True):
 		for d in self.get("items"):
@@ -122,12 +104,10 @@ class StockCorrection(StockController):
 					rate = get_incoming_rate(args, raise_error_if_no_rate)
 					
 					if rate >= 0:
-						print(d.edit_valuation_rate)
 						if d.edit_valuation_rate == 1:
 							d.valuation_rate = flt(d.valuation_rate)
 						else:
 							d.valuation_rate = flt(rate)
-						print(d.valuation_rate,"d.valuation_rate......................")
 						d.current_valuation_rate = rate
 						d.current_amount = flt((d.current_valuation_rate)) * flt(d.current_qty)
 						d.amount = (flt(d.qty) * flt(d.valuation_rate) )
@@ -150,106 +130,59 @@ class StockCorrection(StockController):
 		)
 
 	def create_stock_entries(self):
-		"""Create stock entries based on quantity difference and calculate total difference amount."""
-		try:
-			stock = frappe.get_doc("Stock Correction",self.name)
-			stock.correction_stock_entries = []
-			for item in self.items:
-				# Get current stock quantity and rate
-				current_data = get_stock_balance_for(
-					item.item_code, item.warehouse, self.posting_date, self.posting_time
-				)
-
-				qty_precision = item.precision("qty")
-				current_qty = flt(current_data.get("qty") or 0, qty_precision)
-
-				# current_qty = current_data.get("qty")
-				current_rate = current_data.get("rate")
-
-				# Determine stock entry type based on qty difference
-					
-				if item.qty > current_qty:
-					entry_type = "Material Receipt"
-					
-					qty_difference = item.qty - current_qty
-				elif item.qty < current_qty:
-					entry_type = "Material Issue"
-					
-					qty_difference = current_qty - item.qty
-				else:
-					continue  # No entry needed if no change in quantity
-
-			
-				# Create and submit Stock Entry document
-		
-				stock_entry = frappe.new_doc("Stock Entry")
-				stock_entry.stock_entry_type = entry_type
-				stock_entry.naming_series = "MAT-STK-CRCTN-.FY.-"
-				stock_entry.company = self.company
-				stock_entry.branch = self.branch
-				if self.edit_posting_date == 1:
-					stock_entry.set_posting_time = 1
-				stock_entry.posting_date = self.posting_date
-				stock_entry.posting_time = self.posting_time
-				stock_entry.flags.is_correction_of_correction = True
-				stock_entry.cost_center=self.cost_center
-				valuation_rate = "{:.2f}".format(item.valuation_rate)
-				
-				item_rate = 0
-				bom_exist = frappe.db.exists("BOM", {"item": item.item_code, "is_active": 1})
-				if bom_exist:
-					bom_total_cost = frappe.db.get_value("BOM",bom_exist,"total_cost")
-					bom_qty = frappe.db.get_value("BOM",bom_exist,"quantity")
-					item_rate = bom_total_cost / bom_qty
-
-				else:
-					item_rate =  frappe.db.get_value("Item",item.item_code,"last_purchase_rate")
-				basic_rate = (
-					valuation_rate if entry_type != "Material Receipt"
-					else (valuation_rate if valuation_rate else item_rate)
-				)
-				basic_amount = float(basic_rate) * int(qty_difference)
-				stock_entry.append("items", {
-					"item_code": item.item_code,
-					"t_warehouse" if entry_type == "Material Receipt" else "s_warehouse": item.warehouse,
-					"qty": qty_difference,
-					"basic_rate": basic_rate,
-					"set_basic_rate_manually": 1,
-					"basic_amount": basic_amount
-				})
-
-				stock_entry.insert()
-				stock_entry.submit()
-				# frappe.msgprint(_("Stock Entry created for Item: {0} with type {1}.").format(item.item_code, entry_type))
-
+		"""Post one Stock Entry per row whose count differs from current stock."""
+		stock = frappe.get_doc("Stock Correction", self.name)
+		stock.correction_stock_entries = []
+		for item in self.items:
+			stock_entry = self.make_stock_entry(item)
+			if stock_entry:
 				stock.append(
 					"correction_stock_entries",
-					{
-						"item_code": item.item_code,
-						"stock_entry": stock_entry.name,
-					},
+					{"item_code": item.item_code, "stock_entry": stock_entry.name},
 				)
-			stock.status="Submitted"
-			stock.error=""
-			stock.submit()
-			stock.reload()
-		except Exception as e:
-			frappe.db.rollback()
-			# frappe.log_error(f"Error creating stock entry for item {item.item_code}: {str(e)}")
-			self.status = "Failed"
-			frappe.db.set_value("Stock Correction", self.name, "status", "Failed",update_modified=False)
-			frappe.db.set_value("Stock Correction", self.name, "error",f"Error occurred while creating stock entry for item {item.item_code}: {str(e)}",update_modified=False)
-			frappe.db.commit()
-			# self.error = f"Error creating stock entry for item {item.item_code}: {str(e)}"
-			items = self.items
-			if "lock" or "Lock" in str(e):
-				if len(items) >= 10 :
-					self.status = "Queued"
-					frappe.db.set_value("Stock Correction", self.name, "status", "Queued",update_modified=False)
-					frappe.enqueue(self.create_stock_entries, queue='long', job_name='save_stockentry')
-				else:
-					self.create_stock_entries()
-			
+		stock.status = "Submitted"
+		stock.error = ""
+		stock.submit()
+		self.status = stock.status
+
+	def make_stock_entry(self, item):
+		current_qty = flt(
+			get_stock_balance_for(item.item_code, item.warehouse, self.posting_date, self.posting_time).get("qty"),
+			item.precision("qty"),
+		)
+		if flt(item.qty) == current_qty:
+			return None
+
+		is_receipt = flt(item.qty) > current_qty
+		qty_difference = abs(flt(item.qty) - current_qty)
+		# Rows never bought or received have no valuation; fall back to item cost.
+		basic_rate = flt(item.valuation_rate, 2) or get_fallback_rate(item.item_code)
+
+		stock_entry = frappe.new_doc("Stock Entry")
+		stock_entry.stock_entry_type = "Material Receipt" if is_receipt else "Material Issue"
+		stock_entry.naming_series = "MAT-STK-CRCTN-.FY.-"
+		stock_entry.company = self.company
+		stock_entry.branch = self.branch
+		if self.edit_posting_date == 1:
+			stock_entry.set_posting_time = 1
+		stock_entry.posting_date = self.posting_date
+		stock_entry.posting_time = self.posting_time
+		stock_entry.flags.is_correction_of_correction = True
+		stock_entry.cost_center = self.cost_center
+		stock_entry.append(
+			"items",
+			{
+				"item_code": item.item_code,
+				"t_warehouse" if is_receipt else "s_warehouse": item.warehouse,
+				"qty": qty_difference,
+				"basic_rate": basic_rate,
+				"set_basic_rate_manually": 1,
+				"basic_amount": flt(basic_rate) * qty_difference,
+			},
+		)
+		stock_entry.insert()
+		stock_entry.submit()
+		return stock_entry
 
 	def remove_items_with_no_change(self):
 		"""Remove items if qty or rate is not changed"""
@@ -419,6 +352,47 @@ class StockCorrection(StockController):
 			allow_negative_stock = True
 
 		return allow_negative_stock
+
+
+def get_fallback_rate(item_code):
+	bom = frappe.db.get_value("BOM", {"item": item_code, "is_active": 1}, ["total_cost", "quantity"], as_dict=True)
+	if bom and flt(bom.quantity):
+		return flt(bom.total_cost) / flt(bom.quantity)
+	return flt(frappe.db.get_value("Item", item_code, "last_purchase_rate"))
+
+
+def enqueue_stock_entries(correction, attempt=1):
+	frappe.enqueue(
+		create_stock_entries_job,
+		queue="long",
+		timeout=4600,
+		enqueue_after_commit=True,
+		correction=correction,
+		attempt=attempt,
+	)
+
+
+def create_stock_entries_job(correction, attempt=1):
+	"""Post a queued correction. Retries lock conflicts a few times; anything else
+	is recorded on the correction as Failed, with no Stock Entry left behind."""
+	doc = frappe.get_doc("Stock Correction", correction)
+	if doc.docstatus != 1 or doc.status != "Queued":
+		return
+	try:
+		doc.create_stock_entries()
+	except Exception as e:
+		frappe.db.rollback()
+		is_lock_conflict = isinstance(e, frappe.QueryDeadlockError | frappe.QueryTimeoutError)
+		if is_lock_conflict and attempt < MAX_POSTING_ATTEMPTS:
+			enqueue_stock_entries(correction, attempt + 1)
+			return
+		doc.log_error("Stock Correction posting failed")
+		frappe.db.set_value(
+			"Stock Correction",
+			correction,
+			{"status": "Failed", "error": _("Could not create the Stock Entries: {0}").format(cstr(e))},
+			update_modified=False,
+		)
 
 
 @frappe.whitelist()
