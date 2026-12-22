@@ -212,6 +212,13 @@ before_uninstall = "ury.uninstall.uninstall"
 
 permission_query_conditions = {
     "Quality Review": "ury.ury.hooks.checklist.permission_checklists",
+    "Stock Correction": "ury.ury.utils.department_scope.department_stock_query_conditions",
+    "URY Wastage": "ury.ury.utils.department_scope.department_stock_query_conditions",
+}
+
+has_permission = {
+    "Stock Correction": "ury.ury.utils.department_scope.has_department_stock_permission",
+    "URY Wastage": "ury.ury.utils.department_scope.has_department_stock_permission",
 }
 
 # DocType Class

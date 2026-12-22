@@ -6,9 +6,11 @@ from frappe.model.document import Document
 from erpnext.stock.utils import get_incoming_rate
 from frappe.utils import flt, get_datetime, now_datetime
 from ury.ury.api.ury_stock_check import get_available_stock
+from ury.ury.utils.department_scope import validate_department_stock_entry
 
 class URYWastage(Document):
     def validate(self):
+        validate_department_stock_entry(self, [self.warehouse])
         if not getattr(self, "wastage_source", None):
             self.wastage_source = "Physical Audit"
         self.calculate_item_values()
@@ -235,6 +237,9 @@ class URYWastage(Document):
     def cancel_stock_entry(self, name):
         if name:
             stock_entry = frappe.get_doc("Stock Entry", name)
+            # Cancel permission was checked on this wastage; users who may cancel
+            # it do not need cancel rights on every Stock Entry.
+            stock_entry.flags.ignore_permissions = True
             stock_entry.cancel()
 
 @frappe.whitelist()

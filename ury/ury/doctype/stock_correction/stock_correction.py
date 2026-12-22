@@ -6,6 +6,7 @@ from erpnext.controllers.stock_controller import StockController
 from datetime import datetime, timedelta
 
 from erpnext.stock.utils import get_incoming_rate, get_stock_balance
+from ury.ury.utils.department_scope import validate_department_stock_entry
 
 # Corrections with this many rows or more post their Stock Entries in the background.
 BACKGROUND_ROW_COUNT = 10
@@ -28,6 +29,7 @@ class StockCorrection(StockController):
 		self.head_row = ["Item Code", "Warehouse", "Quantity", "Valuation Rate"]
 
 	def validate(self):
+		validate_department_stock_entry(self, [item.warehouse for item in self.items])
 		if self.edit_posting_date == 0:
 			self.validate_posting_time()
 		self.validate_data()

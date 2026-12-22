@@ -77,6 +77,26 @@ frappe.ui.form.on("Stock Correction", {
     },
     
 
+	department: function (frm) {
+		if (!frm.doc.department) return;
+		frappe.db
+			.get_value("URY Production Department", frm.doc.department, [
+				"company",
+				"branch",
+				"department_warehouse",
+				"cost_center",
+			])
+			.then(({ message }) => {
+				if (!message) return;
+				frm.set_value({
+					company: message.company,
+					branch: message.branch,
+					set_warehouse: message.department_warehouse,
+					cost_center: message.cost_center,
+				});
+			});
+	},
+
 	set_warehouse: function (frm) {
 		let transaction_controller = new erpnext.TransactionController({ frm: frm });
 		transaction_controller.autofill_warehouse(frm.doc.items, "warehouse", frm.doc.set_warehouse);
