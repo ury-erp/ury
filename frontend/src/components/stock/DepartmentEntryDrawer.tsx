@@ -54,7 +54,6 @@ export const DepartmentEntryDrawer: React.FC<DepartmentEntryDrawerProps> = ({
     draft?.department || initialDepartment || (departments.length === 1 ? departments[0].name : '')
   );
   const [items, setItems] = useState<DepartmentItem[]>([]);
-  const [isLoadingItems, setIsLoadingItems] = useState(false);
   const [itemsLoaded, setItemsLoaded] = useState(false);
   const [values, setValues] = useState<EntryValues>(() => draftValues(draft));
   const [reasonCategory, setReasonCategory] = useState(draft?.reasonCategory ?? '');
@@ -72,7 +71,6 @@ export const DepartmentEntryDrawer: React.FC<DepartmentEntryDrawerProps> = ({
   useEffect(() => {
     if (!department) return;
     let cancelled = false;
-    setIsLoadingItems(true);
     setItemsLoaded(false);
     setError(null);
     departmentStockEntryService
@@ -86,9 +84,6 @@ export const DepartmentEntryDrawer: React.FC<DepartmentEntryDrawerProps> = ({
         if (cancelled) return;
         setItems([]);
         setError(parseFrappeError(err, __('Unable to load the items of this department.')));
-      })
-      .finally(() => {
-        if (!cancelled) setIsLoadingItems(false);
       });
     return () => {
       cancelled = true;
@@ -112,6 +107,7 @@ export const DepartmentEntryDrawer: React.FC<DepartmentEntryDrawerProps> = ({
   const changeDepartment = (next: string) => {
     setDepartment(next);
     setItems([]);
+    setItemsLoaded(false);
     setValues({});
     setIsConfirming(false);
   };
@@ -190,7 +186,7 @@ export const DepartmentEntryDrawer: React.FC<DepartmentEntryDrawerProps> = ({
           <span className="me-auto self-center text-xs text-muted-foreground">
             {isConfirming
               ? __('Submit now? Stock changes immediately.')
-              : `${__('{0} items entered', [entries.length])} · ${
+              : `${__('Items entered: {0}', [entries.length])} · ${
                   isCorrection ? __('Value difference') : __('Estimated value')
                 }: ${formatCurrency(totalValue)}`}
           </span>
@@ -222,7 +218,8 @@ export const DepartmentEntryDrawer: React.FC<DepartmentEntryDrawerProps> = ({
         {error && (
           <Card
             role="alert"
-            className="whitespace-pre-line border-destructive-tint-border bg-destructive-tint p-3 text-sm text-destructive"
+            // Sticky: the item list is long and Submit is pressed from anywhere in it.
+            className="sticky top-0 z-10 whitespace-pre-line border-destructive-tint-border bg-destructive-tint p-3 text-sm text-destructive"
           >
             {error}
           </Card>
@@ -327,7 +324,7 @@ export const DepartmentEntryDrawer: React.FC<DepartmentEntryDrawerProps> = ({
             items={items}
             values={values}
             onChange={(itemCode, value) => setValues((previous) => ({ ...previous, [itemCode]: value }))}
-            isLoading={isLoadingItems}
+            isLoading={!itemsLoaded && !error}
             disabled={isSaving || isConfirming}
           />
         )}

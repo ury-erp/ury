@@ -17,7 +17,7 @@ import {
   numericCellClass,
   showToast,
 } from '@ury/ui';
-import { formatCurrency, parseFrappeError } from '@ury/core';
+import { formatCurrency, normalizeFrappeTime, parseFrappeError } from '@ury/core';
 import { DeskLink } from '../../components/DeskLink';
 import { DepartmentEntryDrawer, EntryDraft } from '../../components/stock/DepartmentEntryDrawer';
 import { StockEntryFilters } from '../../components/stock/StockEntryFilters';
@@ -47,8 +47,7 @@ const toDraft = (doc: StockCorrectionDoc): EntryDraft => ({
   department: doc.department ?? '',
   items: doc.items.map(({ item_code, qty }) => ({ item_code, qty })),
   ...(doc.edit_posting_date
-    ? // Frappe returns times as "9:05:00.123"; the time field needs "09:05:00".
-      { postingDate: doc.posting_date, postingTime: doc.posting_time.split('.')[0].padStart(8, '0') }
+    ? { postingDate: doc.posting_date, postingTime: normalizeFrappeTime(doc.posting_time) }
     : {}),
 });
 
@@ -326,7 +325,7 @@ export const StockCorrectionPage: React.FC = () => {
             <KeyValueRow label={__('Warehouse')} value={doc.set_warehouse || '-'} />
             <KeyValueRow
               label={__('Posting date')}
-              value={`${doc.posting_date} ${(doc.posting_time || '').split('.')[0]}`}
+              value={`${doc.posting_date} ${normalizeFrappeTime(doc.posting_time)}`}
             />
             <KeyValueRow label={__('Created by')} value={doc.owner} />
             {doc.error && <KeyValueRow label={__('Error')} value={messageToPlainText(doc.error)} />}
@@ -338,7 +337,9 @@ export const StockCorrectionPage: React.FC = () => {
                 {doc.correction_stock_entries?.map((entry) => (
                   <KeyValueRow
                     key={entry.stock_entry}
-                    label={entry.item_code}
+                    label={
+                      doc.items.find((item) => item.item_code === entry.item_code)?.item_name || entry.item_code
+                    }
                     value={<DeskLink doctype="Stock Entry" name={entry.stock_entry} label={entry.stock_entry} />}
                   />
                 ))}

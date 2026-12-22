@@ -4,12 +4,16 @@ import { StockCorrectionPage } from './StockCorrectionPage';
 import { StockCorrectionDoc, departmentStockEntryService as service } from '../../services/departmentStockEntry';
 
 const auth = vi.hoisted(() => ({ roles: ['URY Department Head'] }));
+vi.mock('../../context/CompanyContext', () => ({
+  useCompanyContext: () => ({ activeCompanyId: 'C', setActiveCompanyId: vi.fn() }),
+}));
 vi.mock('../../context/BranchContext', () => ({
   useBranchContext: () => ({ activeBranchId: 'branch1', setActiveBranchId: vi.fn() }),
 }));
 vi.mock('../../store/useAuth', () => ({ useAuth: () => auth }));
 vi.mock('../../components/DeskLink', () => ({ DeskLink: () => null }));
-vi.mock('@ury/core', () => ({
+vi.mock('@ury/core', async (importOriginal) => ({
+  normalizeFrappeTime: (await importOriginal<typeof import('@ury/core')>()).normalizeFrappeTime,
   formatCurrency: (amount: number) => `AED ${amount}`,
   parseFrappeError: (err: Error, fallback: string) => err.message || fallback,
 }));
@@ -42,7 +46,7 @@ const correction = (extra: Partial<StockCorrectionDoc> = {}): StockCorrectionDoc
   department: 'kitchen',
   set_warehouse: 'Kitchen - U',
   posting_date: '2026-12-01',
-  posting_time: '9:05:00.123',
+  posting_time: '9:05:1.123',
   edit_posting_date: 1,
   status: 'Submitted',
   docstatus: 1,
@@ -106,7 +110,7 @@ describe('StockCorrectionPage', () => {
   it('edits a draft with its own posting date and time', async () => {
     await openRow(correction({ status: 'Draft', docstatus: 0 }));
     fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
-    expect(await screen.findByLabelText('Posting time')).toHaveValue('09:05:00');
-    expect(service.getItems).toHaveBeenCalledWith('kitchen', '2026-12-01', '09:05:00');
+    expect(await screen.findByLabelText('Posting time')).toHaveValue('09:05:01');
+    expect(service.getItems).toHaveBeenCalledWith('kitchen', '2026-12-01', '09:05:01');
   });
 });

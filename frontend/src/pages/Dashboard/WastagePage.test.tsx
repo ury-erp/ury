@@ -5,6 +5,9 @@ import { departmentStockService } from '../../services/departmentStock';
 import { departmentStockEntryService } from '../../services/departmentStockEntry';
 
 const auth = vi.hoisted(() => ({ roles: ['URY Department Head'] }));
+vi.mock('../../context/CompanyContext', () => ({
+  useCompanyContext: () => ({ activeCompanyId: 'C', setActiveCompanyId: vi.fn() }),
+}));
 vi.mock('../../context/BranchContext', () => ({
   useBranchContext: () => ({ activeBranchId: 'branch1', setActiveBranchId: vi.fn() }),
 }));
