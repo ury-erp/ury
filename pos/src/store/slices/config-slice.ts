@@ -56,12 +56,16 @@ const URY_POS_ROLES = ['URY Captain', 'URY Cashier', 'URY Manager'];
 const deriveAllowedRoles = (
   profile: Pick<
     PosProfileCombined,
-    'role_allowed_for_billing' | 'transfer_role_permissions' | 'role_restricted_for_table_order'
+    | 'role_allowed_for_billing'
+    | 'transfer_role_permissions'
+    | 'role_allowed_for_table_transfer'
+    | 'role_restricted_for_table_order'
   >
 ): string[] => {
   const roleSets = [
     profile.role_allowed_for_billing,
     profile.transfer_role_permissions,
+    profile.role_allowed_for_table_transfer,
     profile.role_restricted_for_table_order,
   ];
   const configuredRoles = roleSets.flatMap((rows) => rows?.map((row: RolePermission) => row.role) || []);

@@ -108,7 +108,8 @@ def reduce_order_item_qty(invoice_id, item_row_name, new_qty, item_code=None, re
 	     the whole invoice must be cancelled instead.
 	  6. Set `frappe.flags.ury_qty_reduction` around the save so
 	     `validate_invoice`'s guard does not fire for this legitimate write.
-	  7. Update the invoice item's qty (0 = full removal of that item row).
+	  7. Update the item row for new_qty=0: a draft's row (docstatus 0) is
+	     deleted; a submitted invoice's row stays at qty 0.
 	  8. Reuse `process_items_for_cancel_kot` (which itself reuses
 	     `create_cancel_kot_doc`) to create a partial cancel-KOT for exactly
 	     the reduced delta.
@@ -238,18 +239,17 @@ def reduce_order_item_qty(invoice_id, item_row_name, new_qty, item_code=None, re
 	# validate_invoice's post-print guard for exactly this legitimate write.
 	frappe.flags.ury_qty_reduction = True
 	try:
-		# A full removal (new_qty == 0) sets the row's qty to 0 rather than
-		# deleting it from the child table. Physically removing a row changes
-		# the child table's row COUNT after submit, which ERPNext's own
-		# accounts_controller.check_if_child_table_updated() cannot handle --
-		# it diffs before/after child rows by parallel index and raises a raw
-		# IndexError once the arrays are different lengths (observed live on
-		# a real restored dataset, not merely theoretical). Frontends must
-		# treat a qty == 0 row as removed/hidden -- it stays present in
-		# `items` for ERPNext's own post-submit bookkeeping, but contributes
-		# nothing to totals or KDS/cancel-KOT display beyond the cancel-KOT
-		# already generated for its full original qty.
-		item_row.qty = new_qty
+		# new_qty == 0 on a draft: remove the row. ERPNext rejects a zero-qty
+		# row on save (validate_qty_is_not_zero).
+		# new_qty == 0 on a submitted invoice: keep the row at qty 0. Removing
+		# a child row after submit makes ERPNext's
+		# check_if_child_table_updated() raise an IndexError, because it diffs
+		# before/after child rows by index. Frontends treat a qty 0 row as
+		# removed; its cancel-KOT covers the full original qty.
+		if new_qty == 0 and pos_invoice.docstatus == 0:
+			pos_invoice.remove(item_row)
+		else:
+			item_row.qty = new_qty
 		pos_invoice.save(ignore_permissions=False)
 	finally:
 		frappe.flags.ury_qty_reduction = False

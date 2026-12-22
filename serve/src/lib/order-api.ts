@@ -94,6 +94,11 @@ export interface SyncOrderRequest {
   last_modified_time?: string;
   comments?: string | null;
   room?: string;
+  /**
+   * One id per send. The server returns the first result for a repeated id, so a
+   * retry after a lost response does not create a second invoice.
+   */
+  request_id?: string;
 }
 
 /**
@@ -188,3 +193,28 @@ export async function getSplitGroup(invoice: string): Promise<unknown[]> {
   return Array.isArray(message) ? message : [];
 }
 
+export interface CaptainTransferCandidate {
+  name: string;
+  full_name: string;
+}
+
+/**
+ * Users the current order can be handed to: enabled users on the session
+ * user's branch with URY Cashier, URY Captain or URY Manager.
+ * captain_transfer() re-checks eligibility on submit.
+ */
+export const getCaptainTransferCandidates = async (opts?: {
+  search?: string;
+  exclude?: string;
+  limit?: number;
+}): Promise<CaptainTransferCandidate[]> => {
+  const response = await call.get<{ message: CaptainTransferCandidate[] }>(
+    'ury.ury.doctype.ury_order.ury_order.get_captain_transfer_candidates',
+    {
+      search: opts?.search ?? '',
+      exclude: opts?.exclude ?? '',
+      limit: opts?.limit ?? 20,
+    }
+  );
+  return response.message ?? [];
+};

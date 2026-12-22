@@ -7,7 +7,7 @@ describe("CartPanel", () => {
   const baseContext: OrderingContext = {
     session: "test-session",
     source: "QR",
-    restaurant: "Test Restaurant",
+    branch: "Test Restaurant",
     table: "5",
     layout: "Tablet",
     session_idle_timeout_minutes: 30,

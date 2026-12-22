@@ -1,0 +1,51 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { renderHook, waitFor } from '@testing-library/react';
+
+const getItemAvailabilityMock = vi.fn();
+vi.mock('./availability-api', () => ({
+  getItemAvailability: (...a: unknown[]) => getItemAvailabilityMock(...a),
+}));
+
+import { useMenuAvailability } from './use-menu-availability';
+
+const ITEMS = [{ item: 'BIRYANI' }, { item: 'APPAM' }];
+
+const availabilityFor = ({ item_code }: { item_code: string }) =>
+  Promise.resolve({ item_code, sellable: item_code === 'BIRYANI', available_qty: null, reason_code: 'X' });
+
+describe('useMenuAvailability', () => {
+  beforeEach(() => {
+    getItemAvailabilityMock.mockReset();
+    getItemAvailabilityMock.mockImplementation(availabilityFor);
+  });
+
+  it('loads availability for the menu items', async () => {
+    const { result } = renderHook(() => useMenuAvailability(ITEMS, 'B', 'C'));
+    await waitFor(() => expect(Object.keys(result.current.availabilityMap)).toHaveLength(2));
+    expect(getItemAvailabilityMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('refetches after the menu is emptied and reloaded with the same items', async () => {
+    const { result, rerender } = renderHook(({ items }) => useMenuAvailability(items, 'B', 'C'), {
+      initialProps: { items: ITEMS },
+    });
+    await waitFor(() => expect(Object.keys(result.current.availabilityMap)).toHaveLength(2));
+
+    // resetOrderState empties menuItems, then fetchMenuItems reloads the same list.
+    rerender({ items: [] });
+    await waitFor(() => expect(result.current.availabilityMap).toEqual({}));
+    rerender({ items: ITEMS });
+
+    await waitFor(() => expect(Object.keys(result.current.availabilityMap)).toHaveLength(2));
+    expect(getItemAvailabilityMock).toHaveBeenCalledTimes(4);
+  });
+
+  it('does not refetch when re-rendered with the same items', async () => {
+    const { result, rerender } = renderHook(({ items }) => useMenuAvailability(items, 'B', 'C'), {
+      initialProps: { items: ITEMS },
+    });
+    await waitFor(() => expect(Object.keys(result.current.availabilityMap)).toHaveLength(2));
+    rerender({ items: [...ITEMS] });
+    expect(getItemAvailabilityMock).toHaveBeenCalledTimes(2);
+  });
+});

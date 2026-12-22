@@ -165,8 +165,6 @@ export const PosProfilePage: React.FC = () => {
       let defaultCurrency = '';
       let defaultCostCenter = '';
       let writeOffAccount = '';
-      let restaurant = '';
-      let restBranch = '';
       if (addForm.company) {
         try {
           const compDoc = await call<any>('frappe.client.get', {
@@ -196,14 +194,6 @@ export const PosProfilePage: React.FC = () => {
              if (records.length > 0) writeOffAccount = records[0].name;
            } catch(e) {}
         }
-        try {
-           const restList = await call<any>('frappe.client.get_list', { doctype: 'URY Restaurant', filters: [['company', '=', addForm.company]], fields: ['name', 'branch'], limit_page_length: 1 });
-           const records = restList.message || restList || [];
-           if (records.length > 0) {
-             restaurant = records[0].name;
-             restBranch = records[0].branch;
-           }
-        } catch(e) {}
       }
 
       // ERPNext's standard POS Profile validation requires every payment mode
@@ -225,13 +215,12 @@ export const PosProfilePage: React.FC = () => {
           pos_profile_name: addForm.name,
           company: addForm.company,
           warehouse: addForm.warehouse,
-          branch: addForm.branch || restBranch || undefined,
+          branch: addForm.branch || undefined,
           selling_price_list: addForm.selling_price_list || 'Standard Selling',
           currency: defaultCurrency || undefined,
           cost_center: defaultCostCenter || `Main - ${addForm.company}`,
           write_off_account: writeOffAccount || `Write Off - ${addForm.company}`,
           write_off_cost_center: defaultCostCenter || `Main - ${addForm.company}`,
-          restaurant: restaurant || undefined,
           print_format: addForm.print_format || undefined,
           custom_kot_naming_series: addForm.custom_kot_naming_series || undefined,
           applicable_for_users: addForm.applicable_for_users.filter(u => u.user).map(u => ({ user: u.user, default: u.default })),
@@ -394,8 +383,6 @@ export const PosProfilePage: React.FC = () => {
     try {
       let defaultCostCenter = '';
       let writeOffAccount = '';
-      let restaurant = '';
-      let restBranch = '';
       if (profileForm.company) {
         try {
           const compDoc = await call<any>('frappe.client.get', {
@@ -424,14 +411,6 @@ export const PosProfilePage: React.FC = () => {
              if (records.length > 0) writeOffAccount = records[0].name;
            } catch(e) {}
         }
-        try {
-           const restList = await call<any>('frappe.client.get_list', { doctype: 'URY Restaurant', filters: [['company', '=', profileForm.company]], fields: ['name', 'branch'], limit_page_length: 1 });
-           const records = restList.message || restList || [];
-           if (records.length > 0) {
-             restaurant = records[0].name;
-             restBranch = records[0].branch;
-           }
-        } catch(e) {}
       }
 
       // Same account-mapping guard as create: any payment mode without a
@@ -453,7 +432,7 @@ export const PosProfilePage: React.FC = () => {
         fieldname: {
           company: profileForm.company,
           warehouse: profileForm.warehouse,
-          branch: profileForm.branch || restBranch || undefined,
+          branch: profileForm.branch || undefined,
           selling_price_list: profileForm.selling_price_list,
           print_format: profileForm.print_format,
           custom_enable_discount: profileForm.custom_enable_discount,
@@ -468,7 +447,6 @@ export const PosProfilePage: React.FC = () => {
           custom_reset_order_number_daily: profileForm.custom_reset_order_number_daily,
           write_off_account: writeOffAccount || `Write Off - ${profileForm.company}`,
           write_off_cost_center: defaultCostCenter || `Main - ${profileForm.company}`,
-          restaurant: restaurant || undefined,
         },
       });
 
@@ -521,7 +499,7 @@ export const PosProfilePage: React.FC = () => {
             <div>
               <h2 className="text-lg font-bold text-foreground">{__('POS Profile:')} {selectedProfile.name}</h2>
               <p className="text-xs text-muted-foreground">
-                {__('Company:')} {selectedProfile.company || __('URY Restaurant')} &bull; {__('Branch:')} {selectedProfile.branch || __('Main Branch')}
+                {__('Company:')} {selectedProfile.company || __('Not specified')} &bull; {__('Branch:')} {selectedProfile.branch || __('Main Branch')}
               </p>
             </div>
           </div>

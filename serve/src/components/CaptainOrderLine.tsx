@@ -173,6 +173,19 @@ const CaptainOrderLine: FC<CaptainOrderLineProps> = ({
           </button>
         )}
 
+        {variant === 'delta' && onRemove && (
+          <button
+            type="button"
+            onClick={onRemove}
+            disabled={disabled}
+            className="w-9 h-9 rounded-full border border-red-200 text-red-600 flex items-center justify-center disabled:opacity-40"
+            aria-label="Remove item"
+            title="Remove item"
+          >
+            <Trash2 className="w-4 h-4" />
+          </button>
+        )}
+
         {variant === 'reduction' && onRestore && (
           <button
             type="button"

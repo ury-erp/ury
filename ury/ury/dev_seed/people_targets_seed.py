@@ -16,7 +16,7 @@ Run a single section (each is independently rerunnable)::
 Sections (``seed()`` runs them in this order; one failing section never aborts
 the others, errors are collected in the returned dict):
 
-1. ``seed_branch2``  - Branch "URY Branch 2" + URY Restaurant, URY Room, URY
+1. ``seed_branch2``  - Branch "URY Branch 2" (restaurant settings on the Branch) + URY Room, URY
    Tables, POS Profile + POS Opening Entry, 5 staff Users (roles URY Cashier /
    URY Captain), Employees, and 60 submitted POS Invoices over the last 14 days.
 2. ``seed_targets``  - one ``URY Sales Target`` per branch for the last 6 months
@@ -48,10 +48,11 @@ from datetime import date, datetime, timedelta
 import frappe
 from frappe.utils import add_days, flt, getdate, today
 
+from ury.ury.utils.branch_settings import get_branch_settings
+
 SEED = 20260603
 
 BRANCH2 = "URY Branch 2"
-BRANCH2_RESTAURANT = "URY Branch 2 Restaurant"
 BRANCH2_ROOM = "Branch 2 Dining"
 BRANCH2_TABLES = [("B2-T1", 2), ("B2-T2", 4), ("B2-T3", 4), ("B2-T4", 6), ("B2-T5", 8)]
 BRANCH2_INVOICE_TARGET = 60
@@ -279,43 +280,40 @@ def _ensure_branch2(company):
 	return BRANCH2
 
 
-def _ensure_branch2_restaurant(company, branch1):
+def _ensure_branch2_settings(company, branch1):
+	"""Create the Branch 2 room and tables, and fill Branch 2's restaurant
+	settings (Branch fields). Settings already set on Branch 2 are kept; the
+	tax template and active menu fall back to Branch 1's values."""
 	if not frappe.db.exists("URY Room", BRANCH2_ROOM):
 		frappe.get_doc(
 			{"doctype": "URY Room", "name": BRANCH2_ROOM, "branch": BRANCH2, "room_type": "AC"}
 		).insert(ignore_permissions=True)
-	if not frappe.db.exists("URY Restaurant", BRANCH2_RESTAURANT):
-		src = frappe.db.get_value(
-			"URY Restaurant", {"branch": branch1}, ["default_tax_template", "active_menu"], as_dict=True
-		) or {}
-		doc = {
-			"doctype": "URY Restaurant",
-			"name": BRANCH2_RESTAURANT,
-			"company": company,
-			"branch": BRANCH2,
-			"invoice_series_prefix": "B2-INV-",
-			"aggregator_series_prefix": "B2-AGG-",
-			"default_room": BRANCH2_ROOM,
-		}
-		if src.get("default_tax_template"):
-			doc["default_tax_template"] = src["default_tax_template"]
-		if src.get("active_menu"):
-			doc["active_menu"] = src["active_menu"]
-		frappe.get_doc(doc).insert(ignore_permissions=True)
+	src = get_branch_settings(branch1)
+	desired = {
+		"company": company,
+		"custom_invoice_series_prefix": "B2-INV-",
+		"custom_aggregator_series_prefix": "B2-AGG-",
+		"custom_default_room": BRANCH2_ROOM,
+		"custom_default_tax_template": src.get("custom_default_tax_template"),
+		"custom_active_menu": src.get("custom_active_menu"),
+	}
+	current = get_branch_settings(BRANCH2)
+	values = {f: v for f, v in desired.items() if v and not current.get(f)}
+	if values:
+		frappe.db.set_value("Branch", BRANCH2, values, update_modified=False)
 	for name, seats in BRANCH2_TABLES:
 		if not frappe.db.exists("URY Table", name):
 			frappe.get_doc(
 				{
 					"doctype": "URY Table",
 					"name": name,
-					"restaurant": BRANCH2_RESTAURANT,
 					"restaurant_room": BRANCH2_ROOM,
 					"branch": BRANCH2,
 					"no_of_seats": seats,
 					"table_shape": "Square",
 				}
 			).insert(ignore_permissions=True)
-	return BRANCH2_RESTAURANT
+	return BRANCH2
 
 
 def _ensure_branch2_pos(company):
@@ -324,7 +322,7 @@ def _ensure_branch2_pos(company):
 	entry per user)."""
 	from ury.ury.dev_seed import profiles
 
-	pos_profile = profiles._seed_pos_profile(company, BRANCH2, BRANCH2_RESTAURANT)
+	pos_profile = profiles._seed_pos_profile(company, BRANCH2)
 	cashier = BRANCH2_STAFF[0][0]
 	if frappe.db.exists("POS Opening Entry", {"pos_profile": pos_profile, "status": "Open", "docstatus": 1}):
 		return pos_profile
@@ -365,7 +363,7 @@ def seed_branch2():
 	for email, first, last, role, _d in BRANCH2_STAFF:
 		_ensure_user(email, first, last, role)
 	_ensure_branch2(company)
-	_ensure_branch2_restaurant(company, branch1)
+	_ensure_branch2_settings(company, branch1)
 
 	for email, first, last, role, designation in BRANCH2_STAFF:
 		try:
@@ -391,7 +389,7 @@ def seed_branch2():
 		out["skipped"] = "missing items / item prices / customers / mode of payment"
 		return out
 
-	tax_template = hs._get_tax_template(BRANCH2_RESTAURANT)
+	tax_template = hs._get_tax_template(BRANCH2)
 	currency = frappe.db.get_value("Company", company, "default_currency") or "INR"
 	cashiers = [e for e, *_ in BRANCH2_STAFF if e.startswith("b2.cashier")]
 	waiters = [e for e, *_ in BRANCH2_STAFF if e.startswith("b2.captain")]
@@ -403,7 +401,6 @@ def seed_branch2():
 		name = hs._seed_submitted_invoice(
 			branch_name=BRANCH2,
 			company_name=company,
-			restaurant_name=BRANCH2_RESTAURANT,
 			pos_profile=pos_profile,
 			price_list=price_list,
 			tax_template=tax_template,

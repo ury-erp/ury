@@ -8,6 +8,10 @@ from ury.ury.doctype.ury_order import ury_order as uo
 MOD = "ury.ury.doctype.ury_order.ury_order"
 
 
+def _branch_tax(template):
+    return frappe._dict(custom_default_tax_template=template)
+
+
 class TestOrderTypeChange(TestCase):
     """Order type change on an existing invoice (Enable Order Type Edit)."""
 
@@ -59,8 +63,10 @@ class TestOrderTypeChange(TestCase):
             )
         invoice = frappe._dict(restaurant_table="TA1")
         with patch(f"{MOD}._open_invoice_names_for_table", return_value=set()), patch(
-            f"{MOD}.get_restaurant_and_menu_name", return_value=("Br", "Menu A", "Rest")
-        ), patch(f"{MOD}.frappe.db.get_value", side_effect=[0, "Tax", "PL"]):
+            f"{MOD}.get_restaurant_and_menu_name", return_value=("Br", "Menu A", None)
+        ), patch(f"{MOD}.get_branch_settings", return_value=_branch_tax("Tax")), patch(
+            f"{MOD}.frappe.db.get_value", side_effect=[0, "PL"]
+        ):
             uo._apply_order_type_change(invoice, change, "T5")
         self.assertEqual(change["release"], ["TA1"])
 
@@ -70,9 +76,9 @@ class TestOrderTypeChange(TestCase):
                 "INV-1", "Dine In", {"custom_edit_order_type": 1}
             )
         invoice = frappe._dict(restaurant_table="TA1")
-        with patch(f"{MOD}.get_restaurant_and_menu_name", return_value=("Br", "Menu A", "Rest")), patch(
-            f"{MOD}.frappe.db.get_value", side_effect=["Tax", "PL"]
-        ):
+        with patch(f"{MOD}.get_restaurant_and_menu_name", return_value=("Br", "Menu A", None)), patch(
+            f"{MOD}.get_branch_settings", return_value=_branch_tax("Tax")
+        ), patch(f"{MOD}.frappe.db.get_value", side_effect=["PL"]):
             uo._apply_order_type_change(invoice, change, "TA1")
         self.assertEqual(change["release"], [])
 
@@ -115,14 +121,15 @@ class TestOrderTypeChange(TestCase):
                 uo._apply_order_type_change(frappe._dict(), change, "T1")
 
         invoice = frappe._dict()
-        # occupied flag, then restaurant tax template, then table-menu price list
+        # occupied flag, then table-menu price list; tax template from the table's Branch
         with patch(f"{MOD}._open_invoice_names_for_table", return_value=set()), patch(
-            f"{MOD}.get_restaurant_and_menu_name", return_value=("Br", "Menu A", "Rest")
-        ), patch(
+            f"{MOD}.get_restaurant_and_menu_name", return_value=("Br", "Menu A", None)
+        ), patch(f"{MOD}.get_branch_settings", return_value=_branch_tax("Tax Template")) as settings, patch(
             f"{MOD}.frappe.db.get_value",
-            side_effect=[0, "Tax Template", "Table Price List"],
+            side_effect=[0, "Table Price List"],
         ):
             self.assertEqual(uo._apply_order_type_change(invoice, change, "T1"), "T1")
+        settings.assert_called_once_with("Br")
         self.assertEqual(invoice.restaurant_table, "T1")
         self.assertEqual(invoice.taxes_and_charges, "Tax Template")
         self.assertEqual(invoice.selling_price_list, "Table Price List")

@@ -33,6 +33,8 @@ class TestExcludeProductionUnitsKotPrint(FrappeTestCase):
 				return [_row("unit-printer")]
 			if parenttype == "URY Room":
 				return [_row(p) for p in room_printers]
+			if parenttype == "POS Profile":
+				return [_row("pos-printer")]
 			return []
 
 		def exists(doctype, filters=None, *args, **kwargs):
@@ -46,7 +48,6 @@ class TestExcludeProductionUnitsKotPrint(FrappeTestCase):
 			return doc
 
 		with (
-			patch("frappe.db.get_all", return_value=[_row("pos-printer")]),
 			patch("frappe.get_all", side_effect=get_all),
 			patch("frappe.db.exists", side_effect=exists),
 			patch("frappe.db.get_value", return_value="Test Room"),

@@ -3,6 +3,7 @@ from typing import Optional
 
 import frappe
 from frappe.utils import now_datetime
+from rq.timeouts import BaseTimeoutException
 from frappe.www.printview import validate_print_permission
 
 from ury.ury.printing.finalizer import finalize_print_job
@@ -182,6 +183,8 @@ def submit_and_monitor_print_job(
         cups.setServer(print_settings.server_ip)
         cups.setPort(print_settings.port)
         conn = cups.Connection()
+    except BaseTimeoutException:
+        raise
     except Exception as e:
         return _fail_print_job(metadata, "CUPS_CONNECT", e)
 
@@ -194,6 +197,8 @@ def submit_and_monitor_print_job(
             no_letterhead=no_letterhead,
             as_pdf=True,
         )
+    except BaseTimeoutException:
+        raise
     except Exception as e:
         return _fail_print_job(metadata, "PDF_RENDER", e)
 
@@ -207,6 +212,8 @@ def submit_and_monitor_print_job(
         print_count = max(1, int(copies or 1))
         for _ in range(print_count):
             cups_job_id = conn.printFile(print_settings.printer_name, file_path, name, {})
+    except BaseTimeoutException:
+        raise
     except Exception as e:
         return _fail_print_job(metadata, "CUPS_SUBMIT", e)
 

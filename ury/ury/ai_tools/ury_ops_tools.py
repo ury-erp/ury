@@ -92,7 +92,7 @@ def _currency(company):
 @llm_sized
 def get_org_structure(company=None):
 	"""Companies (legal entities, with parent group and currency) → branches
-	(outlets) → restaurant/brand, active menu, POS profile and the
+	(outlets) → active menu, POS profile and the
 	warehouses each outlet draws stock from, plus central/transit stores."""
 	require_manager()
 	companies = frappe.get_all(
@@ -105,12 +105,13 @@ def get_org_structure(company=None):
 	for c in companies:
 		branches = []
 		for b in frappe.get_all("Branch", filters={"company": c.name}, pluck="name", order_by="name"):
-			rest = frappe.db.get_value("URY Restaurant", {"branch": b}, ["name", "active_menu"], as_dict=True) or {}
+			active_menu = frappe.db.get_value("Branch", b, "custom_active_menu")
 			branches.append(
 				{
 					"branch": b,
-					"restaurant": rest.get("name"),
-					"active_menu": rest.get("active_menu"),
+					# `restaurant` key kept for API compatibility; it now carries the branch name.
+					"restaurant": b,
+					"active_menu": active_menu,
 					"pos_profiles": frappe.get_all("POS Profile", filters={"branch": b, "disabled": 0}, pluck="name"),
 					"production_departments": frappe.get_all(
 						"URY Production Department",
@@ -142,7 +143,7 @@ def get_org_structure(company=None):
 	return {
 		"companies": out,
 		"item_brands": brands,
-		"note": "Each branch has its own URY Restaurant (brand/outlet), menu and warehouses; companies are separate legal entities with their own currency and books.",
+		"note": "Each branch is an outlet with its own menu and warehouses; companies are separate legal entities with their own currency and books.",
 	}
 
 

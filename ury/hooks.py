@@ -130,7 +130,6 @@ ury_demo_master_doctypes = [
     "URY Menu Course",
     "URY Menu",
     "URY Room",
-    "URY Restaurant",
     "URY Table",
     "Product Bundle",
     "POS Profile",
@@ -223,6 +222,7 @@ override_doctype_class = {
 	"POS Invoice Merge Log": "ury.ury.class_overrides.pos_invoice_merge_log.CustomPOSInvoiceMergeLog",
 	"Network Printer Settings": "ury.ury.printing.custom_network_printer_settings.CustomNetworkPrinterSettings",
 	"POS Invoice": "ury.ury.class_overrides.pos_invoice.CustomPOSInvoice",
+	"Sales Invoice": "ury.ury.class_overrides.sales_invoice.CustomSalesInvoice",
 	"Report": "ury.ury.class_overrides.report.CustomReport",
 }
 
@@ -344,7 +344,23 @@ doc_events = {
     "AI Provider": {"on_update": "ury.ury.ai_tools.agent_seeding.on_ai_provider_update"},
     "Stock Reconciliation": {"validate": "ury.ury.utils.stock_reconciliation_guards.validate"},
     "Customer": {"validate": "ury.ury.hooks.ury_customer.validate"},
-    "BOM": {"before_validate": "ury.ury.hooks.ury_bom.apply_yield_back_calculation"},
+    "BOM": {
+        "before_validate": "ury.ury.hooks.ury_bom.apply_yield_back_calculation",
+        # Redis recipe cache (ury_recipe_cache): a submitted BOM only goes
+        # stale when it is cancelled or deactivated.
+        "on_cancel": "ury.ury.api.ury_recipe_cache.on_bom_cancel",
+        "on_update_after_submit": "ury.ury.api.ury_recipe_cache.on_bom_update_after_submit",
+    },
+    # Replace BOM rewrites submitted parent BOMs without BOM doc events.
+    "BOM Update Log": {"on_change": "ury.ury.api.ury_recipe_cache.on_bom_update_log_change"},
+    "Product Bundle": {
+        "on_update": "ury.ury.api.ury_recipe_cache.on_product_bundle_change",
+        "on_trash": "ury.ury.api.ury_recipe_cache.on_product_bundle_change",
+    },
+    "URY Item Production Configuration": {
+        "on_update": "ury.ury.api.ury_recipe_cache.on_production_config_change",
+        "on_trash": "ury.ury.api.ury_recipe_cache.on_production_config_change",
+    },
     "Stock Entry": {
         "validate": "ury.ury.api.ury_manufacture_enforcement.validate_manufacture_requires_work_order",
     },
@@ -635,6 +651,7 @@ fixtures = [
                     "POS Profile-qz_host",
                     "POS Profile-section_break_tjhrm",
                     "POS Profile-transfer_role_permissions",
+                    "POS Profile-role_allowed_for_table_transfer",
                     "POS Profile-role_allowed_for_billing",
                     "POS Profile-column_break_bvzw2",
                     "POS Profile-role_restricted_for_table_order",
@@ -647,7 +664,6 @@ fixtures = [
                     "POS Profile-show_image",
                     "POS Profile-custom_daily_pos_close",
                     "POS Profile-validate_outdated_pos_opening",
-                    "POS Profile-custom_checklist_items",
                     "POS Profile-section_break_wp1tv",
                     "POS Profile-dependent_checklist",
                     "POS Profile-paid_limit",
@@ -669,6 +685,17 @@ fixtures = [
                     "Branch-custom_grace_period",
                     "Branch-custom_avg_table_time_last_day",
                     "Branch-custom_avg_table_time_last_week",
+                    "Branch-custom_restaurant_details_section",
+                    "Branch-custom_invoice_series_prefix",
+                    "Branch-custom_aggregator_series_prefix",
+                    "Branch-custom_active_menu",
+                    "Branch-custom_default_tax_template",
+                    "Branch-custom_column_break_restaurant",
+                    "Branch-custom_default_room",
+                    "Branch-custom_room_wise_menu",
+                    "Branch-custom_menu_for_room",
+                    "Branch-custom_order_type_wise_menu",
+                    "Branch-custom_order_type_menu",
                     "Price List-restaurant_menu",
                     "POS Profile-custom_enable_discount",
                     "POS Invoice-custom_comments",
@@ -748,6 +775,7 @@ fixtures = [
                     "Stock Entry-branch",
                     "Stock Entry-custom_ury_posting_intent",
                     "POS Profile-cash_discount_account",
+                    "Sales Invoice-ury_pos_discount_account",
                     "Sales Invoice-cash_discount_journal_entry",
                     "POS Profile-validate_stock_correction",
                     "POS Profile-validate_daily_p_and_l",

@@ -272,17 +272,29 @@ export async function getBillPrintCopies(orderId: string): Promise<number> {
   }
 }
 
+/**
+ * Throws when a network print response reports a failure.
+ *
+ * The server returns either a plain status string ("Success") or a result
+ * object such as `{ status: "Success", cups_job_id, ... }` /
+ * `{ status: "Failure", message }`. Success objects carry no `message`, so the
+ * status field decides; the message is only used to describe a failure.
+ */
 export function assertNetworkPrintSuccess(result: unknown): void {
-  const text =
-    typeof result === 'string'
-      ? result
-      : result && typeof result === 'object' && 'message' in result
-        ? String((result as { message?: unknown }).message ?? '')
-        : result == null
-          ? 'Success'
-          : String(result);
-  if (!text || text === 'Success') return;
-  throw new Error(text);
+  if (result == null) return;
+  if (typeof result === 'string') {
+    if (!result || result === 'Success') return;
+    throw new Error(result);
+  }
+  if (typeof result === 'object') {
+    const { status, message } = result as { status?: unknown; message?: unknown };
+    if (status === 'Success') return;
+    const text = typeof message === 'string' ? message : '';
+    // Legacy `{ message }` envelope with no status: empty or "Success" is fine.
+    if (status === undefined && message !== undefined && (!text || text === 'Success')) return;
+    throw new Error(text || (typeof status === 'string' ? status : '') || 'Print failed');
+  }
+  throw new Error(String(result));
 }
 
 export const MERGED_POS_INVOICE_PRINT_FORMAT = 'Merged POS Invoice Format';

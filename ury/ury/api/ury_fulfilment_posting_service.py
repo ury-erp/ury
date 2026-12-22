@@ -52,7 +52,7 @@ from ury.ury.api.ury_reservation_service import (
 	group_reserved_top_level_qty,
 )
 from ury.ury.api.ury_kot_execution_service import READY, SERVED
-from ury.ury.api.ury_bom_compiler import publish_component_stock_fanout
+from ury.ury.api.ury_bom_compiler import publish_component_stock_change
 from ury.ury.api.ury_feature_flags import is_pos_stock_authority_flag_enabled, ITEM_EXECUTION_DOCTYPE
 
 
@@ -930,6 +930,18 @@ def create_or_get_posting_intent_for_ready(execution_doc, actor=None):
 
 	_authorize_posting(actor, execution_doc)
 
+	# One Item Group on several units puts the item on several KOTs; only the
+	# production owner's line posts, so the item is manufactured once.
+	if not _is_production_owner_line(execution_doc):
+		return {
+			"name": None,
+			"status": "SKIPPED_NOT_PRODUCTION_OWNER",
+			"production_policy": None,
+			"idempotency_key": None,
+			"erpnext_stock_entry": None,
+			"idempotent_replay": False,
+		}
+
 	# Always Available items hold no reservation by design. MTO ones are
 	# built from the BOM instead; every other AA policy posts nothing.
 	aa_plan = _always_available_plan(execution_doc)
@@ -1040,6 +1052,16 @@ def create_or_get_posting_intent_for_ready(execution_doc, actor=None):
 	with _service_mutation():
 		doc.insert(ignore_permissions=False)
 	return _intent_result(doc.as_dict(), idempotent=False)
+
+
+def _is_production_owner_line(execution_doc):
+	from ury.ury.api.ury_kot_routing import is_production_owner
+
+	kot = frappe.db.get_value(KOT_DOCTYPE, execution_doc.get("kot"), ["production", "branch"], as_dict=True)
+	if not isinstance(kot, dict) or not kot.get("production"):
+		return True
+	item_code = frappe.db.get_value(KOT_ITEM_DOCTYPE, execution_doc.get("kot_item"), "item")
+	return is_production_owner(kot.get("production"), item_code, kot.get("branch") or execution_doc.get("branch"))
 
 
 def enqueue_posting_intent(intent_name):
@@ -1660,7 +1682,7 @@ def process_posting_intent(intent_name):
 				intent.save(ignore_permissions=False)
 			return _intent_result(intent.as_dict(), idempotent=False)
 
-		# Emit realtime events (cheap component-level + rich fan-out) for each
+		# Emit realtime events (component stock event + menu availability update) for each
 		# distinct component_item in the stock entry.
 		# Wrap in try/except so a socketio failure never breaks the posting transaction.
 		seen = set()
@@ -1672,7 +1694,7 @@ def process_posting_intent(intent_name):
 			key = (component_item, warehouse)
 			if key not in seen:
 				try:
-					publish_component_stock_fanout(
+					publish_component_stock_change(
 						component_item,
 						warehouse,
 						payload.get("company"),
@@ -1683,7 +1705,7 @@ def process_posting_intent(intent_name):
 				except Exception:
 					# Failure to publish is best-effort, fire-and-forget.
 					frappe.logger("ury_fulfilment_posting_service").exception(
-						"Failed to publish realtime fan-out for component {0}".format(component_item)
+						"Failed to publish menu availability update for component {0}".format(component_item)
 					)
 				seen.add(key)
 

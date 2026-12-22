@@ -1,0 +1,56 @@
+# Copyright (c) 2026, Tridz Technologies Pvt. Ltd. and contributors
+# See license.txt
+
+"""Deferred menu availability update job."""
+
+from unittest.mock import patch
+
+import frappe
+from frappe.tests.utils import FrappeTestCase
+
+from ury.ury.api import ury_bom_compiler as bc
+
+BC = "ury.ury.api.ury_bom_compiler"
+
+
+class TestDeferredMenuAvailabilityJob(FrappeTestCase):
+	def test_job_resolves_departments_once_and_dedupes_events(self):
+		index = {
+			"FLOUR": [{"top_level_item": "MENU-A"}, {"top_level_item": "MENU-B"}],
+			"SUGAR": [{"top_level_item": "MENU-A"}],
+			"SALT": [],
+		}
+		groups = [
+			{
+				"branch": "Branch A",
+				"company": "Company A",
+				"components": [
+					["FLOUR", None, "MENU-A"],
+					["FLOUR", None, "MENU-B"],
+					["SUGAR", None, "MENU-A"],
+					["SALT", None, "MENU-A"],
+				],
+			}
+		]
+		with patch(f"{BC}._branch_made_to_order_component_index", return_value=index) as mock_index, patch(
+			f"{BC}._departments_by_item", return_value={"MENU-A": "Kitchen", "MENU-B": "Kitchen"}
+		) as mock_departments, patch(f"{BC}.frappe.publish_realtime") as publish:
+			bc.publish_pending_menu_availability_updates(groups)
+
+		mock_index.assert_called_once_with("Branch A", "Company A")
+		mock_departments.assert_called_once()
+		payloads = [c.args[1] for c in publish.call_args_list]
+		self.assertEqual(
+			[(p["component_item"], p["department"], p["affected_items"]) for p in payloads],
+			[("FLOUR", "Kitchen", ["MENU-A", "MENU-B"]), ("SUGAR", "Kitchen", ["MENU-A"])],
+		)
+		self.assertTrue(all(c.args[0] == "menu_availability_update_Branch A" for c in publish.call_args_list))
+
+	def test_departments_by_item_is_one_query(self):
+		with patch(
+			f"{BC}.frappe.get_all",
+			return_value=[frappe._dict(item="MENU-A", department="Kitchen"), frappe._dict(item="MENU-A", department="Bar")],
+		) as get_all:
+			self.assertEqual(bc._departments_by_item("Branch A", ["MENU-A", "MENU-B", "MENU-A"]), {"MENU-A": "Kitchen"})
+		get_all.assert_called_once()
+		self.assertEqual(bc._departments_by_item("Branch A", []), {})

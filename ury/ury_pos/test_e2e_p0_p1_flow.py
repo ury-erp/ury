@@ -14,7 +14,6 @@ actually exercised, not bypassed via Administrator.
 """
 
 import json
-from datetime import date
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
@@ -33,10 +32,10 @@ TEST_COMPANY = "_Test Company"
 TEST_MODE_OF_PAYMENT = "Cash"
 TEST_BRANCH = "_Test E2E P0P1 Branch"
 TEST_ROOM = "_Test E2E P0P1 Room"
-TEST_RESTAURANT = "_Test E2E P0P1 Restaurant"
 TEST_POS_PROFILE = "_Test E2E P0P1 POS Profile"
 TEST_USER_EMAIL = "e2e_p0_p1_cashier@example.com"
-CHECKLIST_ITEM_LABEL = "Cash Drawer Verified"
+CHECKLIST_GOAL = "_Test E2E P0P1 Opening Goal"
+CHECKLIST_OBJECTIVES = ("Cash Drawer Verified", "Printer Paper Checked")
 
 
 class TestP0P1EndToEndFlow(FrappeTestCase):
@@ -52,7 +51,7 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
 
         self.cashier = self._make_cashier_user()
         self.branch = self._make_branch()
-        self.restaurant = self._make_restaurant()
+        self.room = self._make_room()
         self.pos_profile = self._make_pos_profile()
         self.opening_entry = self._make_pos_opening_entry()
 
@@ -80,7 +79,7 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
         # "URY Cashier" is the real cashier role (see
         # patches/v2_0/default_permissions.py) with read/create/submit on
         # POS Opening Entry, read/write on POS Invoice, and read/create on
-        # URY POS Checklist Log / URY KOT Error Log. Deliberately NOT
+        # Quality Review / URY KOT Error Log. Deliberately NOT
         # System Manager / URY Manager, since those are the supervisor
         # roles the branch-scoping in each API function special-cases.
         if "URY Cashier" not in frappe.get_roles(user.name):
@@ -118,12 +117,12 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
             branch = make_branch(branch=TEST_BRANCH, user=[{"user": self.cashier.name}])
         return branch
 
-    def _make_restaurant(self):
-        # POS Opening Entry has mandatory custom fields "branch" and
-        # "restaurant" (fixtures/custom_field.json), and URY Restaurant in
-        # turn requires a "default_room" (URY Room), which requires a
-        # "branch". None of these are populated automatically outside the
-        # desk form's fetch_from wiring, so they're created explicitly here.
+    def _make_room(self):
+        # POS Opening Entry has the mandatory custom field "branch"
+        # (fixtures/custom_field.json), which is not populated automatically
+        # outside the desk form's fetch_from wiring, so the Branch and its
+        # default room (URY Room, which requires a "branch") are created
+        # explicitly here. Restaurant settings live on Branch itself.
         if frappe.db.exists("URY Room", TEST_ROOM):
             room = frappe.get_doc("URY Room", TEST_ROOM)
         else:
@@ -132,27 +131,36 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
             )
             room.insert(ignore_permissions=True)
 
-        if frappe.db.exists("URY Restaurant", TEST_RESTAURANT):
-            restaurant = frappe.get_doc("URY Restaurant", TEST_RESTAURANT)
-        else:
-            restaurant = frappe.get_doc(
+        # The Branch restaurant-setting fields exist only after `bench migrate`.
+        if frappe.get_meta("Branch").has_field("custom_invoice_series_prefix"):
+            frappe.db.set_value(
+                "Branch",
+                self.branch.name,
                 {
-                    "doctype": "URY Restaurant",
-                    "name": TEST_RESTAURANT,
                     "company": TEST_COMPANY,
-                    "invoice_series_prefix": "E2EP0P1",
-                    "branch": self.branch.name,
-                    "default_room": room.name,
-                }
+                    "custom_invoice_series_prefix": "E2EP0P1",
+                    "custom_default_room": room.name,
+                },
             )
-            restaurant.insert(ignore_permissions=True)
-        return restaurant
+        return room
 
     def _make_pos_profile(self):
         if frappe.db.exists("POS Profile", TEST_POS_PROFILE):
             frappe.delete_doc(
                 "POS Profile", TEST_POS_PROFILE, ignore_permissions=True, force=1
             )
+
+        if not frappe.db.exists("Quality Goal", CHECKLIST_GOAL):
+            frappe.get_doc(
+                {
+                    "doctype": "Quality Goal",
+                    "goal": CHECKLIST_GOAL,
+                    "frequency": "Daily",
+                    "objectives": [
+                        {"objective": objective} for objective in CHECKLIST_OBJECTIVES
+                    ],
+                }
+            ).insert(ignore_permissions=True)
 
         pos_profile = frappe.get_doc(
             {
@@ -188,12 +196,11 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
                 "write_off_limit": 0,
                 "selling_price_list": "Standard Selling",
                 "branch": self.branch.name,
-                "restaurant": self.restaurant.name,
-                "custom_checklist_items": [
+                "dependent_checklist": [
                     {
-                        "item_label": CHECKLIST_ITEM_LABEL,
-                        "applies_to": "Opening",
-                        "is_mandatory": 1,
+                        "quality_checklist": CHECKLIST_GOAL,
+                        "select_2": "POS Opening Entry",
+                        "role": "URY Cashier",
                     }
                 ],
             }
@@ -214,7 +221,6 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
         # normally auto-populated by the desk form's fetch_from wiring;
         # set explicitly here since we insert directly via the API.
         entry.branch = self.branch.name
-        entry.restaurant = self.restaurant.name
         entry.set(
             "balance_details",
             [{"mode_of_payment": row.mode_of_payment} for row in self.pos_profile.payments],
@@ -228,10 +234,13 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
     def _cleanup(self):
         frappe.set_user("Administrator")
 
-        frappe.db.delete(
-            "URY POS Checklist Log",
-            {"pos_profile": TEST_POS_PROFILE, "shift_date": date.today()},
-        )
+        for review_name in frappe.get_all(
+            "Quality Review", filters={"goal": CHECKLIST_GOAL}, pluck="name"
+        ):
+            frappe.delete_doc("Quality Review", review_name, ignore_permissions=True, force=1)
+        if frappe.db.exists("Quality Goal", CHECKLIST_GOAL):
+            frappe.delete_doc("Quality Goal", CHECKLIST_GOAL, ignore_permissions=True, force=1)
+
         frappe.db.delete("URY KOT Error Log", {"pos_profile": TEST_POS_PROFILE})
 
         for name in frappe.get_all(
@@ -247,11 +256,6 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
         if frappe.db.exists("POS Profile", TEST_POS_PROFILE):
             frappe.delete_doc(
                 "POS Profile", TEST_POS_PROFILE, ignore_permissions=True, force=1
-            )
-
-        if frappe.db.exists("URY Restaurant", TEST_RESTAURANT):
-            frappe.delete_doc(
-                "URY Restaurant", TEST_RESTAURANT, ignore_permissions=True, force=1
             )
 
         if frappe.db.exists("URY Room", TEST_ROOM):
@@ -283,55 +287,74 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
         open_entry_names = [e["name"] for e in open_entries]
         self.assertIn(self.opening_entry.name, open_entry_names)
 
-        # 4. get_checklist: configured item appears, nothing submitted yet.
+        # 4. get_checklist: configured goal objectives appear, nothing submitted yet.
         checklist = get_checklist(pos_profile, "Opening")
         item_labels = [item["item_label"] for item in checklist["items"]]
-        self.assertIn(CHECKLIST_ITEM_LABEL, item_labels)
+        self.assertEqual(item_labels, list(CHECKLIST_OBJECTIVES))
         self.assertIsNone(checklist["log_name"])
         self.assertIsNone(checklist["log_status"])
 
-        # 5. submit_checklist with the mandatory item unchecked -> "In Progress".
-        unchecked_items = json.dumps(
-            [{"item_label": CHECKLIST_ITEM_LABEL, "is_checked": False, "remarks": ""}]
+        # 5. submit_checklist with only one objective answered -> "In Progress".
+        partial_items = json.dumps(
+            [
+                {
+                    "item_label": CHECKLIST_OBJECTIVES[0],
+                    "goal": CHECKLIST_GOAL,
+                    "status": "Passed",
+                    "remarks": "",
+                },
+                {
+                    "item_label": CHECKLIST_OBJECTIVES[1],
+                    "goal": CHECKLIST_GOAL,
+                    "is_checked": False,
+                    "remarks": "",
+                },
+            ]
         )
         first_submit = submit_checklist(
             pos_profile,
             "Opening",
-            unchecked_items,
+            partial_items,
             pos_opening_entry=self.opening_entry.name,
         )
         self.assertEqual(first_submit["status"], "In Progress")
-        log_name = first_submit["name"]
 
-        # 6. get_checklist again -> resumes the SAME log, status "In Progress".
+        # 6. get_checklist again -> resumes with only the unanswered objective.
         checklist_resumed = get_checklist(pos_profile, "Opening")
-        self.assertEqual(checklist_resumed["log_name"], log_name)
-        self.assertEqual(checklist_resumed["log_status"], "In Progress")
+        self.assertIsNone(checklist_resumed["log_name"])
+        self.assertIsNone(checklist_resumed["log_status"])
+        self.assertEqual(
+            [item["item_label"] for item in checklist_resumed["items"]],
+            [CHECKLIST_OBJECTIVES[1]],
+        )
 
-        # 7. submit_checklist again with the item checked -> "Complete".
-        checked_items = json.dumps(
-            [{"item_label": CHECKLIST_ITEM_LABEL, "is_checked": True, "remarks": ""}]
+        # 7. submit_checklist again with the remaining objective answered -> "Complete".
+        remaining_items = json.dumps(
+            [
+                {
+                    "item_label": CHECKLIST_OBJECTIVES[1],
+                    "goal": CHECKLIST_GOAL,
+                    "status": "Passed",
+                    "remarks": "",
+                }
+            ]
         )
         second_submit = submit_checklist(
             pos_profile,
             "Opening",
-            checked_items,
+            remaining_items,
             pos_opening_entry=self.opening_entry.name,
         )
         self.assertEqual(second_submit["status"], "Complete")
-        self.assertEqual(second_submit["name"], log_name)
 
         # 8. get_checklist a third time -> log_status == "Complete".
-        # Regression test: get_checklist previously only ever reported
-        # "In Progress" (or nothing) and never surfaced a completed log's
-        # true status. This is the exact bug fixed alongside this flow.
         checklist_completed = get_checklist(pos_profile, "Opening")
-        self.assertEqual(checklist_completed["log_name"], log_name)
+        self.assertEqual(checklist_completed["items"], [])
         self.assertEqual(
             checklist_completed["log_status"],
             "Complete",
-            "Regression: get_checklist must report the log's true status "
-            "('Complete'), not just 'In Progress' or None.",
+            "Regression: get_checklist must report 'Complete' once every "
+            "objective on the user's Quality Review has an explicit result.",
         )
 
         # 9. get_kot_errors: branch-scoping must not crash for this profile,

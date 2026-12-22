@@ -94,6 +94,7 @@ vi.mock("@ury/core", async () => {
     ...actual,
     formatCurrency: (amount: number) => `Rs. ${amount}`,
     canCaptainTransfer: vi.fn(() => false),
+    canTableTransfer: vi.fn(() => true),
     isUserRestrictedFromTableOrders: vi.fn(() => false),
     subscribeTableOccupancy: (...args: unknown[]) => subscribeTableOccupancyMock(...args),
   };
@@ -354,7 +355,6 @@ describe("Table View", () => {
         name: "T1",
         occupied: 1,
         latest_invoice_time: "11:32:10",
-        restaurant: "URY",
         restaurant_room: "Main Hall",
         branch: "Kozhikode",
         disabled: 0,

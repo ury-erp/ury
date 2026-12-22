@@ -6,7 +6,6 @@ TABLE_OCCUPANCY_FIELDS = [
 	"name",
 	"occupied",
 	"latest_invoice_time",
-	"restaurant",
 	"restaurant_room",
 	"branch",
 	"disabled",

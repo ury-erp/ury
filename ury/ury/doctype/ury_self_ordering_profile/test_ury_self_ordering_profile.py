@@ -11,7 +11,7 @@ had no reference anywhere else in the suite. This is the entry point for
 the entire self-ordering feature's token security and was confirmed a
 genuine gap, not covered elsewhere.
 
-`restaurant`/`pos_profile` are mandatory Links but are irrelevant to what
+`branch`/`pos_profile` are mandatory Links but are irrelevant to what
 this file verifies (the secret-generation hook, not the ordering-profile's
 relationship graph) -- bypassed via `ignore_mandatory`, matching the same
 scope trade-off used in the payment-terminal-transaction test in this

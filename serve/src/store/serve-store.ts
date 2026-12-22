@@ -144,6 +144,8 @@ interface ServeState {
   selectedCategory: string
   selectedTable: string | null
   selectedRoom: string | null
+  /** Room tab last chosen on the Tables page; survives Tables remounts. */
+  lastBrowsedRoom: string | null
   draftTable: string | null
   searchQuery: string
   selectedCustomer: Customer | null
@@ -185,6 +187,7 @@ interface ServeState {
   setSearchQuery: (query: string) => void
   setSelectedCustomer: (customer: Customer | null) => void
   setSelectedTable: (table: string | null, room: string | null, doNotLoadOrder?: boolean) => void
+  setLastBrowsedRoom: (room: string | null) => void
   setSelectedOrderType: (type: OrderType) => void
   /** Preselect the profile's default customer for the current order type (new, non-manual orders only). */
   applyAutoCustomer: () => void
@@ -258,6 +261,7 @@ export const useServeStore = create<ServeState>((set, get) => ({
   selectedCategory: '',
   selectedTable: null,
   selectedRoom: null,
+  lastBrowsedRoom: null,
   draftTable: null,
   searchQuery: '',
   selectedCustomer: null,
@@ -404,6 +408,8 @@ export const useServeStore = create<ServeState>((set, get) => ({
     const followDefault = !isUpdatingOrder && customerSource === 'auto'
     set({
       selectedOrderType: type,
+      // A new order of another type starts a fresh menu; an invoice being edited keeps its search.
+      ...(isUpdatingOrder ? {} : { searchQuery: '' }),
       ...(followDefault ? { selectedCustomer: resolveCustomerFor(type, posProfile) } : {}),
     })
     void get().fetchMenuItems()
@@ -417,9 +423,12 @@ export const useServeStore = create<ServeState>((set, get) => ({
   setSelectedTable: (table, room, doNotLoadOrder = false) => {
     const { isUpdatingOrder, customerSource, posProfile } = get()
     const followDefault = !!table && !isUpdatingOrder && customerSource === 'auto'
+    const tableChanged = table !== get().selectedTable
     set({
       selectedTable: table,
       selectedRoom: room,
+      // A different table is a new order context: drop the previous menu search.
+      ...(tableChanged ? { searchQuery: '' } : {}),
       ...(table ? { selectedOrderType: DINE_IN } : {}),
       ...(followDefault ? { selectedCustomer: resolveDefaultCustomer(DINE_IN, posProfile) } : {}),
     })
@@ -428,6 +437,8 @@ export const useServeStore = create<ServeState>((set, get) => ({
     }
     if (room) void get().fetchMenuItems()
   },
+
+  setLastBrowsedRoom: (room) => set({ lastBrowsedRoom: room }),
 
   startTakeaway: () => get().startTableless(TAKEAWAY),
   startDelivery: () => get().startTableless(DELIVERY),
@@ -449,6 +460,7 @@ export const useServeStore = create<ServeState>((set, get) => ({
       selectedRoom: null,
       ...(freshEntry
         ? {
+            searchQuery: '',
             selectedCustomer: resolveCustomerFor(type, state.posProfile),
             customerSource: 'auto' as CustomerSource,
           }
@@ -577,6 +589,7 @@ export const useServeStore = create<ServeState>((set, get) => ({
       noOfPax: 1,
       lastModifiedTime: null,
       orderComment: '',
+      searchQuery: '',
       draftTable: null,
       draftBaseline: null,
     })
@@ -593,6 +606,7 @@ export const useServeStore = create<ServeState>((set, get) => ({
       noOfPax: 1,
       lastModifiedTime: null,
       orderComment: '',
+      searchQuery: '',
       draftTable: null,
       tableOrder: null,
       draftBaseline: null,
@@ -633,6 +647,7 @@ export const useServeStore = create<ServeState>((set, get) => ({
       noOfPax: 1,
       lastModifiedTime: null,
       selectedOrderType: DEFAULT_ORDER_TYPE,
+      searchQuery: '',
       draftTable: null,
       draftBaseline: null,
     })

@@ -15,6 +15,27 @@ from frappe.tests.utils import FrappeTestCase
 real_frappe = frappe
 frappe_dict = frappe._dict
 
+
+def _get_all_stub(courses=None, kot_items=None):
+    """frappe.get_all stand-in for the batched KOT lookups.
+
+    `courses`: {item_code: course} for `URY Menu Item`.
+    `kot_items`: {kot_name: [{"item", "reservation_line_key"}]} for `URY KOT Items`.
+    """
+
+    def get_all(doctype, filters=None, fields=None, **kwargs):
+        if doctype == "URY Menu Item":
+            return [frappe_dict(item=item, course=course) for item, course in (courses or {}).items()]
+        if doctype == "URY KOT Items":
+            return [
+                frappe_dict(parent=kot, **row)
+                for kot, rows in (kot_items or {}).items()
+                for row in rows
+            ]
+        return []
+
+    return get_all
+
 from ury.ury.api.ury_kot_generate import (
     load_json,
     create_order_items,
@@ -301,13 +322,14 @@ class TestCreateKotDoc(FrappeTestCase):
     # test here so no callback is registered on the real db connection, and
     # each test asserts the job is enqueued for the new KOT.
     @patch(f"{MODULE}.frappe.enqueue")
+    @patch(f"{MODULE}.get_branch_room_menu", return_value="MENU-1")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_value")
     def test_create_kot_doc_with_table(
-        self, mock_db_get_value, mock_get_doc, mock_enqueue
+        self, mock_db_get_value, mock_get_doc, mock_room_menu, mock_enqueue
     ):
         """Test creating a KOT document with a restaurant table: branch/menu
-        is derived from the table's room/restaurant, never from getBranch()
+        is derived from the table's room/branch, never from getBranch()
         (removed -- see the comment in create_kot_doc for why session-branch
         lookups are wrong for no-table orders; the with-table path never
         used getBranch in the first place)."""
@@ -325,36 +347,44 @@ class TestCreateKotDoc(FrappeTestCase):
 
         mock_db_get_value.side_effect = [
             "Room-1",  # room from table
-            "Restaurant-1",  # restaurant from table
-            "MENU-1",  # menu from room
-            "Appetizer",  # course for the single item
+            "Branch-1",  # branch from table
         ]
 
         items = [{"item_code": "ITEM-001", "item_name": "Biryani", "qty": 2, "comments": ""}]
 
-        result = create_kot_doc(
-            "INV-001",
-            "John Doe",
-            "TABLE-1",
-            items,
-            "New Order",
-            "Table is busy",
-            "POS-PROF-1",
-            "KOT-",
-            "UNIT-1",
-        )
+        # Courses for all lines come from one URY Menu Item query.
+        with patch(
+            f"{MODULE}.frappe.get_all", side_effect=_get_all_stub(courses={"ITEM-001": "Appetizer"})
+        ) as mock_get_all:
+            result = create_kot_doc(
+                "INV-001",
+                "John Doe",
+                "TABLE-1",
+                items,
+                "New Order",
+                "Table is busy",
+                "POS-PROF-1",
+                "KOT-",
+                "UNIT-1",
+            )
 
         self.assertEqual(result, "KOT-001")
+        # Menu resolved by the table's branch and room (Menu for Room row).
+        mock_room_menu.assert_called_once_with("Branch-1", "Room-1")
+        mock_get_all.assert_called_once()
+        self.assertEqual(mock_get_all.call_args.kwargs["filters"]["parent"], "MENU-1")
         mock_kot_doc.append.assert_called_once()
+        self.assertEqual(mock_kot_doc.append.call_args[0][1]["course"], "Appetizer")
         mock_kot_doc.insert.assert_called_once()
         mock_kot_doc.submit.assert_called_once()
         self._assert_production_job_enqueued(mock_enqueue, "KOT-001")
 
     @patch(f"{MODULE}.frappe.enqueue")
+    @patch(f"{MODULE}.get_branch_menu", return_value="MENU-1")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_value")
     def test_create_kot_doc_without_table(
-        self, mock_db_get_value, mock_get_doc, mock_enqueue
+        self, mock_db_get_value, mock_get_doc, mock_branch_menu, mock_enqueue
     ):
         """Test creating a KOT document without a restaurant table (takeaway):
         menu is derived from the INVOICE's own branch (pos_invoice.branch),
@@ -372,37 +402,41 @@ class TestCreateKotDoc(FrappeTestCase):
         mock_kot_doc.name = "KOT-002"
         mock_get_doc.side_effect = [pos_invoice, mock_kot_doc]
 
-        mock_db_get_value.side_effect = [
-            "MENU-1",  # active menu from the invoice's branch
-            "Appetizer",  # course for the single item
-        ]
+        mock_db_get_value.side_effect = []
 
         items = [{"item_code": "ITEM-002", "item_name": "Pizza", "qty": 1, "comments": ""}]
 
-        result = create_kot_doc(
-            "INV-002",
-            "Jane Doe",
-            None,
-            items,
-            "New Order",
-            "",
-            "POS-PROF-1",
-            "KOT-",
-            "UNIT-2",
-        )
+        with patch(
+            f"{MODULE}.frappe.get_all", side_effect=_get_all_stub(courses={"ITEM-002": "Appetizer"})
+        ) as mock_get_all:
+            result = create_kot_doc(
+                "INV-002",
+                "Jane Doe",
+                None,
+                items,
+                "New Order",
+                "",
+                "POS-PROF-1",
+                "KOT-",
+                "UNIT-2",
+            )
 
         self.assertEqual(result, "KOT-002")
+        # Menu comes from the invoice's own branch (Branch default menu).
+        mock_branch_menu.assert_called_once_with("Branch-1")
+        self.assertEqual(mock_get_all.call_args.kwargs["filters"]["parent"], "MENU-1")
         self._assert_production_job_enqueued(mock_enqueue, "KOT-002")
 
 
 class TestCreateCancelKotDoc(FrappeTestCase):
     """Tests for create_cancel_kot_doc function."""
 
+    @patch(f"{MODULE}.get_branch_room_menu", return_value="MENU-1")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_value")
     @patch(f"{MODULE}.frappe.db.get_list")
     def test_create_cancel_kot_doc_success(
-        self, mock_db_get_list, mock_db_get_value, mock_get_doc
+        self, mock_db_get_list, mock_db_get_value, mock_get_doc, mock_room_menu
     ):
         """Test successfully creating a cancel KOT document. Branch/menu is
         derived from the table (with-table path never used getBranch); no
@@ -412,25 +446,19 @@ class TestCreateCancelKotDoc(FrappeTestCase):
             {"custom_ury_order_number": "ORD-123", "order_type": "Dine In", "custom_aggregator_id": None}
         )
 
-        # The one original KOT this cancel item belongs to.
-        original_kot_item = frappe_dict({"item": "ITEM-001", "reservation_line_key": None})
-        original_kot_doc = MagicMock()
-        original_kot_doc.name = "KOT-001"
-        original_kot_doc.kot_items = [original_kot_item]
-
         mock_kot_ref = MagicMock()
         mock_kot_ref.name = "KOT-001"
         mock_db_get_list.return_value = [mock_kot_ref]
 
         mock_cancel_doc = MagicMock()
         mock_cancel_doc.name = "CNCL-KOT-001"
-        mock_get_doc.side_effect = [pos_invoice, original_kot_doc, mock_cancel_doc]
+        # Original KOT lines are read with one URY KOT Items query, not one
+        # KOT document load per cancel item.
+        mock_get_doc.side_effect = [pos_invoice, mock_cancel_doc]
 
         mock_db_get_value.side_effect = [
             "Room-1",  # room
-            "Restaurant-1",  # restaurant
-            "MENU-1",  # menu
-            "Appetizer",  # course
+            "Branch-1",  # branch
         ]
 
         cancel_items = [
@@ -440,20 +468,28 @@ class TestCreateCancelKotDoc(FrappeTestCase):
             {"item_code": "ITEM-001", "qty": 2}
         ]
 
-        result = create_cancel_kot_doc(
-            "INV-001",
-            "TABLE-1",
-            cancel_items,
-            "Partially cancelled",
-            "John Doe",
-            "",
-            "POS-PROF-1",
-            "CNCL-KOT-",
-            invoice_items,
-            "UNIT-1",
+        stub = _get_all_stub(
+            courses={"ITEM-001": "Appetizer"},
+            kot_items={"KOT-001": [{"item": "ITEM-001", "reservation_line_key": None}]},
         )
+        with patch(f"{MODULE}.frappe.get_all", side_effect=stub):
+            result = create_cancel_kot_doc(
+                "INV-001",
+                "TABLE-1",
+                cancel_items,
+                "Partially cancelled",
+                "John Doe",
+                "",
+                "POS-PROF-1",
+                "CNCL-KOT-",
+                invoice_items,
+                "UNIT-1",
+            )
 
         self.assertEqual(result, "CNCL-KOT-001")
+        mock_room_menu.assert_called_once_with("Branch-1", "Room-1")
+        self.assertEqual(mock_get_doc.call_args_list[1][0][0]["original_kot"], "KOT-001")
+        self.assertEqual(mock_cancel_doc.append.call_args[0][1]["course"], "Appetizer")
         mock_cancel_doc.insert.assert_called_once()
         mock_cancel_doc.submit.assert_called_once()
 
@@ -465,8 +501,8 @@ class TestProcessItemsForKot(FrappeTestCase):
     1. The resolver is called for each item with correct company/branch
     2. Items are grouped by resolved production units
     3. One KOT is created per production unit
-    4. RoutingErrors are handled gracefully (not breaking the batch)
-    5. Legacy behavior is preserved for unmapped items (skip silently)
+    4. A RoutingError (missing item code or branch) fails the batch
+    5. Items in no production unit get no KOT and a warning
     """
 
     def _make_pos_profile(self, branch="Main Branch", company="URY Co"):
@@ -489,13 +525,12 @@ class TestProcessItemsForKot(FrappeTestCase):
             )
         return items
 
-    @patch(f"{MODULE}.resolve_production_context")
     @patch(f"{MODULE}.create_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_all")
     def test_items_routed_via_resolver_to_correct_production_units(
-        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot, mock_context
+        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot
     ):
         """Verify resolver is called and items grouped correctly by production unit."""
         # Setup
@@ -507,7 +542,6 @@ class TestProcessItemsForKot(FrappeTestCase):
             self._make_pos_profile(),
             self._make_pos_invoice(),
         ]
-        mock_context.return_value = None
         # Item 1 routes to Unit A, Item 2 routes to both Unit A and Unit B
         mock_resolve.side_effect = [
             ["Unit A"],  # ITEM-1
@@ -531,34 +565,30 @@ class TestProcessItemsForKot(FrappeTestCase):
         # Verify resolver was called for each item
         self.assertEqual(mock_resolve.call_count, 2)
         mock_resolve.assert_any_call(
-            item_code="ITEM-1", company="URY Co", branch="Main Branch", production_policy=None
+            item_code="ITEM-1", branch="Main Branch", company="URY Co"
         )
         mock_resolve.assert_any_call(
-            item_code="ITEM-2", company="URY Co", branch="Main Branch", production_policy=None
+            item_code="ITEM-2", branch="Main Branch", company="URY Co"
         )
 
         # Verify KOTs were created: one for Unit A (with both items), one for Unit B (with Item 2)
         self.assertEqual(mock_create_kot.call_count, 2)
         self.assertEqual(result, ["KOT-1", "KOT-2"])
 
-    @patch(f"{MODULE}.resolve_production_context")
     @patch(f"{MODULE}.create_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_all")
     def test_routing_not_configured_error_fails_the_batch(
-        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot, mock_context
+        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot
     ):
-        """ROUTING_NOT_CONFIGURED for a controlled item must fail the whole KOT
-        batch closed (sa-post-373-review-fixes Blocker 2), not be silently
-        skipped -- a customer must never be charged for an item the kitchen
-        never sees."""
+        """A RoutingError (missing item code or branch) propagates and fails
+        the whole KOT batch."""
         mock_db_get_all.return_value = [{"name": "Unit A"}]
         mock_get_doc.side_effect = [
             self._make_pos_profile(),
             self._make_pos_invoice(),
         ]
-        mock_context.return_value = None
         # Item 1 routes OK, Item 2 raises ROUTING_NOT_CONFIGURED
         mock_resolve.side_effect = [
             ["Unit A"],
@@ -580,23 +610,20 @@ class TestProcessItemsForKot(FrappeTestCase):
                 kot_type="New Order",
             )
 
-    @patch(f"{MODULE}.resolve_production_context")
     @patch(f"{MODULE}.create_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_all")
-    def test_direct_retail_item_is_exempt_without_raising(
-        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot, mock_context
+    def test_item_in_no_production_unit_gets_no_kot_without_raising(
+        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot
     ):
-        """A DIRECT_RETAIL item (resolve_production_units returning []) does not
-        raise and does not get a KOT -- it genuinely has no production routing
-        requirement."""
+        """An item whose Item Group is in no production unit (resolver returns
+        []) does not raise and does not get a KOT."""
         mock_db_get_all.return_value = [{"name": "Unit A"}]
         mock_get_doc.side_effect = [
             self._make_pos_profile(),
             self._make_pos_invoice(),
         ]
-        mock_context.return_value = real_frappe._dict({"production_policy": "DIRECT_RETAIL"})
         mock_resolve.return_value = []
 
         order_items = self._make_order_items([("ITEM-1", "Item 1")])
@@ -612,18 +639,17 @@ class TestProcessItemsForKot(FrappeTestCase):
         )
 
         mock_resolve.assert_called_once_with(
-            item_code="ITEM-1", company="URY Co", branch="Main Branch", production_policy="DIRECT_RETAIL"
+            item_code="ITEM-1", branch="Main Branch", company="URY Co"
         )
         self.assertEqual(mock_create_kot.call_count, 0)
         self.assertEqual(result, [])
 
-    @patch(f"{MODULE}.resolve_production_context")
     @patch(f"{MODULE}.create_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_all")
     def test_validation_dedup_key_set_for_first_kot_only(
-        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot, mock_context
+        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot
     ):
         """validation_dedup_key is only set for the first KOT per invoice+production."""
         mock_db_get_all.return_value = [{"name": "Unit A"}]
@@ -631,7 +657,6 @@ class TestProcessItemsForKot(FrappeTestCase):
             self._make_pos_profile(),
             self._make_pos_invoice(),
         ]
-        mock_context.return_value = None
         mock_resolve.return_value = ["Unit A"]
 
         # First KOT doesn't exist yet
@@ -654,13 +679,12 @@ class TestProcessItemsForKot(FrappeTestCase):
             call_args = mock_create_kot.call_args
             self.assertEqual(call_args.kwargs.get("validation_dedup_key"), "INV-001::Unit A")
 
-    @patch(f"{MODULE}.resolve_production_context")
     @patch(f"{MODULE}.create_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.db.get_all")
     def test_existing_kot_uses_order_modified_type(
-        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot, mock_context
+        self, mock_db_get_all, mock_get_doc, mock_resolve, mock_create_kot
     ):
         """When KOT already exists, subsequent KOTs use 'Order Modified' type."""
         mock_db_get_all.return_value = [{"name": "Unit A"}]
@@ -668,7 +692,6 @@ class TestProcessItemsForKot(FrappeTestCase):
             self._make_pos_profile(),
             self._make_pos_invoice(),
         ]
-        mock_context.return_value = None
         mock_resolve.return_value = ["Unit A"]
 
         # KOT already exists
@@ -741,19 +764,17 @@ class TestProcessItemsForCancelKot(FrappeTestCase):
             )
         return items
 
-    @patch(f"{MODULE}.resolve_production_context")
     @patch(f"{MODULE}.create_cancel_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")
     @patch(f"{MODULE}.frappe.get_doc")
     def test_cancel_items_routed_via_resolver(
-        self, mock_get_doc, mock_resolve, mock_create_cancel_kot, mock_context
+        self, mock_get_doc, mock_resolve, mock_create_cancel_kot
     ):
         """Verify resolver is called for cancel items and KOTs are created."""
         mock_get_doc.side_effect = [
             self._make_pos_profile(),
             self._make_pos_invoice(),
         ]
-        mock_context.return_value = None
         # Item 1 routes to Unit A, Item 2 routes to both
         mock_resolve.side_effect = [
             ["Unit A"],
@@ -779,31 +800,27 @@ class TestProcessItemsForCancelKot(FrappeTestCase):
         # Verify resolver was called for each item
         self.assertEqual(mock_resolve.call_count, 2)
         mock_resolve.assert_any_call(
-            item_code="ITEM-1", company="URY Co", branch="Main Branch", production_policy=None
+            item_code="ITEM-1", branch="Main Branch", company="URY Co"
         )
         mock_resolve.assert_any_call(
-            item_code="ITEM-2", company="URY Co", branch="Main Branch", production_policy=None
+            item_code="ITEM-2", branch="Main Branch", company="URY Co"
         )
 
         # Verify cancel KOTs were created
         self.assertEqual(mock_create_cancel_kot.call_count, 2)
         self.assertEqual(result, ["CNCL-KOT-1", "CNCL-KOT-2"])
 
-    @patch(f"{MODULE}.resolve_production_context")
     @patch(f"{MODULE}.create_cancel_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")
     @patch(f"{MODULE}.frappe.get_doc")
     def test_cancel_routing_not_configured_fails_the_batch(
-        self, mock_get_doc, mock_resolve, mock_create_cancel_kot, mock_context
+        self, mock_get_doc, mock_resolve, mock_create_cancel_kot
     ):
-        """ROUTING_NOT_CONFIGURED for a controlled cancel item must fail closed
-        too, for the same reason as the New/Modified path (sa-post-373-review-
-        fixes Blocker 2)."""
+        """A RoutingError propagates on the cancel path too."""
         mock_get_doc.side_effect = [
             self._make_pos_profile(),
             self._make_pos_invoice(),
         ]
-        mock_context.return_value = None
         mock_resolve.side_effect = [
             ["Unit A"],
             RoutingError(ROUTING_NOT_CONFIGURED, "No mapping"),
@@ -906,7 +923,7 @@ class TestKotExecuteLineIdentity(FrappeTestCase):
     """End-to-end regression: cancelling one of two identical-item lines
     must only affect that line's KOT delta, never the sibling line."""
 
-    @patch("ury.ury.api.ury_waiter_print.print_combined_waiter_order_slip")
+    @patch("ury.ury.printing.kot_print_jobs.queue_waiter_slip")
     @patch(f"{MODULE}.process_items_for_cancel_kot")
     @patch(f"{MODULE}.process_items_for_kot")
     @patch(f"{MODULE}.frappe.get_doc")
@@ -1038,18 +1055,25 @@ class TestCreateCancelKotDocLineIdentity(FrappeTestCase):
             {"item_code": "Biryani", "qty": 1, "reservation_line_key": "ref:Biryani:INVITEM-2"},
         ]
 
-        create_cancel_kot_doc(
-            invoice_id="INV-001",
-            restaurant_table=None,
-            cancel_items=cancel_items,
-            kot_type="Partially cancelled",
-            customer="John Doe",
-            comments="",
-            pos_profile_id="POS-1",
-            cancel_kot_naming_series="CNCL-KOT-",
-            invoiceItems=invoice_items,
-            production="Unit A",
+        stub = _get_all_stub(
+            kot_items={
+                "KOT-A": [{"item": "Biryani", "reservation_line_key": "ref:Biryani:INVITEM-1"}],
+                "KOT-B": [{"item": "Biryani", "reservation_line_key": "ref:Biryani:INVITEM-2"}],
+            }
         )
+        with patch(f"{MODULE}.frappe.get_all", side_effect=stub):
+            create_cancel_kot_doc(
+                invoice_id="INV-001",
+                restaurant_table=None,
+                cancel_items=cancel_items,
+                kot_type="Partially cancelled",
+                customer="John Doe",
+                comments="",
+                pos_profile_id="POS-1",
+                cancel_kot_naming_series="CNCL-KOT-",
+                invoiceItems=invoice_items,
+                production="Unit A",
+            )
 
         # Only the KOT that actually carries the cancelled line is linked.
         self.assertEqual(kot_cancel_doc.original_kot, "KOT-B")

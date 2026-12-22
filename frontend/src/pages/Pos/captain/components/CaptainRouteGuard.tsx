@@ -52,7 +52,7 @@ type ChecklistGateState = 'checking' | 'needed' | 'clear';
  * which is otherwise only triggered by `PosLayout`'s `initializeApp()` —
  * again, a mount point captain routes never reach. `CaptainMenu.tsx`'s own
  * `fetchMenuItems()` silently no-ops while `posProfile` is null (its guard:
- * `if (!posProfile?.restaurant) return`), with no error and no console
+ * `if (!posProfile?.branch) return`), with no error and no console
  * output, so a captain landing here without ever having shared a browser
  * tab with a cashier session (whose cached `posProfile` would otherwise
  * incidentally leak into this session via `sessionStorage`) sees a

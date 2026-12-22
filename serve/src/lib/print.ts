@@ -60,7 +60,9 @@ export async function printOrder({
         ? await networkPrint(orderId, printer as string, format as string)
         : await selectNetworkPrinter(orderId, name, format)
     assertNetworkPrintSuccess(result)
-    // network_printing / select_network_printer already set invoice_printed on Success
+    // Success here only means CUPS accepted the bill job. The server marks the bill
+    // printed and frees the table later, when CUPS reports the job COMPLETED
+    // (ury/ury/printing/finalizer.py). PrintResultListener reports a failed job.
     return 'network'
   }
 

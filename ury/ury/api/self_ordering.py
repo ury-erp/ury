@@ -299,7 +299,9 @@ def _ordering_context_response(raw_session_token, source, profile, table, layout
     return {
         "session": raw_session_token,
         "source": source,
-        "restaurant": profile.restaurant,
+        "branch": profile.branch,
+        # Deprecated alias of "branch" (URY Restaurant removed); kept for one release for old self-order clients.
+        "restaurant": profile.branch,
         # Company for the V3-44 availability display check (get_item_availability
         # requires branch+company; see self-order's lib/availability.ts). Derived
         # from profile.branch the same way _resolve_or_create_pos_invoice() already
@@ -561,16 +563,10 @@ def add_customer_items(session, items):
     # be silently bypassed by a customer's first request attaching to (and
     # mutating pos_profile/order_source on) an order they didn't start.
     if session.table and not session.invoice and not profile.allow_add_to_running_table:
+        from ury.ury.doctype.ury_order.ury_order import _invoices_holding_table
+
         with _elevated():
-            existing_invoice = frappe.get_all(
-                "POS Invoice",
-                filters={"docstatus": 0, "invoice_printed": 0},
-                or_filters={
-                    "restaurant_table": session.table,
-                    "custom_merged_tables": ["like", f"%{session.table}%"],
-                },
-                limit=1,
-            )
+            existing_invoice = _invoices_holding_table(session.table, unprinted_only=True)
         if existing_invoice:
             frappe.throw(
                 _("This table already has an order in progress. Please ask staff for assistance."),

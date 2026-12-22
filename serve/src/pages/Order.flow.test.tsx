@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ComponentProps } from 'react'
@@ -608,6 +608,21 @@ describe('Order page flow', () => {
     ).toBeInTheDocument()
   })
 
+  it('stacks the header above the mobile customer band so the actions menu is not covered', async () => {
+    const user = userEvent.setup()
+    resetFixtures({ existingOrder: false, withCart: true })
+    render(<OrderPage />)
+
+    await user.click(screen.getByRole('button', { name: 'Review Order' }))
+
+    // jsdom does not compute stacking, so guard the z-index classes directly.
+    // The actions dropdown lives inside the header's stacking context; the header
+    // must outrank the customer band (z-30), which outranks the footer (z-20).
+    expect(screen.getByTestId('order-header')).toHaveClass('relative', 'z-40')
+    expect(screen.getByTestId('order-customer-section')).toHaveClass('relative', 'z-30')
+    expect(screen.getByTestId('order-footer')).toHaveClass('z-20')
+  })
+
   it('blocks sync when no customer is selected', async () => {
     const user = userEvent.setup()
     resetFixtures({
@@ -853,7 +868,7 @@ describe('Order page flow', () => {
     )
   })
 
-  it('refetches table context after a successful bill print (T6)', async () => {
+  it('returns to the floor after a successful bill print (T6)', async () => {
     const user = userEvent.setup()
     resetFixtures({ existingOrder: true, withCart: true, printBill: true })
     printOrder.mockResolvedValue(undefined)
@@ -865,9 +880,43 @@ describe('Order page flow', () => {
       expect(printOrder).toHaveBeenCalled()
     })
     expect(showToastSuccess).toHaveBeenCalledWith('Printed')
-    expect(contextState.refreshContext).toHaveBeenCalled()
-    expect(contextState.refetchContext).not.toHaveBeenCalled()
-    expect(contextState.isContextLoading).toBe(false)
+    expect(navigate).toHaveBeenCalledWith('/')
+  })
+
+  it('says the bill was sent, not printed, for a network print', async () => {
+    const user = userEvent.setup()
+    resetFixtures({ existingOrder: true, withCart: true, printBill: true })
+    printOrder.mockResolvedValue('network')
+    render(<OrderPage />)
+
+    await user.click(screen.getByRole('button', { name: 'Print Bill' }))
+
+    await waitFor(() => {
+      expect(showToastSuccess).toHaveBeenCalledWith('Bill sent to printer')
+    })
+    expect(showToastSuccess).not.toHaveBeenCalledWith('Printed')
+  })
+
+  it('refreshes the open order quietly when its network bill print ends', async () => {
+    resetFixtures({ existingOrder: true, withCart: true, printBill: true })
+    render(<OrderPage />)
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Print Bill' })).toBeInTheDocument())
+    contextState.refreshContext.mockClear()
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('ury-serve:bill-print-result', { detail: { invoice: 'INV-OTHER', status: 'failed' } })
+      )
+    })
+    expect(contextState.refreshContext).not.toHaveBeenCalled()
+
+    act(() => {
+      window.dispatchEvent(
+        new CustomEvent('ury-serve:bill-print-result', { detail: { invoice: 'INV-1', status: 'failed' } })
+      )
+    })
+    expect(contextState.refreshContext).toHaveBeenCalledTimes(1)
+    expect(showToastSuccess).not.toHaveBeenCalled()
   })
 
   it('opens Split with silent refresh and keeps the dialog mounted', async () => {
@@ -1066,6 +1115,35 @@ describe('Order page flow', () => {
     expect(removeBtns[0]).not.toBeDisabled()
     await user.click(removeBtns[0])
     expect(store.removeFromOrder).toHaveBeenCalledWith('confirmed|1')
+  })
+
+  it('removes a new unsent delta line via trash without a dialog', async () => {
+    const user = userEvent.setup()
+    resetFixtures({ existingOrder: true, withCart: true })
+    contextState.newOrChangedLines = [
+      { uniqueId: 'draft|9', id: 'ITEM-1', name: 'Soup', price: 120, baseQty: 0, curQty: 1, delta: 1, confirmedQty: 0 },
+    ]
+    render(<OrderPage />)
+
+    await user.click(screen.getAllByRole('button', { name: 'Remove item' })[0])
+
+    expect(store.removeFromOrder).toHaveBeenCalledWith('draft|9')
+    expect(screen.queryByTestId('confirm-dialog')).not.toBeInTheDocument()
+    expect(store.updateQuantity).not.toHaveBeenCalled()
+  })
+
+  it('reverts only the unsent increase when trash is used on an increased sent line', async () => {
+    const user = userEvent.setup()
+    resetFixtures({ existingOrder: true, withCart: true })
+    contextState.newOrChangedLines = [
+      { uniqueId: 'confirmed|2', id: 'ITEM-1', name: 'Soup', price: 120, baseQty: 2, curQty: 4, delta: 2, confirmedQty: 2 },
+    ]
+    render(<OrderPage />)
+
+    await user.click(screen.getAllByRole('button', { name: 'Remove item' })[0])
+
+    expect(store.updateQuantity).toHaveBeenCalledWith('confirmed|2', 2)
+    expect(store.removeFromOrder).not.toHaveBeenCalled()
   })
 
   it('exposes Split from the actions menu and keeps unsent-draft guard', async () => {

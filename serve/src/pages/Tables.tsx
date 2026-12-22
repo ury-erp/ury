@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { AlertTriangle, Square, LogOut } from 'lucide-react'
+import { AlertTriangle, Square, LogOut, RotateCw } from 'lucide-react'
 import { applyTableOccupancyUpdate, subscribeTableOccupancy, type TableOccupancyUpdate } from '@ury/core'
 import {
   Button,
@@ -43,6 +43,8 @@ import {
   resolveAttentionThresholdMinutes,
 } from '../lib/table-attention'
 import { captainTransfer, tableTransfer } from '../lib/order-api'
+import { useBillPrintFailures } from '../lib/bill-print-failures'
+import { BILL_PRINT_RESULT_EVENT } from '../lib/bill-print-events'
 import CaptainTableCard, { type CaptainTableOwnership } from '../components/CaptainTableCard'
 import { OperationalTools } from '../operations'
 
@@ -57,13 +59,14 @@ export default function TablesPage() {
     error: contextError,
     refetch,
   } = useCaptainContext()
-  const { hasUnsentDraft, draftTable, discardDraft, startTakeaway, startDelivery, getDraftDestination, needsReconcile, posProfile } =
+  const { hasUnsentDraft, draftTable, discardDraft, startTakeaway, startDelivery, getDraftDestination, needsReconcile, posProfile, lastBrowsedRoom, setLastBrowsedRoom } =
     useServeStore()
   const logoutUser = useRootStore((s) => s.logoutUser)
 
   const currentUser = context?.user ?? null
   const canAccessOther = Boolean(capabilities?.canAccessOtherCaptainsTables)
   const canTransferCaptain = Boolean(capabilities?.canTransferCaptain)
+  const hasTableTransferRole = Boolean(capabilities?.canTransferTable)
   const multipleCashier = Boolean(context?.pos_profile?.custom_enable_multiple_cashier)
 
   // Attention badge threshold comes from the REAL cached POS Profile in the
@@ -85,6 +88,7 @@ export default function TablesPage() {
   const [mergeSource, setMergeSource] = useState<Table | null>(null)
   const [unmergeSource, setUnmergeSource] = useState<Table | null>(null)
   const [unmergeSubmitting, setUnmergeSubmitting] = useState(false)
+  const printFailures = useBillPrintFailures()
   const [menuOpenForTable, setMenuOpenForTable] = useState<string | null>(null)
   /** Pending navigation target after draft discard confirm (`takeaway` or table name). */
   const [pendingDestination, setPendingDestination] = useState<string | null>(null)
@@ -154,11 +158,13 @@ export default function TablesPage() {
     if (selectedRoom && selectableRooms.some((room) => room.name === selectedRoom)) {
       return
     }
+    const browsedRoom =
+      selectableRooms.find((room) => room.name === lastBrowsedRoom) ?? null
     const assignedName = assignedRooms.find((room) => room.name)?.name ?? null
     const defaultRoom =
-      selectableRooms.find((room) => room.name === assignedName) ?? selectableRooms[0]
+      browsedRoom ?? selectableRooms.find((room) => room.name === assignedName) ?? selectableRooms[0]
     setSelectedRoom(defaultRoom.name)
-  }, [selectableRooms, assignedRooms, selectedRoom])
+  }, [selectableRooms, assignedRooms, selectedRoom, lastBrowsedRoom])
 
   const loadTables = useCallback(async (roomName: string) => {
     const requestId = ++tablesRequestIdRef.current
@@ -252,6 +258,13 @@ export default function TablesPage() {
       document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [selectedRoom, branch])
+
+  // A bill print finished: reload so the table shows its new (billed) state.
+  useEffect(() => {
+    const onBillPrintResult = () => refreshSelectedRoomRef.current()
+    window.addEventListener(BILL_PRINT_RESULT_EVENT, onBillPrintResult)
+    return () => window.removeEventListener(BILL_PRINT_RESULT_EVENT, onBillPrintResult)
+  }, [])
 
   // Attention/elapsed clock, independent of occupancy synchronization: this
   // clock ticks "now" at least every 30 s and immediately when the tab becomes
@@ -483,8 +496,8 @@ export default function TablesPage() {
     <div className="flex min-h-screen flex-col bg-gray-50">
       <div className="sticky top-0 z-10 border-b border-border bg-white p-3">
         <div className="flex items-center justify-between gap-2">
-          <h1 className="text-lg font-bold text-gray-900">Tables</h1>
-          <div className="flex items-center gap-1">
+          <h1 className="min-w-0 shrink text-lg font-bold text-gray-900">Tables</h1>
+          <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
             {currentUser && context?.pos_profile?.name && (
               <OperationalTools
                 user={currentUser}
@@ -505,13 +518,16 @@ export default function TablesPage() {
             <Button
               variant="ghost"
               size="sm"
-              className="min-h-11 px-3"
+              className="min-h-11 px-2 sm:px-3"
+              aria-label="Refresh"
+              title="Refresh"
               onClick={() => {
                 if (selectedRoom) void loadTables(selectedRoom)
                 if (branch) void loadActiveOrders(branch)
               }}
             >
-              Refresh
+              <RotateCw className="h-5 w-5 sm:me-2" aria-hidden />
+              <span className="hidden sm:inline">Refresh</span>
             </Button>
           </div>
         </div>
@@ -545,7 +561,10 @@ export default function TablesPage() {
                 variant="tab"
                 size="sm"
                 data-selected={selectedRoom === room.name}
-                onClick={() => setSelectedRoom(room.name)}
+                onClick={() => {
+                  setSelectedRoom(room.name)
+                  setLastBrowsedRoom(room.name)
+                }}
                 className="min-h-11 shrink-0 px-4 text-sm"
               >
                 {room.name}
@@ -587,10 +606,25 @@ export default function TablesPage() {
               const mergePartners = getMergeGroupMembers(table, tables).filter((n) => n !== table.name)
               const { showMerge, showUnmerge } = getTableMergeActions(table, tables)
               const canTransferTable =
-                table.occupied === 1 && getMergeGroupMembers(table, tables).length <= 1
+                hasTableTransferRole &&
+                table.occupied === 1 &&
+                getMergeGroupMembers(table, tables).length <= 1
+              const printFailure =
+                table.occupied === 1 && !order?.invoicePrinted
+                  ? printFailures[table.name] ??
+                    Object.values(printFailures).find((f) => f.invoice === order?.invoiceName)
+                  : undefined
               return (
                 <CaptainTableCard
                   key={table.name}
+                  printError={printFailure?.reason}
+                  onShowPrintError={() =>
+                    printFailure &&
+                    showToast.error(
+                      `Bill for table ${table.name} did not print (${printFailure.reason}). Reprint the bill.`,
+                      { autoClose: 10000 }
+                    )
+                  }
                   table={table}
                   order={order}
                   ownership={ownership}

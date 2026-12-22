@@ -176,6 +176,86 @@ class TestSetOrderNumber(unittest.TestCase):
 				frappe.db = original_db
 
 
+class TestSetOrderNumberUpdatesInMemoryDoc(unittest.TestCase):
+	"""The number must reach the in-memory invoice, not only the database.
+
+	`sync_order` hands the just-inserted invoice to `kot_execute` through
+	`remember_doc`; `create_kot_doc` copies `custom_ury_order_number` from that
+	same object into URY KOT `order_no`. A database-only write left the first
+	KOT of every new order without an order number.
+	"""
+
+	def _run(self, doc, get_value, last_doc=None):
+		import frappe
+
+		original_db = frappe.db
+		try:
+			frappe.db = MagicMock()
+			with patch(f"{MODULE}.frappe.get_value") as mock_get_value, patch(
+				f"{MODULE}.frappe.get_last_doc"
+			) as mock_get_last_doc:
+				mock_get_value.side_effect = get_value
+				mock_get_last_doc.return_value = last_doc
+				set_order_number(doc, "after_insert")
+			return frappe.db
+		finally:
+			frappe.db = original_db
+
+	def _doc(self, name, order_type="Dine In"):
+		import frappe
+
+		return frappe._dict(name=name, pos_profile="Main POS", order_type=order_type)
+
+	def test_difference_branch_sets_doc_value(self):
+		doc = self._doc("POS-INV-00105")
+		self._run(doc, ["POS-INV-00100"])
+		self.assertEqual(doc.custom_ury_order_number, 5)
+
+	def test_rollover_branch_sets_doc_value(self):
+		doc = self._doc("POS-INV-00003")
+		self._run(doc, ["POS-INV-00100"])
+		self.assertEqual(doc.custom_ury_order_number, 3)
+
+	def test_aggregator_branch_sets_doc_value(self):
+		doc = self._doc("POS-INV-00110", "Aggregators")
+		self._run(doc, ["POS-INV-00105"])
+		self.assertEqual(doc.custom_ury_order_number, "AGR - 5")
+
+	def test_first_invoice_of_shift_sets_doc_value(self):
+		import frappe
+
+		doc = self._doc("POS-INV-00050")
+		self._run(doc, [None, "POS-OPEN-001"], last_doc=frappe._dict(name="POS-INV-00049"))
+		self.assertEqual(doc.custom_ury_order_number, "1")
+
+	def test_does_not_use_db_set(self):
+		"""`db_set` would run the invoice's change hooks again on every order."""
+		doc = MagicMock()
+		doc.name = "POS-INV-00105"
+		doc.pos_profile = "Main POS"
+		doc.order_type = "Dine In"
+		self._run(doc, ["POS-INV-00100"])
+		doc.db_set.assert_not_called()
+		self.assertEqual(doc.custom_ury_order_number, 5)
+
+	def test_remembered_invoice_carries_number_to_kot_execute(self):
+		"""The path `sync_order` -> `remember_doc` -> `request_doc` in `kot_execute`."""
+		from ury.ury.api.ury_production_context import (
+			production_context_memo,
+			remember_doc,
+			request_doc,
+		)
+
+		doc = self._doc("POS-INV-00105")
+		doc.doctype = "POS Invoice"
+		with production_context_memo():
+			self._run(doc, ["POS-INV-00100"])
+			remember_doc(doc)
+			loaded = request_doc("POS Invoice", "POS-INV-00105")
+		self.assertIs(loaded, doc)
+		self.assertEqual(loaded.custom_ury_order_number, 5)
+
+
 class TestSetLastInvoiceInPosOpen(unittest.TestCase):
 	"""Test set_last_invoice_in_pos_open function for POS Opening Entry."""
 

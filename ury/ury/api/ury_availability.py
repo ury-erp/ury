@@ -57,8 +57,7 @@ guess a schema and risk baking in an incompatible shape,
   `department_disabled`). Any of those fields the real V3-13/V3-15 schema
   names differently will simply come back as `None` on that dict -- this
   function does not fabricate values for missing fields, so downstream
-  reason-code logic keeps failing closed (`MISSING_PRODUCTION_UNIT`/
-  `MISSING_DEPARTMENT`/`CONFIGURATION_ERROR`) rather than silently
+  reason-code logic keeps failing closed (`MISSING_DEPARTMENT`/`CONFIGURATION_ERROR`) rather than silently
   misreporting availability.
 
 TODO(V3-13/V3-15 merge): once the real DocType lands, replace the guessed
@@ -99,6 +98,7 @@ from frappe.utils import getdate, now_datetime
 
 from ury.ury.api.ury_bom_compiler import compile_bom_vector
 from ury.ury.api.ury_production_context import resolve_production_context
+from ury.ury.api.ury_recipe_cache import get_bundle_children
 from ury.ury.api.ury_inventory_projection import (
 	get_allocatable_qty,
 	project_component_allocatable,
@@ -192,6 +192,8 @@ def _resolve_production_config(item_code, branch, company, department=None):
 			"allow_over_plan_sale": row.get("allow_over_plan_sale"),
 			"availability_mode": row.get("availability_mode"),
 			"product_bundle": row.get("product_bundle"),
+			"bom": row.get("bom"),
+			"name": row.get("name"),
 			"production_unit_disabled": row.get("production_unit_disabled", 0),
 			"department_disabled": row.get("department_disabled", 0),
 		}
@@ -326,17 +328,9 @@ def get_item_availability(item_code, branch, company, department=None):
 			item_code, company, branch, resolved_department, production_policy, "CONFIGURATION_ERROR"
 		)
 
-	if production_policy in (POLICY_PRE_PRODUCED, POLICY_MADE_TO_ORDER) and not production_unit:
-		return _fail_closed(
-			item_code, company, branch, resolved_department, production_policy, "MISSING_PRODUCTION_UNIT"
-		)
-
-	if production_policy in (POLICY_PRE_PRODUCED, POLICY_MADE_TO_ORDER) and config.get(
-		"production_unit_disabled"
-	):
-		return _fail_closed(
-			item_code, company, branch, resolved_department, production_policy, "PRODUCTION_UNIT_DISABLED"
-		)
+	# The configuration's production_unit is not checked: KOT routing uses
+	# URY Production Unit Item Groups only, so a missing or disabled unit here
+	# must not make the item unavailable.
 
 	# BUNDLE items do not require a warehouse on the parent IPC — availability
 	# is computed by delegating to each child's own warehouse.
@@ -504,8 +498,14 @@ def _fill_made_to_order(response, item_code, branch, company, department, wareho
 	`allow_over_plan_sale` is True, PLAN_EXHAUSTED can be
 	overridden by available recipe capacity.
 	"""
+	# The recipe is the BOM on the production configuration (required for
+	# MADE_TO_ORDER), the same BOM reservation and Work Orders use. No BOM, or
+	# one that is no longer submitted and active, is MISSING_BOM.
+	configured_bom = config.get("bom") if config else None
 	try:
-		bom_vector = compile_bom_vector(item_code, 1, company)
+		if not configured_bom:
+			raise frappe.ValidationError
+		bom_vector = compile_bom_vector(item_code, 1, company, bom=configured_bom)
 	except frappe.ValidationError:
 		response["reason_code"] = "MISSING_BOM"
 		response["sellable"] = False
@@ -658,12 +658,7 @@ def _fetch_bundle_children(item_code, branch, company):
 	if not product_bundle:
 		return None
 
-	children = frappe.get_all(
-		"Product Bundle Item",
-		filters={"parent": product_bundle},
-		fields=["item_code", "qty"],
-		order_by="idx asc",
-	)
+	children = get_bundle_children(product_bundle)
 	if not children:
 		return None
 
@@ -741,7 +736,9 @@ def _fill_bundle(response, item_code, branch, company):
 
 		elif child_policy == POLICY_MADE_TO_ORDER:
 			try:
-				bom_vector = compile_bom_vector(child_item, qty_of, company)
+				if not child_config.get("bom"):
+					raise frappe.ValidationError
+				bom_vector = compile_bom_vector(child_item, qty_of, company, bom=child_config.get("bom"))
 			except frappe.ValidationError:
 				response["reason_code"] = "MISSING_BOM"
 				response["blocking_component"] = child_item

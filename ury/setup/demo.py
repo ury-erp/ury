@@ -116,11 +116,41 @@ def process_masters(company):
                 replace_placeholders(item, company)
                 insert_demo_master(item)
 
+    _set_demo_branch_menu_and_room()
+
     # Single DocType — cannot ride the JSON insert loop.
     frappe.db.set_single_value(
         "URY Production Settings", "store_warehouse", get_stores_warehouse(company)
     )
     frappe.db.commit()
+
+
+def _set_demo_branch_menu_and_room():
+    """Link the demo Branch to its active menu and default room.
+
+    Runs after URY Menu and URY Room are loaded, since Branch loads first.
+    Skipped when the Branch or either linked record is missing.
+    """
+    branch = "Demo Branch"
+    menu = "Demo Menu"
+    room = "Ground Floor"
+    if not (
+        frappe.db.exists("Branch", branch)
+        and frappe.db.exists("URY Menu", menu)
+        and frappe.db.exists("URY Room", room)
+    ):
+        return
+    # Set here, not in branch.json: clear_demo_record matches records on every
+    # JSON value, so a prefix there would stop a changed Demo Branch from clearing.
+    frappe.db.set_value(
+        "Branch",
+        branch,
+        {
+            "custom_invoice_series_prefix": "UDT-SA-",
+            "custom_active_menu": menu,
+            "custom_default_room": room,
+        },
+    )
 
 
 def _is_ignorable_insert_error(exc):
@@ -714,6 +744,11 @@ def clear_masters(company):
         
     for price_list in frappe.get_all("Price List", filters={"price_list_name": ["like", "%Demo%"]}, pluck="name"):
         frappe.delete_doc("Price List", price_list, force=1, ignore_permissions=True)
+
+    # Demo sites set up before URY Restaurant was deprecated still have this
+    # record; it links Demo Branch and would block deleting it.
+    if frappe.db.exists("URY Restaurant", "Demo Restaurant"):
+        frappe.delete_doc("URY Restaurant", "Demo Restaurant", force=1, ignore_permissions=True)
 
     for doctype in frappe.get_hooks("ury_demo_master_doctypes")[::-1]:
         data = read_data_file_using_hooks(doctype)

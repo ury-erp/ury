@@ -15,11 +15,10 @@ Grounded in the URY app source (sa-brochure-shots bench):
   active, submitted BOM of the same item/company; DIRECT_RETAIL needs
   ``direct_retail_warehouse`` and must NOT have a BOM.  Config docs are named
   ``UIPC-{item}-{branch}``; only one *active* config per item+branch.
-* KDS/KOT routing -- ``ury_kot_routing.resolve_production_units``: an exact
-  active config's ``production_unit`` wins (DIRECT_RETAIL without a unit
-  routes nowhere, i.e. no KOT).  So units here do NOT get ``item_groups``
-  rows (that table is only the legacy fallback and would double-route other
-  seeds' items in the same Item Groups).
+* KDS/KOT routing -- ``ury_kot_routing.resolve_production_units`` routes by
+  ``URY Production Unit.item_groups`` only; the config's ``production_unit``
+  is not used.  Units here have no ``item_groups`` rows, so these demo items
+  get no KOT until their Item Groups are added to a unit.
 * Category icons -- POS ``getMenuCourses`` (ury_pos/api.py) returns
   ``URY Menu Course.icon`` (Data) and the POS Sidebar renders it through
   ``pos/src/lib/category-icons.tsx`` (a lucide-react icon *name*, e.g.
@@ -213,9 +212,6 @@ def _resolve_branch(branch):
 		if not frappe.db.exists("Branch", branch):
 			frappe.throw(f"Branch {branch} does not exist")
 		return branch
-	rest_branch = frappe.db.get_value("URY Restaurant", {}, "branch")
-	if rest_branch:
-		return rest_branch
 	b = frappe.db.get_value("Branch", {}, "name")
 	if not b:
 		frappe.throw("No Branch found - cannot seed menu demo data.")
@@ -622,18 +618,17 @@ def _ensure_courses():
 
 
 def _active_menu(branch):
-	restaurant = frappe.db.get_value("URY Restaurant", {"branch": branch}, "name")
-	menu = frappe.db.get_value("URY Restaurant", restaurant, "active_menu") if restaurant else None
+	menu = frappe.db.get_value("Branch", branch, "custom_active_menu")
 	if not menu:
 		menu = frappe.db.get_value("URY Menu", {"branch": branch, "enabled": 1}, "name") or frappe.db.get_value(
 			"URY Menu", {"branch": branch}, "name"
 		)
-	return restaurant, menu
+	return menu
 
 
 def _ensure_menu_rows(branch, seeded):
 	"""seeded: list of (item, category, price). Adds/updates rows on the active menu."""
-	restaurant, menu_name = _active_menu(branch)
+	menu_name = _active_menu(branch)
 	rows_spec = [
 		{
 			"item": i,
@@ -669,11 +664,9 @@ def _ensure_menu_rows(branch, seeded):
 		if added or updated or not doc.enabled:
 			doc.enabled = 1
 			doc.save(ignore_permissions=True)  # on_update rebuilds the menu Price List
-	if restaurant and frappe.db.get_value("URY Restaurant", restaurant, "active_menu") != menu_name:
-		frappe.db.set_value("URY Restaurant", restaurant, "active_menu", menu_name)
-		print(f"  + {restaurant}.active_menu = {menu_name}")
-	elif not restaurant:
-		print(f"  ! No URY Restaurant for {branch}: menu {menu_name} not activated")
+	if frappe.db.get_value("Branch", branch, "custom_active_menu") != menu_name:
+		frappe.db.set_value("Branch", branch, "custom_active_menu", menu_name)
+		print(f"  + {branch}.custom_active_menu = {menu_name}")
 	frappe.db.commit()
 	return menu_name, added, updated
 

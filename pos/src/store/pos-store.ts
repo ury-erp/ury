@@ -8,7 +8,7 @@ import { getCurrencyInfo, PosProfileCombined, getCombinedPosProfile } from '../l
 import { getMenuCourses } from '../lib/menu-course-api';
 import { getCustomerGroups, getCustomerTerritories } from '../lib/customer-api';
 import { DEFAULT_ORDER_TYPE, OrderType } from '../data/order-types';
-import { getTableOrder, TableOrder } from '../lib/order-api';
+import { getTableOrder, POSInvoiceItem, TableOrder } from '../lib/order-api';
 import { getPaymentModes } from '../lib/payment-api';
 
 // Constants
@@ -176,6 +176,8 @@ interface POSStore extends POSState {
   fetchCategories: () => Promise<void>;
   fetchPaymentModes: () => Promise<void>;
   addToOrder: (item: OrderItem) => Promise<void>;
+  /** Replaces the cart with the rows of a saved invoice, keeping each row's line identity. */
+  loadOrderItems: (rows: POSInvoiceItem[]) => void;
   removeFromOrder: (uniqueId: string) => Promise<void>;
   updateQuantity: (uniqueId: string, quantity: number) => Promise<void>;
   clearOrder: () => Promise<void>;
@@ -235,6 +237,55 @@ const calculateItemPrice = (item: OrderItem): number => {
   const basePrice = item.selectedVariant?.price || item.price;
   const addonsTotal = item.selectedAddons?.reduce((sum, addon) => sum + addon.price, 0) || 0;
   return basePrice + addonsTotal;
+};
+
+/**
+ * Maps the rows of a saved/printed invoice to cart lines.
+ *
+ * Two rows of the same item would otherwise share a generated `uniqueId`, so
+ * the quantity controls would change both lines. A duplicate takes its own
+ * persisted `reservation_line_key` when that key is free, else a suffixed id.
+ */
+export const invoiceRowsToCartItems = (rows: POSInvoiceItem[]): OrderItem[] => {
+  const usedUniqueIds = new Set<string>();
+  return rows.map((item, index) => {
+    const orderItem = {
+      id: item.item_code,
+      name: item.item_name,
+      price: item.rate,
+      quantity: item.qty,
+      amount: item.amount,
+      image: item.image || null,
+      item: item.item_code,
+      item_name: item.item_name,
+      item_image: null,
+      course: '',
+      description: item.description || '',
+      special_dish: 0 as 0 | 1,
+      tax_rate: 0,
+      comment: item.comment || '',
+      invoiceItemName: item.name,
+    };
+    const generatedId = generateUniqueId(orderItem as OrderItem);
+    let uniqueId = generatedId;
+    if (usedUniqueIds.has(generatedId)) {
+      const persistedKey = item.reservation_line_key;
+      uniqueId = persistedKey && !usedUniqueIds.has(persistedKey)
+        ? persistedKey
+        : `${generatedId}-${index}`;
+    }
+    usedUniqueIds.add(uniqueId);
+    return {
+      ...orderItem,
+      uniqueId,
+      // Prefer the key the server already persisted for this row, so
+      // the identity survives the round trip byte-for-byte. Only a
+      // legacy row saved before the key was persisted falls back to
+      // the locally regenerated uniqueId (the server then adopts it —
+      // see ury_order.py::_align_line_keys).
+      reservationLineKey: item.reservation_line_key || uniqueId,
+    } as OrderItem;
+  });
 };
 
 export const usePOSStore = create<POSStore>((set, get) => ({
@@ -374,7 +425,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     // An edited invoice whose type changed is priced from the new order type's menu, not the table's room menu.
     const leftDineIn = isUpdatingOrder && selectedOrderType !== 'Dine In' && selectedOrderType !== originalOrderType;
     const selectedRoom = leftDineIn ? null : get().selectedRoom;
-    if (!posProfile?.restaurant) return;
+    if (!posProfile?.branch) return;
 
     try {
       set({ menuLoading: true, error: null });
@@ -501,6 +552,10 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     }
   },
 
+  loadOrderItems: (rows: POSInvoiceItem[]) => {
+    set({ activeOrders: invoiceRowsToCartItems(rows) });
+  },
+
   removeFromOrder: async (uniqueId: string) => {
     try {
       const newOrders = get().activeOrders.filter(item => item.uniqueId !== uniqueId);
@@ -553,7 +608,9 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     set({ selectedCustomer: resolveDefaultCustomer(selectedOrderType, posProfile) });
   },
   setSelectedTable: (table: string | null, room: string | null, doNotLoadOrder: boolean = false) => {
-    set({ selectedTable: table, selectedRoom: room });
+    const tableChanged = table !== get().selectedTable;
+    // A different table is a new order context: drop the previous menu search.
+    set({ selectedTable: table, selectedRoom: room, ...(tableChanged ? { searchQuery: '' } : {}) });
     if (table ) {
       // An invoice being edited keeps its own cart; never replace it with the table's order.
       if (!doNotLoadOrder && !get().isUpdatingOrder)
@@ -579,6 +636,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       selectedOrderType: type,
       isUpdatingOrder: false,
       orderId: null,
+      searchQuery: '',
       ...(followDefault ? { selectedCustomer: resolveDefaultCustomer(type, posProfile) } : {}),
     });
     
@@ -731,40 +789,9 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       const response = await getTableOrder(table);
       const order = response.message;
       if (order && order.name && order.items && order.items.length > 0) {
-        const orderItems: OrderItem[] = order.items.map(item => {
-          const orderItem = {
-            id: item.item_code,
-            name: item.item_name,
-            price: item.rate,
-            quantity: item.qty,
-            amount: item.amount,
-            image: item.image || null,
-            item: item.item_code,
-            item_name: item.item_name,
-            item_image: null,
-            course: '',
-            description: item.description || '',
-            special_dish: 0 as 0 | 1,
-            tax_rate: 0,
-            comment: item.comment || '',
-            invoiceItemName: item.name,
-          };
-          const uniqueId = generateUniqueId(orderItem as OrderItem);
-          return {
-            ...orderItem,
-            uniqueId,
-            // Prefer the key the server already persisted for this row, so
-            // the identity survives the round trip byte-for-byte. Only a
-            // legacy row saved before the key was persisted falls back to
-            // the locally regenerated uniqueId (the server then adopts it —
-            // see ury_order.py::_backfill_previous_line_keys).
-            reservationLineKey: item.reservation_line_key || uniqueId,
-          } as OrderItem;
-        });
-
         set({
           tableOrder: response,
-          activeOrders: orderItems,
+          activeOrders: invoiceRowsToCartItems(order.items),
           selectedCustomer: order.customer ? {
             id: order.customer,
             name: order.customer_name,
@@ -833,6 +860,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       noOfPax: 1,
       lastModifiedTime: null,
       orderComment: '',
+      searchQuery: '',
     });
   },
 
@@ -864,6 +892,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       orderComment: '',
       noOfPax: 1,
       lastModifiedTime: null,
+      searchQuery: '',
     });
 
     fetchMenuItems();

@@ -55,7 +55,7 @@ export interface MenuAvailabilityEventPayload {
 
 /**
  * Subscribes to the "menu_availability_update_<branch>" realtime channel
- * (published by H1's `publish_component_stock_fanout`, see
+ * (published by H1's `publish_component_stock_change`, see
  * ury/ury/api/ury_bom_compiler.py) for the lifetime of the mounted component.
  *
  * Scoped per-branch: the channel name already filters to the current branch,
