@@ -8,7 +8,7 @@
  "search_fields": "branch,exception_date",
  "sort_field": "exception_date",
  "sort_order": "DESC",
- "modified": "2026-12-21 12:00:00.000000",
+ "modified": "2026-12-22 12:00:00.000000",
  "fields": [
   {"fieldname": "branch", "fieldtype": "Link", "label": "Branch", "options": "Branch", "reqd": 1, "in_list_view": 1, "in_standard_filter": 1},
   {"fieldname": "exception_date", "fieldtype": "Date", "label": "Exception Date", "reqd": 1, "in_list_view": 1, "in_standard_filter": 1},
@@ -21,6 +21,7 @@
  "field_order": ["branch", "exception_date", "is_closed", "open_time", "close_time", "reason_category", "reason"],
  "permissions": [
   {"role": "System Manager", "read": 1, "write": 1, "create": 1, "delete": 1},
-  {"role": "URY Manager", "read": 1, "write": 1, "create": 1, "delete": 1}
+  {"role": "URY Manager", "read": 1, "write": 1, "create": 1, "delete": 1},
+  {"role": "URY Admin", "read": 1, "write": 1, "create": 1}
  ]
 }
