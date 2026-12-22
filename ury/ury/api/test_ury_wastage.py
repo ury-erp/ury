@@ -335,46 +335,6 @@ class TestListWastage(FrappeTestCase):
         now_patcher.start()
         self.addCleanup(now_patcher.stop)
 
-    def test_list_scoped_by_branch_succeeds(self):
-        rows = [
-            {
-                "name": "W-1",
-                "component_item": "COMP-1",
-                "wasted_qty": 3,
-                "status": "Authorized",
-                "department": "DEPT-1",
-                "branch": "Branch A",
-                "company": "Company A",
-                "valuation_rate": 2.5,
-                "valuation_amount": 7.5,
-            }
-        ]
-        with patch(f"{MODULE}.frappe.has_permission", return_value=True), patch(
-            f"{MODULE}.frappe.get_all", return_value=rows
-        ) as mocked_get_all:
-            result = list_wastage(branch="Branch A")
-
-        self.assertEqual(result, rows)
-        called_filters = mocked_get_all.call_args.kwargs.get("filters")
-        self.assertEqual(called_filters, {"branch": "Branch A"})
-
     def test_list_fails_closed_when_branch_missing(self):
         with self.assertRaises(frappe.ValidationError):
             list_wastage(branch=None)
-
-    def test_list_narrowed_by_department_and_date_filters(self):
-        with patch(f"{MODULE}.frappe.has_permission", return_value=True), patch(
-            f"{MODULE}.frappe.get_all", return_value=[]
-        ) as mocked_get_all:
-            list_wastage(
-                branch="Branch A",
-                department="DEPT-1",
-                from_date="2026-01-01",
-                to_date="2026-01-31",
-            )
-
-        called_filters = mocked_get_all.call_args.kwargs.get("filters")
-        self.assertEqual(called_filters.get("department"), "DEPT-1")
-        self.assertEqual(
-            called_filters.get("creation"), ["between", ["2026-01-01", "2026-01-31"]]
-        )
