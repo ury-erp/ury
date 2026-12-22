@@ -66,3 +66,4 @@ ury.patches.v3_56.seed_sales_forecast_weeks
 ury.patches.v3_58.report_duplicate_operating_exceptions
 ury.patches.v3_58.set_default_dip_downlift_percent
 ury.patches.v3_58.grant_ury_admin_edit_on_forecast_doctypes
+ury.patches.v3_56.add_ury_manager_wastage_permissions
