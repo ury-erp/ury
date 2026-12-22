@@ -127,7 +127,7 @@ from ury.ury.api.ury_buffer_stock import (
 	buffered_store_shortage,
 	get_item_buffer_percents,
 )
-from ury.ury.api.ury_production_readiness import compute_readiness
+from ury.ury.api.ury_production_readiness import _bin_actual_qty, compute_readiness
 from ury.ury.api.ury_production_settings import (
 	PURCHASE_WAREHOUSE_DEPARTMENT,
 	get_store_warehouse,
@@ -221,14 +221,16 @@ def generate_purchase_material_request_for_sales_plan(sales_plan):
 	department_plan_names = _netting_plan_names(plan_by_department, block_plans)
 	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in readiness["rows"]})
 	if bypass:
-		outstanding_by_plan_item = _fold_block_outstanding(
-			_existing_purchase_qty_by_plan_item(department_plan_names), block_plans
+		outstanding_by_plan_item = _existing_purchase_qty_by_plan_item(
+			department_plan_names, _stock_by_plan_item(readiness["rows"], plan_by_department), block_plans
 		)
 		candidates = _bypass_allocations(
 			readiness["rows"], plan_by_department, outstanding_by_plan_item, buffer_pcts
 		)
 	else:
-		outstanding_by_item = _existing_purchase_qty_by_item(department_plan_names)
+		outstanding_by_item = _existing_purchase_qty_by_item(
+			department_plan_names, _stock_by_item(readiness["rows"], store_warehouse)
+		)
 		candidates = []
 		for item_code, rows_for_item in _group_rows_by_item(readiness["rows"]).items():
 			outstanding = outstanding_by_item.get(item_code, 0.0)
@@ -803,14 +805,21 @@ def _merge_vector_rows(rows):
 # --- outstanding incoming supply (D15 netting) --------------------------------
 
 
-def _purchase_qty_rows(plan_names, group_by_plan, warehouse=None):
-	"""Summed ``stock_qty`` of submitted Purchase Material Request rows linked (via
-	``production_plan``) to ``plan_names``, grouped by ``item_code`` or by
-	``(production_plan, item_code)``. ``warehouse`` further restricts the rows
-	to one MR Item ``warehouse``. Callers guard empty ``plan_names``.
+def _request_qty_rows(mr_type, plan_names, group_by_plan, warehouse=None):
+	"""Requested and fulfilled stock qty of submitted Material Request rows of
+	``mr_type`` linked (via ``production_plan``) to ``plan_names``.
+
+	``fulfilled`` is what has arrived: ``received_qty`` for Purchase,
+	``ordered_qty`` (moved by Stock Entry) for Material Transfer. A Stopped
+	request brings nothing more, so only its fulfilled part is counted.
 	"""
 	MaterialRequest = frappe.qb.DocType(MATERIAL_REQUEST_DOCTYPE)
 	MaterialRequestItem = frappe.qb.DocType("Material Request Item")
+	fulfilled = (
+		MaterialRequestItem.received_qty
+		if mr_type == MATERIAL_REQUEST_TYPE_PURCHASE
+		else MaterialRequestItem.ordered_qty
+	)
 	group_fields = (
 		[MaterialRequestItem.production_plan, MaterialRequestItem.item_code]
 		if group_by_plan
@@ -823,83 +832,162 @@ def _purchase_qty_rows(plan_names, group_by_plan, warehouse=None):
 			(MaterialRequest.name == MaterialRequestItem.parent)
 			& (MaterialRequestItem.parenttype == MATERIAL_REQUEST_DOCTYPE)
 		)
-		# stock_qty, not qty: rows may be in a Purchase UOM (Packet), and every
-		# requirement in this module is in stock UOM.
-		.select(*group_fields, Sum(MaterialRequestItem.stock_qty).as_("qty"))
+		.select(
+			*group_fields,
+			MaterialRequest.status,
+			Sum(MaterialRequestItem.stock_qty).as_("requested"),
+			Sum(fulfilled).as_("fulfilled"),
+		)
 		.where(MaterialRequestItem.production_plan.isin(plan_names))
-		.where(MaterialRequest.material_request_type == MATERIAL_REQUEST_TYPE_PURCHASE)
+		.where(MaterialRequest.material_request_type == mr_type)
 		.where(MaterialRequest.docstatus == 1)
-		.groupby(*group_fields)
+		.groupby(*group_fields, MaterialRequest.status)
 	)
 	if warehouse:
 		query = query.where(MaterialRequestItem.warehouse == warehouse)
 	return query.run(as_dict=True)
 
 
-def _existing_purchase_qty_by_item(department_plan_names):
-	"""Sum of ``qty`` already sitting on submitted Purchase Material Request
-	rows linked (via ``production_plan``) to any of ``department_plan_names``,
-	grouped by ``item_code``.
+def _consumed_qty_rows(plan_names):
+	"""Raw material already consumed by Work Orders of ``plan_names``, per
+	``(production_plan, item_code)``."""
+	WorkOrder = frappe.qb.DocType("Work Order")
+	WorkOrderItem = frappe.qb.DocType("Work Order Item")
+	return (
+		frappe.qb.from_(WorkOrderItem)
+		.inner_join(WorkOrder)
+		.on(WorkOrder.name == WorkOrderItem.parent)
+		.select(WorkOrder.production_plan, WorkOrderItem.item_code, Sum(WorkOrderItem.consumed_qty).as_("qty"))
+		.where(WorkOrder.production_plan.isin(plan_names))
+		.where(WorkOrder.docstatus == 1)
+		.groupby(WorkOrder.production_plan, WorkOrderItem.item_code)
+	).run(as_dict=True)
+
+
+def request_totals(mr_type, plan_names, group_by_plan=False, warehouse=None):
+	"""``{key: (requested, pending, fulfilled)}`` for ``_request_qty_rows``; the
+	key is ``item_code``, or ``(production_plan, item_code)``."""
+	if not plan_names:
+		return {}
+	totals = {}
+	for row in _request_qty_rows(mr_type, plan_names, group_by_plan, warehouse):
+		key = (row["production_plan"], row["item_code"]) if group_by_plan else row["item_code"]
+		requested, pending, fulfilled = totals.get(key, (0.0, 0.0, 0.0))
+		arrived = flt(row["fulfilled"])
+		if row.get("status") != "Stopped":
+			pending += max(0.0, flt(row["requested"]) - arrived)
+		totals[key] = (requested + flt(row["requested"]), pending, fulfilled + arrived)
+	return totals
+
+
+def consumed_totals(plan_names, group_by_plan=False):
+	"""``{key: qty}`` of ``_consumed_qty_rows``, keyed like ``request_totals``."""
+	if not plan_names:
+		return {}
+	totals = {}
+	for row in _consumed_qty_rows(plan_names):
+		key = (row["production_plan"], row["item_code"]) if group_by_plan else row["item_code"]
+		totals[key] = totals.get(key, 0.0) + flt(row["qty"])
+	return totals
+
+
+def counted_supply(pending, fulfilled, consumed, stock):
+	"""Qty of the requirement that requests already answer for.
+
+	The requirement is the plan's whole demand and the shortage already nets
+	``stock``. So count what is still to arrive, plus the larger of what the
+	plan has consumed and what arrived but is no longer in stock. Counting the
+	full requested qty would net arrived goods twice (under-request); counting
+	only what is still to arrive would request consumed material again.
+	"""
+	return flt(pending) + max(flt(consumed), flt(fulfilled) - flt(stock), 0.0)
+
+
+def _existing_purchase_qty_by_item(department_plan_names, stock_by_item=None):
+	"""Purchase supply already answered for, per ``item_code``, across the
+	Purchase Material Request rows of ``department_plan_names`` (see
+	``counted_supply``). ``stock_by_item`` is the item's stock in the
+	warehouses the requirement nets.
 
 	Restricted to ``material_request_type = 'Purchase'`` -- Transfer MR rows
 	on the same plans must not net off Purchase quantity.
 	"""
-	if not department_plan_names:
+	stock_by_item = stock_by_item or {}
+	totals = request_totals(MATERIAL_REQUEST_TYPE_PURCHASE, department_plan_names)
+	if not totals:
 		return {}
-	rows = _purchase_qty_rows(department_plan_names, group_by_plan=False)
-	return {row["item_code"]: flt(row["qty"]) for row in rows}
+	consumed = consumed_totals(department_plan_names)
+	return {
+		item_code: counted_supply(pending, fulfilled, consumed.get(item_code), stock_by_item.get(item_code))
+		for item_code, (_requested, pending, fulfilled) in totals.items()
+	}
 
 
-def _existing_purchase_qty_by_plan_item(plan_names):
+def _existing_purchase_qty_by_plan_item(plan_names, stock_by_key=None, block_plans=None):
 	"""Same as ``_existing_purchase_qty_by_item`` but keyed by
 	``(production_plan, item_code)``. Used by bypass mode, which nets each
 	department plan against its own Purchase rows only.
 	"""
-	if not plan_names:
+	stock_by_key = stock_by_key or {}
+	totals = request_totals(MATERIAL_REQUEST_TYPE_PURCHASE, plan_names, group_by_plan=True)
+	if not totals:
 		return {}
-	rows = _purchase_qty_rows(plan_names, group_by_plan=True)
-	return {(row["production_plan"], row["item_code"]): flt(row["qty"]) for row in rows}
+	consumed = consumed_totals(plan_names, group_by_plan=True)
+	# Block plans are folded before counting: requests sit on the first block
+	# plan while Work Orders consume against each block's own plan.
+	totals = _fold_block_values(totals, block_plans, lambda x, y: tuple(map(sum, zip(x, y))))
+	consumed = _fold_block_values(consumed, block_plans, lambda x, y: x + y)
+	return {
+		key: counted_supply(pending, fulfilled, consumed.get(key), stock_by_key.get(key))
+		for key, (_requested, pending, fulfilled) in totals.items()
+	}
 
 
-def _fold_block_outstanding(outstanding_by_plan_item, block_plans_by_department):
-	"""Bypass mode: move each block plan's outstanding Purchase qty onto its
-	department's first block plan, the plan ``_live_plan_by_department`` maps to.
+def _stock_by_item(readiness_rows, store_warehouse):
+	"""Stock of each required item across the Store and the departments needing it."""
+	warehouses = {}
+	for row in readiness_rows:
+		warehouses.setdefault(row["item_code"], {store_warehouse}).add(row.get("department_warehouse"))
+	return {
+		item_code: sum(_bin_actual_qty(item_code, warehouse) for warehouse in names if warehouse)
+		for item_code, names in warehouses.items()
+	}
+
+
+def _fold_block_values(by_plan_item, block_plans_by_department, add):
+	"""Bypass mode: move each block plan's values onto its department's first
+	block plan, the plan ``_live_plan_by_department`` maps to.
 	"""
 	first_plan_of = {
 		row["name"]: rows[0]["name"]
-		for rows in block_plans_by_department.values()
+		for rows in (block_plans_by_department or {}).values()
 		for row in rows
 	}
 	folded = {}
-	for (plan_name, item_code), qty in outstanding_by_plan_item.items():
+	for (plan_name, item_code), value in by_plan_item.items():
 		key = (first_plan_of.get(plan_name, plan_name), item_code)
-		folded[key] = folded.get(key, 0.0) + qty
+		folded[key] = add(folded[key], value) if key in folded else value
 	return folded
 
 
-def department_purchase_qty_by_item(production_plan, department_warehouse):
-	"""``{item_code: qty}`` of submitted Purchase Material Request rows for
-	``production_plan`` whose MR Item ``warehouse`` is ``department_warehouse``.
-
-	Used by the Transfer MR module in Department modes so that Store only
-	transfers what is not being purchased into the department.
-	"""
-	if not production_plan or not department_warehouse:
-		return {}
-	rows = _purchase_qty_rows([production_plan], group_by_plan=False, warehouse=department_warehouse)
-	return {row["item_code"]: flt(row["qty"]) for row in rows}
+def _stock_by_plan_item(readiness_rows, plan_by_department):
+	"""Department stock of each required item, keyed like bypass netting."""
+	return {
+		((plan_by_department.get(row["department"]) or {}).get("name"), row["item_code"]):
+			flt(row.get("department_available"))
+		for row in readiness_rows
+	}
 
 
-def department_purchase_qty_by_item_for_plans(plan_names, department_warehouse):
-	"""``{item_code: qty}`` of submitted Purchase Material Request rows linked
-	(via ``production_plan``) to any of ``plan_names`` whose MR Item ``warehouse``
-	is ``department_warehouse``. Used by a block's Transfer, whose day purchase
-	may hang on an earlier block's plan (see ``department_purchase_qty_by_item``).
+def department_purchase_qty_by_item_for_plans(plan_names, department_warehouse, pending_only=False):
+	"""``{item_code: qty}`` of submitted Purchase Material Request rows of
+	``plan_names`` into ``department_warehouse``: the requested qty, or with
+	``pending_only`` what is still to arrive.
 	"""
 	if not plan_names or not department_warehouse:
 		return {}
-	rows = _purchase_qty_rows(list(plan_names), group_by_plan=False, warehouse=department_warehouse)
-	return {row["item_code"]: flt(row["qty"]) for row in rows}
+	totals = request_totals(MATERIAL_REQUEST_TYPE_PURCHASE, plan_names, warehouse=department_warehouse)
+	return {item_code: values[1 if pending_only else 0] for item_code, values in totals.items()}
 
 
 # --- writes: mr_items + one Purchase MR per plan ------------------------------

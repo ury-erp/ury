@@ -49,7 +49,7 @@ native field.
 
 ## D15 -- submitted, never a draft; supplementary on growth
 
-Inserted and submitted immediately. ``_existing_transfer_qty_by_item`` nets
+Inserted and submitted immediately. ``_transfer_supply_by_item`` nets
 off qty already sitting on non-cancelled linked Transfer MR rows for this
 plan (restricted to ``material_request_type = 'Material Transfer'`` -- the
 same plan also carries Purchase MR rows via ``production_plan``, and netting
@@ -78,7 +78,7 @@ having created nothing at all -- no Stock Entry, no write of any kind.
 
 In both Department modes (see ``ury_production_plan_material_request``), the
 requirement nets off the qty already purchased into this plan's department
-warehouse (``department_purchase_qty_by_item``) in addition to the existing
+warehouse (``request_totals``) in addition to the existing
 Transfer qty. Store therefore transfers only what is not being purchased into
 the department. In bypass mode the Purchase rows cover the whole
 ``department_shortage``, so no Transfer MR is created. Store mode is unchanged.
@@ -117,8 +117,8 @@ native mapper, and it is what keeps Material Request progress
 (``per_ordered``, status) updating for free.
 """
 
-from math import ceil
 import json
+from math import ceil
 
 import frappe
 
@@ -131,7 +131,6 @@ from frappe.utils import flt, nowdate
 from erpnext.stock.doctype.material_request.material_request import (
 	make_stock_entry as erpnext_make_stock_entry,
 )
-from frappe.query_builder.functions import Sum
 
 from ury.ury.api.ury_buffer_stock import (
 	buffered_department_shortage,
@@ -222,22 +221,12 @@ def _generate_transfer(production_plan):
 	readiness = compute_readiness({department: bucket}, store_warehouse=store_warehouse)
 	blockers.extend(readiness["blockers"])
 
-	outstanding_by_item = _existing_transfer_qty_by_item([production_plan])
-	if purchase_request_warehouse_mode() == PURCHASE_WAREHOUSE_DEPARTMENT:
-		# Imported here, not at module top: the Purchase MR module imports
-		# readiness/settings and must not form an import cycle with this one.
-		from ury.ury.api.ury_production_plan_material_request import department_purchase_qty_by_item
-
-		if is_block_plan(production_plan):
-			purchase_by_item = _block_purchase_remaining_by_item(
-				sales_plan_doc, department, production_plan, department_warehouse, store_warehouse
-			)
-		else:
-			purchase_by_item = department_purchase_qty_by_item(production_plan, department_warehouse)
-		outstanding_by_item = {
-			item_code: flt(outstanding_by_item.get(item_code, 0.0)) + flt(purchase_by_item.get(item_code, 0.0))
-			for item_code in set(outstanding_by_item) | set(purchase_by_item)
-		}
+	if is_block_plan(production_plan) and purchase_request_warehouse_mode() == PURCHASE_WAREHOUSE_DEPARTMENT:
+		outstanding_by_item = _block_supply_by_item(
+			sales_plan_doc, department, production_plan, department_warehouse, store_warehouse, readiness["rows"]
+		)
+	else:
+		outstanding_by_item = _transfer_supply_by_item(production_plan, department_warehouse, readiness["rows"])
 
 	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in readiness["rows"]})
 	whole_uoms = _whole_number_uoms({row["stock_uom"] for row in readiness["rows"]})
@@ -268,13 +257,13 @@ def _generate_transfer(production_plan):
 		allocation["buffer_qty"] = min(flt(allocation["buffer_qty"]), remaining)
 		netted.append(allocation)
 	allocations = netted
-	# Store issue multiple (Item.custom_ury_issue_multiple): the netted request is
-	# rounded up so the store issues whole packs; the excess is carried in the
-	# department and nets off the next request.
-	allocations = apply_issue_multiples(allocations)
 	for allocation in allocations:
 		if allocation["stock_uom"] in whole_uoms:
 			_round_whole_stock_allocation(allocation)
+	# Store issue multiple (Item.custom_ury_issue_multiple): the request is
+	# rounded up so the store issues whole packs; the excess is carried in the
+	# department and nets off the next request (track sa-batch-production-release-1).
+	allocations = apply_issue_multiples(allocations)
 
 	if not allocations:
 		return {"production_plan": production_plan, "material_request": None, "rows": [], "blockers": blockers}
@@ -294,6 +283,30 @@ def _generate_transfer(production_plan):
 
 	rows = [{"item_code": allocation["item_code"], "qty": allocation["qty"]} for allocation in allocations]
 	return {"production_plan": production_plan, "material_request": mr_name, "rows": rows, "blockers": blockers}
+
+
+def _block_supply_by_item(sales_plan_doc, department, production_plan, department_warehouse, store_warehouse, readiness_rows):
+	"""``_transfer_supply_by_item`` for a block plan in Department Warehouse mode.
+
+	The day's purchase is shared by the department's blocks: this block may net
+	what earlier blocks left of it, and of that only what is still to arrive,
+	since arrived goods are already in the department stock.
+	"""
+	from ury.ury.api.ury_production_plan_material_request import department_purchase_qty_by_item_for_plans
+
+	supply = _transfer_supply_by_item(production_plan, department_warehouse, readiness_rows, with_purchase=False)
+	free = _block_purchase_remaining_by_item(
+		sales_plan_doc, department, production_plan, department_warehouse, store_warehouse
+	)
+	block_plans = _department_block_plan_names(production_plan)
+	pending = department_purchase_qty_by_item_for_plans(
+		block_plans[: block_plans.index(production_plan) + 1], department_warehouse, pending_only=True
+	)
+	for item_code, qty in free.items():
+		usable = max(0.0, min(flt(qty), flt(pending.get(item_code))))
+		if usable:
+			supply[item_code] = flt(supply.get(item_code)) + usable
+	return supply
 
 
 def _block_purchase_remaining_by_item(sales_plan_doc, department, production_plan, department_warehouse, store_warehouse):
@@ -338,11 +351,7 @@ def _block_purchase_remaining_by_item(sales_plan_doc, department, production_pla
 		kept = _kept_bucket(bucket, plan_name, taken_by_plan.get(plan_name, {}))
 		readiness = compute_readiness({department: kept}, store_warehouse=store_warehouse)
 		stored = _stored_consumption(plan_name)
-		shortage_by_item, required_by_item = {}, {}
-		for row in readiness["rows"]:
-			item_code = row["item_code"]
-			shortage_by_item[item_code] = shortage_by_item.get(item_code, 0.0) + flt(row["department_shortage"])
-			required_by_item[item_code] = required_by_item.get(item_code, 0.0) + flt(row["required_qty"])
+		shortage_by_item, required_by_item = _buffered_shortage_by_item(readiness["rows"])
 		if stored is None:
 			takes = {
 				item_code: min(shortage, max(0.0, free.get(item_code, 0.0)))
@@ -356,6 +365,23 @@ def _block_purchase_remaining_by_item(sales_plan_doc, department, production_pla
 		for item_code, take in takes.items():
 			consumed[item_code] = consumed.get(item_code, 0.0) + take
 	return {}
+
+
+def _buffered_shortage_by_item(rows):
+	"""``(shortage, required)`` per raw item, the shortage with its Buffer Stock %.
+
+	The day purchase and each block's Transfer both include the buffer, so what a
+	block uses of the purchase must include it too; without it a later block
+	reads more free purchase than there is and is under-supplied.
+	"""
+	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in rows})
+	shortage_by_item, required_by_item = {}, {}
+	for row in rows:
+		item_code = row["item_code"]
+		shortage, _buffer_qty = buffered_department_shortage(row, buffer_pcts.get(item_code))
+		shortage_by_item[item_code] = shortage_by_item.get(item_code, 0.0) + shortage
+		required_by_item[item_code] = required_by_item.get(item_code, 0.0) + flt(row["required_qty"])
+	return shortage_by_item, required_by_item
 
 
 def _carry_taken_by_plan(block_plans, plan_date):
@@ -413,11 +439,7 @@ def record_purchase_consumption(production_plan):
 	)
 	bucket, _blockers = _compile_department_bucket(sales_plan_doc, department, production_plan)
 	readiness = compute_readiness({department: bucket}, store_warehouse=store_warehouse)
-	shortage_by_item, required_by_item = {}, {}
-	for row in readiness["rows"]:
-		item_code = row["item_code"]
-		shortage_by_item[item_code] = shortage_by_item.get(item_code, 0.0) + flt(row["department_shortage"])
-		required_by_item[item_code] = required_by_item.get(item_code, 0.0) + flt(row["required_qty"])
+	shortage_by_item, required_by_item = _buffered_shortage_by_item(readiness["rows"])
 	stored = {
 		item_code: [min(shortage, max(0.0, flt(free.get(item_code)))), required_by_item.get(item_code, 0.0)]
 		for item_code, shortage in shortage_by_item.items()
@@ -525,34 +547,33 @@ def _compile_department_bucket(sales_plan_doc, department, production_plan=None)
 	return bucket, blockers
 
 
-def _existing_transfer_qty_by_item(production_plan_names):
-	"""Sum of ``qty`` already sitting on submitted Material Transfer Material
-	Request rows linked (via ``production_plan``) to any of
-	``production_plan_names``, grouped by ``item_code``.
+def _transfer_supply_by_item(production_plan, department_warehouse, readiness_rows, with_purchase=True):
+	"""Supply already answered for this plan's department, per ``item_code``:
+	its Transfer requests and, in Department purchase modes, the purchases into
+	the department warehouse, combined before ``counted_supply`` so arrived
+	stock and consumption are each counted once.
+	"""
+	# Imported here, not at module top: the Purchase MR module imports
+	# readiness/settings and must not form an import cycle with this one.
+	from ury.ury.api.ury_production_plan_material_request import (
+		consumed_totals,
+		counted_supply,
+		request_totals,
+	)
 
-	Restricted to ``material_request_type = 'Material Transfer'`` -- the same
-	department plan also carries Purchase MR rows (Agent 4) via the same
-	``production_plan`` field, and netting those off here would silently
-	under-request Transfer quantity."""
-	if not production_plan_names:
+	sources = [request_totals(MATERIAL_REQUEST_TYPE_TRANSFER, [production_plan])]
+	if with_purchase and purchase_request_warehouse_mode() == PURCHASE_WAREHOUSE_DEPARTMENT and department_warehouse:
+		sources.append(request_totals("Purchase", [production_plan], warehouse=department_warehouse))
+	if not any(sources):
 		return {}
-
-	MaterialRequest = frappe.qb.DocType(MATERIAL_REQUEST_DOCTYPE)
-	MaterialRequestItem = frappe.qb.DocType("Material Request Item")
-	rows = (
-		frappe.qb.from_(MaterialRequestItem)
-		.inner_join(MaterialRequest)
-		.on(
-			(MaterialRequest.name == MaterialRequestItem.parent)
-			& (MaterialRequestItem.parenttype == MATERIAL_REQUEST_DOCTYPE)
-		)
-		.select(MaterialRequestItem.item_code, Sum(MaterialRequestItem.qty).as_("qty"))
-		.where(MaterialRequestItem.production_plan.isin(production_plan_names))
-		.where(MaterialRequest.material_request_type == MATERIAL_REQUEST_TYPE_TRANSFER)
-		.where(MaterialRequest.docstatus == 1)
-		.groupby(MaterialRequestItem.item_code)
-	).run(as_dict=True)
-	return {row["item_code"]: flt(row["qty"]) for row in rows}
+	consumed = consumed_totals([production_plan])
+	stock = {row["item_code"]: flt(row.get("department_available")) for row in readiness_rows}
+	supply = {}
+	for item_code in set().union(*sources):
+		pending = sum(source.get(item_code, (0.0, 0.0, 0.0))[1] for source in sources)
+		fulfilled = sum(source.get(item_code, (0.0, 0.0, 0.0))[2] for source in sources)
+		supply[item_code] = counted_supply(pending, fulfilled, consumed.get(item_code), stock.get(item_code))
+	return supply
 
 
 def _whole_number_uoms(uoms):
