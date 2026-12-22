@@ -367,20 +367,21 @@ def _block_purchase_remaining_by_item(sales_plan_doc, department, production_pla
 	return {}
 
 
-def _buffered_shortage_by_item(rows):
+def _buffered_shortage_by_item(rows, buffer_pcts=None):
 	"""``(shortage, required)`` per raw item, the shortage with its Buffer Stock %.
 
 	The day purchase and each block's Transfer both include the buffer, so what a
 	block uses of the purchase must include it too; without it a later block
 	reads more free purchase than there is and is under-supplied.
 	"""
-	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in rows})
+	if buffer_pcts is None:
+		buffer_pcts = get_item_buffer_percents({row["item_code"] for row in rows})
 	shortage_by_item, required_by_item = {}, {}
 	for row in rows:
 		item_code = row["item_code"]
 		shortage, _buffer_qty = buffered_department_shortage(row, buffer_pcts.get(item_code))
 		shortage_by_item[item_code] = shortage_by_item.get(item_code, 0.0) + shortage
-		required_by_item[item_code] = required_by_item.get(item_code, 0.0) + flt(row["required_qty"])
+		required_by_item[item_code] = required_by_item.get(item_code, 0.0) + flt(row.get("required_qty"))
 	return shortage_by_item, required_by_item
 
 
@@ -551,7 +552,8 @@ def _transfer_supply_by_item(production_plan, department_warehouse, readiness_ro
 	"""Supply already answered for this plan's department, per ``item_code``:
 	its Transfer requests and, in Department purchase modes, the purchases into
 	the department warehouse, combined before ``counted_supply`` so arrived
-	stock and consumption are each counted once.
+	stock and consumption are each counted once. Consumption counts with or
+	without a request, up to the department's (buffered) shortage.
 	"""
 	# Imported here, not at module top: the Purchase MR module imports
 	# readiness/settings and must not form an import cycle with this one.
@@ -564,15 +566,18 @@ def _transfer_supply_by_item(production_plan, department_warehouse, readiness_ro
 	sources = [request_totals(MATERIAL_REQUEST_TYPE_TRANSFER, [production_plan])]
 	if with_purchase and purchase_request_warehouse_mode() == PURCHASE_WAREHOUSE_DEPARTMENT and department_warehouse:
 		sources.append(request_totals("Purchase", [production_plan], warehouse=department_warehouse))
-	if not any(sources):
-		return {}
 	consumed = consumed_totals([production_plan])
+	if not any(sources) and not consumed:
+		return {}
+	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in readiness_rows})
+	shortage, _required = _buffered_shortage_by_item(readiness_rows, buffer_pcts)
 	stock = {row["item_code"]: flt(row.get("department_available")) for row in readiness_rows}
 	supply = {}
-	for item_code in set().union(*sources):
+	for item_code in set(consumed).union(*sources):
 		pending = sum(source.get(item_code, (0.0, 0.0, 0.0))[1] for source in sources)
 		fulfilled = sum(source.get(item_code, (0.0, 0.0, 0.0))[2] for source in sources)
-		supply[item_code] = counted_supply(pending, fulfilled, consumed.get(item_code), stock.get(item_code))
+		credit = min(flt(consumed.get(item_code)), shortage.get(item_code, 0.0))
+		supply[item_code] = counted_supply(pending, fulfilled, credit, stock.get(item_code))
 	return supply
 
 

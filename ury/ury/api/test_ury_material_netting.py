@@ -19,6 +19,9 @@ from ury.ury.api.test_ury_block_transfer_purchase_netting import (
 from ury.ury.api.test_ury_production_blocks_integration import MANUAL_OVERRIDE, PLAN
 from ury.ury.api.ury_production_blocks import refresh_block_plan
 from ury.ury.api.ury_production_plan_material_request import generate_purchase_material_request_for_sales_plan
+from ury.ury.api.ury_production_transfer import (
+	_transfer_supply_by_item,
+)
 from ury.ury.tests import batch_fixtures as fx
 
 MR_ITEM = "Material Request Item"
@@ -79,3 +82,66 @@ class TestCarryNotBoughtTwice(NettingCase):
 		self.buy(plans[self.block1])
 
 		self.assertAlmostEqual(self.purchase_total(list(plans.values())), 100, places=6)
+
+
+class TestConsumptionWithoutRequest(NettingCase):
+	def lock_half_consumed(self):
+		"""Blocks need 10 and 10, the department holds 20, block 1 uses its 10."""
+		self.set_shares(50, 50)
+		fx.receive(self.raw, 20, self.wh)
+		_, result = self.lock([self.row((self.item_a, self.bom_a), 20)])
+		plans = self.plans_by_block(result)
+		self.submit(plans[self.block1])
+		self.consume(plans[self.block1], 10, self.wh)
+		self.set_produced(plans[self.block1], self.item_a, 10)
+		return plans
+
+	def test_consumed_material_is_not_bought_again(self):
+		plans = self.lock_half_consumed()
+		refresh_block_plan(plans[self.block2])
+		self.submit(plans[self.block2], reason=MANUAL_OVERRIDE)
+
+		self.buy(plans[self.block1])
+
+		self.assertAlmostEqual(self.purchase_total(list(plans.values())), 0, places=6)
+
+	def test_transfer_supply_counts_consumption_up_to_the_shortage(self):
+		plans = self.lock_half_consumed()
+		row = {"item_code": self.raw, "required_qty": 10, "department_available": 6, "department_shortage": 4}
+
+		supply = _transfer_supply_by_item(plans[self.block1], self.wh, [row])
+
+		self.assertEqual(supply, {self.raw: 4})
+
+
+class TestConsumptionCreditPerDepartment(NettingCase):
+	def make_dept(self, code, stock):
+		warehouse = fx.warehouse(f"ZZ Netting {code}")
+		department = fx.make_department(code, warehouse)
+		unit = fx.make_unit(code, department, warehouse)
+		item = fx.make_item(f"NET{code}").name
+		bom = fx.make_bom(item, [(self.raw, 1)]).name
+		fx.make_config(item, "PRE_PRODUCED", bom, department, unit, batch_size=0, production_cut=0, production_blocks=[])
+		if stock:
+			fx.receive(self.raw, stock, warehouse)
+		return warehouse, {
+			"item_code": item, "stock_uom": "Nos", "department": department,
+			"production_unit": unit, "production_policy": "PRE_PRODUCED", "bom": bom,
+		}
+
+	def test_covered_departments_consumption_does_not_net_another(self):
+		wh_a, row_a = self.make_dept("QA", 100)
+		_, row_c = self.make_dept("QC", 0)
+		_, row_b = self.make_dept("QB", 0)
+		sales_plan, result = self.lock([dict(row_a, qty=10), dict(row_c, qty=5), dict(row_b, qty=20)])
+		plans = {r["department"]: r["production_plan"] for r in result["production_plans"]}
+		self.submit(plans[row_a["department"]])
+		self.submit(plans[row_c["department"]])
+		generate_purchase_material_request_for_sales_plan(sales_plan.name)
+		self.assertAlmostEqual(self.purchase_total(list(plans.values())), 5, places=6)
+		self.consume(plans[row_a["department"]], 10, wh_a)
+		self.submit(plans[row_b["department"]])
+
+		generate_purchase_material_request_for_sales_plan(sales_plan.name)
+
+		self.assertAlmostEqual(self.purchase_total(list(plans.values())), 25, places=6)
