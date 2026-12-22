@@ -3297,6 +3297,14 @@ def submit_order_invoice(invoice):
 # Cancel KOT Doc Creation
 def cancel_kot(invoice_id):
 
+    # An invoice that never reached the kitchen (return, desk-entered invoice,
+    # profile without a KOT series) has nothing to cancel there.
+    if not frappe.db.exists(
+        "URY KOT",
+        {"invoice": invoice_id, "type": ("in", ("New Order", "Order Modified"))},
+    ):
+        return
+
     pos_invoice = frappe.get_doc("POS Invoice", invoice_id)
     pos_profile_id = pos_invoice.pos_profile
     pos_profile = frappe.get_doc("POS Profile", pos_profile_id)
