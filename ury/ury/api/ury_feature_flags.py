@@ -197,7 +197,7 @@ def _verify_fulfilment_posted_for_invoice(doc, strict=False):
 			"docstatus": ["!=", 2],
 			"type": ["not in", CANCELLATION_KOT_TYPES],
 		},
-		fields=["name"],
+		fields=["name", "production"],
 		order_by="creation asc",
 	)
 	if not kots:
@@ -205,7 +205,7 @@ def _verify_fulfilment_posted_for_invoice(doc, strict=False):
 
 	# The removed quantity still sits on the item's original KOT line, which
 	# stays live. Net it off so a line that was fully removed owes no posting.
-	removed_qty = _removed_qty_by_item(doc.name)
+	removed_qty = _removed_qty_by_item(doc.name, doc.get("branch"))
 
 	from ury.ury.api.ury_production_settings import get_manufacture_trigger_time
 
@@ -218,6 +218,10 @@ def _verify_fulfilment_posted_for_invoice(doc, strict=False):
 			order_by="creation asc",
 		)
 		for row in rows:
+			# An item on several units' KOTs owes its posting only on the
+			# production owner's line (see ury_kot_routing.production_owner_unit).
+			if not _is_production_owner_row(kot.production, row, doc):
+				continue
 			if removed_qty and _consume_removed_line(row, removed_qty):
 				continue
 			if trigger_time == "On KOT Serve" and row.get("state") not in PRODUCED_STATES:
@@ -230,21 +234,39 @@ def _verify_fulfilment_posted_for_invoice(doc, strict=False):
 			_verify_item_execution_intent(row, kot.name, doc, process_posting_intent, strict=strict)
 
 
-def _removed_qty_by_item(invoice):
-	"""Quantity removed per item by the invoice's "Partially cancelled" KOTs."""
+def _removed_qty_by_item(invoice, branch=None):
+	"""Quantity removed per item by the invoice's "Partially cancelled" KOTs.
+
+	An item on several units' KOTs gets a cancel KOT per unit; only the
+	production owner's one is counted, so the removal is not counted twice.
+	"""
+	from ury.ury.api.ury_kot_routing import is_production_owner
+
 	partial_kots = frappe.get_all(
 		"URY KOT",
 		filters={"invoice": invoice, "docstatus": ["!=", 2], "type": "Partially cancelled"},
-		pluck="name",
+		fields=["name", "production"],
 	)
 	removed = {}
 	if not partial_kots:
 		return removed
+	production_by_kot = {k.name: k.production for k in partial_kots}
 	for row in frappe.get_all(
-		KOT_ITEM_DOCTYPE, filters={"parent": ["in", partial_kots]}, fields=["item", "quantity"]
+		KOT_ITEM_DOCTYPE,
+		filters={"parent": ["in", list(production_by_kot)]},
+		fields=["parent", "item", "quantity"],
 	):
+		if not is_production_owner(production_by_kot.get(row.parent), row.item, branch):
+			continue
 		removed[row.item] = flt(removed.get(row.item)) + flt(row.quantity)
 	return removed
+
+
+def _is_production_owner_row(production_unit, row, doc):
+	from ury.ury.api.ury_kot_routing import is_production_owner
+
+	item_code, _qty = _kot_item_scope(row.get("kot_item"))
+	return is_production_owner(production_unit, item_code, row.get("branch") or doc.get("branch"))
 
 
 def _consume_removed_line(row, removed_qty):

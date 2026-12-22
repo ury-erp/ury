@@ -260,25 +260,7 @@ export default function Orders() {
       }
       posStore.setSelectedCustomer({ id: order.customer, name: order.customer_name, phone: order.mobile_number });
       // Fill cart
-      const items = (order.items || []).map((item: any) => ({
-        id: item.item_code,
-        name: item.item_name,
-        price: item.rate,
-        quantity: item.qty,
-        amount: item.amount,
-        image: item.image || null,
-        uniqueId: item.name,
-        item: item.item_code,
-        item_name: item.item_name,
-        item_image: null,
-        course: '',
-        description: item.description || '',
-        special_dish: 0,
-        tax_rate: 0,
-      }));
-      for (const cartItem of items) {
-        await posStore.addToOrder(cartItem);
-      }
+      posStore.loadOrderItems(order.items || []);
       // Redirect to POS page
       navigate('/register');
     } catch (err) {

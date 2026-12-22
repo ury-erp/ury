@@ -105,6 +105,7 @@ class TestCustomPOSInvoiceMergeLog(FrappeTestCase):
 
 		mock_sales_invoice = frappe._dict(
 			name="SINV-TEST-0001",
+			flags=frappe._dict(),
 			save=lambda: None,
 			submit=lambda: None,
 		)
@@ -118,6 +119,7 @@ class TestCustomPOSInvoiceMergeLog(FrappeTestCase):
 			result = merge_log.process_merging_into_sales_invoice([])
 
 			self.assertEqual(result.is_consolidated, 1)
+			self.assertTrue(result.flags.is_consolidated)
 			self.assertEqual(result.set_posting_time, 1)
 			self.assertEqual(result.posting_date, date(2026, 10, 21))
 			self.assertEqual(result.posting_time, time(23, 0, 0))

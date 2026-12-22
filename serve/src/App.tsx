@@ -3,6 +3,7 @@ import { ToastProvider, Spinner, Button } from '@ury/ui'
 import { useEffect, type ReactNode } from 'react'
 import AuthGuard from './components/AuthGuard'
 import ServeRouteGuard from './components/ServeRouteGuard'
+import PrintResultListener from './components/PrintResultListener'
 import TablesPage from './pages/Tables'
 import OrderPage from './pages/Order'
 import { useServeStore } from './store/serve-store'
@@ -39,7 +40,12 @@ function AppBoot({ children }: { children: ReactNode }) {
     )
   }
 
-  return <>{children}</>
+  return (
+    <>
+      <PrintResultListener />
+      {children}
+    </>
+  )
 }
 
 export default function App() {

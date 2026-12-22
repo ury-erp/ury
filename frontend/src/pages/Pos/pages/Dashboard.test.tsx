@@ -5,21 +5,30 @@ import { getBranchOperationalState } from '../lib/branch-operational-state-api';
 
 const callGetMock = vi.fn();
 const getOpenEntriesMock = vi.fn();
+let maskSalesMock = false;
 
 vi.mock('@ury/core', () => ({
   call: {
     get: (...args: any[]) => callGetMock(...args),
   },
   formatCurrency: (value: number) => `₹${value}`,
+  shouldMaskAmounts: () => maskSalesMock,
+}));
+
+vi.mock('../store/root-store', () => ({
+  useRootStore: () => ({ user: { name: 'cashier@example.com', roles: ['URY Cashier'] } }),
 }));
 
 vi.mock('../store/pos-store', () => ({
-  usePOSStore: () => ({
-    posProfile: {
-      name: 'POS-Kozhikode',
-      branch: 'Kozhikode',
-    },
-  }),
+  usePOSStore: Object.assign(
+    () => ({
+      posProfile: {
+        name: 'POS-Kozhikode',
+        branch: 'Kozhikode',
+      },
+    }),
+    { getState: () => ({ currency: 'INR', currencySymbol: '₹' }) },
+  ),
 }));
 
 vi.mock('../lib/pos-closing-api', () => ({
@@ -61,6 +70,7 @@ const dashboardResponses: Record<string, unknown> = {
 
 describe('POS Dashboard branch status', () => {
   beforeEach(() => {
+    maskSalesMock = false;
     vi.mocked(getBranchOperationalState).mockResolvedValue({
       branch: 'Kozhikode',
       service_date: '2026-09-04',
@@ -109,6 +119,24 @@ describe('POS Dashboard branch status', () => {
     expect(screen.getByText('Locked For Production')).toBeInTheDocument();
     expect(screen.getByText('Review production postings (2)')).toBeInTheDocument();
     expect(vi.mocked(getBranchOperationalState)).toHaveBeenCalledWith('Kozhikode');
+  });
+
+  it('shows sales figures for users without a masked role', async () => {
+    render(<Dashboard />);
+
+    // Today's Sales KPI and the shift Sales tile both show the amount.
+    await waitFor(() => expect(screen.getAllByText('₹1200').length).toBeGreaterThanOrEqual(2));
+  });
+
+  it('hides Today\'s Sales and the Sales tile for masked roles but keeps averages', async () => {
+    maskSalesMock = true;
+    render(<Dashboard />);
+
+    await screen.findByTestId('branch-operational-state');
+    await waitFor(() => expect(screen.getByText('₹150')).toBeInTheDocument());
+    expect(screen.getByText('₹75')).toBeInTheDocument();
+    expect(screen.queryByText('₹1200')).not.toBeInTheDocument();
+    expect(screen.queryByText('₹1000')).not.toBeInTheDocument();
   });
 
   it('shows a clear unavailable state when branch status cannot load', async () => {

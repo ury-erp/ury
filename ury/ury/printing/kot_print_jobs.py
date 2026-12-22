@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Tridz Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
-"""KOT and waiter-slip printing after commit, in priority RQ jobs, one per printer.
+"""KOT and waiter-slip printing after commit, in one priority RQ job per order.
 
 Printing renders a PDF and submits it to CUPS per printer (about 1.3 s each),
 which held the order request (`sync_order`) open. Printing now runs in a
@@ -10,45 +10,45 @@ background job instead:
 - `URY KOT.on_submit` calls `queue_kot_print(kot_name)` and `kot_execute` calls
   `queue_waiter_slip(...)`. Both only record the work on `frappe.local`.
 - After commit, the flush resolves each KOT's printers (`URY KOT.get_kot_print_targets`,
-  2 queries for all KOTs) and enqueues one job per printer (`print_on_printer`),
-  plus one job for the waiter slips, all with `at_front=True` on the dedicated
-  `pos` queue, which carries printing only. Its workers (`workers.pos` in
-  common_site_config.json) never sit behind Work Order, posting or menu availability update
-  jobs.
-- Jobs for different printers run side by side on the `pos` workers, so the
-  wall time is the slowest printer, not the sum. Prints for one printer stay
-  in one job, in KOT submit order, so a printer never receives them out of
-  order. The waiter-slip job is enqueued first, so (being `at_front`) it runs
-  after the KOT jobs.
-- If routing fails in the flush, one `print_pending` job (all prints, one after
-  another) is enqueued instead.
-- A site without a `pos` worker configured falls back to `short`, because a job
-  on a queue no worker listens to would never print.
+  2 queries for all KOTs) and enqueues one `print_order` job with `at_front=True`
+  on the dedicated `pos` queue, which carries printing only. The job gets a list
+  of items: one `{"type": "kot", "id", "printers"}` item per KOT in submit order,
+  then one `{"type": "waiter_slip", "id", "kot_names", "restaurant_table"}` item
+  per slip. A burst of orders adds one job per order to `pos`, not one per printer.
+- `print_order` prints on each printer in turn (printers in the order of their
+  first KOT, KOTs in submit order on each printer), then the waiter slips, as
+  plain function calls inside that one job.
+- Trade-off: an order's prints run one after another, so a multi-printer order
+  takes the sum of its prints (about 1.3 s each), not the slowest printer.
+  Printing in threads inside the job is not possible: `frappe.local` is bound
+  to a thread.
+- If routing fails in the flush, the `kot` items carry no `printers` and
+  `print_order` prints them through `print_pending` (which resolves the
+  printers itself) in the same job.
+- The `pos` queue is the only queue used. The site must run a `pos` worker
+  (`workers.pos` in common_site_config.json).
 - A rollback discards the queue, so a rolled-back order never prints.
 - If the enqueue itself fails (Redis down), the flush prints inline so a KOT is
   never silently left unprinted.
+- Each print is isolated: a failure is logged and the rest still print. A job
+  timeout (`BaseTimeoutException`) ends the job.
 
-The menu availability update job (`ury_bom_compiler`) stays `at_front` on `short`.
-On the `short` fallback the print job still runs first: the menu availability update flush is
-registered earlier in the order transaction (during reservation), and
-`after_commit` callbacks run in order of registration, so the print job is
-enqueued last and sits ahead of it.
+The menu availability update job (`ury_bom_compiler`) is not part of printing and
+stays `at_front` on `short`.
 
-See tracks/sa-sync-order-performance (Plan v2).
+See tracks/sa-sync-order-performance (Plan v2) and tracks/sa-order-print-single-job.
 """
 
 import frappe
 from rq.timeouts import BaseTimeoutException
 
 PRINT_QUEUE = "pos"
-FALLBACK_QUEUE = "short"
 # Seconds a job may spend per print (PDF render + CUPS submit take 1-6 s; the rest is
 # headroom for a slow Chromium start). A job gets this per print so one stuck print frees the
 # worker in about a minute instead of the queue default (300 s) plus the 60 s RQ kill delay.
 PRINT_TIMEOUT_SECONDS = 60
-PRINT_JOB = "ury.ury.printing.kot_print_jobs.print_pending"
-PRINTER_JOB = "ury.ury.printing.kot_print_jobs.print_on_printer"
-WAITER_SLIP_JOB = "ury.ury.printing.kot_print_jobs.print_waiter_slips"
+ORDER_PRINT_JOB = "ury.ury.printing.kot_print_jobs.print_order"
+
 _PENDING = "ury_pending_kot_prints"
 _PRINTER_FIELDS = [
 	"parent",
@@ -98,48 +98,46 @@ def _discard():
 	_take()
 
 
-def get_print_queue():
-	"""`pos` when the site has a `pos` worker configured, else `short`."""
-	workers = frappe.get_conf().get("workers") or {}
-	return PRINT_QUEUE if PRINT_QUEUE in workers else FALLBACK_QUEUE
-
-
 def _flush():
 	pending = _take()
 	if not pending or not (pending["kots"] or pending["waiter_slips"]):
 		return
 	kot_names = list(dict.fromkeys(pending["kots"]))
 	waiter_slips = pending["waiter_slips"]
-	queue = get_print_queue()
 
 	try:
-		by_printer = _prints_by_printer(kot_names)
+		printers = _kot_printers(kot_names)
+	except BaseTimeoutException:
+		raise
 	except Exception:
 		frappe.log_error(
-			title="URY KOT print: routing failed, printing in one job",
+			title="URY KOT print: routing failed, printers resolved in the job",
 			message=frappe.get_traceback(),
 		)
-		_enqueue_or_run(
-			PRINT_JOB,
-			queue,
-			print_pending,
-			_job_timeout(len(kot_names) + len(waiter_slips)),
-			kot_names=kot_names,
-			waiter_slips=waiter_slips,
-		)
-		return
+		printers = None
 
-	# at_front: the last job enqueued runs first. Waiter slips go in first so
-	# they run after the KOTs; printers in reverse so the first KOT's printer
-	# starts first when there are more printers than workers.
-	if waiter_slips:
-		_enqueue_or_run(
-			WAITER_SLIP_JOB, queue, print_waiter_slips, _job_timeout(len(waiter_slips)), waiter_slips=waiter_slips
-		)
-	for printer, prints in reversed(list(by_printer.items())):
-		_enqueue_or_run(
-			PRINTER_JOB, queue, print_on_printer, _job_timeout(len(prints)), printer=printer, prints=prints
-		)
+	if printers is None:
+		items = [{"type": "kot", "id": name} for name in kot_names]
+		print_count = len(kot_names)
+	else:
+		items = [{"type": "kot", "id": name, "printers": printers.get(name, [])} for name in kot_names]
+		print_count = sum(len(targets) for targets in printers.values())
+	items += [
+		{
+			"type": "waiter_slip",
+			"id": slip["invoice_id"],
+			"kot_names": slip["kot_names"],
+			"restaurant_table": slip["restaurant_table"],
+		}
+		for slip in waiter_slips
+	]
+	_enqueue_or_run(
+		ORDER_PRINT_JOB,
+		PRINT_QUEUE,
+		print_order,
+		_job_timeout(print_count + len(waiter_slips)),
+		items=items,
+	)
 
 
 def _job_timeout(print_count):
@@ -159,15 +157,59 @@ def _enqueue_or_run(method, queue, func, timeout, **kwargs):
 		func(**kwargs)
 
 
-def _prints_by_printer(kot_names):
-	"""{printer: [[kot_name, print_format], ...]} in KOT submit order, first printer first."""
+def _kot_printers(kot_names):
+	"""{kot_name: [[printer, print_format], ...]} for `kot_names`, 2 queries for all KOTs."""
 	kot_docs = [frappe.get_doc("URY KOT", name) for name in kot_names]
 	printer_rows = _prefetch_kot_printer_rows(kot_docs)
+	return {
+		kot_doc.name: [
+			[printer, print_format]
+			for printer, print_format in kot_doc.get_kot_print_targets(printer_rows=printer_rows)
+		]
+		for kot_doc in kot_docs
+	}
+
+
+def print_order(items):
+	"""Background job: print one order's KOTs, then its waiter slips, in this one job.
+
+	`items` are {"type": "kot", "id": kot_name, "printers": [[printer, print_format], ...]}
+	and {"type": "waiter_slip", "id": invoice_id, "kot_names": [...], "restaurant_table": table}.
+	Prints are grouped by printer: printers in the order of their first KOT, KOTs in
+	submit order on each printer. KOT items without `printers` (routing failed in the
+	request) print through `print_pending`. Waiter slips print last. Unknown item
+	types are ignored. Each print is isolated; a job timeout ends the job.
+	"""
 	by_printer = {}
-	for kot_doc in kot_docs:
-		for printer, print_format in kot_doc.get_kot_print_targets(printer_rows=printer_rows):
-			by_printer.setdefault(printer, []).append([kot_doc.name, print_format])
-	return by_printer
+	unrouted = []
+	waiter_slips = []
+	for item in items or []:
+		if item.get("type") == "kot":
+			if "printers" in item:
+				for printer, print_format in item["printers"] or []:
+					by_printer.setdefault(printer, []).append([item["id"], print_format])
+			else:
+				unrouted.append(item["id"])
+		elif item.get("type") == "waiter_slip":
+			waiter_slips.append(
+				{
+					"invoice_id": item.get("id"),
+					"kot_names": item.get("kot_names"),
+					"restaurant_table": item.get("restaurant_table"),
+				}
+			)
+
+	for printer, prints in by_printer.items():
+		try:
+			print_on_printer(printer, prints)
+		except BaseTimeoutException:
+			# End the job: swallowing it leaves later prints with no alarm and RQ kills the horse.
+			raise
+		except Exception:
+			frappe.log_error(title=f"URY KOT print failed on {printer}", message=frappe.get_traceback())
+	if unrouted:
+		print_pending(kot_names=list(dict.fromkeys(unrouted)))
+	print_waiter_slips(waiter_slips)
 
 
 def print_on_printer(printer, prints):
@@ -209,7 +251,7 @@ def print_waiter_slips(waiter_slips):
 def print_pending(kot_names=None, waiter_slips=None):
 	"""Background job: print KOTs in the given order, then the waiter slips.
 
-	Fallback when per-printer routing fails in the flush. Each print is
+	Used by `print_order` when routing failed in the flush. Each print is
 	isolated: one failure is logged and the rest still print.
 	"""
 	kot_docs = []

@@ -894,7 +894,7 @@ export const PrinterConfigPage: React.FC = () => {
                 <div className="flex items-center justify-between gap-4">
                   <div>
                     <p className="text-sm text-foreground">{__('Enable Multiple Invoice Prints')}</p>
-                    <p className="text-xs text-muted-foreground">{__('Print this many copies of each bill on network and QZ printers. Dine In orders always print one copy.')}</p>
+                    <p className="text-xs text-muted-foreground">{__('Print this many copies of each bill on network and QZ printers. Dine In orders print one copy, except on takeaway tables.')}</p>
                   </div>
                   <Switch
                     id="custom_enable_multiple_prints"
@@ -915,7 +915,7 @@ export const PrinterConfigPage: React.FC = () => {
                       onChange={(e) => setPosForm((prev) => ({ ...prev, custom_print_count: Math.max(0, parseInt(e.target.value, 10) || 0) }))}
                       onBlur={() => setPosForm((prev) => ({ ...prev, custom_print_count: Math.max(1, prev.custom_print_count) }))}
                     />
-                    <p className="text-xs text-muted-foreground mt-1.5">{__('Dine In orders always print one copy.')}</p>
+                    <p className="text-xs text-muted-foreground mt-1.5">{__('Dine In orders print one copy, except on takeaway tables.')}</p>
                   </div>
                 )}
                 <div className="flex items-center justify-between gap-4">

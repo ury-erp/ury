@@ -271,29 +271,33 @@ class TestGetItemAvailabilityFailClosed(FrappeTestCase):
         self.assertEqual(result["reason_code"], "DEPARTMENT_DISABLED")
         self.assertFalse(result["sellable"])
 
+    @patch(f"{MODULE}._fill_pre_produced")
     @patch(f"{MODULE}._resolve_production_config")
-    def test_production_unit_disabled_pre_produced(self, mock_config):
-        mock_config.return_value = _config(
-            production_policy="PRE_PRODUCED",
-            production_unit_disabled=1
-        )
+    def test_missing_or_disabled_production_unit_does_not_block(self, mock_config, mock_fill):
+        """KOT routing uses Production Unit Item Groups, not the item
+        configuration's production_unit, so a missing or disabled unit there
+        must not make the item unavailable."""
 
-        result = get_item_availability("ITEM-CAKE", "Branch A", "Company A")
+        def fill(response, *args, **kwargs):
+            response["reason_code"] = "AVAILABLE"
+            response["sellable"] = True
 
-        self.assertEqual(result["reason_code"], "PRODUCTION_UNIT_DISABLED")
-        self.assertFalse(result["sellable"])
+        mock_fill.side_effect = fill
+        for overrides in (
+            {"production_unit": None},
+            {"production_unit_disabled": 1},
+            {"production_policy": "MADE_TO_ORDER", "production_unit": None},
+        ):
+            with self.subTest(**overrides):
+                mock_config.return_value = _config(**overrides)
+                if overrides.get("production_policy") == "MADE_TO_ORDER":
+                    with patch(f"{MODULE}._fill_made_to_order", side_effect=fill):
+                        result = get_item_availability("ITEM-BURGER", "Branch A", "Company A")
+                else:
+                    result = get_item_availability("ITEM-CAKE", "Branch A", "Company A")
 
-    @patch(f"{MODULE}._resolve_production_config")
-    def test_production_unit_disabled_made_to_order(self, mock_config):
-        mock_config.return_value = _config(
-            production_policy="MADE_TO_ORDER",
-            production_unit_disabled=1
-        )
-
-        result = get_item_availability("ITEM-BURGER", "Branch A", "Company A")
-
-        self.assertEqual(result["reason_code"], "PRODUCTION_UNIT_DISABLED")
-        self.assertFalse(result["sellable"])
+                self.assertEqual(result["reason_code"], "AVAILABLE")
+                self.assertTrue(result["sellable"])
 
     @patch(f"{MODULE}._resolve_production_config")
     def test_configuration_error_when_config_unresolvable(self, mock_config):

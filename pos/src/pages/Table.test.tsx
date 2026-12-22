@@ -94,6 +94,7 @@ vi.mock("@ury/core", async () => {
     ...actual,
     formatCurrency: (amount: number) => `Rs. ${amount}`,
     canCaptainTransfer: vi.fn(() => false),
+    canTableTransfer: vi.fn(() => true),
     isUserRestrictedFromTableOrders: vi.fn(() => false),
     subscribeTableOccupancy: (...args: unknown[]) => subscribeTableOccupancyMock(...args),
   };

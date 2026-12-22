@@ -43,6 +43,8 @@ export interface PosProfileCombined {
   /** Roles that must not see grand/net total and expected amounts (POS Profile config). */
   role_masked_for_amounts?: RolePermission[];
   transfer_role_permissions?: RolePermission[];
+  /** Roles allowed to move an order to another table (POS Profile config). */
+  role_allowed_for_table_transfer?: RolePermission[];
   paid_limit?: number;
   waiter: string;
   cashier: string;

@@ -2,13 +2,9 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import CaptainTransferDialog from "./CaptainTransferDialog";
 
-vi.mock("@ury/core", () => {
-  return {
-    db: {
-      getDocList: vi.fn().mockResolvedValue([]),
-    },
-  };
-});
+vi.mock("../lib/order-api", () => ({
+  getCaptainTransferCandidates: vi.fn().mockResolvedValue([]),
+}));
 
 vi.mock("../i18n", () => ({
   t: (key: string) => key,
