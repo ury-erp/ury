@@ -39,6 +39,9 @@ outstanding``; Department bypass, per row: ``buffered_shortage - outstanding``.
 It is applied before packet-UOM rounding. Items with no percent behave exactly as
 before, and readiness itself is unchanged.
 
+In the Store modes each department's (buffered) shortage is first rounded up to
+the Item's ``custom_ury_issue_multiple``, as the Transfer request is.
+
 ## Shared Store shortfall, separate documents
 
 Per item, once Store-wide demand exceeds Store stock and outstanding supply,
@@ -220,16 +223,24 @@ def generate_purchase_material_request_for_sales_plan(sales_plan):
 
 	department_plan_names = _netting_plan_names(plan_by_department, block_plans)
 	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in readiness["rows"]})
+	# Caps each department's consumption credit at its own shortage.
+	shortage_by_plan_item = _shortage_by_plan_item(readiness["rows"], plan_by_department, buffer_pcts)
 	if bypass:
 		outstanding_by_plan_item = _existing_purchase_qty_by_plan_item(
-			department_plan_names, _stock_by_plan_item(readiness["rows"], plan_by_department), block_plans
+			department_plan_names,
+			_stock_by_plan_item(readiness["rows"], plan_by_department),
+			block_plans,
+			shortage_by_plan_item,
 		)
 		candidates = _bypass_allocations(
 			readiness["rows"], plan_by_department, outstanding_by_plan_item, buffer_pcts
 		)
 	else:
 		outstanding_by_item = _existing_purchase_qty_by_item(
-			department_plan_names, _stock_by_item(readiness["rows"], store_warehouse)
+			department_plan_names,
+			_stock_by_item(readiness["rows"], store_warehouse),
+			shortage_by_plan_item,
+			block_plans,
 		)
 		candidates = []
 		for item_code, rows_for_item in _group_rows_by_item(readiness["rows"]).items():
@@ -383,9 +394,21 @@ def _block_department_bucket(sales_plan_doc, department, plan_rows):
 	"""Merge of every block plan's own bucket for one block department.
 
 	Draft and submitted block plans both count: a block's quantities are fixed
-	at lock, so waiting for submit would leave part of the day uncovered.
+	at lock, so waiting for submit would leave part of the day uncovered. Each
+	block counts only what it keeps: a shortfall carried into a later block is
+	already in that block's quantity (``_kept_bucket``).
 	"""
-	buckets = [compile_plan_bucket(sales_plan_doc, department, row["name"])[0] for row in plan_rows]
+	# Imported here: the Transfer module imports this one inside functions.
+	from ury.ury.api.ury_production_transfer import _carry_taken_by_plan, _kept_bucket
+
+	names = [row["name"] for row in plan_rows]
+	taken_by_plan = _carry_taken_by_plan(names, sales_plan_doc.get("plan_date"))
+	buckets = [
+		_kept_bucket(
+			compile_plan_bucket(sales_plan_doc, department, name)[0], name, taken_by_plan.get(name, {})
+		)
+		for name in names
+	]
 	return _merge_buckets(buckets)
 
 
@@ -555,8 +578,21 @@ def _allocate_purchase_requirement(rows_for_item, outstanding_qty, buffer_pct=0.
 	if not rows_for_item:
 		return []
 
+	# Imported here: the Transfer module imports this one inside functions.
+	from ury.ury.api.ury_production_transfer import apply_issue_multiples
+
 	results = [buffered_department_shortage(row, buffer_pct) for row in rows_for_item]
 	store_shortage = buffered_store_shortage(rows_for_item, buffer_pct)
+	# The Transfer to each department is rounded up to the Item's issue multiple,
+	# so Store needs that much: buy for the rounded shortages.
+	issued = apply_issue_multiples(
+		[{"item_code": row["item_code"], "qty": shortage} for row, (shortage, _buffer) in zip(rows_for_item, results)]
+	)
+	if any(entry["qty"] != shortage for entry, (shortage, _buffer) in zip(issued, results)):
+		results = [(entry["qty"], buffer) for entry, (_shortage, buffer) in zip(issued, results)]
+		store_shortage = max(
+			0.0, sum(entry["qty"] for entry in issued) - flt(rows_for_item[0].get("store_available"))
+		)
 	requirement = max(0.0, flt(store_shortage) - flt(outstanding_qty))
 	if requirement <= 0:
 		return []
@@ -892,55 +928,73 @@ def consumed_totals(plan_names, group_by_plan=False):
 
 
 def counted_supply(pending, fulfilled, consumed, stock):
-	"""Qty of the requirement that requests already answer for.
+	"""Qty of the requirement that requests and consumption already answer for.
 
 	The requirement is the plan's whole demand and the shortage already nets
 	``stock``. So count what is still to arrive, plus the larger of what the
 	plan has consumed and what arrived but is no longer in stock. Counting the
 	full requested qty would net arrived goods twice (under-request); counting
 	only what is still to arrive would request consumed material again.
+	``consumed`` is capped at the department's shortage by the callers, so one
+	department's use never covers another's need.
 	"""
 	return flt(pending) + max(flt(consumed), flt(fulfilled) - flt(stock), 0.0)
 
 
-def _existing_purchase_qty_by_item(department_plan_names, stock_by_item=None):
+def _credited_consumption(plan_names, shortage_by_plan_item=None, block_plans=None):
+	"""``{(production_plan, item_code): qty}`` consumed by ``plan_names``, block
+	plans folded onto their department's first plan and each capped at that
+	department's own shortage (``None`` leaves it uncapped)."""
+	# Block plans are folded before counting: requests sit on the first block
+	# plan while Work Orders consume against each block's own plan.
+	consumed = _fold_block_values(
+		consumed_totals(plan_names, group_by_plan=True), block_plans, lambda x, y: x + y
+	)
+	if shortage_by_plan_item is None:
+		return consumed
+	return {key: min(qty, flt(shortage_by_plan_item.get(key))) for key, qty in consumed.items()}
+
+
+def _existing_purchase_qty_by_item(
+	department_plan_names, stock_by_item=None, shortage_by_plan_item=None, block_plans=None
+):
 	"""Purchase supply already answered for, per ``item_code``, across the
-	Purchase Material Request rows of ``department_plan_names`` (see
-	``counted_supply``). ``stock_by_item`` is the item's stock in the
-	warehouses the requirement nets.
+	Purchase Material Request rows of ``department_plan_names`` and what their
+	Work Orders consumed (see ``counted_supply``), with or without a request.
+	``stock_by_item`` is the item's stock in the warehouses the requirement nets.
 
 	Restricted to ``material_request_type = 'Purchase'`` -- Transfer MR rows
 	on the same plans must not net off Purchase quantity.
 	"""
 	stock_by_item = stock_by_item or {}
 	totals = request_totals(MATERIAL_REQUEST_TYPE_PURCHASE, department_plan_names)
-	if not totals:
-		return {}
-	consumed = consumed_totals(department_plan_names)
-	return {
-		item_code: counted_supply(pending, fulfilled, consumed.get(item_code), stock_by_item.get(item_code))
-		for item_code, (_requested, pending, fulfilled) in totals.items()
-	}
+	consumed = {}
+	credited = _credited_consumption(department_plan_names, shortage_by_plan_item, block_plans)
+	for (_plan_name, item_code), qty in credited.items():
+		consumed[item_code] = consumed.get(item_code, 0.0) + qty
+	supply = {}
+	for item_code in set(totals) | set(consumed):
+		_requested, pending, fulfilled = totals.get(item_code, (0.0, 0.0, 0.0))
+		supply[item_code] = counted_supply(
+			pending, fulfilled, consumed.get(item_code), stock_by_item.get(item_code)
+		)
+	return supply
 
 
-def _existing_purchase_qty_by_plan_item(plan_names, stock_by_key=None, block_plans=None):
+def _existing_purchase_qty_by_plan_item(plan_names, stock_by_key=None, block_plans=None, shortage_by_plan_item=None):
 	"""Same as ``_existing_purchase_qty_by_item`` but keyed by
 	``(production_plan, item_code)``. Used by bypass mode, which nets each
 	department plan against its own Purchase rows only.
 	"""
 	stock_by_key = stock_by_key or {}
 	totals = request_totals(MATERIAL_REQUEST_TYPE_PURCHASE, plan_names, group_by_plan=True)
-	if not totals:
-		return {}
-	consumed = consumed_totals(plan_names, group_by_plan=True)
-	# Block plans are folded before counting: requests sit on the first block
-	# plan while Work Orders consume against each block's own plan.
 	totals = _fold_block_values(totals, block_plans, lambda x, y: tuple(map(sum, zip(x, y))))
-	consumed = _fold_block_values(consumed, block_plans, lambda x, y: x + y)
-	return {
-		key: counted_supply(pending, fulfilled, consumed.get(key), stock_by_key.get(key))
-		for key, (_requested, pending, fulfilled) in totals.items()
-	}
+	consumed = _credited_consumption(plan_names, shortage_by_plan_item, block_plans)
+	supply = {}
+	for key in set(totals) | set(consumed):
+		_requested, pending, fulfilled = totals.get(key, (0.0, 0.0, 0.0))
+		supply[key] = counted_supply(pending, fulfilled, consumed.get(key), stock_by_key.get(key))
+	return supply
 
 
 def _stock_by_item(readiness_rows, store_warehouse):
@@ -968,6 +1022,16 @@ def _fold_block_values(by_plan_item, block_plans_by_department, add):
 		key = (first_plan_of.get(plan_name, plan_name), item_code)
 		folded[key] = add(folded[key], value) if key in folded else value
 	return folded
+
+
+def _shortage_by_plan_item(readiness_rows, plan_by_department, buffer_pcts):
+	"""Buffered department shortage of each item, keyed like bypass netting."""
+	shortages = {}
+	for row in readiness_rows:
+		key = ((plan_by_department.get(row["department"]) or {}).get("name"), row["item_code"])
+		shortage, _buffer_qty = buffered_department_shortage(row, buffer_pcts.get(row["item_code"]))
+		shortages[key] = shortages.get(key, 0.0) + shortage
+	return shortages
 
 
 def _stock_by_plan_item(readiness_rows, plan_by_department):

@@ -220,6 +220,7 @@ def _generate_transfer(production_plan):
 	store_warehouse = get_store_warehouse(plan_doc.get("company"))
 	readiness = compute_readiness({department: bucket}, store_warehouse=store_warehouse)
 	blockers.extend(readiness["blockers"])
+	_reserve_earlier_block_stock(sales_plan_doc, department, production_plan, store_warehouse, readiness["rows"])
 
 	if is_block_plan(production_plan) and purchase_request_warehouse_mode() == PURCHASE_WAREHOUSE_DEPARTMENT:
 		outstanding_by_item = _block_supply_by_item(
@@ -283,6 +284,45 @@ def _generate_transfer(production_plan):
 
 	rows = [{"item_code": allocation["item_code"], "qty": allocation["qty"]} for allocation in allocations]
 	return {"production_plan": production_plan, "material_request": mr_name, "rows": rows, "blockers": blockers}
+
+
+def _reserve_earlier_block_stock(sales_plan_doc, department, production_plan, store_warehouse, rows):
+	"""Take earlier blocks' unconsumed material out of a block plan's department stock, in place.
+
+	The department's blocks share one warehouse. What an earlier submitted block
+	keeps (``_kept_bucket``) and its Work Orders have not consumed yet is still
+	that block's, so this block must not count it as its own stock.
+	"""
+	if not is_block_plan(production_plan):
+		return
+	from ury.ury.api.ury_production_plan_material_request import consumed_totals
+
+	block_plans = _department_block_plan_names(production_plan)
+	if not block_plans[:-1]:
+		return
+	submitted = set(
+		frappe.get_all(
+			PRODUCTION_PLAN_DOCTYPE, filters={"name": ["in", block_plans[:-1]], "docstatus": 1}, pluck="name"
+		)
+	)
+	if not submitted:
+		return
+	taken_by_plan = _carry_taken_by_plan(block_plans, sales_plan_doc.get("plan_date"))
+	consumed = consumed_totals(list(submitted), group_by_plan=True)
+	reserved = {}
+	for plan_name in submitted:
+		bucket, _blockers = _compile_department_bucket(sales_plan_doc, department, plan_name)
+		kept = _kept_bucket(bucket, plan_name, taken_by_plan.get(plan_name, {}))
+		for row in compute_readiness({department: kept}, store_warehouse=store_warehouse)["rows"]:
+			item_code = row["item_code"]
+			unused = max(0.0, flt(row["required_qty"]) - consumed.get((plan_name, item_code), 0.0))
+			reserved[item_code] = reserved.get(item_code, 0.0) + unused
+	for row in rows:
+		if not reserved.get(row["item_code"]):
+			continue
+		row["department_available"] = max(0.0, flt(row["department_available"]) - reserved[row["item_code"]])
+		row["department_shortage"] = max(0.0, flt(row["required_qty"]) - row["department_available"])
+		row["store_shortage"] = max(0.0, row["department_shortage"] - flt(row.get("store_available")))
 
 
 def _block_supply_by_item(sales_plan_doc, department, production_plan, department_warehouse, store_warehouse, readiness_rows):
@@ -367,20 +407,21 @@ def _block_purchase_remaining_by_item(sales_plan_doc, department, production_pla
 	return {}
 
 
-def _buffered_shortage_by_item(rows):
+def _buffered_shortage_by_item(rows, buffer_pcts=None):
 	"""``(shortage, required)`` per raw item, the shortage with its Buffer Stock %.
 
 	The day purchase and each block's Transfer both include the buffer, so what a
 	block uses of the purchase must include it too; without it a later block
 	reads more free purchase than there is and is under-supplied.
 	"""
-	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in rows})
+	if buffer_pcts is None:
+		buffer_pcts = get_item_buffer_percents({row["item_code"] for row in rows})
 	shortage_by_item, required_by_item = {}, {}
 	for row in rows:
 		item_code = row["item_code"]
 		shortage, _buffer_qty = buffered_department_shortage(row, buffer_pcts.get(item_code))
 		shortage_by_item[item_code] = shortage_by_item.get(item_code, 0.0) + shortage
-		required_by_item[item_code] = required_by_item.get(item_code, 0.0) + flt(row["required_qty"])
+		required_by_item[item_code] = required_by_item.get(item_code, 0.0) + flt(row.get("required_qty"))
 	return shortage_by_item, required_by_item
 
 
@@ -551,7 +592,8 @@ def _transfer_supply_by_item(production_plan, department_warehouse, readiness_ro
 	"""Supply already answered for this plan's department, per ``item_code``:
 	its Transfer requests and, in Department purchase modes, the purchases into
 	the department warehouse, combined before ``counted_supply`` so arrived
-	stock and consumption are each counted once.
+	stock and consumption are each counted once. Consumption counts with or
+	without a request, up to the department's (buffered) shortage.
 	"""
 	# Imported here, not at module top: the Purchase MR module imports
 	# readiness/settings and must not form an import cycle with this one.
@@ -564,15 +606,18 @@ def _transfer_supply_by_item(production_plan, department_warehouse, readiness_ro
 	sources = [request_totals(MATERIAL_REQUEST_TYPE_TRANSFER, [production_plan])]
 	if with_purchase and purchase_request_warehouse_mode() == PURCHASE_WAREHOUSE_DEPARTMENT and department_warehouse:
 		sources.append(request_totals("Purchase", [production_plan], warehouse=department_warehouse))
-	if not any(sources):
-		return {}
 	consumed = consumed_totals([production_plan])
+	if not any(sources) and not consumed:
+		return {}
+	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in readiness_rows})
+	shortage, _required = _buffered_shortage_by_item(readiness_rows, buffer_pcts)
 	stock = {row["item_code"]: flt(row.get("department_available")) for row in readiness_rows}
 	supply = {}
-	for item_code in set().union(*sources):
+	for item_code in set(consumed).union(*sources):
 		pending = sum(source.get(item_code, (0.0, 0.0, 0.0))[1] for source in sources)
 		fulfilled = sum(source.get(item_code, (0.0, 0.0, 0.0))[2] for source in sources)
-		supply[item_code] = counted_supply(pending, fulfilled, consumed.get(item_code), stock.get(item_code))
+		credit = min(flt(consumed.get(item_code)), shortage.get(item_code, 0.0))
+		supply[item_code] = counted_supply(pending, fulfilled, credit, stock.get(item_code))
 	return supply
 
 
@@ -609,23 +654,27 @@ def _round_whole_stock_allocation(allocation):
 
 
 def _with_whole_stock_rounded_rows(rows, buffer_pcts):
-	"""``with_buffered_rows`` plus the whole-number rounding the Transfer MR
-	generator applies, so the executor's store check sees the same qty the
-	Material Request carries. Non-whole UOMs are left as
+	"""``with_buffered_rows`` plus the whole-number and issue-multiple rounding
+	the Transfer MR generator applies, so the executor's store check sees the
+	same qty the Material Request carries. Rows needing neither are left as
 	``with_buffered_rows`` returns them.
 
-	The store shortage of a whole-number item is rounded once after summing
-	its department rows, matching the consolidated Transfer MR row.
+	The store shortage is rounded once after summing the item's department
+	rows, matching the consolidated Transfer MR row.
 	"""
 	rows = with_buffered_rows(rows, buffer_pcts)
 	whole_uoms = _whole_number_uoms({row["stock_uom"] for row in rows})
 	by_item = {}
 	for row in rows:
 		by_item.setdefault(row["item_code"], []).append(row)
-	for item_rows in by_item.values():
-		if item_rows[0]["stock_uom"] not in whole_uoms:
+	for item_code, item_rows in by_item.items():
+		whole = item_rows[0]["stock_uom"] in whole_uoms
+		shortage = sum(flt(row["department_shortage"]) for row in item_rows)
+		if whole:
+			shortage = ceil(flt(shortage, 9))
+		total_demand = apply_issue_multiples([{"item_code": item_code, "qty": shortage}])[0]["qty"]
+		if not whole and total_demand == shortage:
 			continue
-		total_demand = ceil(flt(sum(flt(row["department_shortage"]) for row in item_rows), 9))
 		store_shortage = max(0.0, total_demand - flt(item_rows[0].get("store_available")))
 		for row in item_rows:
 			row["store_shortage"] = store_shortage
@@ -854,6 +903,8 @@ def _run_readiness(sales_plan_doc, department, store_warehouse, production_plan=
 	blockers = list(blockers)
 	readiness = compute_readiness({department: bucket}, store_warehouse=store_warehouse)
 	blockers.extend(readiness["blockers"])
+	if production_plan:
+		_reserve_earlier_block_stock(sales_plan_doc, department, production_plan, store_warehouse, readiness["rows"])
 	return blockers, readiness["rows"]
 
 
