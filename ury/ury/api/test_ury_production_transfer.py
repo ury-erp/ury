@@ -144,6 +144,15 @@ class _FakeStockEntryDoc:
 		self.submitted = True
 
 
+def _requests_fake(transfer_by_item, purchase_by_item):
+	"""``request_totals`` with nothing yet arrived: all requested qty is pending."""
+	def _fake(mr_type, plan_names, group_by_plan=False, warehouse=None):
+		source = (purchase_by_item if mr_type == "Purchase" else transfer_by_item) or {}
+		return {item_code: (qty, qty, 0.0) for item_code, qty in source.items()}
+
+	return _fake
+
+
 class TestGenerateTransferMaterialRequest(FrappeTestCase):
 	"""Module 1 -- Transfer MR creation, one per department plan."""
 
@@ -174,14 +183,14 @@ class TestGenerateTransferMaterialRequest(FrappeTestCase):
 				patch(f"{MOD}.compile_production_targets", return_value=(departments, [])), \
 				patch(f"{MOD}.get_store_warehouse", return_value=store_warehouse), \
 				patch("ury.ury.api.ury_production_readiness.get_store_warehouse", return_value=store_warehouse), \
-				patch(f"{MOD}._existing_transfer_qty_by_item", return_value=outstanding_by_item), \
 				patch(f"{MOD}.purchase_request_warehouse_mode", return_value=mode), \
 				patch(
-					"ury.ury.api.ury_production_plan_material_request.department_purchase_qty_by_item",
-					return_value=purchase_by_item,
-				) as mock_purchase, \
+					"ury.ury.api.ury_production_plan_material_request.request_totals",
+					side_effect=_requests_fake(outstanding_by_item, purchase_by_item),
+				) as mock_requests, \
+				patch("ury.ury.api.ury_production_plan_material_request.consumed_totals", return_value={}), \
 				patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", side_effect=_bin_fake(bin_qty)):
-			self.mock_purchase = mock_purchase
+			self.mock_requests = mock_requests
 			return generate_transfer_material_request_for_production_plan("MFG-PP-0001")
 
 	def test_quantity_is_department_shortage_not_store_shortage(self):
@@ -298,7 +307,7 @@ class TestTransferDepartmentPurchaseModes(FrappeTestCase):
 	def test_store_mode_ignores_department_purchase_qty(self):
 		result = self._run(self._departments(), mode="Store", purchase_by_item={"RICE": 4.0})
 		self.assertEqual(result["rows"][0]["qty"], 10.0)
-		self.mock_purchase.assert_not_called()
+		self.assertNotIn("Purchase", [call.args[0] for call in self.mock_requests.call_args_list])
 
 	def test_department_store_first_nets_purchase_qty(self):
 		# 10 required, 0 in department. 4 already being purchased into the
@@ -306,7 +315,7 @@ class TestTransferDepartmentPurchaseModes(FrappeTestCase):
 		result = self._run(self._departments(), mode="Department", purchase_by_item={"RICE": 4.0})
 		self.assertEqual(len(result["rows"]), 1)
 		self.assertEqual(result["rows"][0]["qty"], 6.0)
-		self.mock_purchase.assert_called_once_with("MFG-PP-0001", "Main Kitchen - WH")
+		self.mock_requests.assert_any_call("Purchase", ["MFG-PP-0001"], warehouse="Main Kitchen - WH")
 		self.assertEqual(_FakeMaterialRequestDoc._created[0].fields["material_request_type"], "Material Transfer")
 
 	def test_department_bypass_creates_no_transfer_when_purchase_covers_shortage(self):
@@ -316,20 +325,6 @@ class TestTransferDepartmentPurchaseModes(FrappeTestCase):
 		self.assertIsNone(result["material_request"])
 		self.assertEqual(_FakeMaterialRequestDoc._created, [])
 		self.assertEqual(self.plan_doc.mr_items, [])
-
-
-class TestExistingTransferQtyByItem(FrappeTestCase):
-	"""Netting helper is frappe.qb now; assert behaviour, not SQL text."""
-
-	def test_empty_plan_list_short_circuits_without_a_query(self):
-		with patch(f"{MOD}.frappe.qb") as mock_qb:
-			self.assertEqual(xfer_module._existing_transfer_qty_by_item([]), {})
-			mock_qb.from_.assert_not_called()
-
-	def test_queries_run_against_the_database(self):
-		# No Transfer rows exist for an unknown plan: the real qb query must
-		# build, execute and return an empty mapping.
-		self.assertEqual(xfer_module._existing_transfer_qty_by_item(["MFG-PP-NOT-A-PLAN"]), {})
 
 
 class TestLockStoreBins(FrappeTestCase):

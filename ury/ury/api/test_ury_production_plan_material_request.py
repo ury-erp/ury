@@ -512,47 +512,61 @@ class TestGeneratePurchaseMaterialRequest(FrappeTestCase):
 		)
 
 
+def _request_row(requested, fulfilled=0.0, status="Pending", item_code="RICE", plan="MFG-PP-0001"):
+	return {
+		"production_plan": plan, "item_code": item_code, "status": status,
+		"requested": requested, "fulfilled": fulfilled,
+	}
+
+
 class TestExistingPurchaseQtyByItem(FrappeTestCase):
-	"""Netting helpers are frappe.qb now; assert behaviour, not SQL text."""
+	"""What submitted Purchase requests already answer for."""
+
+	def _counted(self, rows, consumed=0.0, stock=0.0):
+		consumed_rows = [{"production_plan": "MFG-PP-0001", "item_code": "RICE", "qty": consumed}]
+		with patch(f"{MOD}._request_qty_rows", return_value=rows), \
+				patch(f"{MOD}._consumed_qty_rows", return_value=consumed_rows):
+			return mr_module._existing_purchase_qty_by_item(["MFG-PP-0001"], {"RICE": stock})["RICE"]
+
+	def test_nothing_received_counts_the_requested_qty(self):
+		self.assertEqual(self._counted([_request_row(100.0)]), 100.0)
+
+	def test_received_stock_is_not_netted_twice(self):
+		# All 100 arrived and sits in stock, which the shortage already nets.
+		self.assertEqual(self._counted([_request_row(100.0, 100.0)], stock=100.0), 0.0)
+
+	def test_consumed_material_is_not_requested_again(self):
+		self.assertEqual(self._counted([_request_row(100.0, 100.0)], consumed=100.0), 100.0)
+
+	def test_received_but_no_longer_in_stock_still_counts(self):
+		# Used without a Work Order (sold, or produced outside the plan).
+		self.assertEqual(self._counted([_request_row(100.0, 100.0)], stock=30.0), 70.0)
+
+	def test_part_received_counts_the_qty_still_to_arrive(self):
+		self.assertEqual(self._counted([_request_row(100.0, 60.0)], consumed=40.0, stock=20.0), 80.0)
+
+	def test_stopped_request_brings_nothing_more(self):
+		self.assertEqual(self._counted([_request_row(100.0, 60.0, status="Stopped")], stock=60.0), 0.0)
+
+	def test_keys_purchase_rows_by_plan_and_item(self):
+		with patch(f"{MOD}._request_qty_rows", return_value=[_request_row(4.0)]), \
+				patch(f"{MOD}._consumed_qty_rows", return_value=[]):
+			result = mr_module._existing_purchase_qty_by_plan_item(["MFG-PP-0001"])
+		self.assertEqual(result, {("MFG-PP-0001", "RICE"): 4.0})
 
 	def test_empty_plan_list_short_circuits_without_a_query(self):
-		with patch(f"{MOD}._purchase_qty_rows") as mock_rows:
+		with patch(f"{MOD}._request_qty_rows") as mock_rows:
 			self.assertEqual(mr_module._existing_purchase_qty_by_item([]), {})
 			self.assertEqual(mr_module._existing_purchase_qty_by_plan_item([]), {})
 			mock_rows.assert_not_called()
 
-	def test_sums_purchase_rows_per_item(self):
-		with patch(f"{MOD}._purchase_qty_rows", return_value=[{"item_code": "RICE", "qty": 12.0}]) as mock_rows:
-			result = mr_module._existing_purchase_qty_by_item(["MFG-PP-0001"])
-		self.assertEqual(result, {"RICE": 12.0})
-		mock_rows.assert_called_once_with(["MFG-PP-0001"], group_by_plan=False)
-
-	def test_keys_purchase_rows_by_plan_and_item(self):
-		rows = [{"production_plan": "MFG-PP-0001", "item_code": "RICE", "qty": 4.0}]
-		with patch(f"{MOD}._purchase_qty_rows", return_value=rows) as mock_rows:
-			result = mr_module._existing_purchase_qty_by_plan_item(["MFG-PP-0001"])
-		self.assertEqual(result, {("MFG-PP-0001", "RICE"): 4.0})
-		mock_rows.assert_called_once_with(["MFG-PP-0001"], group_by_plan=True)
-
-	def test_department_purchase_qty_filters_on_department_warehouse(self):
-		with patch(f"{MOD}._purchase_qty_rows", return_value=[{"item_code": "RICE", "qty": 7.0}]) as mock_rows:
-			result = mr_module.department_purchase_qty_by_item("MFG-PP-0001", "Main Kitchen - WH")
-		self.assertEqual(result, {"RICE": 7.0})
-		mock_rows.assert_called_once_with(["MFG-PP-0001"], group_by_plan=False, warehouse="Main Kitchen - WH")
-
-	def test_department_purchase_qty_without_plan_or_warehouse_is_empty(self):
-		with patch(f"{MOD}._purchase_qty_rows") as mock_rows:
-			self.assertEqual(mr_module.department_purchase_qty_by_item("", "Main Kitchen - WH"), {})
-			self.assertEqual(mr_module.department_purchase_qty_by_item("MFG-PP-0001", None), {})
-			mock_rows.assert_not_called()
-
 	def test_queries_run_against_the_database(self):
-		# No Purchase rows exist for an unknown plan: the real qb query must
-		# build, execute and return an empty mapping.
+		# No rows exist for an unknown plan: the real qb queries must build,
+		# execute and return empty results.
 		plan = ["MFG-PP-NOT-A-PLAN"]
-		self.assertEqual(mr_module._existing_purchase_qty_by_item(plan), {})
-		self.assertEqual(mr_module._existing_purchase_qty_by_plan_item(plan), {})
-		self.assertEqual(mr_module.department_purchase_qty_by_item(plan[0], "Main Kitchen - WH"), {})
+		for mr_type in ("Purchase", "Material Transfer"):
+			self.assertEqual(mr_module.request_totals(mr_type, plan), {})
+		self.assertEqual(mr_module.consumed_totals(plan, group_by_plan=True), {})
 
 
 class TestDepartmentWarehouseModes(FrappeTestCase):
