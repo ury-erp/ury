@@ -3038,11 +3038,51 @@ def cancel_order(invoice_id, reason):
     if pos_invoice.docstatus == 0:
         pos_invoice.flags.ignore_mandatory = True
         pos_invoice.flags.ury_cancel_order = True
+        _detach_merged_bill(pos_invoice)
+        _fill_full_payment(pos_invoice)
         pos_invoice.submit()
 
     # Cancel through standard document workflow so on_cancel hooks run and docstatus=2 is set
     pos_invoice.cancel()
     pos_invoice.db_set("cancel_reason", reason)
+
+def _detach_merged_bill(invoice):
+    """Unlink a merged draft pair so submitting one for cancellation leaves the other alone."""
+    partner_name = invoice.custom_merged_pos_invoice
+    if not partner_name:
+        return
+
+    partner = frappe.get_doc("POS Invoice", partner_name)
+    if partner.docstatus == 0:
+        partner.custom_merged_pos_invoice = None
+        partner.custom_merged_total = 0
+        partner.set("custom_merged_pos_invoice_details", [])
+        partner.flags.ignore_version = True
+        partner.save(ignore_permissions=True)
+
+    invoice.custom_merged_pos_invoice = None
+    invoice.custom_merged_total = 0
+    invoice.set("custom_merged_pos_invoice_details", [])
+
+
+def _fill_full_payment(invoice):
+    """Record the invoice total as paid, so the submit before cancellation passes payment checks."""
+    total = flt(invoice.rounded_total or invoice.grand_total)
+    if invoice.redeem_loyalty_points:
+        total -= flt(invoice.loyalty_amount)
+
+    if invoice.payments:
+        payment = invoice.payments[0]
+    else:
+        modes = frappe.get_cached_doc("POS Profile", invoice.pos_profile).payments
+        default = next((row for row in modes if row.default), modes[0])
+        payment = invoice.append("payments", {"mode_of_payment": default.mode_of_payment})
+
+    payment.amount = total
+    invoice.set("payments", [payment])
+    invoice.change_amount = 0
+    invoice.write_off_amount = 0
+
 
 # Roles permitted to authorize an additional discount when settling an order.
 DISCOUNT_ALLOWED_ROLES = frozenset(

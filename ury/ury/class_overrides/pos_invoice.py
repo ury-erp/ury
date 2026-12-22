@@ -135,8 +135,7 @@ class CustomPOSInvoice(POSInvoice):
 	def validate_full_payment(self):
 		# ERPNext rejects a short-paid POS Invoice unless the POS Profile allows partial
 		# payment. A shortfall inside the cash discount limit is not a partial payment.
-		# cancel_order() submits a draft only to cancel it: nothing is being settled.
-		if self.flags.get("ury_cancel_order") or self.is_within_cash_discount_limit():
+		if self.is_within_cash_discount_limit():
 			return
 		super().validate_full_payment()
 
