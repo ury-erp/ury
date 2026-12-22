@@ -95,7 +95,7 @@ export const WastageRoleGate: React.FC<WastageRoleGateProps> = ({ children }) =>
       <Card className="w-full max-w-md p-6 text-center" data-testid="wastage-access-denied">
         <h2 className="mb-2 text-lg font-semibold text-foreground">{__('Access Denied')}</h2>
         <p className="text-muted-foreground">
-          {__('You need the Production Manager, Stock Manager, or System Manager role to view this section.')}
+          {__('You need the Production Manager, Stock Manager, URY Manager, or System Manager role to view this section.')}
         </p>
       </Card>
     );
