@@ -510,8 +510,8 @@ def refresh_block_plan(production_plan):
 			frappe.ValidationError,
 		)
 	snapshot = _demand_snapshot(plan)
-	carry_open = gate["carry_opens_at"] is not None and now >= gate["carry_opens_at"]
-	carried = _carried_shortfalls(gate["previous_plan"], plan.get(PLAN_WAREHOUSE_FIELD), carry_open)
+	plan_date = sales_plan_doc.get("plan_date")
+	carried = carry_walk(gate["earlier_plans"], plan.get(PLAN_WAREHOUSE_FIELD), plan_date, now)[0]
 	for key, qty in _sales_running_ahead(plan, sales_plan_doc, snapshot, gate["earlier_plans"]).items():
 		carried[key] = flt(carried.get(key)) + qty
 
@@ -625,26 +625,59 @@ def _demand_snapshot(plan_doc):
 	return dict(snapshot, items=items)
 
 
-def _carried_shortfalls(previous, warehouse, carry_open):
-	"""Unproduced quantity of the previous block plan, keyed by (item, warehouse).
+def carry_walk(plans, warehouse, plan_date, now=None):
+	"""Walk earlier block plans in sequence order and settle their carried shortfalls.
 
-	Before the previous block's due time its output is still being produced, so
-	the carry is 0 and the refresh is redone once the carry opens.
+	A submitted plan's ``planned - produced`` per finished item is a source that
+	opens at that block's own due time on ``plan_date``; with ``now`` only the
+	sources open by then count. Each plan's own ``custom_ury_carried_shortfall``
+	is taken from the oldest sources first, but only from those already open when
+	that plan was refreshed. The field also holds sales running ahead, so without
+	that check a plan released early would seem to take a shortfall it never saw.
+	A source no block took stays in the pool for the next one. Returns
+	``(pool, taken)``: ``pool`` is what no block took yet, ``taken[plan_name]``
+	what later blocks took from that plan, both keyed by ``(item_code, warehouse)``.
 	"""
-	if not previous or not carry_open:
-		return {}
-	carried = {}
-	rows = frappe.get_all(
-		PLAN_ITEM_DOCTYPE,
-		filters={"parenttype": PLAN_DOCTYPE, "parent": previous.name},
-		fields=["item_code", "warehouse", "planned_qty", "produced_qty"],
-	)
-	for row in rows:
-		short = max(0.0, flt(row.planned_qty) - flt(row.produced_qty))
-		if short > 0:
+	sources = []
+	taken = {}
+	for plan in plans:
+		refreshed, block = frappe.db.get_value(PLAN_DOCTYPE, plan["name"], [PLAN_REFRESHED_FIELD, PLAN_BLOCK_FIELD])
+		short, carried = {}, {}
+		for row in frappe.get_all(
+			PLAN_ITEM_DOCTYPE,
+			filters={"parenttype": PLAN_DOCTYPE, "parent": plan["name"]},
+			fields=["item_code", "warehouse", "planned_qty", "produced_qty", "custom_ury_carried_shortfall"],
+		):
 			key = (row.item_code, row.warehouse or warehouse)
-			carried[key] = flt(carried.get(key)) + short
-	return carried
+			carried[key] = flt(carried.get(key)) + flt(row.custom_ury_carried_shortfall)
+			gap = max(0.0, flt(row.planned_qty) - flt(row.produced_qty))
+			if gap > 0:
+				short[key] = flt(short.get(key)) + gap
+		for key, qty in carried.items():
+			for source in sources:
+				if qty <= 0:
+					break
+				if source["key"] != key or source["left"] <= 0:
+					continue
+				if not refreshed or get_datetime(refreshed) < source["opens_at"]:
+					continue
+				take = min(qty, source["left"])
+				source["left"] -= take
+				qty -= take
+				by_key = taken.setdefault(source["plan"], {})
+				by_key[key] = flt(by_key.get(key)) + take
+		if cint(plan["docstatus"]) != 1 or not short:
+			continue
+		opens_at = _carry_opens_at({PLAN_BLOCK_FIELD: block}, plan_date)
+		if now is None or now >= opens_at:
+			sources.extend(
+				{"plan": plan["name"], "key": key, "left": gap, "opens_at": opens_at} for key, gap in short.items()
+			)
+	pool = {}
+	for source in sources:
+		if source["left"] > 0:
+			pool[source["key"]] = flt(pool.get(source["key"])) + source["left"]
+	return pool, taken
 
 
 def _sales_running_ahead(plan_doc, sales_plan_doc, snapshot, earlier_plans):

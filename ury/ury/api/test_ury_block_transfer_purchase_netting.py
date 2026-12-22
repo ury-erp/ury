@@ -10,8 +10,13 @@ minus what the earlier blocks consumed. Real records, same fixtures as
 ``test_ury_production_blocks_integration``.
 """
 
+import datetime
+import json
+import os
+from unittest import mock
+
 import frappe
-from frappe.utils import flt
+from frappe.utils import flt, getdate, today
 
 from ury.ury.api.test_ury_production_blocks_integration import (
 	MANUAL_OVERRIDE,
@@ -30,6 +35,18 @@ DEPARTMENT_WAREHOUSE = "Department Warehouse"
 STORE_WAREHOUSE = "Store"
 
 
+def ensure_purchase_consumed_field():
+	"""Create the Production Plan consumption field from the fixture when the site lacks it."""
+	name = "Production Plan-custom_ury_purchase_consumed"
+	if frappe.db.exists("Custom Field", name):
+		return
+	path = os.path.join(frappe.get_app_path("ury"), "fixtures", "custom_field.json")
+	with open(path) as handle:
+		entry = next(row for row in json.load(handle) if row["name"] == name)
+	frappe.get_doc(entry).insert(ignore_permissions=True)
+	frappe.clear_cache(doctype="Production Plan")
+
+
 class DepartmentBlockCase(IntegrationCase):
 	"""Block department (40% block 1, 60% block 2) with no stock on hand.
 
@@ -39,6 +56,11 @@ class DepartmentBlockCase(IntegrationCase):
 
 	RAW_STOCK = 0
 	PURCHASE_MODE = DEPARTMENT_WAREHOUSE
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		ensure_purchase_consumed_field()
 
 	def setUp(self):
 		super().setUp()
@@ -281,3 +303,71 @@ class TestCarryPerFinishedItem(DepartmentBlockCase):
 
 	def transfer_qty_for(self, plan_name, item_code):
 		return flt(sum(r.qty for r in self.mr_items([plan_name], "Material Transfer", item_code)))
+
+
+class TestConsumptionStoredAtSubmit(DepartmentBlockCase):
+	"""Block 1's use of the day purchase is fixed when it is submitted.
+
+	Purchase 50 of a 100 day; block 1 (need 40) consumes 40 of it, leaving 10
+	for block 2 (need 60). The purchase then lands and production uses 40, so
+	the department holds 10. A live recompute of block 1's shortage (40 - 10 = 30)
+	would read its consumption as 30 and free 20 for block 2; the stored 40
+	keeps it at 10. Block 2: shortage 60 - 10 stock = 50, less free 10 = 40.
+	"""
+
+	def test_block2_transfer_uses_consumption_recorded_at_block1_submit(self):
+		plans = self.lock_day()
+		self.set_purchase_qty(plans[self.block1], 50)
+		self.submit(plans[self.block1])  # deferred: no requests on this submit
+		generate_transfer_material_request_for_production_plan(plans[self.block1])  # as the submit hook does
+		fx.receive(self.raw, 10, self.wh)  # 50 landed, 40 used by block 1's production
+
+		generate_transfer_material_request_for_production_plan(plans[self.block2])
+
+		self.assertAlmostEqual(self.transfer_qty(plans[self.block2]), 40, places=6)
+
+	def test_plan_without_stored_consumption_falls_back_to_live_figure(self):
+		plans = self.lock_day()
+		self.set_purchase_qty(plans[self.block1], 50)
+		self.submit(plans[self.block1])
+		generate_transfer_material_request_for_production_plan(plans[self.block1])
+		frappe.db.set_value(PLAN, plans[self.block1], "custom_ury_purchase_consumed", None)
+		fx.receive(self.raw, 10, self.wh)
+
+		generate_transfer_material_request_for_production_plan(plans[self.block2])
+
+		self.assertAlmostEqual(self.transfer_qty(plans[self.block2]), 30, places=6)
+
+
+class TestCarryTakenBySkippingBlock(DepartmentBlockCase):
+	"""Block 2 is released before block 1 is due, so block 3 takes block 1's shortfall.
+
+	Day 100 = 40 / 40 / 20, all purchased. Block 1 produces nothing and block 2
+	everything: block 3 is
+	20 + 40 = 60 and block 1 keeps none of its purchase. Free for block 3 is
+	100 - 0 - 40 = 60, so it transfers nothing.
+	"""
+
+	def make_pre(self, code, blocks, batch_size):
+		if blocks:
+			frappe.db.set_value("URY Production Block", self.block2, "demand_share_percent", 40)
+			self.block3 = self.make_block("Night", 3, "23:59:30", 20)
+			blocks = [*blocks, self.block3]
+		return super().make_pre(code, blocks, batch_size)
+
+	def test_block1_keeps_nothing_of_what_block3_carried(self):
+		plans = self.lock_day()
+		self.submit(plans[self.block1])
+		generate_transfer_material_request_for_production_plan(plans[self.block1])
+		before_block1_due = datetime.datetime.combine(getdate(today()), datetime.time(0, 0))
+		with mock.patch("ury.ury.api.ury_production_blocks.now_datetime", return_value=before_block1_due):
+			refresh_block_plan(plans[self.block2])
+			self.submit(plans[self.block2], reason=MANUAL_OVERRIDE)
+		generate_transfer_material_request_for_production_plan(plans[self.block2])
+		self.set_produced(plans[self.block2], self.item_a, 40)  # block 2 keeps all of its own
+		refresh_block_plan(plans[self.block3])
+		self.assertAlmostEqual(flt(self.po_row(plans[self.block3], self.item_a).planned_qty), 60, places=6)
+
+		generate_transfer_material_request_for_production_plan(plans[self.block3])
+
+		self.assertAlmostEqual(self.transfer_qty(plans[self.block3]), 0, places=6)

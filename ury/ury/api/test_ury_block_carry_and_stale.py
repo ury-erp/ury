@@ -31,7 +31,10 @@ def at(hour, minute=0):
 	return mock.patch(NOW_PATH, return_value=moment)
 
 
-class TestBlockCarryTiming(BatchTestCase):
+class BlockCarryCase(BatchTestCase):
+	# (label, sequence, due_time, share, release lead minutes)
+	BLOCK_SPECS = [("Early", 1, "11:00:00", 40, 120), ("Late", 2, "23:59:00", 60, 0)]
+
 	def setUp(self):
 		super().setUp()
 		self.wh = fx.warehouse("ZZ Carry Kitchen")
@@ -41,8 +44,11 @@ class TestBlockCarryTiming(BatchTestCase):
 		fx.receive(self.raw, 500, self.wh)
 		frappe.db.set_value(DEPARTMENT, self.dept, "department_manager", "Administrator")
 
-		self.block1 = self.make_block("Early", 1, "11:00:00", 40, lead=120)
-		self.block2 = self.make_block("Late", 2, "23:59:00", 60, lead=0)
+		self.blocks = [
+			self.make_block(label, sequence, due, share, lead)
+			for label, sequence, due, share, lead in self.BLOCK_SPECS
+		]
+		self.block1, self.block2 = self.blocks[:2]
 		self.item = fx.make_item("CRYA").name
 		self.bom = fx.make_bom(self.item, [(self.raw, 1)]).name
 		fx.make_config(
@@ -53,7 +59,7 @@ class TestBlockCarryTiming(BatchTestCase):
 			self.unit,
 			batch_size=0,
 			production_cut=0,
-			production_blocks=[{"production_block": self.block1}, {"production_block": self.block2}],
+			production_blocks=[{"production_block": block} for block in self.blocks],
 		)
 		self.sales_plan = self.make_sales_plan()
 		result = create_or_get_department_production_plans(self.sales_plan, submit=False)
@@ -62,7 +68,7 @@ class TestBlockCarryTiming(BatchTestCase):
 			for row in result["production_plans"]
 			if row.get("production_block")
 		}
-		self.assertEqual(set(self.plans), {self.block1, self.block2})
+		self.assertEqual(set(self.plans), set(self.blocks))
 
 	def tearDown(self):
 		frappe.set_user("Administrator")
@@ -139,6 +145,8 @@ class TestBlockCarryTiming(BatchTestCase):
 		plan = frappe.get_doc(PLAN, self.plans[self.block2])
 		return next(r for r in plan.po_items if r.item_code == self.item)
 
+
+class TestBlockCarryTiming(BlockCarryCase):
 	def test_refresh_before_previous_due_carries_zero(self):
 		self.submit_block1_short_by(10)
 
@@ -251,3 +259,70 @@ class TestBlockCarryTiming(BatchTestCase):
 			doc.submit()
 
 		self.assertEqual(frappe.db.get_value(PLAN, self.plans[self.block1], "docstatus"), 1)
+
+
+class TestLostCarryThreeBlocks(BlockCarryCase):
+	"""B1 (20) is due 11:00, B2 (30) is due 14:00 and releases at 10:00, B3 (50) is due 23:59."""
+
+	BLOCK_SPECS = [
+		("One", 1, "11:00:00", 20, 120),
+		("Two", 2, "14:00:00", 30, 240),
+		("Three", 3, "23:59:00", 50, 0),
+	]
+
+	def row_of(self, block):
+		return next(r for r in frappe.get_doc(PLAN, self.plans[block]).po_items if r.item_code == self.item)
+
+	def set_produced(self, block, qty):
+		frappe.db.set_value(PLAN_ITEM, self.row_of(block).name, "produced_qty", qty)
+
+	def test_shortfall_skipped_by_early_block_reaches_next_open_block(self):
+		self.block3 = self.blocks[2]
+		with at(9, 30):
+			doc = frappe.get_doc(PLAN, self.plans[self.block1])
+			doc.flags.ury_defer_material_requests = True
+			doc.submit()
+		self.assertAlmostEqual(flt(self.row_of(self.block1).planned_qty), 20, places=6)
+		self.set_produced(self.block1, 12)
+		# B2 is released early, before B1 is due: carry 0.
+		with at(10, 0):
+			refresh_block_plan(self.plans[self.block2])
+			doc = frappe.get_doc(PLAN, self.plans[self.block2])
+			doc.custom_ury_release_override_reason = "Early"
+			doc.flags.ury_defer_material_requests = True
+			doc.submit()
+		self.assertAlmostEqual(flt(self.row_of(self.block2).custom_ury_carried_shortfall), 0, places=6)
+		self.set_produced(self.block2, flt(self.row_of(self.block2).planned_qty) - 5)
+
+		with at(15, 0):
+			refresh_block_plan(self.plans[self.block3])
+
+		# B1's 8 plus B2's own gap of 5.
+		self.assertAlmostEqual(flt(self.row_of(self.block3).custom_ury_carried_shortfall), 13, places=6)
+
+	def test_sales_ahead_on_early_block_does_not_use_up_the_older_shortfall(self):
+		# B2 is released early with 5 extra for sales running ahead; the field also
+		# records that 5, but B1's shortfall of 8 had not opened, so B3 gets all 8.
+		block3 = self.blocks[2]
+		with at(9, 30):
+			doc = frappe.get_doc(PLAN, self.plans[self.block1])
+			doc.flags.ury_defer_material_requests = True
+			doc.submit()
+		self.set_produced(self.block1, 12)
+		with at(10, 0):
+			with mock.patch(
+				"ury.ury.api.ury_production_blocks._sales_running_ahead",
+				return_value={(self.item, self.wh): 5},
+			):
+				refresh_block_plan(self.plans[self.block2])
+			doc = frappe.get_doc(PLAN, self.plans[self.block2])
+			doc.custom_ury_release_override_reason = "Early"
+			doc.flags.ury_defer_material_requests = True
+			doc.submit()
+		self.assertAlmostEqual(flt(self.row_of(self.block2).custom_ury_carried_shortfall), 5, places=6)
+		self.set_produced(self.block2, flt(self.row_of(self.block2).planned_qty))
+
+		with at(15, 0):
+			refresh_block_plan(self.plans[block3])
+
+		self.assertAlmostEqual(flt(self.row_of(block3).custom_ury_carried_shortfall), 8, places=6)

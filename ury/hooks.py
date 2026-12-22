@@ -560,6 +560,7 @@ fixtures = [
                     "Production Plan-custom_ury_production_block",
                     "Production Plan-custom_ury_block_refreshed_at",
                     "Production Plan-custom_ury_release_override_reason",
+                    "Production Plan-custom_ury_purchase_consumed",
                     "Production Plan Item-custom_ury_suggested_qty",
                     "Production Plan Item-custom_ury_block_demand",
                     "Production Plan Item-custom_ury_carried_shortfall",
