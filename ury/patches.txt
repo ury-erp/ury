@@ -58,3 +58,4 @@ ury.patches.v3_52.remove_legacy_pos_checklist_field
 ury.patches.v3_53.repair_moved_doctype_schema
 ury.patches.v3_54.split_table_transfer_roles
 ury.patches.v3_55.copy_grillax_cash_discount_fields
+ury.patches.v3_57.grant_purchase_schedule_role_access

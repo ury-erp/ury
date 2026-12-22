@@ -34,10 +34,12 @@ def ensure_role_permissions():
 	from ury.patches.v2_0 import default_permissions
 	from ury.patches.v3_26 import grant_item_yield_standard_permlevel
 	from ury.patches.v3_47 import add_department_head_role_permissions
+	from ury.patches.v3_57 import grant_purchase_schedule_role_access
 
 	default_permissions.execute()
 	grant_item_yield_standard_permlevel.execute()
 	add_department_head_role_permissions.execute()
+	grant_purchase_schedule_role_access.execute()
 	frappe.db.commit()
 
 

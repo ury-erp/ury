@@ -16,6 +16,7 @@
   "procurement_section",
   "purchase_request_warehouse",
   "use_store_stock_before_purchase",
+  "max_buffer_stock_percent",
   "procurement_column",
   "enable_auto_supplier_wise_purchase_order",
   "advanced_section",
@@ -99,6 +100,14 @@
    "label": "Use Store Stock Before Purchasing"
   },
   {
+   "default": "100",
+   "description": "Upper limit for the per-item Buffer Stock % set on Item.",
+   "fieldname": "max_buffer_stock_percent",
+   "fieldtype": "Percent",
+   "label": "Max Item Buffer Stock %",
+   "non_negative": 1
+  },
+  {
    "fieldname": "procurement_column",
    "fieldtype": "Column Break"
   },
@@ -126,7 +135,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-11-30 12:00:00.000000",
+ "modified": "2026-12-10 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Production Settings",
