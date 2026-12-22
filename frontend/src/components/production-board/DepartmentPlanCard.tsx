@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, Download, Factory, Play, Save, Send } from 'lucide-react';
 import { Badge, Button, DataTable, EditableDataTable, type DataTableColumn } from '@ury/ui';
-import type { ChefDepartment, ChefQueueItem, ProductionPolicy } from '../../services/chefProduction';
+import type { ChefPlanPayload, ChefQueueItem, ProductionPolicy } from '../../services/chefProduction';
 import {
   ERPNEXT_STATUS_BADGE,
   EXECUTION_STATE_BADGE,
@@ -13,13 +13,19 @@ import {
   fileSlug,
 } from '../../components/production/productionStatus';
 import { formatQty } from './format';
+import { SizingBreakdown } from './SizingBreakdown';
 import { __ } from '../../i18n';
 
 export interface DepartmentPlanCardProps {
-  department: ChefDepartment;
+  /** A department payload, or one block payload of a block department. */
+  department: ChefPlanPayload;
+  /** Block tabs and release line, rendered under the department header. */
+  blockPanel?: ReactNode;
+  /** Shown beside a disabled Submit button when the server blocks submitting. */
+  submitBlockedReason?: string;
   planDate: string;
   collapsed: boolean;
-  busyAction: 'save' | 'submit' | 'prepare' | null;
+  busyAction: 'save' | 'submit' | 'prepare' | 'refresh' | null;
   onToggle: () => void;
   onOpenRawMaterials: () => void;
   onSaveQuantities: (rows: Array<{ row_name: string | null; item_code: string; production_qty: number }>) => Promise<boolean>;
@@ -48,6 +54,8 @@ const policyLabel = (policy: ProductionPolicy | null) => (policy ? POLICY_LABEL[
  */
 export function DepartmentPlanCard({
   department: dept,
+  blockPanel,
+  submitBlockedReason,
   planDate,
   collapsed,
   busyAction,
@@ -92,6 +100,7 @@ export function DepartmentPlanCard({
       <div className="min-w-0">
         <div className="font-medium text-foreground">{row.item_name}</div>
         <div className="text-xs text-text-tertiary">{row.item_code}</div>
+        <SizingBreakdown sizing={row.sizing} uom={row.stock_uom} />
       </div>
     ),
   };
@@ -193,6 +202,8 @@ export function DepartmentPlanCard({
         </div>
       </div>
 
+      {blockPanel}
+
       {dept.production_plan ? (
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hair px-[14px] py-2">
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -244,17 +255,26 @@ export function DepartmentPlanCard({
                 <span>{busyAction === 'save' ? __('Saving...') : __('Save quantities')}</span>
               </Button>
             )}
-            {dept.can_submit && (
+            {(dept.can_submit || submitBlockedReason) && (
               <Button
                 onClick={onSubmit}
-                disabled={busyAction !== null || changedRows.length > 0}
-                title={changedRows.length > 0 ? __('Save quantities before submitting') : undefined}
+                disabled={busyAction !== null || changedRows.length > 0 || !dept.can_submit}
+                title={
+                  !dept.can_submit
+                    ? submitBlockedReason
+                    : changedRows.length > 0
+                      ? __('Save quantities before submitting')
+                      : undefined
+                }
                 size="compactSm"
                 className="gap-2"
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>{busyAction === 'submit' ? __('Submitting...') : __('Submit plan')}</span>
               </Button>
+            )}
+            {!dept.can_submit && submitBlockedReason && (
+              <span className="text-xs text-warning">{submitBlockedReason}</span>
             )}
             {dept.can_prepare && (
               <Button onClick={onPrepare} disabled={busyAction !== null} size="compactSm" className="gap-2">

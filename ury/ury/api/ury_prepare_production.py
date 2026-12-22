@@ -102,10 +102,15 @@ from __future__ import annotations
 import json
 
 import frappe
+
+from ury.ury.api.ury_production_stock_offset import frozen_offsets
+
+from ury.ury.api.ury_production_alerts import INGREDIENT_SHORTAGE, PRODUCTION_FAILURE
 from frappe import _
 from frappe.utils import cint, get_datetime, now_datetime, time_diff_in_seconds
 from frappe.utils.background_jobs import is_job_enqueued
 
+from ury.ury.api.ury_production_blocks import compile_plan_bucket, is_block_plan
 from ury.ury.api.ury_production_plan_auto_work_order import execute_department_targets
 from ury.ury.api.ury_production_plan_quantities import apply_production_plan_quantities
 from ury.ury.api.ury_production_readiness import compute_readiness, store_shortage_blocker
@@ -277,6 +282,8 @@ def _compile_department_bucket(sales_plan_doc, department, production_plan=None)
 	When ``production_plan`` is given, targets are scaled to that plan's own
 	``po_items[].planned_qty`` (see ``ury_production_plan_quantities``), so a
 	quantity edited on a Draft plan is what Prepare Production produces."""
+	if production_plan and is_block_plan(production_plan):
+		return compile_plan_bucket(sales_plan_doc, department, production_plan)
 	snapshot = sales_plan_doc.get("approval_snapshot")
 	if not snapshot:
 		frappe.throw(
@@ -287,7 +294,10 @@ def _compile_department_bucket(sales_plan_doc, department, production_plan=None)
 		)
 	branch = sales_plan_doc.get("branch")
 	company = sales_plan_doc.get("company")
-	departments, blockers = compile_production_targets(snapshot, branch, company)
+	departments, blockers = compile_production_targets(
+		snapshot, branch, company,
+		stock_offsets=frozen_offsets(sales_plan_doc.name, sales_plan_doc.get("approval_snapshot_hash")),
+	)
 	bucket = departments.get(department) or {"warehouse": None, "targets": [], "external_receipt_targets": []}
 	if production_plan:
 		bucket = apply_production_plan_quantities(bucket, production_plan)
@@ -410,6 +420,17 @@ def _finish_blocked(production_plan, blockers, stage, attempt=None):
 	)
 	_clear_live_progress(production_plan, attempt if attempt is not None else _db_attempt(production_plan))
 	frappe.db.commit()
+	_notify_plan(
+		INGREDIENT_SHORTAGE,
+		production_plan,
+		_("Production Plan {0} is waiting for materials").format(production_plan),
+		_("Prepare Production for {0} is blocked at {1}: {2}").format(
+			production_plan, stage, "; ".join(
+				str((b.get("message") or b.get("reason_code") or b) if isinstance(b, dict) else b)
+				for b in (blockers or [])[:5]
+			)
+		),
+	)
 
 
 def _finish_completed(production_plan, transfer_result, target_results, attempt=None):
@@ -453,6 +474,20 @@ def _finish_failed(production_plan, exc, attempt=None):
 	)
 	_clear_live_progress(production_plan, attempt if attempt is not None else _db_attempt(production_plan))
 	frappe.db.commit()
+	_notify_plan(
+		PRODUCTION_FAILURE,
+		production_plan,
+		_("Production failed for {0}").format(production_plan),
+		_("Prepare Production for {0} failed: {1}").format(production_plan, exc),
+	)
+
+
+def _notify_plan(alert_type, production_plan, subject, message):
+	from ury.ury.api.ury_production_alerts import notify
+
+	sales_plan = frappe.db.get_value(PRODUCTION_PLAN_DOCTYPE, production_plan, "custom_ury_sales_plan")
+	branch = frappe.db.get_value("URY Sales Plan", sales_plan, "branch") if sales_plan else None
+	notify(alert_type, branch, subject, message)
 
 
 def _db_attempt(production_plan):

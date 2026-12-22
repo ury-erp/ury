@@ -14,6 +14,18 @@ from ury.ury.api.ury_inventory_projection import (
 	reconcile_projection,
 )
 
+_batch_patch = patch("ury.ury.api.ury_inventory_projection.is_batch_tracked", return_value=False)
+
+
+def setUpModule():
+	# Batch tracking reads Item via the DB, which these tests mock wholesale;
+	# batch-aware allocatable qty is covered by test_ury_batch_reservation.
+	_batch_patch.start()
+
+
+def tearDownModule():
+	_batch_patch.stop()
+
 
 class TestGetAllocatableQty(FrappeTestCase):
 	@patch("ury.ury.api.ury_inventory_projection.frappe.db.get_value")

@@ -17,7 +17,7 @@
    "fieldname": "alert_type",
    "fieldtype": "Select",
    "label": "Alert Type",
-   "options": "\nHigh Food Cost\nProduct Block\nPayment Delay\nCancel Delay\nTable Turnaround\nRound Off Limit",
+   "options": "\nHigh Food Cost\nProduct Block\nPayment Delay\nCancel Delay\nTable Turnaround\nRound Off Limit\nProduction Configuration Missing\nIngredient Shortage\nProduction Failure\nExpired Stock",
    "reqd": 1
   },
   {
@@ -57,7 +57,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-09-08 00:00:00.000000",
+ "modified": "2026-11-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "Alert Rule",

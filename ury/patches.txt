@@ -59,3 +59,6 @@ ury.patches.v3_53.repair_moved_doctype_schema
 ury.patches.v3_54.split_table_transfer_roles
 ury.patches.v3_55.copy_grillax_cash_discount_fields
 ury.patches.v3_57.grant_purchase_schedule_role_access
+ury.patches.v3_45.grant_serial_and_batch_bundle_to_pos_roles
+ury.patches.v3_52.split_minimum_production_qty
+ury.patches.v3_55.grant_production_roles_material_request_and_plan_read

@@ -149,6 +149,11 @@ def _resolve_wastage(wastage, actor, approve):
 
     doc_items = doc.get("items")
     qty = doc_items[0].qty if doc_items else 0
+    # Multi-row drafts (e.g. one row per expired batch) audit every row, not
+    # only the first (track sa-batch-production-release-1).
+    rows_audit = [
+        {"item_code": row.item_code, "batch_no": row.get("batch_no"), "qty": row.qty} for row in doc_items or []
+    ]
 
     if approve:
         if doc.get("issue_authorization"):
@@ -175,7 +180,7 @@ def _resolve_wastage(wastage, actor, approve):
         doc,
         "approved" if approve else "rejected",
         actor,
-        {"wasted_qty": qty if approve else 0, "permission_basis": permission_basis},
+        {"wasted_qty": qty if approve else 0, "permission_basis": permission_basis, "rows": rows_audit},
     )
     if approve:
         if getattr(doc, "flags", None) is None:

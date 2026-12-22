@@ -102,7 +102,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Wastage Source",
-   "options": "Physical Audit\nKOT Cancellation"
+   "options": "Physical Audit\nKOT Cancellation\nBatch Expiry"
   },
   {
    "depends_on": "eval:doc.wastage_source === 'KOT Cancellation'",
@@ -252,7 +252,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-10 10:27:30.680818",
+ "modified": "2026-11-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Wastage",
