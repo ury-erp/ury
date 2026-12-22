@@ -13,6 +13,10 @@
   "require_active_menu_for_planning",
   "sales_plan_rules_column",
   "sales_plan_backward_guard",
+  "sales_forecast_section",
+  "sales_forecast_week_count",
+  "sales_forecast_weeks",
+  "dip_downlift_percent",
   "procurement_section",
   "purchase_request_warehouse",
   "use_store_stock_before_purchase",
@@ -79,6 +83,33 @@
    "options": "Block\nWarn"
   },
   {
+   "fieldname": "sales_forecast_section",
+   "fieldtype": "Section Break",
+   "label": "Sales Forecast"
+  },
+  {
+   "description": "How many of the weeks below are used, starting from the most recent (lowest Weeks Ago). Their weights are scaled to total 100%. Blank uses all rows.",
+   "fieldname": "sales_forecast_week_count",
+   "fieldtype": "Int",
+   "label": "Number of Weeks",
+   "non_negative": 1
+  },
+  {
+   "description": "Weeks used to suggest Sales Plan quantities. Each row takes sales from the same weekday that many weeks before the plan date; the suggestion is the weighted sum. Weights must total 100%. Empty means the default 1/2/3 weeks at 50/30/20%.",
+   "fieldname": "sales_forecast_weeks",
+   "fieldtype": "Table",
+   "label": "Sales Forecast Weeks",
+   "options": "URY Sales Forecast Week"
+  },
+  {
+   "default": "20",
+   "description": "Default reduction applied to the Sales Plan suggestion when the plan date is marked Expected Low Sales (Dip) in URY Sales Event. A Sales Event's own Forecast Adjustment overrides it.",
+   "fieldname": "dip_downlift_percent",
+   "fieldtype": "Float",
+   "label": "Low Sales Day Reduction (%)",
+   "non_negative": 1
+  },
+  {
    "fieldname": "procurement_section",
    "fieldtype": "Section Break",
    "label": "Procurement"
@@ -135,7 +166,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-10 12:00:00.000000",
+ "modified": "2026-12-22 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Production Settings",
@@ -156,6 +187,12 @@
    "read": 1,
    "role": "URY Manager",
    "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "URY Admin",
    "write": 1
   }
  ],

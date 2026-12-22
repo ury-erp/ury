@@ -34,7 +34,7 @@ describe('salesPlan service helpers', () => {
             production_unit: 'Hot Kitchen',
             avg_qty: '72.5',
             sample_days: '3',
-            history: [{ posting_date: '2026-08-08', net_qty: '70', invoices: '12' }],
+            history: [{ posting_date: '2026-08-08', net_qty: '70' }],
           },
         ],
       },
@@ -44,8 +44,26 @@ describe('salesPlan service helpers', () => {
       item_code: 'ITEM-001',
       average_qty: 72.5,
       sample_days: 3,
-      history: [{ date: '2026-08-08', qty: 70, invoices: 12 }],
+      history: [{ date: '2026-08-08', qty: 70 }],
     });
+  });
+
+  it('normalizes the dip flag on forecast weeks and history days, defaulting a missing flag to false', () => {
+    const present = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      forecast_weeks: [{ weeks_ago: 1, date: '2026-08-22', weight: 50, effective_weight: 50, used: true, dip: true }],
+      items: [{ item_code: 'ITEM-001', average_qty: 10, history: [{ date: '2026-08-22', qty: 5, dip: true }] }],
+    });
+    expect(present.forecast_weeks[0].dip).toBe(true);
+    expect(present.items[0].history[0].dip).toBe(true);
+
+    const missing = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      forecast_weeks: [{ weeks_ago: 1, date: '2026-08-22', weight: 50, effective_weight: 50, used: true }],
+      items: [{ item_code: 'ITEM-001', average_qty: 10, history: [{ date: '2026-08-22', qty: 5 }] }],
+    });
+    expect(missing.forecast_weeks[0].dip).toBe(false);
+    expect(missing.items[0].history[0].dip).toBe(false);
   });
 
   it('uses saved draft quantities before rounded comparable averages', () => {
@@ -325,5 +343,233 @@ describe('salesPlan rate and amount helpers', () => {
     ]);
     expect(merged.find((i) => i.item_code === 'A')?.rate).toBe(130);
     expect(merged.find((i) => i.item_code === 'E')?.rate).toBe(70);
+  });
+});
+
+describe('normalizeHistoryResponse weighted forecast', () => {
+  it('prefers forecast_qty over average_qty and maps forecast weeks and skipped history days', () => {
+    const history = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      sample_dates: ['2026-08-08', '2026-08-15'],
+      forecast_weeks: [
+        { weeks_ago: '1', date: '2026-08-22', weight: '50', effective_weight: 0, used: false },
+        { weeks_ago: '2', date: '2026-08-15', weight: '30', effective_weight: 0.6, used: true },
+        { weeks_ago: '3', date: '2026-08-08', weight: '20', effective_weight: 0.4, used: 1 },
+      ],
+      items: [
+        {
+          item_code: 'ITEM-001',
+          stock_uom: 'Nos',
+          average_qty: 60,
+          forecast_qty: '72.4',
+          sample_days: 2,
+          history: [
+            { date: '2026-08-08', qty: 70, weeks_ago: 3, weight: 20, used: true },
+            { date: '2026-08-15', qty: 74, weeks_ago: 2, weight: 30, used: true },
+            { date: '2026-08-22', qty: 0, weeks_ago: 1, weight: 50, used: false },
+          ],
+        },
+      ],
+    });
+
+    expect(history.forecast_weeks).toEqual([
+      { weeks_ago: 1, date: '2026-08-22', weight: 50, effective_weight: 0, used: false, slot_date: '2026-08-22', substituted: false, state: 'normal', holiday: false, dip: false, labels: [] },
+      { weeks_ago: 2, date: '2026-08-15', weight: 30, effective_weight: 0.6, used: true, slot_date: '2026-08-15', substituted: false, state: 'normal', holiday: false, dip: false, labels: [] },
+      { weeks_ago: 3, date: '2026-08-08', weight: 20, effective_weight: 0.4, used: true, slot_date: '2026-08-08', substituted: false, state: 'normal', holiday: false, dip: false, labels: [] },
+    ]);
+    expect(history.items[0].forecast_qty).toBe(72.4);
+    expect(history.items[0].average_qty).toBe(72.4);
+    expect(history.items[0].history[2]).toMatchObject({ date: '2026-08-22', weeks_ago: 1, weight: 50, used: false });
+    expect(history.items[0].history[0]).toMatchObject({ weeks_ago: 3, weight: 20, used: true });
+  });
+
+  it('defaults forecast_weeks to an empty list for a legacy payload', () => {
+    const history = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      items: [{ item_code: 'ITEM-001', average_qty: 72, sample_days: 3, history: [{ date: '2026-08-08', qty: 70 }] }],
+    });
+
+    expect(history.forecast_weeks).toEqual([]);
+    expect(history.items[0].forecast_qty).toBeUndefined();
+    expect(history.items[0].average_qty).toBe(72);
+    expect(history.items[0].history[0]).toMatchObject({ date: '2026-08-08', qty: 70, weeks_ago: undefined, used: undefined });
+  });
+
+  it('treats a null forecast_qty as absent so average_qty applies', () => {
+    const history = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      items: [{ item_code: 'ITEM-001', forecast_qty: null, average_qty: 5, sample_days: 1, history: [] }],
+    });
+
+    expect(history.items[0].forecast_qty).toBeUndefined();
+    expect(history.items[0].average_qty).toBe(5);
+  });
+
+  it('skips null entries in forecast_weeks instead of throwing', () => {
+    const history = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      forecast_weeks: [null, { weeks_ago: 1, date: '2026-12-07', weight: 50, effective_weight: 100, used: true }],
+      items: [],
+    });
+
+    expect(history.forecast_weeks).toEqual([
+      { weeks_ago: 1, date: '2026-12-07', weight: 50, effective_weight: 100, used: true, slot_date: '2026-12-07', substituted: false, state: 'normal', holiday: false, dip: false, labels: [] },
+    ]);
+  });
+});
+
+describe('normalizeHistoryResponse day states and plan date exception', () => {
+  it('normalizes a substituted week, a closed slot and the plan date exception', () => {
+    const history = normalizeHistoryResponse({
+      plan_date: '2026-12-25',
+      sample_dates: ['2026-12-18'],
+      forecast_weeks: [
+        {
+          weeks_ago: 1,
+          date: '2026-12-18',
+          slot_date: '2026-12-25',
+          weight: 50,
+          effective_weight: 50,
+          used: true,
+          substituted: true,
+          state: 'closed',
+          holiday: true,
+          labels: ['Christmas', 7],
+        },
+      ],
+      items: [
+        {
+          item_code: 'ITEM-001',
+          average_qty: 40,
+          forecast_qty: 40,
+          base_forecast_qty: '50',
+          sample_days: 1,
+          history: [
+            {
+              date: '2026-12-18',
+              slot_date: '2026-12-25',
+              qty: 12,
+              weeks_ago: 1,
+              weight: 50,
+              used: true,
+              substituted: true,
+              state: 'closed',
+              holiday: true,
+              labels: ['Christmas'],
+            },
+          ],
+        },
+      ],
+      plan_date_exception: {
+        closed: true,
+        holiday: true,
+        modified_hours: false,
+        dip_percent: '10',
+        labels: ['Christmas Day'],
+      },
+    });
+
+    expect(history.forecast_weeks).toEqual([
+      {
+        weeks_ago: 1,
+        date: '2026-12-18',
+        slot_date: '2026-12-25',
+        weight: 50,
+        effective_weight: 50,
+        used: true,
+        substituted: true,
+        state: 'closed',
+        holiday: true,
+        dip: false,
+        labels: ['Christmas'],
+      },
+    ]);
+    expect(history.items[0].base_forecast_qty).toBe(50);
+    expect(history.items[0].history[0]).toMatchObject({
+      date: '2026-12-18',
+      slot_date: '2026-12-25',
+      qty: 12,
+      substituted: true,
+      state: 'closed',
+      holiday: true,
+      labels: ['Christmas'],
+    });
+    expect(history.plan_date_exception).toEqual({
+      closed: true,
+      holiday: true,
+      modified_hours: false,
+      dip_percent: 10,
+      labels: ['Christmas Day'],
+    });
+  });
+
+  it('gives defaults for a legacy payload and a null plan date exception', () => {
+    const history = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      forecast_weeks: [{ weeks_ago: 1, date: '2026-08-22', weight: 50, effective_weight: 50, used: true }],
+      items: [{ item_code: 'ITEM-001', average_qty: 5, sample_days: 1, history: [{ date: '2026-08-22', qty: 5 }] }],
+    });
+
+    expect(history.forecast_weeks[0]).toMatchObject({
+      slot_date: '2026-08-22',
+      substituted: false,
+      state: 'normal',
+      holiday: false,
+      labels: [],
+    });
+    expect(history.items[0].base_forecast_qty).toBeUndefined();
+    expect(history.items[0].history[0]).toMatchObject({
+      slot_date: '2026-08-22',
+      substituted: false,
+      state: 'normal',
+      holiday: false,
+      labels: [],
+    });
+    expect(history.plan_date_exception).toBeNull();
+  });
+
+  it('maps an unknown state string to normal', () => {
+    const history = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      forecast_weeks: [{ weeks_ago: 1, date: '2026-08-22', state: 'on_fire' }],
+      items: [{ item_code: 'ITEM-001', history: [{ date: '2026-08-22', qty: 1, state: 42 }] }],
+    });
+
+    expect(history.forecast_weeks[0].state).toBe('normal');
+    expect(history.items[0].history[0].state).toBe('normal');
+  });
+
+  it('keeps only string labels on the plan date exception and coerces dip_percent', () => {
+    const history = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      items: [],
+      plan_date_exception: {
+        closed: 0,
+        holiday: false,
+        modified_hours: 1,
+        dip_percent: 25,
+        labels: ['Seed: low sales day', 5],
+      },
+    });
+
+    expect(history.plan_date_exception).toEqual({
+      closed: false,
+      holiday: false,
+      modified_hours: true,
+      dip_percent: 25,
+      labels: ['Seed: low sales day'],
+    });
+  });
+
+  it('turns a non-numeric dip_percent into 0 and a non-object exception into null', () => {
+    const withBadDip = normalizeHistoryResponse({
+      plan_date: '2026-08-29',
+      items: [],
+      plan_date_exception: { dip_percent: 'abc' },
+    });
+    const withString = normalizeHistoryResponse({ plan_date: '2026-08-29', items: [], plan_date_exception: 'closed' });
+
+    expect(withBadDip.plan_date_exception?.dip_percent).toBe(0);
+    expect(withString.plan_date_exception).toBeNull();
   });
 });

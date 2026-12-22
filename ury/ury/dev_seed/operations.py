@@ -47,6 +47,7 @@ look like anything a real branch onboarding would create:
 """
 
 import frappe
+from frappe.utils import add_days, getdate, today
 
 
 # ---------------------------------------------------------------------------
@@ -392,8 +393,9 @@ def _ensure_item_production_configurations_for_stray_history_items(branch_name, 
 	part of catalog.py's MENU_ITEMS (e.g. legacy/manually created test items
 	such as "Burger"/"Fries"/"Pizza"/"Wings"/"Coffee" seen on this bench).
 	``get_comparable_weekday_history`` (ury/ury/api/ury_dashboard.py) surfaces
-	*any* item with matching-weekday POS Invoice history, not just catalog
-	items, so without this such items show up on the Sales Plan page's
+	items sold on the configured forecast-week dates (same weekday N weeks
+	before the plan date, per URY Production Settings > Sales Forecast Weeks),
+	not just catalog items, so without this such items show up on the Sales Plan page's
 	"Needs Attention" list even though the only intended gap is
 	``NEEDS_ATTENTION_DEMO_ITEMS``. Assigns each a sensible production unit
 	via ITEM_GROUP_TO_DEPARTMENT, falling back to a beverage-keyword check
@@ -650,6 +652,87 @@ def _ensure_bom_backfills(company_name):
 		)
 
 
+# ---------------------------------------------------------------------------
+# URY Branch Operating Exception / URY Sales Event samples
+# ---------------------------------------------------------------------------
+
+
+def _ensure_sales_calendar_samples(branch_name):
+	"""Sample closure, short-hours day, and sales events for the Sales Plan
+	history badges. Dates are relative to the seed date (``today()``) so the
+	demo always lines up with "plan for today".
+
+	Idempotent: an exception is skipped if one already exists for
+	(branch, exception_date); an event is skipped if one already exists with
+	the same branch, event_type and from_date.
+	"""
+	base = getdate(today())
+	exceptions = [
+		{
+			"exception_date": add_days(base, -7),
+			"is_closed": 1,
+			"reason_category": "Public Holiday",
+			"reason": "Seed: public holiday (closed)",
+		},
+		{
+			"exception_date": add_days(base, -21),
+			"is_closed": 0,
+			"open_time": "12:00:00",
+			"close_time": "16:00:00",
+			"reason_category": "Maintenance",
+			"reason": "Seed: short hours",
+		},
+	]
+	events = [
+		{
+			"event_type": "Unplanned Promotion",
+			"from_date": add_days(base, -14),
+			"history_treatment": "Exclude from normal-day history",
+			"notes": "Seed: flash discount",
+		},
+		{
+			"event_type": "Expected Low Sales (Dip)",
+			"from_date": add_days(base, 7),
+			"forecast_adjustment_percent": -25,
+			"notes": "Seed: low sales day",
+		},
+	]
+
+	created = []
+	for e in exceptions:
+		if frappe.db.exists(
+			"URY Branch Operating Exception",
+			{"branch": branch_name, "exception_date": e["exception_date"]},
+		):
+			continue
+		doc = frappe.get_doc(
+			{"doctype": "URY Branch Operating Exception", "branch": branch_name, **e}
+		)
+		doc.insert(ignore_permissions=True)
+		created.append(doc.name)
+		print(f"Created URY Branch Operating Exception: {doc.name}")
+
+	for ev in events:
+		if frappe.db.exists(
+			"URY Sales Event",
+			{"branch": branch_name, "event_type": ev["event_type"], "from_date": ev["from_date"]},
+		):
+			continue
+		doc = frappe.get_doc(
+			{
+				"doctype": "URY Sales Event",
+				"branch": branch_name,
+				"to_date": ev["from_date"],
+				**ev,
+			}
+		)
+		doc.insert(ignore_permissions=True)
+		created.append(doc.name)
+		print(f"Created URY Sales Event: {doc.name}")
+
+	return created
+
+
 def seed():
 	"""Idempotent entrypoint — safe to call repeatedly, e.g. via
 	``bench execute ury.ury.dev_seed.operations.seed``.
@@ -671,6 +754,7 @@ def seed():
 	_ensure_bom_backfills(company_name)
 	report_settings = _ensure_report_settings(branch_name)
 	aggregators_created = _ensure_aggregators(branch_name)
+	sales_calendar_samples_created = _ensure_sales_calendar_samples(branch_name)
 
 	frappe.db.commit()
 
@@ -684,6 +768,7 @@ def seed():
 		"bom_backfills": list(ITEMS_NEEDING_BOM_BACKFILL.keys()),
 		"report_settings_created": report_settings,
 		"aggregators_created": aggregators_created,
+		"sales_calendar_samples_created": sales_calendar_samples_created,
 	}
 	print(f"Operations seed complete: {summary}")
 	return summary

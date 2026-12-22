@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { addDays, differenceInCalendarMonths, format, parseISO } from 'date-fns';
 import SalesPlanPage from './SalesPlanPage';
-import { salesPlanService, type SalesPlanItemIssue } from '../../services/salesPlan';
+import { salesPlanService, type ComparableHistoryResponse, type SalesPlanItemIssue } from '../../services/salesPlan';
 
 vi.mock('../../context/BranchContext', () => ({
   useBranchContext: () => ({ activeBranchId: 'Kozhikode', activeBranch: { id: 'Kozhikode', name: 'Kozhikode Branch' } }),
@@ -51,11 +51,17 @@ vi.mock('@ury/ui', async (importOriginal) => {
   };
 });
 
-const historyResponse = {
+const historyResponse: ComparableHistoryResponse = {
   plan_date: '2026-08-29',
   branch: 'Kozhikode',
   company: 'URY',
-  sample_dates: ['2026-08-08', '2026-08-15', '2026-08-22'],
+  plan_date_exception: null,
+  sample_dates: ['2026-08-08', '2026-08-15'],
+  forecast_weeks: [
+    { weeks_ago: 1, date: '2026-08-22', weight: 50, effective_weight: 0, used: false },
+    { weeks_ago: 2, date: '2026-08-15', weight: 30, effective_weight: 0.6, used: true },
+    { weeks_ago: 3, date: '2026-08-08', weight: 20, effective_weight: 0.4, used: true },
+  ],
   items: [
     {
       item_code: 'ITEM-001',
@@ -64,11 +70,13 @@ const historyResponse = {
       department: 'Indian',
       production_unit: 'Hot Kitchen',
       rate: 0,
+      forecast_qty: 72,
       average_qty: 72,
-      sample_days: 3,
+      sample_days: 2,
       history: [
-        { date: '2026-08-08', qty: 70, invoices: 14 },
-        { date: '2026-08-15', qty: 74, invoices: 16 },
+        { date: '2026-08-08', qty: 70, weeks_ago: 3, weight: 20, used: true },
+        { date: '2026-08-15', qty: 74, weeks_ago: 2, weight: 30, used: true },
+        { date: '2026-08-22', qty: 0, weeks_ago: 1, weight: 50, used: false },
       ],
     },
     {
@@ -78,9 +86,10 @@ const historyResponse = {
       department: 'Chinese',
       production_unit: 'Wok',
       rate: 0,
+      forecast_qty: 44,
       average_qty: 44,
-      sample_days: 3,
-      history: [{ date: '2026-08-08', qty: 40, invoices: 10 }],
+      sample_days: 1,
+      history: [{ date: '2026-08-08', qty: 40, weeks_ago: 3, weight: 20, used: true }],
     },
   ],
 };
@@ -115,7 +124,7 @@ describe('SalesPlanPage', () => {
 
     expect(await screen.findByText('Chicken Biryani')).toBeInTheDocument();
     expect(screen.getByText('Fried Rice')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /Last 3 comparable days avg 72/i })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Weighted forecast 72 Nos \(sold in 2 of 2 weeks\)/i })).toBeInTheDocument();
     expect(getPlanInputForRow('Chicken Biryani')).toHaveValue(72);
 
     const planInput = getPlanInputForRow('Chicken Biryani');
@@ -152,10 +161,10 @@ describe('SalesPlanPage', () => {
   it('opens the history drill-down modal from the history insight', async () => {
     render(<SalesPlanPage />);
 
-    await userEvent.click(await screen.findByRole('button', { name: /Last 3 comparable days avg 72/i }));
+    await userEvent.click(await screen.findByRole('button', { name: /Weighted forecast 72 Nos \(sold in 2 of 2 weeks\)/i }));
 
     expect(screen.getByRole('dialog', { name: 'Chicken Biryani' })).toBeInTheDocument();
-    expect(screen.getByText('Comparable weekday sales history')).toBeInTheDocument();
+    expect(screen.getByText('Same-weekday sales in the configured forecast weeks')).toBeInTheDocument();
     expect(screen.getByText('2026-08-08')).toBeInTheDocument();
     expect(screen.getByText('70')).toBeInTheDocument();
 
@@ -163,10 +172,129 @@ describe('SalesPlanPage', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   });
 
+  it('shows weights, weeks ago and skipped weeks in the history modal', async () => {
+    render(<SalesPlanPage />);
+
+    await userEvent.click(await screen.findByRole('button', { name: /Weighted forecast 72 Nos \(sold in 2 of 2 weeks\)/i }));
+
+    const dialog = screen.getByRole('dialog', { name: 'Chicken Biryani' });
+    expect(within(dialog).getByText('Weeks ago')).toBeInTheDocument();
+    // Used weights are 20 and 30 (total 50), so effective weights renormalise to 40% and 60%.
+    // The skipped week's configured 50% is shown as 0% effective and must not appear.
+    expect(within(dialog).getByText('Effective weight')).toBeInTheDocument();
+    expect(within(dialog).getByText('40%')).toBeInTheDocument();
+    expect(within(dialog).getByText('60%')).toBeInTheDocument();
+    expect(within(dialog).getByText('0%')).toBeInTheDocument();
+    expect(within(dialog).queryByText('50%')).not.toBeInTheDocument();
+    expect(within(dialog).getByText('Skipped: no sales at branch')).toBeInTheDocument();
+  });
+
+  describe('holiday and exception markers', () => {
+    const withException = (exception: any, history?: any[]) => {
+      vi.mocked(salesPlanService.getComparableHistory).mockResolvedValue({
+        ...historyResponse,
+        plan_date_exception: exception,
+        items: [{ ...historyResponse.items[0], ...(history ? { history } : {}) }, historyResponse.items[1]],
+      });
+    };
+    const openModal = async () => {
+      await userEvent.click(await screen.findByRole('button', { name: /Weighted forecast 72 Nos/i }));
+      return screen.getByRole('dialog', { name: 'Chicken Biryani' });
+    };
+
+    it('shows a Holiday badge with label tooltip and the replacement date', async () => {
+      withException(null, [
+        { date: '2026-08-01', slot_date: '2026-08-08', substituted: true, state: 'exceptional_demand', holiday: true, labels: ['Onam', 'Public holiday'], qty: 70, weeks_ago: 3, weight: 20, used: true },
+        { date: '2026-08-15', qty: 74, weeks_ago: 2, weight: 30, used: true },
+      ]);
+      render(<SalesPlanPage />);
+      const dialog = await openModal();
+      const badge = within(dialog).getByText('Holiday');
+      expect(badge).toHaveAttribute('title', 'Onam · Public holiday');
+      expect(within(dialog).getByText('Replaced by 2026-08-01')).toBeInTheDocument();
+    });
+
+    it('shows "Holiday · Closed" for a closed holiday row', async () => {
+      withException(null, [
+        { date: '2026-08-08', slot_date: '2026-08-08', state: 'closed', holiday: true, qty: 0, weeks_ago: 3, weight: 20, used: false },
+        { date: '2026-08-15', qty: 74, weeks_ago: 2, weight: 30, used: true },
+      ]);
+      render(<SalesPlanPage />);
+      const dialog = await openModal();
+      expect(within(dialog).getByText('Holiday · Closed')).toBeInTheDocument();
+      expect(within(dialog).getByText('Holiday · Closed')).toHaveAttribute('aria-label', 'Holiday · Closed');
+      expect(within(dialog).queryByText('Closed')).not.toBeInTheDocument();
+    });
+
+    it('shows only "Holiday" for a no-trading holiday row', async () => {
+      withException(null, [
+        { date: '2026-08-08', slot_date: '2026-08-08', state: 'no_trading_recorded', holiday: true, qty: 0, weeks_ago: 3, weight: 20, used: true },
+        { date: '2026-08-15', qty: 74, weeks_ago: 2, weight: 30, used: true },
+      ]);
+      render(<SalesPlanPage />);
+      const dialog = await openModal();
+      expect(within(dialog).getByText('Holiday')).toBeInTheDocument();
+      expect(within(dialog).queryByText('No sales recorded')).not.toBeInTheDocument();
+    });
+
+    it('shows a "Low sales" badge for a dip row', async () => {
+      withException(null, [
+        { date: '2026-08-08', slot_date: '2026-08-08', state: 'normal', dip: true, qty: 30, weeks_ago: 3, weight: 20, used: true },
+        { date: '2026-08-15', qty: 74, weeks_ago: 2, weight: 30, used: true },
+      ]);
+      render(<SalesPlanPage />);
+      const dialog = await openModal();
+      expect(within(dialog).getByText('Low sales')).toHaveAttribute('aria-label', 'Low sales');
+    });
+
+    it('shows the holiday text and the dip reduction together in the banner', async () => {
+      withException({ closed: false, holiday: true, modified_hours: false, dip_percent: 20, labels: [] });
+      render(<SalesPlanPage />);
+      const banner = (await screen.findByText('Low sales day: suggestions reduced by 20%.')).closest('[role="status"]');
+      expect(banner).not.toBeNull();
+      expect(banner).toHaveTextContent('This date is marked as a holiday.');
+      expect(banner).toHaveTextContent('reduced by 20%');
+    });
+
+    it('shows a skipped row without a substitute', async () => {
+      withException(null, [
+        { date: '2026-08-08', slot_date: '2026-08-08', state: 'closed', qty: 0, weeks_ago: 3, weight: 20, used: false },
+        { date: '2026-08-15', qty: 74, weeks_ago: 2, weight: 30, used: true },
+      ]);
+      render(<SalesPlanPage />);
+      const dialog = await openModal();
+      expect(within(dialog).getByText('Skipped: no comparable day')).toBeInTheDocument();
+      expect(within(dialog).getByText('Closed')).toBeInTheDocument();
+    });
+
+    it('shows the low sales day banner', async () => {
+      withException({ closed: false, holiday: false, modified_hours: false, dip_percent: 25, labels: ['Rain'] });
+      render(<SalesPlanPage />);
+      const banner = (await screen.findByText('Low sales day: suggestions reduced by 25%.')).closest('[role="status"]');
+      expect(banner).not.toBeNull();
+      expect(banner).toHaveTextContent('Low sales day: suggestions reduced by 25%.');
+      expect(banner).toHaveTextContent('Rain');
+    });
+
+    it('shows the closed banner', async () => {
+      withException({ closed: true, holiday: false, modified_hours: false, dip_percent: 0, labels: [] });
+      render(<SalesPlanPage />);
+      expect(await screen.findByText('The branch is marked closed on this date. Suggestions are still shown.')).toBeInTheDocument();
+    });
+
+    it('renders no badge or banner for a legacy payload', async () => {
+      render(<SalesPlanPage />);
+      const dialog = await openModal();
+      expect(within(dialog).queryByText('Holiday')).not.toBeInTheDocument();
+      expect(within(dialog).queryByText('Closed')).not.toBeInTheDocument();
+      expect(screen.queryByText(/Low sales day|marked closed|marked as a holiday/)).not.toBeInTheDocument();
+    });
+  });
+
   it('saves draft quantities in branch and date scoped browser storage', async () => {
     render(<SalesPlanPage />);
 
-    await screen.findByRole('button', { name: /Last 3 comparable days avg 72/i });
+    await screen.findByRole('button', { name: /Weighted forecast 72 Nos \(sold in 2 of 2 weeks\)/i });
     const friedRiceInput = getPlanInputForRow('Fried Rice');
     await userEvent.clear(friedRiceInput);
     await userEvent.type(friedRiceInput, '48');
