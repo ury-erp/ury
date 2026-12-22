@@ -175,3 +175,31 @@ class TestEarlierBlockStockIsReservedDepartmentMode(TestEarlierBlockStockIsReser
 	def setUp(self):
 		super().setUp()
 		frappe.db.set_single_value("URY Production Settings", "use_store_stock_before_purchase", 1)
+
+
+class TestPurchaseUsesIssueMultiple(NettingCase):
+	def lock_three(self):
+		_, result = self.lock([self.row((self.item_b, self.bom_b), 3)])
+		return self.plans_by_block(result)
+
+	def test_purchase_is_rounded_up_to_the_issue_multiple(self):
+		self.set_multiple(10)
+
+		plans = self.lock_three()
+
+		self.assertAlmostEqual(self.purchase_total(list(plans.values())), 10, places=6)
+		self.buy(plans[self.block1])
+		self.assertAlmostEqual(self.purchase_total(list(plans.values())), 10, places=6)
+
+	def test_execute_reports_a_blocker_when_store_lacks_the_multiple(self):
+		self.set_multiple(10)
+		fx.receive(self.raw, 5, self.store)
+		plans = self.lock_three()
+		self.submit(plans[self.block1])
+		generate_transfer_material_request_for_production_plan(plans[self.block1])
+		self.assertAlmostEqual(self.transfer_qty(plans[self.block1]), 10, places=6)
+
+		result = execute_store_to_department_transfer(plans[self.block1])
+
+		self.assertEqual(result["stock_entries"], [])
+		self.assertEqual([b["type"] for b in result["blockers"]], ["store_shortage"])

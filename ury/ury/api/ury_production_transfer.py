@@ -654,23 +654,27 @@ def _round_whole_stock_allocation(allocation):
 
 
 def _with_whole_stock_rounded_rows(rows, buffer_pcts):
-	"""``with_buffered_rows`` plus the whole-number rounding the Transfer MR
-	generator applies, so the executor's store check sees the same qty the
-	Material Request carries. Non-whole UOMs are left as
+	"""``with_buffered_rows`` plus the whole-number and issue-multiple rounding
+	the Transfer MR generator applies, so the executor's store check sees the
+	same qty the Material Request carries. Rows needing neither are left as
 	``with_buffered_rows`` returns them.
 
-	The store shortage of a whole-number item is rounded once after summing
-	its department rows, matching the consolidated Transfer MR row.
+	The store shortage is rounded once after summing the item's department
+	rows, matching the consolidated Transfer MR row.
 	"""
 	rows = with_buffered_rows(rows, buffer_pcts)
 	whole_uoms = _whole_number_uoms({row["stock_uom"] for row in rows})
 	by_item = {}
 	for row in rows:
 		by_item.setdefault(row["item_code"], []).append(row)
-	for item_rows in by_item.values():
-		if item_rows[0]["stock_uom"] not in whole_uoms:
+	for item_code, item_rows in by_item.items():
+		whole = item_rows[0]["stock_uom"] in whole_uoms
+		shortage = sum(flt(row["department_shortage"]) for row in item_rows)
+		if whole:
+			shortage = ceil(flt(shortage, 9))
+		total_demand = apply_issue_multiples([{"item_code": item_code, "qty": shortage}])[0]["qty"]
+		if not whole and total_demand == shortage:
 			continue
-		total_demand = ceil(flt(sum(flt(row["department_shortage"]) for row in item_rows), 9))
 		store_shortage = max(0.0, total_demand - flt(item_rows[0].get("store_available")))
 		for row in item_rows:
 			row["store_shortage"] = store_shortage

@@ -39,6 +39,9 @@ outstanding``; Department bypass, per row: ``buffered_shortage - outstanding``.
 It is applied before packet-UOM rounding. Items with no percent behave exactly as
 before, and readiness itself is unchanged.
 
+In the Store modes each department's (buffered) shortage is first rounded up to
+the Item's ``custom_ury_issue_multiple``, as the Transfer request is.
+
 ## Shared Store shortfall, separate documents
 
 Per item, once Store-wide demand exceeds Store stock and outstanding supply,
@@ -575,8 +578,21 @@ def _allocate_purchase_requirement(rows_for_item, outstanding_qty, buffer_pct=0.
 	if not rows_for_item:
 		return []
 
+	# Imported here: the Transfer module imports this one inside functions.
+	from ury.ury.api.ury_production_transfer import apply_issue_multiples
+
 	results = [buffered_department_shortage(row, buffer_pct) for row in rows_for_item]
 	store_shortage = buffered_store_shortage(rows_for_item, buffer_pct)
+	# The Transfer to each department is rounded up to the Item's issue multiple,
+	# so Store needs that much: buy for the rounded shortages.
+	issued = apply_issue_multiples(
+		[{"item_code": row["item_code"], "qty": shortage} for row, (shortage, _buffer) in zip(rows_for_item, results)]
+	)
+	if any(entry["qty"] != shortage for entry, (shortage, _buffer) in zip(issued, results)):
+		results = [(entry["qty"], buffer) for entry, (_shortage, buffer) in zip(issued, results)]
+		store_shortage = max(
+			0.0, sum(entry["qty"] for entry in issued) - flt(rows_for_item[0].get("store_available"))
+		)
 	requirement = max(0.0, flt(store_shortage) - flt(outstanding_qty))
 	if requirement <= 0:
 		return []
