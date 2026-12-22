@@ -24,6 +24,7 @@ from ury.ury.api.test_ury_production_blocks_integration import (
 	IntegrationCase,
 )
 from ury.ury.api.ury_production_blocks import refresh_block_plan
+from ury.ury.api.ury_production_plan_material_request import generate_purchase_material_request_for_sales_plan
 from ury.ury.api.ury_production_transfer import generate_transfer_material_request_for_production_plan
 from ury.ury.api.ury_sales_plan_production_plan import create_or_get_department_production_plans
 from ury.ury.tests import batch_fixtures as fx
@@ -371,3 +372,74 @@ class TestCarryTakenBySkippingBlock(DepartmentBlockCase):
 		generate_transfer_material_request_for_production_plan(plans[self.block3])
 
 		self.assertAlmostEqual(self.transfer_qty(plans[self.block3]), 0, places=6)
+
+
+class TestBlockConsumptionIncludesBuffer(DepartmentBlockCase):
+	"""Buffer Stock % and blocks together: block 1 uses the purchase with its buffer.
+
+	20% buffer, purchase 60. Block 1 needs 48 (40 + 8), leaving 12; block 2 needs
+	72 (60 + 12), so it transfers 60. Without the buffer in block 1's use, 20
+	would read as free and block 2 would get 52.
+	"""
+
+	def run_block2(self, submit_block1):
+		frappe.db.set_value("Item", self.raw, "custom_ury_buffer_stock_percent", 20)
+		plans = self.lock_day()
+		self.set_purchase_qty(plans[self.block1], 60)
+		if submit_block1:
+			self.submit(plans[self.block1])
+			generate_transfer_material_request_for_production_plan(plans[self.block1])
+			self.set_produced(plans[self.block1], self.item_a, 40)
+		generate_transfer_material_request_for_production_plan(plans[self.block2])
+		return self.transfer_qty(plans[self.block2])
+
+	def test_stored_consumption_includes_buffer(self):
+		self.assertAlmostEqual(self.run_block2(submit_block1=True), 60, places=6)
+
+	def test_live_consumption_includes_buffer(self):
+		self.assertAlmostEqual(self.run_block2(submit_block1=False), 60, places=6)
+
+
+class TestArrivedPurchaseNotNettedTwice(DepartmentBlockCase):
+	"""Arrived goods are in stock, so their request no longer counts as on order."""
+
+	def arrive(self, plan_name, qty, stock):
+		"""The day's purchase row (``qty``) has arrived; ``stock`` of it is left."""
+		row = self.mr_items([plan_name], "Purchase", self.raw)[0]
+		frappe.db.set_value(MR_ITEM, row.name, {"qty": qty, "stock_qty": qty, "received_qty": qty})
+		if stock:
+			fx.receive(self.raw, stock, self.wh)
+
+	def buy(self, plans):
+		generate_purchase_material_request_for_sales_plan(
+			frappe.db.get_value(PLAN, plans[self.block1], "custom_ury_sales_plan")
+		)
+		return self.purchase_total(list(plans.values()))
+
+	def test_shortfall_after_arrival_is_bought(self):
+		# 70 asked and arrived, 100 needed: 30 more (netting 70 twice buys nothing).
+		plans = self.lock_day(submit=True)
+		before = self.purchase_total(list(plans.values()))
+		self.arrive(plans[self.block1], 70, stock=70)
+		self.assertAlmostEqual(self.buy(plans) - 70, 30, places=6, msg=f"lock bought {before}")
+
+	def test_consumed_material_is_not_bought_again(self):
+		plans = self.lock_day(submit=True)
+		self.arrive(plans[self.block1], 100, stock=0)
+		work_order = frappe.get_doc({
+			"doctype": "Work Order", "name": "ZZ-NET-WO", "production_plan": plans[self.block1], "docstatus": 1,
+		})
+		work_order.db_insert()
+		frappe.get_doc({
+			"doctype": "Work Order Item", "name": "ZZ-NET-WOI", "parent": work_order.name,
+			"parenttype": "Work Order", "parentfield": "required_items",
+			"item_code": self.raw, "consumed_qty": 100, "docstatus": 1,
+		}).db_insert()
+		self.assertAlmostEqual(self.buy(plans), 100, places=6)
+
+	def test_later_block_transfer_after_arrival(self):
+		# 50 asked and arrived, block 1 used 40: block 2 needs 60 and holds 10.
+		plans = self.lock_day()
+		self.arrive(plans[self.block1], 50, stock=10)
+		generate_transfer_material_request_for_production_plan(plans[self.block2])
+		self.assertAlmostEqual(self.transfer_qty(plans[self.block2]), 50, places=6)
