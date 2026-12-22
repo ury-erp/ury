@@ -117,8 +117,6 @@
     "processing": "جاري المعالجة...",
     "short_by": "ناقص {{amount}}",
     "change_due": "الباقي: {{amount}}",
-    "cash_discount_note": "سيتم تسجيل {{amount}} كخصم نقدي",
-    "cash_discount_limit_exceeded": "تم تجاوز حد التقريب",
     "success": "تم الدفع بنجاح: تم استلام {{amount}}",
     "print_invoice": "طباعة الفاتورة",
     "payment_not_processed": "لم تتم معالجة الدفع."
