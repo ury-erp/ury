@@ -3196,6 +3196,30 @@ def _payable_total(invoice):
     return flt(invoice.rounded_total) or flt(invoice.grand_total)
 
 
+def _set_merged_percentage_discount(invoice, target, percentage):
+    """Put a percentage of both merged bills on the printed bill as one amount.
+
+    The POS shows the percentage of the combined total. ERPNext applies a
+    percentage to a single document, so the other bill would stay undiscounted.
+    """
+    invoice.additional_discount_percentage = 0
+    invoice.discount_amount = 0
+    invoice.apply_discount_on = "Grand Total"
+    invoice.calculate_taxes_and_totals()
+
+    bill_total = flt(invoice.grand_total)
+    combined_total = _payable_total(invoice) + _payable_total(target)
+    discount = flt(combined_total * percentage / 100, invoice.precision("discount_amount"))
+    if discount > bill_total:
+        frappe.throw(
+            _("Discount {0} is more than the total {1} of bill {2}. Unmerge the bills and discount each one.").format(
+                discount, bill_total, invoice.name
+            ),
+            title=_("Discount Exceeds Bill Total"),
+        )
+    invoice.discount_amount = discount
+
+
 def _split_merged_payments(invoice, target, payments):
     """Pay the other bill exactly and leave the rest on the printed bill.
 
@@ -3271,10 +3295,13 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
         if discount_val < 0 or discount_val > 100:
             frappe.throw(_("Discount percentage must be between 0 and 100"))
         _check_discount_allowed(pos_prof)
-        invoice.additional_discount_percentage = discount_val
-        if discountType:
-            # New POS clients: a percentage replaces any earlier amount discount.
-            invoice.discount_amount = 0
+        if target:
+            _set_merged_percentage_discount(invoice, target, discount_val)
+        else:
+            invoice.additional_discount_percentage = discount_val
+            if discountType:
+                # New POS clients: a percentage replaces any earlier amount discount.
+                invoice.discount_amount = 0
     else:
         invoice.additional_discount_percentage = 0
         if discountType:
@@ -3287,6 +3314,8 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
 
     if target:
         _split_merged_payments(invoice, target, payments)
+        # The other bill shows this bill's total, which a discount may have changed.
+        target.custom_merged_total = _payable_total(invoice)
         target.flags.ignore_payment_sync = True
         
         _set_closing_owner(target, closing_user)

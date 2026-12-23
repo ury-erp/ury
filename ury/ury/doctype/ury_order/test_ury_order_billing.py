@@ -996,6 +996,21 @@ class TestMakeInvoice(FrappeTestCase):
         self.assertEqual(self._rows(other), [("Cash", 1.78)])
         self.assertEqual(self._rows(printed), [("Cash", 3.22)])
 
+    def test_merged_percentage_discount_covers_both_bills_on_the_printed_bill(self):
+        printed, other = self._settle_merged(
+            [("Cash", 900)], printed_total=600, other_total=400, discount=10, discount_type="percentage"
+        )
+        self.assertEqual(printed.discount_amount, 100)
+        self.assertEqual(printed.additional_discount_percentage, 0)
+        self.assertEqual(self._rows(other), [("Cash", 400)])
+        self.assertEqual(self._rows(printed), [("Cash", 500)])
+
+    def test_merged_percentage_discount_above_the_printed_bill_is_rejected(self):
+        with self.assertRaises(frappe.ValidationError):
+            self._settle_merged(
+                [("Cash", 990)], printed_total=100, other_total=1000, discount=10, discount_type="percentage"
+            )
+
     def test_settlement_gives_the_invoice_to_the_closing_user_before_saving(self):
         """POS closing only consolidates invoices owned by the closing user. The
         client-supplied `owner` must be ignored, and the write must precede
