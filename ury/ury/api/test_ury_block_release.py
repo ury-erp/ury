@@ -185,16 +185,16 @@ class TestBlockRelease(BatchTestCase):
 		)
 		self.assertEqual(len(comments), 1)
 
-	def test_non_head_refused(self):
+	def test_user_without_submit_permission_refused(self):
 		if not frappe.db.exists("User", NON_HEAD):
 			frappe.get_doc(
 				{"doctype": "User", "email": NON_HEAD, "first_name": "Zz", "send_welcome_email": 0, "enabled": 1}
 			).insert(ignore_permissions=True)
 		frappe.set_user(NON_HEAD)
 		with self.assertRaises(frappe.PermissionError):
-			check_block_release(frappe.get_doc(PLAN, self.plans[self.block1]))
-		with self.assertRaises(frappe.PermissionError):
 			refresh_block_plan(self.plans[self.block1])
+		with self.assertRaises(frappe.PermissionError):
+			self.submit(self.plans[self.block1])
 
 	def test_refresh_refused_while_previous_block_is_draft(self):
 		# Block 1 is still Draft: its shortfall is unknown, so block 2 cannot be refreshed yet.

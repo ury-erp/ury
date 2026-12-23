@@ -358,7 +358,7 @@ HARD_ENFORCEMENT = "Hard"
 
 
 def assert_department_head(plan_doc):
-	"""Refuse a block plan action unless the user is its block's department manager.
+	"""Refuse a Draft quantity edit unless the user is the block's department manager.
 
 	Administrator is always allowed. Department plans (no block) are not checked.
 	"""
@@ -374,6 +374,11 @@ def assert_department_head(plan_doc):
 		),
 		frappe.PermissionError,
 	)
+
+
+def assert_can_submit_plan(plan_doc):
+	"""Refuse a block plan action unless the user may submit this Production Plan."""
+	frappe.has_permission(PLAN_DOCTYPE, "submit", doc=plan_doc, throw=True)
 
 
 def compute_release_at(plan_date, due_time, lead_minutes):
@@ -450,7 +455,6 @@ def check_block_release(doc, method=None):
 	from ury.ury.api.ury_chef_ui import _assert_live
 
 	_assert_live(doc)
-	assert_department_head(doc)
 	gate = _gate(doc)
 	if gate["previous_open"]:
 		frappe.throw(
@@ -495,7 +499,7 @@ def refresh_block_plan(production_plan):
 			_("{0} is not a Draft; only Draft block plans can be refreshed.").format(production_plan),
 			frappe.ValidationError,
 		)
-	assert_department_head(plan)
+	assert_can_submit_plan(plan)
 
 	sales_plan_doc = frappe.get_doc(SALES_PLAN_DOCTYPE, plan.get(PLAN_SALES_PLAN_FIELD))
 	now = now_datetime()
