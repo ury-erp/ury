@@ -23,7 +23,6 @@ const ProductDialog: React.FC<ProductDialogProps> = ({
   const {
     selectedItem,
     addToOrder,
-    removeFromOrder,
     setSelectedItem,
     getItemQuantityFromCart,
     activeOrders,
@@ -126,23 +125,26 @@ const ProductDialog: React.FC<ProductDialogProps> = ({
     onClose();
   };
 
-  const handleAddToOrder = () => {
+  const handleAddToOrder = async () => {
     if (isNaN(numericQuantity) || numericQuantity <= 0) return;
-    if (editMode && itemToReplace?.uniqueId) removeFromOrder(itemToReplace.uniqueId);
+    const added = await addToOrder(
+      {
+        ...selectedItem,
+        quantity: numericQuantity,
+        price: basePrice,
+        comment: comments || undefined,
+      },
+      editMode ? itemToReplace?.uniqueId : undefined,
+    );
+    // Refused for stock: keep the dialog open so the quantity can be lowered.
+    if (!added) return;
 
-    addToOrder({
-      ...selectedItem,
-      quantity: numericQuantity,
-      price: basePrice,
-      comment: comments || undefined,
-    });
-
-    selectedAddons.forEach((addon) => {
+    for (const addon of selectedAddons) {
       const menuAddon = menuItems.find((item) => item.item === addon.id);
       if (menuAddon) {
-        addToOrder({ ...menuAddon, quantity: numericQuantity, price: addon.price });
+        await addToOrder({ ...menuAddon, quantity: numericQuantity, price: addon.price });
       } else {
-        addToOrder({
+        await addToOrder({
           id: addon.id,
           name: addon.name,
           price: addon.price,
@@ -156,7 +158,7 @@ const ProductDialog: React.FC<ProductDialogProps> = ({
           tax_rate: 0,
         } as OrderItem);
       }
-    });
+    }
 
     handleClose();
   };
