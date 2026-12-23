@@ -451,6 +451,9 @@ class TestDepartmentStockEntry(unittest.TestCase):
 		self.assertRaises(frappe.PermissionError, approve_wastage, draft)
 		self.assertRaises(frappe.PermissionError, approve_wastage, draft, "Administrator")
 
+	def _desk_rate(self, warehouse):
+		return correction_module.get_rate_for(self.rice, warehouse, today(), "23:59:59", self.company, 1)
+
 	def _limit_to_bar_warehouse(self, user):
 		frappe.set_user("Administrator")
 		frappe.get_doc(
@@ -469,6 +472,7 @@ class TestDepartmentStockEntry(unittest.TestCase):
 		frappe.set_user(self.manager)
 		self.assertIn(self.rice, [row.item_code for row in api.get_department_items(self.kitchen)])
 		self.assertIn([self.kitchen], [list(row) for row in department_query("URY Production Department", self.kitchen, "name", 0, 20)])
+		self.assertEqual(self._desk_rate(self.kitchen_warehouse), 20)
 		for doctype, name in (
 			(CORRECTION, self._correction(7, submit=1)["name"]),
 			(WASTAGE, self._wastage(submit=1)["name"]),
@@ -492,6 +496,7 @@ class TestDepartmentStockEntry(unittest.TestCase):
 					self.assertEqual(name in frappe.get_list(doctype, pluck="name", limit=0), not limited)
 					self.assertEqual(frappe.get_doc(doctype, name).has_permission("read"), not limited)
 		self.assertRaises(frappe.PermissionError, self._correction, 7)
+		self.assertRaises(frappe.PermissionError, self._desk_rate, self.kitchen_warehouse)
 
 	def test_manager_rejects_a_draft_without_a_warehouse(self):
 		frappe.set_user(self.head)

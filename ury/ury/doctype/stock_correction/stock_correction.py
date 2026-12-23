@@ -543,6 +543,30 @@ def get_item_data(row, qty, valuation_rate):
 	}
 
 @frappe.whitelist()
+def get_rate_for(
+	item_code: str,
+	warehouse: str | None = None,
+	posting_date: str | None = None,
+	posting_time: str | None = None,
+	company: str | None = None,
+	qty: float = 0,
+):
+	"""Valuation rate for a row on the Desk form."""
+	frappe.has_permission("Stock Correction", "write", throw=True)
+	return get_incoming_rate(
+		{
+			"item_code": item_code,
+			"warehouse": warehouse,
+			"posting_date": posting_date,
+			"posting_time": posting_time,
+			"company": company,
+			"qty": flt(qty),
+			"allow_zero_valuation": 0,
+		}
+	)
+
+
+@frappe.whitelist()
 def get_stock_balance_for(
 	item_code: str,
 	warehouse: str,
