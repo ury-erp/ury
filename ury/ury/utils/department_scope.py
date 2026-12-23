@@ -178,9 +178,8 @@ def department_query(
 ):
 	"""Department link options on the Desk forms: only those the user may record stock for."""
 	conditions = [["name", "like", f"%{txt}%"]]
-	managed = get_managed_departments()
-	if managed is not None:
-		conditions.append(["name", "in", managed])
+	if is_department_restricted():
+		conditions.append(["name", "in", get_managed_departments()])
 	return frappe.get_list(
 		DEPARTMENT_DOCTYPE,
 		filters=conditions,
