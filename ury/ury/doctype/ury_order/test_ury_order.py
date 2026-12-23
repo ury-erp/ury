@@ -2304,6 +2304,9 @@ class _FakeInvoice:
         getattr(self, table).append(row)
         return row
 
+    def precision(self, fieldname):
+        return 2
+
     def set_paid_amount(self):
         pass
 

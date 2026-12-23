@@ -3191,6 +3191,40 @@ def _check_discount_allowed(pos_prof):
         frappe.throw(_("Not permitted to apply discounts"), frappe.PermissionError)
 
 
+def _payable_total(invoice):
+    """The amount the guest owes. `rounded_total` is 0 when rounding is disabled."""
+    return flt(invoice.rounded_total) or flt(invoice.grand_total)
+
+
+def _split_merged_payments(invoice, target, payments):
+    """Pay the other bill exactly and leave the rest on the printed bill.
+
+    The printed bill then carries the change or the shortfall, like an unmerged
+    bill. Non-cash payments go to the other bill first, because change is given
+    from the cash on the printed bill.
+    """
+    rows = [(d["mode_of_payment"], flt(d["amount"])) for d in payments]
+    rows.sort(key=lambda row: frappe.get_cached_value("Mode of Payment", row[0], "type") == "Cash")
+
+    target_due = _payable_total(target)
+    target.set("payments", [])
+    remaining = {}
+    for mode, amount in rows:
+        given = flt(min(amount, target_due), target.precision("grand_total"))
+        if given > 0:
+            target.append("payments", dict(mode_of_payment=mode, amount=given))
+            target_due -= given
+        remaining[mode] = flt(remaining.get(mode, 0) + amount - given, invoice.precision("grand_total"))
+
+    for mode in dict.fromkeys(d["mode_of_payment"] for d in payments):
+        if remaining[mode] > 0:
+            invoice.append("payments", dict(mode_of_payment=mode, amount=remaining[mode]))
+
+    if not invoice.payments and payments:
+        # ERPNext needs a payment row even when nothing is left for this bill.
+        invoice.append("payments", dict(mode_of_payment=payments[0]["mode_of_payment"], amount=0))
+
+
 # Method for URY POS
 @frappe.whitelist()
 def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1, discountType=None):
@@ -3208,7 +3242,12 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
     closing_user = _get_closing_user(pos_prof)
     invoice.company = pos_prof.company
     invoice.currency = pos_prof.currency
-    
+
+    target = None
+    if invoice.custom_merged_pos_invoice:
+        target = frappe.get_doc("POS Invoice", invoice.custom_merged_pos_invoice)
+        target.calculate_taxes_and_totals()
+
     if additionalDiscount and discount_type == "amount":
         _check_discount_allowed(pos_prof)
         # Fixed-amount invoice discount: a standard ERPNext discount_amount,
@@ -3246,31 +3285,8 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
 
     invoice.set("payments", [])
 
-    if invoice.custom_merged_pos_invoice:
-        target = frappe.get_doc("POS Invoice", invoice.custom_merged_pos_invoice)
-        target.calculate_taxes_and_totals()
-        
-        doc_req = invoice.rounded_total
-        target_req = target.rounded_total
-        
-        target.set("payments", [])
-        
-        for d in payments:
-            amt = float(d["amount"])
-            mode = d["mode_of_payment"]
-            
-            if doc_req > 0:
-                give = min(amt, doc_req)
-                invoice.append("payments", dict(mode_of_payment=mode, amount=give))
-                amt -= give
-                doc_req -= give
-                
-            if target_req > 0 and amt > 0:
-                give = min(amt, target_req)
-                target.append("payments", dict(mode_of_payment=mode, amount=give))
-                amt -= give
-                target_req -= give
-                
+    if target:
+        _split_merged_payments(invoice, target, payments)
         target.flags.ignore_payment_sync = True
         
         _set_closing_owner(target, closing_user)
