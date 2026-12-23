@@ -7,6 +7,7 @@ import { LineChartCard } from '../../components/reports/charts/LineChartCard';
 import { toApiDate } from '../../lib/reportDate';
 import { startOfMonth, endOfDay } from 'date-fns';
 import { __ } from '../../i18n';
+import { getErrorMessage } from '../../lib/errorMessage';
 
 interface ABVRow {
   date: string;
@@ -49,7 +50,7 @@ export function AverageBillValue() {
       });
       setData(res.message ?? (res as unknown as AverageBillValueData));
     } catch (err) {
-      setError(err instanceof Error ? err.message : __('Failed to load report data.'));
+      setError(getErrorMessage(err, __('Failed to load report data.')));
     } finally {
       setIsLoading(false);
     }

@@ -7,6 +7,7 @@ import { BarChartCard } from '../../components/reports/charts/BarChartCard';
 import { toApiDate } from '../../lib/reportDate';
 import { startOfMonth, endOfDay } from 'date-fns';
 import { __ } from '../../i18n';
+import { getErrorMessage } from '../../lib/errorMessage';
 
 interface EmployeeRow {
   employee_id: string;
@@ -54,7 +55,7 @@ export function EmployeeSales() {
       });
       setData(res.message ?? (res as unknown as EmployeeSalesData));
     } catch (err) {
-      setError(err instanceof Error ? err.message : __('Failed to load report data.'));
+      setError(getErrorMessage(err, __('Failed to load report data.')));
     } finally {
       setIsLoading(false);
     }

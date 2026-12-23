@@ -11,10 +11,10 @@ import {
   Spinner,
   Switch,
   showToast,
-  messageToPlainText,
 } from '@ury/ui';
 import { call } from '@ury/core';
 import { __ } from '../../i18n';
+import { getErrorMessage } from '../../lib/errorMessage';
 
 interface AgentConfig {
   available: boolean;
@@ -31,26 +31,6 @@ interface AgentConfig {
 interface AiProvider {
   name: string;
   provider_brand: string;
-}
-
-/** Frappe/frappe-js-sdk error objects carry the real message inside
- * `_server_messages` (a JSON-encoded array of JSON-encoded {message} objects)
- * or `.exception`, not in `.message` (which is often just "417"/"400"). */
-function getErrorMessage(err: any, fallback: string): string {
-  try {
-    const serverMessages = err?._server_messages ? JSON.parse(err._server_messages) : null;
-    if (serverMessages?.length) {
-      const first = JSON.parse(serverMessages[0]);
-      if (first?.message) return messageToPlainText(first.message);
-    }
-  } catch {
-    // fall through to other shapes below
-  }
-  if (typeof err?.exception === 'string') {
-    const lastLine = err.exception.trim().split('\n').pop();
-    if (lastLine) return lastLine.replace(/^\w+(\.\w+)*Error:\s*/, '');
-  }
-  return err?.message || fallback;
 }
 
 export const AiAssistantSettingsPage: React.FC = () => {
