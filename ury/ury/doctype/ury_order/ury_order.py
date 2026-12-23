@@ -3199,6 +3199,19 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
     additionalDiscount = _validate_additional_discount(additionalDiscount, pos_profile, discount_type)
 
     order_type =  invoice_name = frappe.get_value("POS Invoice",invoice , "order_type")
+
+    # get_order_invoice only looks up drafts, so for a bill that was already
+    # submitted or cancelled it would hand back an empty unsaved invoice and
+    # the totals below would fail with a TypeError. Say what is wrong instead.
+    if invoice:
+        docstatus = frappe.db.get_value("POS Invoice", invoice, "docstatus")
+        if docstatus in (1, 2):
+            frappe.throw(
+                _("Invoice {0} is already {1} and cannot be settled again.").format(
+                    invoice, _("submitted") if docstatus == 1 else _("cancelled")
+                )
+            )
+
     invoice = get_order_invoice(table, invoice, order_type, "Payments")
 
     invoice.customer = customer
