@@ -44,6 +44,7 @@ from frappe.utils import flt, now_datetime, nowdate
 
 from ury.ury.api.ury_production_blocks import (
 	decode_snapshot,
+	expand_bundle_rows,
 	get_block_shares_for_items,
 	get_department_blocks,
 )
@@ -284,7 +285,14 @@ def create_or_get_department_production_plans(sales_plan_doc, submit=False):
 		blocks = get_department_blocks(department)
 		if blocks:
 			results.extend(
-				_create_block_plans(sales_plan_doc, department, blocks, snapshot, snapshot_hash, existing_by_key)
+				_create_block_plans(
+					sales_plan_doc,
+					department,
+					blocks,
+					expand_bundle_rows(snapshot, branch, company),
+					snapshot_hash,
+					existing_by_key,
+				)
 			)
 			continue
 
