@@ -1,5 +1,6 @@
 import frappe
 from ury.ury.utils.branch_settings import (
+    get_branch_order_type_menu,
     get_branch_room_menu,
     get_branch_series_prefix,
     get_branch_settings,
@@ -491,18 +492,6 @@ def validate_price_list(doc, method):
     if not settings.get("custom_invoice_series_prefix"):
         return
 
-    if doc.restaurant_table:
-        room = frappe.db.get_value("URY Table", doc.restaurant_table, "restaurant_room")
-        menu_name = (
-            get_branch_room_menu(branch, room)
-            if settings.custom_room_wise_menu
-            else settings.custom_active_menu
-        )
-
-        doc.selling_price_list = frappe.db.get_value(
-            "Price List", dict(restaurant_menu=menu_name, enabled=1)
-        )
-
     if doc.order_type == "Aggregators":
         price_list = frappe.db.get_value("Aggregator Settings",
             {"customer": doc.customer, "parent": branch, "parenttype": "Branch"},
@@ -515,10 +504,16 @@ def validate_price_list(doc, method):
         doc.selling_price_list = price_list
 
     else:
-        menu_name = settings.custom_active_menu
+        menu_name = None
+        if doc.restaurant_table:
+            if settings.custom_room_wise_menu:
+                room = frappe.db.get_value("URY Table", doc.restaurant_table, "restaurant_room")
+                menu_name = get_branch_room_menu(branch, room)
+        elif settings.custom_order_type_wise_menu:
+            menu_name = get_branch_order_type_menu(branch, doc.order_type)
 
         doc.selling_price_list = frappe.db.get_value(
-            "Price List", dict(restaurant_menu=menu_name, enabled=1)
+            "Price List", dict(restaurant_menu=menu_name or settings.custom_active_menu, enabled=1)
         )
 
 

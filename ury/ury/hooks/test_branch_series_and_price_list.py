@@ -252,6 +252,41 @@ class TestValidatePriceList(unittest.TestCase):
 		mock_room_menu.assert_not_called()
 		self.assertEqual(doc.selling_price_list, "PL-A")
 
+	def _run_with_menus(self, doc, settings, **menus):
+		"""Every menu has a price list named after it."""
+
+		def fake_get_value(doctype, filters=None, *args, **kwargs):
+			return f"PL {filters['restaurant_menu']}" if doctype == "Price List" else "Room 1"
+
+		with patch(f"{POS}.get_branch_settings", return_value=settings), patch(
+			f"{POS}.get_branch_room_menu", return_value=menus.get("room")
+		), patch(f"{POS}.get_branch_order_type_menu", return_value=menus.get("order_type")), patch(
+			f"{POS}.frappe.db.get_value", side_effect=fake_get_value
+		):
+			pos_hook.validate_price_list(doc, "validate")
+		return doc.selling_price_list
+
+	def test_price_list_follows_the_menu_the_lines_are_priced_from(self):
+		settings = _settings(
+			custom_invoice_series_prefix="BR-",
+			custom_active_menu="Default",
+			custom_room_wise_menu=1,
+			custom_order_type_wise_menu=1,
+		)
+		table = dict(restaurant_table="T1", order_type="Dine In")
+		for doc, menus, expected in (
+			(self._doc(**table), dict(room="Room", order_type="Other"), "PL Room"),
+			(self._doc(**table), dict(order_type="Other"), "PL Default"),
+			(self._doc(), dict(order_type="Takeaway"), "PL Takeaway"),
+			(self._doc(), dict(), "PL Default"),
+		):
+			with self.subTest(expected=expected, menus=menus):
+				self.assertEqual(self._run_with_menus(doc, settings, **menus), expected)
+
+	def test_order_type_menu_is_ignored_when_the_switch_is_off(self):
+		settings = _settings(custom_invoice_series_prefix="BR-", custom_active_menu="Default")
+		self.assertEqual(self._run_with_menus(self._doc(), settings, order_type="Takeaway"), "PL Default")
+
 	def test_aggregator_uses_aggregator_settings_price_list(self):
 		doc = self._doc(order_type="Aggregators")
 		self._run(
