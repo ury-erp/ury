@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, cleanup } from "@testing-library/react";
+import { render, screen, cleanup, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { BrowserRouter } from "react-router-dom";
 import { Header } from "./Header";
@@ -34,10 +34,14 @@ vi.mock("../chat/AskBar", () => ({
   default: () => <div data-testid="ask-bar">AskBar</div>,
 }));
 
+const { callGet } = vi.hoisted(() => ({
+  callGet: vi.fn(),
+}));
+
 vi.mock("@ury/core", () => ({
   logout: vi.fn().mockResolvedValue(undefined),
   call: Object.assign(vi.fn().mockResolvedValue({ message: [] }), {
-    get: vi.fn().mockResolvedValue({ message: [] }),
+    get: callGet,
     post: vi.fn().mockResolvedValue({ message: [] }),
   }),
   getLoggedUser: () => "admin@urypos.com",
@@ -66,6 +70,7 @@ describe("Header (/ury)", () => {
     localStorage.clear();
     sessionStorage.clear();
     vi.clearAllMocks();
+    callGet.mockResolvedValue({ message: [] });
   });
 
   it("renders URY logo linking to /desk", () => {
@@ -100,5 +105,52 @@ describe("Header (/ury)", () => {
     expect(stored).not.toBeNull();
     const parsed = JSON.parse(stored!);
     expect(parsed.label).toBe("URY");
+  });
+
+  it("shows Open POS when the POS lets the user in", async () => {
+    callGet.mockImplementation(async (method: string) =>
+      method === "ury.ury.api.session_user.can_open_pos" ? { message: true } : { message: [] }
+    );
+    render(
+      <BrowserRouter>
+        <Header />
+      </BrowserRouter>
+    );
+
+    const link = await screen.findByText("Open POS");
+    expect(link.closest("a")).toHaveAttribute("href", "/pos");
+  });
+
+  it("hides Open POS from users the POS refuses", async () => {
+    callGet.mockImplementation(async (method: string) =>
+      method === "ury.ury.api.session_user.can_open_pos" ? { message: false } : { message: [] }
+    );
+    render(
+      <BrowserRouter>
+        <Header />
+      </BrowserRouter>
+    );
+
+    await waitFor(() =>
+      expect(callGet).toHaveBeenCalledWith("ury.ury.api.session_user.can_open_pos")
+    );
+    expect(screen.queryByText("Open POS")).not.toBeInTheDocument();
+  });
+
+  it("hides Open POS when the access check fails", async () => {
+    callGet.mockImplementation(async (method: string) => {
+      if (method === "ury.ury.api.session_user.can_open_pos") throw new Error("network");
+      return { message: [] };
+    });
+    render(
+      <BrowserRouter>
+        <Header />
+      </BrowserRouter>
+    );
+
+    await waitFor(() =>
+      expect(callGet).toHaveBeenCalledWith("ury.ury.api.session_user.can_open_pos")
+    );
+    expect(screen.queryByText("Open POS")).not.toBeInTheDocument();
   });
 });
