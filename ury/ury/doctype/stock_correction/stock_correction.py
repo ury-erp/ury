@@ -30,11 +30,18 @@ class StockCorrection(StockController):
 
 	def validate(self):
 		validate_department_stock_entry(self, [item.warehouse for item in self.items])
+		self.set_department_cost_center()
 		if self.edit_posting_date == 0:
 			self.validate_posting_time()
 		self.validate_data()
 		self.set_total_qty_and_amount()
 		# self.remove_items_with_no_change()
+
+	def set_department_cost_center(self):
+		if self.department and not self.cost_center:
+			self.cost_center = frappe.get_cached_value(
+				"URY Production Department", self.department, "cost_center"
+			)
 
 
 

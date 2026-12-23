@@ -171,6 +171,27 @@ def assert_managed_department(department, user=None):
 		)
 
 
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def department_query(
+	doctype: str, txt: str, searchfield: str, start: int, page_len: int, filters: dict | None = None
+):
+	"""Department link options on the Desk forms: only those the user may record stock for."""
+	conditions = [["name", "like", f"%{txt}%"]]
+	managed = get_managed_departments()
+	if managed is not None:
+		conditions.append(["name", "in", managed])
+	return frappe.get_list(
+		DEPARTMENT_DOCTYPE,
+		filters=conditions,
+		fields=["name"],
+		order_by="name",
+		limit_start=start,
+		limit_page_length=page_len,
+		as_list=True,
+	)
+
+
 def validate_department_stock_entry(doc, warehouses):
 	"""Hold a department head's Wastage or Stock Correction to their own
 	department and its warehouse, whichever screen or API saved it."""

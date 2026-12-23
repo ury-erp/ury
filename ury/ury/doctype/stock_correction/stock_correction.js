@@ -9,6 +9,10 @@ frappe.ui.form.on("Stock Correction", {
 		if (frm.doc.docstatus === 0 && !frm.doc.amended_from)
 			frm.set_value("period_end_date", frappe.datetime.now_datetime());
 
+		frm.set_query("department", () => ({
+			query: "ury.ury.utils.department_scope.department_query",
+		}));
+
 		frm.set_query("item_code", "items", function (doc, cdt, cdn) {
 			return {
 				query: "erpnext.controllers.queries.item_query",
@@ -84,7 +88,6 @@ frappe.ui.form.on("Stock Correction", {
 				"company",
 				"branch",
 				"department_warehouse",
-				"cost_center",
 			])
 			.then(({ message }) => {
 				if (!message) return;
@@ -92,7 +95,8 @@ frappe.ui.form.on("Stock Correction", {
 					company: message.company,
 					branch: message.branch,
 					set_warehouse: message.department_warehouse,
-					cost_center: message.cost_center,
+					// Filled from the department on save: a department head cannot read Cost Center.
+					cost_center: "",
 				});
 			});
 	},

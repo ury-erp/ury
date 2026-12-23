@@ -19,7 +19,11 @@ from ury.ury.api import ury_department_stock_entry as api
 from ury.ury.api.ury_wastage import approve_wastage, list_wastage
 from ury.ury.doctype.stock_correction import stock_correction as correction_module
 from ury.ury.tests.factories import make_user
-from ury.ury.utils.department_scope import get_managed_departments, is_department_restricted
+from ury.ury.utils.department_scope import (
+	department_query,
+	get_managed_departments,
+	is_department_restricted,
+)
 
 HEAD = "URY Department Head"
 WASTAGE = "URY Wastage"
@@ -369,6 +373,29 @@ class TestDepartmentStockEntry(unittest.TestCase):
 		doc = frappe.get_doc(CORRECTION, self._correction(5)["name"])
 		doc.items[0].warehouse = self.bar_warehouse
 		self.assertRaises(frappe.ValidationError, doc.save)
+
+	def test_desk_department_list_is_limited_to_own_departments(self):
+		def options(txt=""):
+			return [row[0] for row in department_query("URY Production Department", txt, "name", 0, 500)]
+
+		frappe.set_user(self.head)
+		self.assertEqual(options(), [self.kitchen])
+		self.assertEqual(options("ZZ Bar"), [])
+		frappe.set_user(self.manager)
+		self.assertEqual(options("ZZ "), [self.bar, self.kitchen])
+
+	def test_desk_correction_takes_the_department_cost_center(self):
+		frappe.set_user(self.head)
+		doc = frappe.get_doc(
+			{
+				"doctype": CORRECTION,
+				"company": self.company,
+				"department": self.kitchen,
+				"set_warehouse": self.kitchen_warehouse,
+				"items": [{"item_code": self.rice, "warehouse": self.kitchen_warehouse, "qty": 9}],
+			}
+		).insert()
+		self.assertEqual(doc.cost_center, self.cost_center)
 
 	def test_manager_records_for_any_department(self):
 		frappe.set_user(self.manager)
