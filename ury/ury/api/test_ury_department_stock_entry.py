@@ -16,7 +16,7 @@ from frappe.utils import add_days, today
 
 from ury.patches.v3_63 import grant_department_stock_entry_permissions
 from ury.ury.api import ury_department_stock_entry as api
-from ury.ury.api.ury_wastage import approve_wastage, list_wastage
+from ury.ury.api.ury_wastage import approve_wastage, list_wastage, reject_wastage
 from ury.ury.doctype.stock_correction import stock_correction as correction_module
 from ury.ury.tests.factories import make_user
 from ury.ury.utils.department_scope import (
@@ -450,6 +450,16 @@ class TestDepartmentStockEntry(unittest.TestCase):
 		draft = self._wastage()["name"]
 		self.assertRaises(frappe.PermissionError, approve_wastage, draft)
 		self.assertRaises(frappe.PermissionError, approve_wastage, draft, "Administrator")
+
+	def test_manager_rejects_a_draft_without_a_warehouse(self):
+		frappe.set_user(self.head)
+		draft = self._wastage()["name"]
+		frappe.db.set_value(WASTAGE, draft, "warehouse", None)
+		frappe.set_user(self.manager)
+		self.assertRaises(frappe.ValidationError, approve_wastage, draft)
+		reject_wastage(draft)
+		self.assertEqual(frappe.db.get_value(WASTAGE, draft, "status"), "Rejected")
+		self.assertEqual(self._balance(self.rice), 10)
 
 	def test_head_with_a_stock_role_is_not_restricted(self):
 		self.assertTrue(is_department_restricted(self.head))

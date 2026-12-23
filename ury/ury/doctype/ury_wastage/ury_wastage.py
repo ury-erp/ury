@@ -15,7 +15,9 @@ class URYWastage(Document):
             self.wastage_source = "Physical Audit"
         self.calculate_item_values()
         self.total_cost = self.get_total_cost()
-        self.validate_item_stock()
+        # A rejected record moves no stock, and older drafts have no warehouse.
+        if getattr(self, "status", None) != "Rejected":
+            self.validate_item_stock()
         if not getattr(self, "docstatus", 0):
             self.set_datetime()
 
