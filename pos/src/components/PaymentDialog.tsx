@@ -10,11 +10,6 @@ import { printOrder } from '../lib/print';
 import { resolvePrintFormat, type POSInvoice } from '../lib/invoice-api';
 
 
-// Old URY POS behaviour: when the POS Profile has a Cash Discount Account the cashier may take up
-// to this much less than the bill; the difference is booked to that account when the invoice is
-// consolidated. Keep in step with CASH_DISCOUNT_LIMIT in ury/class_overrides/pos_invoice.py.
-export const CASH_DISCOUNT_LIMIT = 5;
-
 interface PaymentDialogProps {
   order?: (Pick<POSInvoice, 'custom_merged_pos_invoice'> & { invoice_printed?: string | number }) | null;
   onClose: () => void;
@@ -141,12 +136,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
     .filter(Boolean);
   const paymentsTotal = payments.reduce((sum, p: any) => sum + p.amount, 0);
   const shortfall = finalTotal - paymentsTotal;
-  const cashDiscountEnabled = Number(storePosProfile?.cash_discount_enabled) === 1;
-  const allowedShortfall = cashDiscountEnabled ? CASH_DISCOUNT_LIMIT : 0;
-  // isShort blocks Pay: short by more than the cashier may leave as a cash discount
-  const isShort = shortfall > allowedShortfall + 0.005;
-  // Short, but within the limit: the difference goes to the Cash Discount Account
-  const isCashDiscount = cashDiscountEnabled && shortfall > 0.005 && !isShort;
+  const isShort = shortfall > 0.005;
 
   const finalAdjustment = finalTotal - discountedTotal;
   const roundedFinalAdjustment = Math.round(finalAdjustment * 100) / 100;
@@ -366,13 +356,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
             </div>
             {isShort && (
               <p role="status" className="text-amber-700 text-sm font-medium">
-                {cashDiscountEnabled && `${t('payment.cash_discount_limit_exceeded')}. `}
                 {t('payment.short_by', { amount: formatCurrency(shortfall) })}
-              </p>
-            )}
-            {isCashDiscount && (
-              <p role="status" className="text-sky-700 text-sm font-medium">
-                {t('payment.cash_discount_note', { amount: formatCurrency(shortfall) })}
               </p>
             )}
             {paymentsTotal > finalTotal && (
@@ -454,8 +438,8 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
           {/* Payment Button */}
           <Button
             onClick={handlePayment}
-            disabled={isProcessing || payments.length === 0 || isShort}
-            variant={isProcessing || payments.length === 0 || isShort ? "secondary" : "default"}
+            disabled={isProcessing || payments.length === 0}
+            variant={isProcessing || payments.length === 0 ? "secondary" : "default"}
             className="w-full"
           >
             {isProcessing ? t('payment.processing') : t('payment.pay_button', { amount: formatCurrency(paymentsTotal > 0 ? paymentsTotal : finalTotal) })}
