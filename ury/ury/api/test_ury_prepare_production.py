@@ -32,6 +32,22 @@ from ury.ury.api.ury_prepare_production import (
 MOD = "ury.ury.api.ury_prepare_production"
 
 
+_NEG_STOCK_PATCH = "ury.ury.api.ury_production_readiness.allow_negative_stock_enabled"
+_neg_stock_patcher = None
+
+
+def setUpModule():
+	# Pin Allow Negative Stock off: these tests mock frappe.db.get_value and
+	# must not depend on the site's Stock Settings.
+	global _neg_stock_patcher
+	_neg_stock_patcher = patch(_NEG_STOCK_PATCH, return_value=False)
+	_neg_stock_patcher.start()
+
+
+def tearDownModule():
+	_neg_stock_patcher.stop()
+
+
 def _department(department="Main Kitchen", warehouse="Main Kitchen - WH", targets=None):
 	return {"department": department, "warehouse": warehouse, "targets": targets or [], "external_receipt_targets": []}
 
@@ -162,6 +178,15 @@ class TestPrepareProductionPreflight(FrappeTestCase):
 		self.assertEqual(plan_doc.get("custom_ury_production_state"), STATE_AWAITING_MATERIALS)
 		self.assertTrue(plan_doc.saved)
 		mock_progress.assert_not_called()
+
+	def test_store_shortage_does_not_block_when_negative_stock_allowed(self):
+		locked_row = {"docstatus": 1, "custom_ury_sales_plan": "SP-0001", "custom_ury_department": "Main Kitchen",
+					   "custom_ury_production_state": STATE_AWAITING_MATERIALS}
+		readiness = _readiness(rows=[_row(store_shortage=5.0)])
+		with patch(_NEG_STOCK_PATCH, return_value=True):
+			result, plan_doc, mock_enqueue, _, _progress = self._run(locked_row, readiness_result=readiness)
+		self.assertEqual(result["status"], "processing")
+		mock_enqueue.assert_called_once()
 
 	def test_compiler_blocker_blocks(self):
 		locked_row = {"docstatus": 1, "custom_ury_sales_plan": "SP-0001", "custom_ury_department": "Main Kitchen",

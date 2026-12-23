@@ -24,6 +24,22 @@ from ury.ury.api.ury_production_transfer import (
 MOD = "ury.ury.api.ury_production_transfer"
 
 
+_NEG_STOCK_PATCH = "ury.ury.api.ury_production_readiness.allow_negative_stock_enabled"
+_neg_stock_patcher = None
+
+
+def setUpModule():
+	# Pin Allow Negative Stock off: these tests mock frappe.db.get_value and
+	# must not depend on the site's Stock Settings.
+	global _neg_stock_patcher
+	_neg_stock_patcher = patch(_NEG_STOCK_PATCH, return_value=False)
+	_neg_stock_patcher.start()
+
+
+def tearDownModule():
+	_neg_stock_patcher.stop()
+
+
 def _department(department, warehouse, targets=None, external_receipt_targets=None):
 	return {
 		"department": department,
@@ -421,6 +437,25 @@ class TestExecuteStoreToDepartmentTransfer(FrappeTestCase):
 		self.assertEqual(result["locked_bins"], [])
 		self.assertEqual(self.lock_calls, [])
 		self.assertEqual(_FakeStockEntryDoc._created, [])
+
+	def test_store_shortage_does_not_block_when_negative_stock_allowed(self):
+		departments = {
+			"Main Kitchen": _department(
+				"Main Kitchen", "Main Kitchen - WH",
+				targets=[_target("X", [_component("RICE", 20.0)])],
+			)
+		}
+		# Store has less than the 20 needed (here: negative); setting is on.
+		bin_qty = {("RICE", "Main Kitchen - WH"): 0.0, ("RICE", "Store WH - U"): -4.0}
+		with patch(_NEG_STOCK_PATCH, return_value=True):
+			result, _plan = self._run(
+				departments, bin_qty,
+				mapped_items_by_mr={"MAT-MR-0001": [{"item_code": "RICE", "qty": 20.0}]},
+			)
+
+		self.assertFalse(any(b["type"] == "store_shortage" for b in result["blockers"]))
+		self.assertEqual(len(result["stock_entries"]), 1)
+		self.assertEqual(_FakeStockEntryDoc._created[0].submitted, True)
 
 	def test_sufficient_store_stock_executes_and_locks_in_order(self):
 		departments = {

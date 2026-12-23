@@ -415,6 +415,43 @@ class TestNoWrites(FrappeTestCase):
 		self.assertNotIn("frappe.get_doc(", source)
 
 
+class TestStoreShortageBlockingRows(FrappeTestCase):
+	ROWS = [
+		{"item_code": "RICE", "store_shortage": 5.0},
+		{"item_code": "SALT", "store_shortage": 0.0},
+	]
+
+	def test_shortage_blocks_when_negative_stock_not_allowed(self):
+		with patch(f"{MOD}.allow_negative_stock_enabled", return_value=False):
+			rows = ury_production_readiness.store_shortage_blocking_rows(self.ROWS)
+		self.assertEqual([r["item_code"] for r in rows], ["RICE"])
+
+	def test_shortage_never_blocks_when_negative_stock_allowed(self):
+		with patch(f"{MOD}.allow_negative_stock_enabled", return_value=True):
+			rows = ury_production_readiness.store_shortage_blocking_rows(self.ROWS)
+		self.assertEqual(rows, [])
+
+	def test_shortage_figures_are_unchanged_by_the_setting(self):
+		departments = {
+			"Main Kitchen": {
+				"department": "Main Kitchen",
+				"warehouse": "Main Kitchen - WH",
+				"targets": [_target("BIRYANI", [_component("RICE", 10.0)])],
+			}
+		}
+		fake = _bin_fake({("RICE", "Main Kitchen - WH"): 0.0, ("RICE", "Store - WH"): -3.0})
+		with patch(f"{MOD}.frappe.db.get_value", side_effect=fake), patch(
+			f"{MOD}.allow_negative_stock_enabled", return_value=True
+		):
+			result = compute_readiness(departments, store_warehouse="Store - WH")
+		self.assertEqual(result["rows"][0]["store_shortage"], 13.0)
+
+	def test_allow_negative_stock_reads_stock_settings(self):
+		with patch(f"{MOD}.frappe.db.get_single_value", return_value=1) as read:
+			self.assertTrue(ury_production_readiness.allow_negative_stock_enabled())
+		read.assert_called_once_with("Stock Settings", "allow_negative_stock")
+
+
 if __name__ == "__main__":
 	import unittest
 
