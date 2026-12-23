@@ -46,9 +46,11 @@ class CustomSalesInvoice(SalesInvoice):
 		except Exception:
 			frappe.log_error(title="POS discount account not set", message=frappe.get_traceback())
 
-	def make_discount_gl_entries(self, gl_entries, deferred_return_items=None):
-		super().make_discount_gl_entries(gl_entries, deferred_return_items)
-		self.make_pos_discount_gl_entries(gl_entries, deferred_return_items)
+	def make_discount_gl_entries(self, gl_entries, *args):
+		# Newer ERPNext 16 releases also pass deferred_return_items; 16.54 and
+		# older neither pass nor accept it. Hand on exactly what we were given.
+		super().make_discount_gl_entries(gl_entries, *args)
+		self.make_pos_discount_gl_entries(gl_entries, *args)
 
 	def make_pos_discount_gl_entries(self, gl_entries, deferred_return_items=None):
 		"""Book POS invoice discounts on a consolidated Sales Invoice.
@@ -72,7 +74,7 @@ class CustomSalesInvoice(SalesInvoice):
 			amount = shares.get(item.get("pos_invoice_item"))
 			if not amount:
 				continue
-			income_account = self.get_item_income_account(item, deferred_return_items)
+			income_account = self.get_pos_discount_income_account(item, deferred_return_items)
 
 			gl_entries.append(
 				self.get_gl_dict(
@@ -102,6 +104,14 @@ class CustomSalesInvoice(SalesInvoice):
 					item=item,
 				)
 			)
+
+	def get_pos_discount_income_account(self, item, deferred_return_items=None):
+		if hasattr(self, "get_item_income_account"):
+			return self.get_item_income_account(item, deferred_return_items)
+		# ERPNext 16.54 and older apply this rule inline when they book the income line.
+		if not item.get("enable_deferred_revenue") or self.get("is_return"):
+			return item.income_account
+		return item.deferred_revenue_account
 
 
 def get_pos_discount_shares(items):
