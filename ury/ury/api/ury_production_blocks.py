@@ -142,6 +142,7 @@ def hourly_sales_profile(
 
 	PInv = frappe.qb.DocType("POS Invoice")
 	PItem = frappe.qb.DocType("POS Invoice Item")
+	sold_as = _sold_as(item_codes)
 	rows = (
 		frappe.qb.from_(PItem)
 		.inner_join(PInv)
@@ -152,7 +153,7 @@ def hourly_sales_profile(
 		.where(PInv.branch == branch)
 		.where(PInv.company == company)
 		.where(PInv.posting_date.isin(dates))
-		.where(PItem.item_code.isin(list(item_codes)))
+		.where(PItem.item_code.isin(list(sold_as)))
 	).run(as_dict=True)
 
 	profile = {}
@@ -161,8 +162,9 @@ def hourly_sales_profile(
 			continue
 		hour = get_time(row.posting_time).hour
 		signed = -abs(flt(row.qty)) if cint(row.is_return) else flt(row.qty)
-		item_hours = profile.setdefault(row.item_code, {})
-		item_hours[hour] = item_hours.get(hour, 0.0) + signed
+		for item_code, per_unit in sold_as[row.item_code].items():
+			item_hours = profile.setdefault(item_code, {})
+			item_hours[hour] = item_hours.get(hour, 0.0) + signed * per_unit
 	return profile
 
 
@@ -278,6 +280,77 @@ def decode_snapshot(snapshot) -> dict:
 	return dict(snapshot or {})
 
 
+def expand_bundle_rows(snapshot, branch: str, company: str | None = None) -> dict:
+	"""The snapshot with each Bundle row replaced by rows for its components.
+
+	Blocks split Pre-Produced items by their own block selection, including items
+	sold inside a Product Bundle. The same item from several rows is summed. A
+	component without an active configuration is left out; the compile of the
+	original snapshot reports it as a blocker.
+	"""
+	from ury.ury.api.ury_production_context import resolve_production_context
+
+	snapshot = decode_snapshot(snapshot)
+	merged = {}
+
+	def add(row, seen):
+		item_code = row.get("item_code")
+		if row.get("production_policy") != "BUNDLE" or item_code in seen:
+			key = (item_code, row.get("department"), row.get("production_policy"), row.get("bom"))
+			if key in merged:
+				merged[key]["qty"] += flt(row.get("qty"))
+			else:
+				merged[key] = dict(row, qty=flt(row.get("qty")))
+			return
+		context = resolve_production_context(item_code, branch, company=company) or {}
+		if not context.get("product_bundle"):
+			return
+		for child in frappe.get_all(
+			"Product Bundle Item",
+			filters={"parent": context["product_bundle"]},
+			fields=["item_code", "qty"],
+			order_by="idx asc",
+		):
+			child_context = resolve_production_context(child.item_code, branch, company=company)
+			if not child_context:
+				continue
+			add(
+				{
+					"item_code": child.item_code,
+					"qty": flt(child.qty) * flt(row.get("qty")),
+					"production_policy": child_context.get("production_policy"),
+					"bom": child_context.get("bom"),
+					"department": child_context.get("department"),
+					"production_unit": child_context.get("production_unit"),
+					"stock_uom": frappe.db.get_value("Item", child.item_code, "stock_uom"),
+				},
+				seen | {item_code},
+			)
+
+	for row in snapshot.get("items") or []:
+		add(row, frozenset())
+	return dict(snapshot, items=list(merged.values()))
+
+
+def _sold_as(item_codes) -> dict[str, dict[str, float]]:
+	"""{sold item: {wanted item: quantity per sold unit}}: itself and bundles holding it."""
+	sold_as = {code: {code: 1.0} for code in item_codes}
+	Bundle = frappe.qb.DocType("Product Bundle")
+	Child = frappe.qb.DocType("Product Bundle Item")
+	rows = (
+		frappe.qb.from_(Child)
+		.inner_join(Bundle)
+		.on(Bundle.name == Child.parent)
+		.select(Bundle.new_item_code, Child.item_code, Child.qty)
+		.where(Bundle.disabled == 0)
+		.where(Child.item_code.isin(list(item_codes)))
+	).run(as_dict=True)
+	for row in rows:
+		parts = sold_as.setdefault(row.new_item_code, {})
+		parts[row.item_code] = parts.get(row.item_code, 0.0) + flt(row.qty)
+	return sold_as
+
+
 def is_block_plan(production_plan) -> bool:
 	"""True when the Production Plan (by name) is the plan of one URY Production Block."""
 	if not production_plan:
@@ -292,9 +365,7 @@ def plan_snapshot(production_plan) -> dict:
 	and is re-derived by the compiler from its parents.
 	"""
 	plan = frappe.get_doc(PLAN_DOCTYPE, production_plan)
-	snapshot = decode_snapshot(
-		frappe.db.get_value(SALES_PLAN_DOCTYPE, plan.get(PLAN_SALES_PLAN_FIELD), "approval_snapshot")
-	)
+	snapshot = _expanded_snapshot(plan.get(PLAN_SALES_PLAN_FIELD))
 
 	planned = {}
 	for row in plan.get("po_items"):
@@ -310,6 +381,14 @@ def plan_snapshot(production_plan) -> dict:
 		if item_code in first_row_by_item
 	]
 	return dict(snapshot, items=items)
+
+
+def _expanded_snapshot(sales_plan) -> dict:
+	"""A Sales Plan's approval snapshot with bundle rows expanded."""
+	plan = frappe.db.get_value(
+		SALES_PLAN_DOCTYPE, sales_plan, ["approval_snapshot", "branch", "company"], as_dict=True
+	)
+	return expand_bundle_rows(plan.approval_snapshot, plan.branch, plan.company)
 
 
 def compile_plan_bucket(sales_plan_doc, department, production_plan, apply_quantities=True):
@@ -609,9 +688,7 @@ def _demand_snapshot(plan_doc):
 	rows keep their planned quantity. Items absent from the snapshot are skipped,
 	as in plan_snapshot, so sub-assemblies are re-derived by the compiler.
 	"""
-	snapshot = decode_snapshot(
-		frappe.db.get_value(SALES_PLAN_DOCTYPE, plan_doc.get(PLAN_SALES_PLAN_FIELD), "approval_snapshot")
-	)
+	snapshot = _expanded_snapshot(plan_doc.get(PLAN_SALES_PLAN_FIELD))
 	demand = {}
 	for row in plan_doc.get("po_items"):
 		block_demand = flt(row.get(PLAN_ITEM_DEMAND_FIELD))
@@ -720,6 +797,7 @@ def _pos_sold_by_item(branch, company, plan_date, item_codes):
 		return {}
 	PInv = frappe.qb.DocType("POS Invoice")
 	PItem = frappe.qb.DocType("POS Invoice Item")
+	sold_as = _sold_as(item_codes)
 	rows = (
 		frappe.qb.from_(PItem)
 		.inner_join(PInv)
@@ -730,13 +808,14 @@ def _pos_sold_by_item(branch, company, plan_date, item_codes):
 		.where(PInv.branch == branch)
 		.where(PInv.company == company)
 		.where(PInv.posting_date == getdate(plan_date))
-		.where(PItem.item_code.isin(list(item_codes)))
+		.where(PItem.item_code.isin(list(sold_as)))
 	).run(as_dict=True)
 
 	sold = {}
 	for row in rows:
 		signed = -abs(flt(row.qty)) if cint(row.is_return) else flt(row.qty)
-		sold[row.item_code] = flt(sold.get(row.item_code)) + signed
+		for item_code, per_unit in sold_as[row.item_code].items():
+			sold[item_code] = flt(sold.get(item_code)) + signed * per_unit
 	return sold
 
 
