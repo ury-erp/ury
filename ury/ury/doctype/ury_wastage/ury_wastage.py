@@ -3,10 +3,13 @@
 
 import frappe
 from frappe.model.document import Document
-from erpnext.stock.utils import get_incoming_rate
 from frappe.utils import flt, get_datetime, now_datetime
 from ury.ury.api.ury_stock_check import get_available_stock
-from ury.ury.utils.department_scope import validate_department_stock_entry
+from ury.ury.utils.department_scope import (
+    get_incoming_rate,
+    records_every_warehouse,
+    validate_department_stock_entry,
+)
 
 class URYWastage(Document):
     def validate(self):
@@ -155,7 +158,8 @@ class URYWastage(Document):
                         "set_basic_rate_manually": 1,
                     },
                 )
-            stock_entry.insert()
+            # This wastage was permission-checked; a URY Manager may use every warehouse.
+            stock_entry.insert(ignore_permissions=records_every_warehouse())
             return stock_entry
         except Exception as e:
             frappe.throw(

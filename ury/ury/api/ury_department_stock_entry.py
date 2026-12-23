@@ -15,7 +15,6 @@ from __future__ import annotations
 import math
 
 import frappe
-from erpnext.stock.utils import get_stock_balance
 from frappe import _
 from frappe.query_builder.functions import Count, Sum
 from frappe.utils import cint, flt, get_datetime, now_datetime
@@ -26,6 +25,7 @@ from ury.ury.utils.department_scope import (
 	DEPARTMENT_DOCTYPE,
 	assert_managed_department,
 	get_managed_departments,
+	get_stock_balance,
 	is_department_restricted,
 )
 

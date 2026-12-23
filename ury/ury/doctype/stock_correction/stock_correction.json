@@ -126,6 +126,7 @@
   {
    "fieldname": "set_warehouse",
    "fieldtype": "Link",
+   "ignore_user_permissions": 1,
    "label": "Default Warehouse",
    "options": "Warehouse"
   },
@@ -330,7 +331,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-22 20:00:00.000000",
+ "modified": "2026-12-23 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Ury",
  "name": "Stock Correction",

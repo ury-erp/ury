@@ -22,6 +22,7 @@ Rules (track ``sa-chef-ui-production-queue``, decision D2):
 from __future__ import annotations
 
 import frappe
+from erpnext.stock import utils as stock_utils
 from frappe import _
 
 DEPARTMENT_DOCTYPE = "URY Production Department"
@@ -32,6 +33,9 @@ DEPARTMENT_HEAD_ROLE = "URY Department Head"
 CHEF_UI_ROLES = ELEVATED_ROLES | {DEPARTMENT_HEAD_ROLE}
 # Roles that record stock for every department (URY Wastage, Stock Correction).
 ALL_DEPARTMENT_STOCK_ROLES = ELEVATED_ROLES | {"Stock Manager", "Production Manager"}
+# Records stock in every warehouse, whatever the user's Warehouse User Permissions are.
+ALL_WAREHOUSE_ROLE = "URY Manager"
+WAREHOUSE_FIELDS = {"URY Wastage": "warehouse", "Stock Correction": "set_warehouse"}
 
 
 def is_elevated(user=None):
@@ -191,6 +195,38 @@ def department_query(
 	)
 
 
+def records_every_warehouse(user=None):
+	return ALL_WAREHOUSE_ROLE in frappe.get_roles(user or frappe.session.user)
+
+
+def get_permitted_warehouses(user, doctype):
+	"""Warehouses ``user`` may record stock in, or ``None`` when unrestricted.
+
+	The warehouse fields ignore User Permissions so that a URY Manager reaches
+	every warehouse. Everyone else keeps those limits through the hooks below;
+	a department head is held to their department instead.
+	"""
+	if user == "Administrator" or records_every_warehouse(user):
+		return None
+	rows = (frappe.permissions.get_user_permissions(user) or {}).get("Warehouse")
+	return frappe.permissions.get_allowed_docs_for_doctype(rows or [], doctype) or None
+
+
+def get_incoming_rate(*args, **kwargs):
+	return _erpnext_stock_lookup("get_incoming_rate")(*args, **kwargs)
+
+
+def get_stock_balance(*args, **kwargs):
+	return _erpnext_stock_lookup("get_stock_balance")(*args, **kwargs)
+
+
+def _erpnext_stock_lookup(name):
+	"""ERPNext refuses these lookups outside the user's Warehouse User Permissions.
+	A URY Manager uses the variant without that check, where ERPNext has one."""
+	lookup = getattr(stock_utils, name)
+	return getattr(stock_utils, f"_{name}", lookup) if records_every_warehouse() else lookup
+
+
 def validate_department_stock_entry(doc, warehouses):
 	"""Hold a department head's Wastage or Stock Correction to their own
 	department and its warehouse, whichever screen or API saved it."""
@@ -218,7 +254,7 @@ def department_stock_query_conditions(user=None, doctype=None):
 	"""``permission_query_conditions`` for URY Wastage and Stock Correction."""
 	user = user or frappe.session.user
 	if not is_department_restricted(user):
-		return ""
+		return _warehouse_conditions(user, doctype)
 	departments = get_managed_departments(user)
 	if not departments:
 		return "1 = 0"
@@ -226,11 +262,34 @@ def department_stock_query_conditions(user=None, doctype=None):
 	return f"`tab{doctype}`.`department` in ({names})"
 
 
+def _warehouse_conditions(user, doctype):
+	warehouses = get_permitted_warehouses(user, doctype)
+	if warehouses is None:
+		return ""
+	column = f"`tab{doctype}`.`{WAREHOUSE_FIELDS[doctype]}`"
+	names = ", ".join(frappe.db.escape(name) for name in warehouses)
+	condition = f"{column} in ({names})"
+	if not frappe.get_system_settings("apply_strict_user_permissions"):
+		condition = f"(ifnull({column}, '') = '' or {condition})"
+	return condition
+
+
+def _has_warehouse_permission(doc, user):
+	permitted = get_permitted_warehouses(user, doc.doctype)
+	if permitted is None:
+		return True
+	used = [doc.get(WAREHOUSE_FIELDS[doc.doctype])]
+	used += [row.get("warehouse") for row in doc.get("items") or [] if row.meta.has_field("warehouse")]
+	if doc.is_new() or not frappe.get_system_settings("apply_strict_user_permissions"):
+		used = [warehouse for warehouse in used if warehouse]
+	return all(warehouse in permitted for warehouse in used)
+
+
 def has_department_stock_permission(doc, ptype=None, user=None):
 	"""``has_permission`` for URY Wastage and Stock Correction."""
 	user = user or frappe.session.user
 	if not is_department_restricted(user):
-		return True
+		return _has_warehouse_permission(doc, user)
 	if not doc.get("department"):
 		# A blank new form may be opened; validate requires the department on save.
 		return bool(doc.is_new())

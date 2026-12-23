@@ -451,6 +451,48 @@ class TestDepartmentStockEntry(unittest.TestCase):
 		self.assertRaises(frappe.PermissionError, approve_wastage, draft)
 		self.assertRaises(frappe.PermissionError, approve_wastage, draft, "Administrator")
 
+	def _limit_to_bar_warehouse(self, user):
+		frappe.set_user("Administrator")
+		frappe.get_doc(
+			{
+				"doctype": "User Permission",
+				"user": user,
+				"allow": "Warehouse",
+				"for_value": self.bar_warehouse,
+				"apply_to_all_doctypes": 1,
+			}
+		).insert(ignore_permissions=True)
+		self.addCleanup(frappe.clear_cache, user=user)
+
+	def test_warehouse_limited_manager_records_in_every_warehouse(self):
+		self._limit_to_bar_warehouse(self.manager)
+		frappe.set_user(self.manager)
+		self.assertIn(self.rice, [row.item_code for row in api.get_department_items(self.kitchen)])
+		self.assertIn([self.kitchen], [list(row) for row in department_query("URY Production Department", self.kitchen, "name", 0, 20)])
+		for doctype, name in (
+			(CORRECTION, self._correction(7, submit=1)["name"]),
+			(WASTAGE, self._wastage(submit=1)["name"]),
+		):
+			with self.subTest(doctype):
+				self.assertIn(name, frappe.get_list(doctype, pluck="name", limit=0))
+				self.assertEqual(api.cancel_entry(doctype, name)["docstatus"], 2)
+		frappe.set_user("Administrator")
+		self.assertEqual(self._balance(self.rice), 10)
+
+	def test_warehouse_limit_still_holds_for_other_roles(self):
+		correction = self._correction(7)["name"]
+		wastage = self._wastage()["name"]
+		stock_manager = make_user("zz-dept-limited@example.com", ["Stock Manager"]).name
+		for limited in (False, True):
+			if limited:
+				self._limit_to_bar_warehouse(stock_manager)
+			frappe.set_user(stock_manager)
+			for doctype, name in ((CORRECTION, correction), (WASTAGE, wastage)):
+				with self.subTest(doctype, limited=limited):
+					self.assertEqual(name in frappe.get_list(doctype, pluck="name", limit=0), not limited)
+					self.assertEqual(frappe.get_doc(doctype, name).has_permission("read"), not limited)
+		self.assertRaises(frappe.PermissionError, self._correction, 7)
+
 	def test_manager_rejects_a_draft_without_a_warehouse(self):
 		frappe.set_user(self.head)
 		draft = self._wastage()["name"]

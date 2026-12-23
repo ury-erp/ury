@@ -5,9 +5,13 @@ from frappe.utils import add_to_date, cint, cstr, flt
 from erpnext.controllers.stock_controller import StockController
 from datetime import datetime, timedelta
 
-from erpnext.stock.utils import get_incoming_rate, get_stock_balance
 from frappe.utils.background_jobs import is_job_enqueued
-from ury.ury.utils.department_scope import validate_department_stock_entry
+from ury.ury.utils.department_scope import (
+	get_incoming_rate,
+	get_stock_balance,
+	records_every_warehouse,
+	validate_department_stock_entry,
+)
 
 # Corrections with this many rows or more post their Stock Entries in the background.
 BACKGROUND_ROW_COUNT = 10
@@ -191,7 +195,8 @@ class StockCorrection(StockController):
 				"basic_amount": flt(basic_rate) * qty_difference,
 			},
 		)
-		stock_entry.insert()
+		# This correction was permission-checked; a URY Manager may use every warehouse.
+		stock_entry.insert(ignore_permissions=records_every_warehouse())
 		stock_entry.submit()
 		return stock_entry
 
