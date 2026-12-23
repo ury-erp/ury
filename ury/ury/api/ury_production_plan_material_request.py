@@ -91,7 +91,11 @@ picture yields nothing new.
 its demand rows; this module never special-cases ``sourcing_mode``.
 """
 
+from fractions import Fraction
+from math import ceil
+
 import frappe
+from erpnext.stock.doctype.item.item import get_uom_conv_factor
 from frappe import _
 from frappe.query_builder.functions import Sum
 from frappe.utils import flt, nowdate
@@ -200,9 +204,12 @@ def generate_purchase_material_request_for_sales_plan(sales_plan):
 		allocation["production_plan"] = plan_row["name"]
 		allocation["warehouse"] = allocation["department_warehouse"] if department_mode else store_warehouse
 		allocations.append(allocation)
+	# Round per item and warehouse, not per department row (see the helper).
+	allocations = _net_and_share_by_warehouse(allocations)
 	# Same raw material on one department plan must be one Purchase row
 	# (lemon 0.1 + 0.1 → 0.2).
 	allocations = _consolidate_allocations_by_item_and_plan(allocations)
+	blockers.extend(_apply_purchase_uom(allocations))
 
 	if not allocations:
 		return {"sales_plan": sales_plan, "material_requests": [], "rows": [], "blockers": blockers}
@@ -238,6 +245,9 @@ def generate_purchase_material_request_for_sales_plan(sales_plan):
 			"department": allocation["department"],
 			"production_plan": allocation["production_plan"],
 			"qty": allocation["qty"],
+			"purchase_qty": allocation["purchase_qty"],
+			"purchase_uom": allocation["purchase_uom"],
+			"conversion_factor": allocation["conversion_factor"],
 		}
 		for allocation in allocations
 	]
@@ -302,6 +312,54 @@ def _group_allocations_by_plan(allocations):
 	return by_plan
 
 
+def _net_and_share_by_warehouse(allocations):
+	"""Net each ``(item_code, warehouse)`` group once and hand out whole packets.
+
+	Rows for one item into one warehouse from different department plans (a
+	shared department warehouse in bypass mode) would each round up to a whole
+	packet on their own: two rows of 1 Nos with Box = 3 Nos would buy 2 Box.
+	The rows stay separate so each keeps its plan link. The group's requirement
+	is its gross qty minus the outstanding qty of its own plans, rounded once,
+	and whole packets are split by ``_distribute_packets``. A plan that gets no
+	packet is dropped; the next run's netting sees the group's stock qty.
+
+	Each allocation's ``qty`` is the netted stock qty on return. Groups with no
+	packet rounding are netted per row.
+	"""
+	groups = {}
+	for allocation in allocations:
+		groups.setdefault((allocation["item_code"], allocation["warehouse"]), []).append(allocation)
+
+	shared = []
+	for (item_code, _warehouse), group in groups.items():
+		config = _purchase_uom_config(item_code)
+		outstanding_by_plan = {}
+		for allocation in group:
+			outstanding_by_plan[allocation["production_plan"]] = flt(allocation.get("outstanding"))
+
+		if config["missing"] or not (config["whole"] or config.get("stock_whole")):
+			for allocation in group:
+				qty = max(0.0, flt(allocation["qty"]) - flt(allocation.get("outstanding")))
+				if qty > 0:
+					allocation["qty"] = qty
+					shared.append(allocation)
+			continue
+
+		requirement = max(
+			0.0,
+			sum(flt(allocation["qty"]) for allocation in group) - sum(outstanding_by_plan.values()),
+		)
+		unit = _packet_unit(config["conversion_factor"]) if config.get("stock_whole") else 1
+		packets = _to_purchase_qty(requirement, config) / unit
+		counts = _distribute_packets(packets, [flt(allocation["qty"]) for allocation in group])
+		for allocation, count in zip(group, counts):
+			if count <= 0:
+				continue
+			allocation["qty"] = _stock_qty_of(count * unit, config)
+			shared.append(allocation)
+	return shared
+
+
 def _consolidate_allocations_by_item_and_plan(allocations):
 	"""Merge allocations that share ``(item_code, production_plan)`` by summing qty.
 
@@ -325,10 +383,12 @@ def _consolidate_allocations_by_item_and_plan(allocations):
 def _bypass_allocations(readiness_rows, plan_by_department, outstanding_by_plan_item):
 	"""Department-warehouse bypass mode (Store ignored).
 
-	Per readiness row, the requirement is the department's own shortage minus
+	Per readiness row, the gross requirement is the department's own shortage;
 	the outstanding Purchase qty already on that department's Production Plan
-	for that item. ``store_shortage`` is not read. A department without a live
-	plan nets nothing here and is then reported by the caller's plan check.
+	for that item is returned alongside and netted by
+	``_net_and_share_by_warehouse``. ``store_shortage`` is not read. A
+	department without a live plan carries no outstanding and is then reported
+	by the caller's plan check.
 	"""
 	allocations = []
 	for row in readiness_rows:
@@ -336,16 +396,14 @@ def _bypass_allocations(readiness_rows, plan_by_department, outstanding_by_plan_
 			continue
 		plan_row = plan_by_department.get(row["department"]) or {}
 		outstanding = outstanding_by_plan_item.get((plan_row.get("name"), row["item_code"]), 0.0)
-		qty = max(0.0, flt(row["department_shortage"]) - outstanding)
-		if qty <= 0:
-			continue
 		allocations.append(
 			{
 				"item_code": row["item_code"],
 				"department": row["department"],
 				"department_warehouse": row["department_warehouse"],
 				"stock_uom": row["stock_uom"],
-				"qty": qty,
+				"qty": flt(row["department_shortage"]),
+				"outstanding": flt(outstanding),
 			}
 		)
 	return allocations
@@ -379,16 +437,29 @@ def _allocate_purchase_requirement(rows_for_item, outstanding_qty):
 	if total_department_shortage <= 0:
 		return []
 
+	config = _purchase_uom_config(rows_for_item[0]["item_code"])
+	if config["whole"] or config.get("stock_whole"):
+		# Round once for the whole Store requirement, then hand out whole
+		# packets: rounding each department's share would over-buy. Packets
+		# are handed out in groups of ``unit`` so every share is a whole stock qty.
+		unit = _packet_unit(config["conversion_factor"]) if config.get("stock_whole") else 1
+		groups = _distribute_packets(
+			_to_purchase_qty(requirement, config) / unit, [row["department_shortage"] for row in contributing]
+		)
+		shares = [_stock_qty_of(count * unit, config) for count in groups]
+	else:
+		shares = []
+		remaining = requirement
+		for index, row in enumerate(contributing):
+			if index == len(contributing) - 1:
+				qty = remaining
+			else:
+				qty = flt(requirement * row["department_shortage"] / total_department_shortage)
+				remaining -= qty
+			shares.append(qty)
+
 	allocations = []
-	remaining = requirement
-	for index, row in enumerate(contributing):
-		is_last = index == len(contributing) - 1
-		if is_last:
-			qty = remaining
-		else:
-			share = row["department_shortage"] / total_department_shortage
-			qty = flt(requirement * share)
-			remaining -= qty
+	for row, qty in zip(contributing, shares):
 		if qty <= 0:
 			continue
 		allocations.append(
@@ -403,11 +474,154 @@ def _allocate_purchase_requirement(rows_for_item, outstanding_qty):
 	return allocations
 
 
+# --- purchase UOM (packet) rounding -------------------------------------------
+
+
+def _purchase_uom_config(item_code):
+	"""Purchase UOM settings for ``item_code``, from standard Item fields only.
+
+	Packet purchasing applies when ``Item.purchase_uom`` is set, differs from
+	``stock_uom`` and has a conversion (Item UOM row, template row, or global
+	UOM Conversion Factor). ``whole`` is ``UOM.must_be_whole_number`` of the
+	purchase UOM: only then is the quantity rounded up (ERPNext Production
+	Plan parity). ERPNext's ``get_conversion_factor`` silently returns 1.0 when
+	no conversion exists, so existence is checked here; ``missing`` flags it
+	and the config falls back to stock UOM.
+	"""
+	try:
+		item = frappe.get_cached_value("Item", item_code, ["stock_uom", "purchase_uom", "variant_of"], as_dict=True)
+	except frappe.DoesNotExistError:
+		item = None
+	config = {
+		"uom": item.stock_uom if item else None,
+		"conversion_factor": 1.0,
+		"whole": False,
+		"stock_whole": bool(item and frappe.get_cached_value("UOM", item.stock_uom, "must_be_whole_number")),
+		"missing": False,
+		"purchase_uom": None,
+	}
+	if not item or not item.purchase_uom or item.purchase_uom == item.stock_uom:
+		return config
+
+	conversion_factor = _purchase_conversion_factor(item_code, item.variant_of, item.purchase_uom, item.stock_uom)
+	if not conversion_factor:
+		config.update(missing=True, purchase_uom=item.purchase_uom)
+		return config
+
+	config.update(
+		uom=item.purchase_uom,
+		conversion_factor=conversion_factor,
+		whole=bool(frappe.get_cached_value("UOM", item.purchase_uom, "must_be_whole_number")),
+		stock_whole=bool(frappe.get_cached_value("UOM", item.stock_uom, "must_be_whole_number")),
+	)
+	return config
+
+
+def _purchase_conversion_factor(item_code, variant_of, purchase_uom, stock_uom):
+	for parent in (item_code, variant_of):
+		if not parent:
+			continue
+		factor = frappe.db.get_value(
+			"UOM Conversion Detail",
+			{"parent": parent, "parenttype": "Item", "uom": purchase_uom},
+			"conversion_factor",
+		)
+		if flt(factor) > 0:
+			return flt(factor)
+	return flt(get_uom_conv_factor(purchase_uom, stock_uom))
+
+
+def _packet_unit(conversion_factor):
+	"""Smallest whole number of purchase packets whose stock qty is whole.
+
+	``n / d`` reduced: ``P * n / d`` is whole only when ``d`` divides ``P``.
+	``limit_denominator`` keeps float factors such as 1/3 from producing a
+	huge unit.
+	"""
+	return Fraction(str(conversion_factor)).limit_denominator(1000).denominator
+
+
+def _stock_qty_of(purchase_qty, config):
+	"""Stock qty of ``purchase_qty`` packets; exactly whole for a whole-number stock UOM.
+
+	A float factor such as 0.333333333 would otherwise leave 0.999999999.
+	"""
+	qty = flt(purchase_qty * config["conversion_factor"])
+	return float(round(qty)) if config.get("stock_whole") else qty
+
+
+def _to_purchase_qty(stock_qty, config):
+	"""``stock_qty`` in the purchase UOM, rounded up for whole-number UOMs.
+
+	Whole-number stock UOM (``stock_whole``): the stock requirement is rounded
+	up to whole stock units first, then the packet count is rounded up so that
+	``packets * conversion_factor`` is a whole stock quantity. A non-whole
+	purchase UOM (Box = 3 Nos) therefore buys whole boxes: 10 Nos -> 4 Box.
+
+	Otherwise rounded to the plan-row precision before ``ceil`` so float noise
+	(0.3 / 0.1 = 2.9999999999999996) never buys an extra packet.
+	"""
+	precision = frappe.get_precision("Material Request Plan Item", "quantity")
+	conversion_factor = config["conversion_factor"]
+	if config.get("stock_whole"):
+		stock_units = ceil(flt(stock_qty, precision))
+		packets = ceil(flt(stock_units / conversion_factor, precision))
+		unit = _packet_unit(conversion_factor)
+		return float(ceil(packets / unit) * unit)
+	qty = flt(flt(stock_qty) / conversion_factor, precision)
+	return float(ceil(qty)) if config["whole"] else qty
+
+
+def _distribute_packets(total_packets, weights):
+	"""Split ``total_packets`` (whole) across ``weights`` into whole packets that
+	sum exactly to the total: floor of each exact share, remainder to the
+	largest fractional parts (ties by position)."""
+	total = int(round(total_packets))
+	weight_sum = sum(weights)
+	if total <= 0 or weight_sum <= 0:
+		return [0] * len(weights)
+	exact = [total * weight / weight_sum for weight in weights]
+	counts = [int(share + 1e-9) for share in exact]
+	by_fraction = sorted(range(len(weights)), key=lambda i: (-(exact[i] - counts[i]), i))
+	for index in by_fraction[: total - sum(counts)]:
+		counts[index] += 1
+	return [float(count) for count in counts]
+
+
+def _apply_purchase_uom(allocations):
+	"""Set ``purchase_uom``, ``conversion_factor`` and ``purchase_qty`` on every
+	allocation (``qty`` stays the stock-UOM quantity). A whole-number purchase
+	UOM, or a whole-number stock UOM, rounds up and ``qty`` becomes
+	``purchase_qty * conversion_factor`` (always whole for a whole stock UOM).
+
+	Returns ``purchase_uom_conversion_missing`` blockers; such items stay in
+	stock UOM.
+	"""
+	blockers = []
+	reported = set()
+	for allocation in allocations:
+		config = _purchase_uom_config(allocation["item_code"])
+		if config["missing"] and allocation["item_code"] not in reported:
+			reported.add(allocation["item_code"])
+			blockers.append(_purchase_uom_conversion_missing_blocker(allocation, config))
+		conversion_factor = config["conversion_factor"]
+		if config["whole"] or config.get("stock_whole"):
+			allocation["purchase_qty"] = _to_purchase_qty(allocation["qty"], config)
+			allocation["qty"] = _stock_qty_of(allocation["purchase_qty"], config)
+		elif conversion_factor != 1.0:
+			allocation["purchase_qty"] = _to_purchase_qty(allocation["qty"], config)
+		else:
+			allocation["purchase_qty"] = allocation["qty"]
+		allocation["purchase_uom"] = config["uom"] if conversion_factor != 1.0 else allocation["stock_uom"]
+		allocation["conversion_factor"] = conversion_factor
+	return blockers
+
+
 # --- outstanding incoming supply (D15 netting) --------------------------------
 
 
 def _purchase_qty_rows(plan_names, group_by_plan, warehouse=None):
-	"""Summed ``qty`` of submitted Purchase Material Request rows linked (via
+	"""Summed ``stock_qty`` of submitted Purchase Material Request rows linked (via
 	``production_plan``) to ``plan_names``, grouped by ``item_code`` or by
 	``(production_plan, item_code)``. ``warehouse`` further restricts the rows
 	to one MR Item ``warehouse``. Callers guard empty ``plan_names``.
@@ -426,7 +640,9 @@ def _purchase_qty_rows(plan_names, group_by_plan, warehouse=None):
 			(MaterialRequest.name == MaterialRequestItem.parent)
 			& (MaterialRequestItem.parenttype == MATERIAL_REQUEST_DOCTYPE)
 		)
-		.select(*group_fields, Sum(MaterialRequestItem.qty).as_("qty"))
+		# stock_qty, not qty: rows may be in a Purchase UOM (Packet), and every
+		# requirement in this module is in stock UOM.
+		.select(*group_fields, Sum(MaterialRequestItem.stock_qty).as_("qty"))
 		.where(MaterialRequestItem.production_plan.isin(plan_names))
 		.where(MaterialRequest.material_request_type == MATERIAL_REQUEST_TYPE_PURCHASE)
 		.where(MaterialRequest.docstatus == 1)
@@ -496,8 +712,9 @@ def _append_mr_items_and_assign_names(allocations):
 					"item_code": allocation["item_code"],
 					"warehouse": allocation["warehouse"],
 					"material_request_type": MATERIAL_REQUEST_TYPE_PURCHASE,
-					"quantity": allocation["qty"],
-					"uom": allocation["stock_uom"],
+					"quantity": allocation["purchase_qty"],
+					"uom": allocation["purchase_uom"],
+					"conversion_factor": allocation["conversion_factor"],
 					"schedule_date": nowdate(),
 				},
 			)
@@ -516,8 +733,9 @@ def _create_and_submit_purchase_material_request(company, allocations):
 	items = [
 		{
 			"item_code": allocation["item_code"],
-			"qty": allocation["qty"],
-			"uom": allocation["stock_uom"],
+			"qty": allocation["purchase_qty"],
+			"uom": allocation["purchase_uom"],
+			"conversion_factor": allocation["conversion_factor"],
 			"warehouse": allocation["warehouse"],
 			"schedule_date": nowdate(),
 			"production_plan": allocation["production_plan"],
@@ -565,4 +783,15 @@ def _department_warehouse_missing_blocker(allocation):
 			"{0} has Purchase requirement for {1} but no Department Warehouse is set for it; "
 			"set the department warehouse before Purchase Material Requests can receive goods there."
 		).format(allocation["department"], allocation["item_code"]),
+	}
+
+
+def _purchase_uom_conversion_missing_blocker(allocation, config):
+	return {
+		"type": "purchase_uom_conversion_missing",
+		"item_code": allocation["item_code"],
+		"message": _(
+			"{0} has Purchase UOM {1} but no conversion to its stock UOM {2}; the Purchase "
+			"Material Request uses the stock UOM."
+		).format(allocation["item_code"], config["purchase_uom"], allocation["stock_uom"]),
 	}
