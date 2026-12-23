@@ -189,6 +189,25 @@ class TestDepartmentStockEntry(unittest.TestCase):
 		self.assertEqual(items, {self.rice: 0, self.oil: 4})
 		self.assertRaises(frappe.PermissionError, api.get_department_items, self.bar)
 
+	def test_estimate_of_a_made_item_matches_the_saved_wastage(self):
+		bom = frappe.get_doc(
+			{
+				"doctype": "BOM",
+				"item": self.rice,
+				"company": self.company,
+				"quantity": 1,
+				"items": [{"item_code": self.oil, "qty": 3, "rate": 7}],
+			}
+		).insert(ignore_permissions=True)
+		bom.submit()
+		bom.db_set("total_cost", 21)
+		frappe.set_user(self.head)
+		items = {row.item_code: row for row in api.get_department_items(self.kitchen)}
+		saved = frappe.get_doc(WASTAGE, self._wastage(2)["name"])
+		self.assertEqual(items[self.rice].wastage_rate, 21)
+		self.assertEqual(saved.items[0].rate, items[self.rice].wastage_rate)
+		self.assertNotIn("wastage_rate", items[self.oil])
+
 	def test_items_as_of_a_past_date(self):
 		frappe.set_user(self.head)
 		items = {

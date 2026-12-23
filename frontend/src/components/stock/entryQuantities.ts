@@ -22,8 +22,8 @@ export function collectEntries(items: DepartmentItem[], values: EntryValues): En
 /** Value of one row: what is wasted, or how much the count changes stock value. */
 export function rowValue(kind: EntryKind, item: DepartmentItem, text: string): number {
   const qty = Number(text);
-  const change = kind === 'correction' ? qty - (item.current_qty || 0) : qty;
-  return change * (item.valuation_rate || 0);
+  if (kind === 'wastage') return qty * (item.wastage_rate ?? item.valuation_rate ?? 0);
+  return (qty - (item.current_qty || 0)) * (item.valuation_rate || 0);
 }
 
 /** Up to three decimals, without floating point noise such as 0.30000000000000004. */

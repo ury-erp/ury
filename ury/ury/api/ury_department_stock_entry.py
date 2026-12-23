@@ -21,6 +21,7 @@ from frappe.query_builder.functions import Count, Sum
 from frappe.utils import cint, flt, get_datetime, now_datetime
 
 from ury.ury.api.ury_wastage import REASON_CATEGORIES, WASTAGE_DOCTYPE, append_audit
+from ury.ury.doctype.ury_wastage.ury_wastage import get_item_valuation_rate
 from ury.ury.utils.department_scope import (
 	DEPARTMENT_DOCTYPE,
 	assert_managed_department,
@@ -69,7 +70,8 @@ def get_department_items(department: str, posting_date: str | None = None, posti
 	"""Every enabled stock item kept in the department's warehouse, zero stock included.
 
 	With a posting date, quantity and rate are as of that moment, matching what a
-	back-dated Stock Correction compares the count with.
+	back-dated Stock Correction compares the count with. Without one, items made
+	from a BOM also carry ``wastage_rate``, the BOM cost URY Wastage values them at.
 	"""
 	_require_any_read()
 	warehouse = _get_department(department).department_warehouse
@@ -95,6 +97,19 @@ def get_department_items(department: str, posting_date: str | None = None, posti
 			row.current_qty, row.valuation_rate = get_stock_balance(
 				row.item_code, warehouse, posting.date(), posting.time(), with_valuation_rate=True
 			)
+		return items
+
+	made_items = set(
+		frappe.get_all(
+			"BOM",
+			filters={"is_active": 1, "item": ["in", [row.item_code for row in items]]},
+			pluck="item",
+			distinct=True,
+		)
+	)
+	for row in items:
+		if row.item_code in made_items:
+			row.wastage_rate = get_item_valuation_rate(row.item_code, warehouse)
 	return items
 
 

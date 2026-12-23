@@ -34,6 +34,8 @@ export interface DepartmentItem {
   uom: string;
   current_qty: number;
   valuation_rate: number;
+  /** Set for items made from a BOM: the cost URY Wastage values them at. */
+  wastage_rate?: number;
   /** Batch or serial tracked: can only be recorded in Desk. */
   is_tracked: number;
 }
