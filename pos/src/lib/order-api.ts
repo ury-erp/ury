@@ -1,4 +1,18 @@
 import { call } from '@ury/core';
+import { invalidateAvailabilityCache } from './availability-api';
+
+/**
+ * Runs a write that reserves or releases stock, then drops the cached
+ * availability so the menu reload that follows reads the new figures. Runs on
+ * failure too: a rejection can mean the cached figure was already out of date.
+ */
+const changingStock = async <T,>(write: () => Promise<T>): Promise<T> => {
+  try {
+    return await write();
+  } finally {
+    invalidateAvailabilityCache();
+  }
+};
 
 export interface POSInvoiceItem {
   name: string;
@@ -118,7 +132,9 @@ export interface SyncOrderRequest {
 export type SyncOrderResponse = POSInvoice | { status: 'Failure' };
 
 export const syncOrder = async (data: SyncOrderRequest) => {
-  return call.post('ury.ury.doctype.ury_order.ury_order.sync_order', data) as Promise<{ message: SyncOrderResponse }>;
+  return changingStock(
+    () => call.post('ury.ury.doctype.ury_order.ury_order.sync_order', data) as Promise<{ message: SyncOrderResponse }>,
+  );
 };
 
 export interface SplitBillItemMove {
@@ -219,10 +235,12 @@ export async function cancelOrder(
   invoice_id: string,
   reason: string
 ): Promise<void> {
-  await call.post('ury.ury.doctype.ury_order.ury_order.cancel_order', {
-    invoice_id,
-    reason,
-  });
+  await changingStock(() =>
+    call.post('ury.ury.doctype.ury_order.ury_order.cancel_order', {
+      invoice_id,
+      reason,
+    }),
+  );
 }
 
 export interface ReduceOrderItemQtyResponse {
@@ -260,14 +278,16 @@ export async function reduceOrderItemQty(
   newQty: number,
   reason?: string
 ): Promise<ReduceOrderItemQtyResponse> {
-  const res = await call.post<{ message: ReduceOrderItemQtyResponse }>(
-    'ury.ury.api.ury_pos_invoice_qty_reduction.reduce_order_item_qty',
-    {
-      invoice_id: invoiceId,
-      item_row_name: itemRowName,
-      new_qty: newQty,
-      reason,
-    }
+  const res = await changingStock(() =>
+    call.post<{ message: ReduceOrderItemQtyResponse }>(
+      'ury.ury.api.ury_pos_invoice_qty_reduction.reduce_order_item_qty',
+      {
+        invoice_id: invoiceId,
+        item_row_name: itemRowName,
+        new_qty: newQty,
+        reason,
+      }
+    ),
   );
   return res.message;
 }
