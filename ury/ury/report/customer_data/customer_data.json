@@ -40,7 +40,7 @@
  ],
  "idx": 0,
  "is_standard": "Yes",
- "modified": "2023-12-06 10:45:27.118901",
+ "modified": "2026-12-23 18:38:56.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "Customer Data",
@@ -59,6 +59,12 @@
   },
   {
    "role": "URY Manager"
+  },
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "URY Admin"
   }
  ]
 }

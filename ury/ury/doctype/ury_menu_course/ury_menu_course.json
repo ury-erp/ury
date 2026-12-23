@@ -33,7 +33,7 @@
  ],
  "icon": "fa fa-code-fork",
  "links": [],
- "modified": "2026-03-31 14:16:07.519200",
+ "modified": "2026-12-23 18:38:56.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Menu Course",
@@ -72,6 +72,16 @@
    "role": "URY Cashier",
    "select": 1,
    "share": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "URY Admin"
   }
  ],
  "quick_entry": 1,
