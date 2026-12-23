@@ -18,7 +18,7 @@ from unittest.mock import MagicMock, patch
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from ury.ury.doctype.ury_order.ury_order import cancel_order
+from ury.ury.doctype.ury_order.ury_order import _fill_full_payment, cancel_order
 from ury.ury.hooks.ury_pos_invoice import validate_invoice_print
 
 ORDER = "ury.ury.doctype.ury_order.ury_order"
@@ -91,3 +91,15 @@ class TestCancelOrderUnprinted(FrappeTestCase):
 		doc = _unprinted_table_invoice()
 		doc.flags.ury_cancel_order = True
 		validate_invoice_print(doc, "before_submit")  # must not raise
+
+
+class TestCancelOrderUnpaid(FrappeTestCase):
+	def test_draft_is_recorded_as_fully_paid(self):
+		doc = frappe.new_doc("POS Invoice")
+		doc.rounded_total = 450
+		doc.append("payments", {"mode_of_payment": "Cash", "amount": 100})
+		doc.append("payments", {"mode_of_payment": "Card", "amount": 20})
+
+		_fill_full_payment(doc)
+
+		self.assertEqual([(p.mode_of_payment, p.amount) for p in doc.payments], [("Cash", 450)])
