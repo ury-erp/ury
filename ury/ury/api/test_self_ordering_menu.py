@@ -14,6 +14,7 @@ from ury.ury.doctype.ury_order.ury_order import (
     get_restaurant_and_menu_name,
 )
 from ury.ury.tests.factories import make_branch, make_item
+from ury.ury_pos.api import getRestaurantMenu
 
 MOD = "ury.ury.api.self_ordering"
 
@@ -141,3 +142,11 @@ class TestSelfOrderingMenu(FrappeTestCase):
         self.assertEqual(
             invoice.selling_price_list, frappe.db.get_value("URY Menu", self.takeaway_menu, "price_list")
         )
+
+    def test_staff_without_billing_role_sees_the_takeaway_menu(self):
+        profile = frappe._dict(role_allowed_for_billing=[])
+        with (
+            patch("ury.ury_pos.api.getBranch", return_value=self.branch),
+            patch("ury.ury_pos.api.frappe.get_doc", return_value=profile),
+        ):
+            self.assertEqual(getRestaurantMenu("P", None, "Take Away")["name"], self.takeaway_menu)
