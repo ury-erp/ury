@@ -338,10 +338,20 @@ class TestDepartmentStockEntry(unittest.TestCase):
 			name = self._correction(5, submit=1)["name"]
 			enqueue.assert_called_once_with(name)
 			self.assertEqual(frappe.db.get_value(CORRECTION, name, "status"), "Queued")
-			self.assertRaises(frappe.ValidationError, api.cancel_entry, CORRECTION, name)
+			with patch.object(correction_module, "is_job_enqueued", return_value=True):
+				self.assertRaises(frappe.ValidationError, api.cancel_entry, CORRECTION, name)
 			correction_module.create_stock_entries_job(name)
 		self.assertEqual(frappe.db.get_value(CORRECTION, name, "status"), "Submitted")
 		self.assertEqual(self._balance(self.rice), 5)
+
+	def test_queued_correction_whose_job_was_lost_can_be_cancelled(self):
+		frappe.set_user(self.head)
+		with patch.object(correction_module, "BACKGROUND_ROW_COUNT", 1), patch.object(
+			correction_module, "enqueue_stock_entries"
+		):
+			name = self._correction(5, submit=1)["name"]
+		self.assertEqual(api.cancel_entry(CORRECTION, name)["status"], "Cancelled")
+		self.assertEqual(self._balance(self.rice), 10)
 
 	def test_queued_job_retries_only_lock_conflicts(self):
 		doc = frappe._dict(docstatus=1, status="Queued", log_error=lambda *a: None)
@@ -402,6 +412,9 @@ class TestDepartmentStockEntry(unittest.TestCase):
 		self.assertEqual(options("ZZ Bar"), [])
 		frappe.set_user(self.manager)
 		self.assertEqual(options("ZZ "), [self.bar, self.kitchen])
+		# Roles a site adds itself keep the list their own permissions allow.
+		with patch("ury.ury.utils.department_scope.frappe.get_roles", return_value=["Site Role"]):
+			self.assertEqual(options("ZZ "), [self.bar, self.kitchen])
 
 	def test_desk_correction_takes_the_department_cost_center(self):
 		frappe.set_user(self.head)

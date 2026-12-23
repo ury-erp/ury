@@ -6,6 +6,7 @@ from erpnext.controllers.stock_controller import StockController
 from datetime import datetime, timedelta
 
 from erpnext.stock.utils import get_incoming_rate, get_stock_balance
+from frappe.utils.background_jobs import is_job_enqueued
 from ury.ury.utils.department_scope import validate_department_stock_entry
 
 # Corrections with this many rows or more post their Stock Entries in the background.
@@ -74,7 +75,8 @@ class StockCorrection(StockController):
 			self.enqueue_create_stock_entries()
 
 	def cancel(self):
-		if self.status == "Queued":
+		# A job lost with its worker leaves the status Queued; that must stay cancellable.
+		if self.status == "Queued" and is_posting_in_background(self.name):
 			frappe.throw(
 				_("Stock Correction {0} is still posting its Stock Entries. Try again when it has finished.").format(
 					bold(self.name)
@@ -370,9 +372,21 @@ def get_fallback_rate(item_code):
 	return flt(frappe.db.get_value("Item", item_code, "last_purchase_rate"))
 
 
+def get_posting_job_id(correction, attempt):
+	return f"stock_correction_posting::{correction}::{attempt}"
+
+
+def is_posting_in_background(correction):
+	return any(
+		is_job_enqueued(get_posting_job_id(correction, attempt))
+		for attempt in range(1, MAX_POSTING_ATTEMPTS + 1)
+	)
+
+
 def enqueue_stock_entries(correction, attempt=1):
 	frappe.enqueue(
 		create_stock_entries_job,
+		job_id=get_posting_job_id(correction, attempt),
 		queue="long",
 		timeout=4600,
 		enqueue_after_commit=True,
