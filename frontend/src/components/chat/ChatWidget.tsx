@@ -319,7 +319,8 @@ const ChatWidget = forwardRef<ChatWidgetHandle>(function ChatWidget(_props, ref)
   const isDisabled = available === false;
 
   return (
-    <div className="fixed bottom-5 end-5 z-50 flex flex-col items-end gap-3">
+    // Below the drawer backdrop (z-40), so chat never covers a drawer's buttons.
+    <div className="fixed bottom-5 end-5 z-[39] flex flex-col items-end gap-3">
       {open && (
         <div
           className={cn(

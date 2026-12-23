@@ -32,8 +32,10 @@ import json
 
 import frappe
 from frappe import _
+from frappe.utils import add_days, getdate
 
 from ury.ury.api.ury_issue_authorization import ISSUE_AUTH_DOCTYPE
+from ury.ury.utils.department_scope import assert_managed_department, get_managed_departments, is_department_restricted
 
 
 WASTAGE_DOCTYPE = "URY Wastage"
@@ -44,7 +46,7 @@ CAPTURE_ROLES = {"System Manager", "Production Manager"}
 # Roles permitted to approve/reject a captured wastage record. Kept distinct
 # from CAPTURE_ROLES (except the System Manager escape hatch) so approval is
 # never rubber-stamped by the same actor class that captured it.
-APPROVE_ROLES = {"System Manager", "Stock Manager"}
+APPROVE_ROLES = {"System Manager", "Stock Manager", "URY Manager"}
 
 REASON_CATEGORIES = {"Spoilage", "Preparation Error", "Dropped/Damaged", "Expired", "Other"}
 
@@ -69,7 +71,7 @@ def capture_wastage(
     quantity that would exceed the authorization's currently-held amount
     (authorized_qty - already-approved-wasted - already-approved-returned).
     """
-    actor = actor or frappe.session.user
+    actor = _resolve_actor(actor)
     _require_role(actor, CAPTURE_ROLES, "capture wastage")
     if not frappe.has_permission(WASTAGE_DOCTYPE, "create", user=actor):
         frappe.throw(_("Not permitted to create Issue Wastage"), frappe.PermissionError)
@@ -138,7 +140,7 @@ def reject_wastage(wastage, actor=None):
 
 
 def _resolve_wastage(wastage, actor, approve):
-    actor = actor or frappe.session.user
+    actor = _resolve_actor(actor)
     _require_role(actor, APPROVE_ROLES, "approve/reject wastage")
     if not frappe.has_permission(WASTAGE_DOCTYPE, "write", user=actor):
         frappe.throw(_("Not permitted to approve/reject Issue Wastage"), frappe.PermissionError)
@@ -311,6 +313,15 @@ def _validate_authorization_scope(auth_doc, branch, company):
         frappe.throw(_("Issue Authorization branch and company do not match"), frappe.ValidationError)
 
 
+def _resolve_actor(actor):
+    """The user whose roles are checked. These endpoints are callable from the
+    browser, so nobody but Administrator may name someone else."""
+    user = frappe.session.user
+    if actor and actor != user and user != "Administrator":
+        frappe.throw(_("You cannot act as another user."), frappe.PermissionError)
+    return actor or user
+
+
 def _actor_roles(actor):
     return set(frappe.get_roles(actor) or [])
 
@@ -344,77 +355,69 @@ def append_audit(doc, event, actor, details):
 
 
 @frappe.whitelist()
-def list_wastage(branch, department=None, company=None, from_date=None, to_date=None):
-    """Read-only list of URY Wastage records scoped by branch.
+def list_wastage(
+    branch: str,
+    department: str | None = None,
+    company: str | None = None,
+    from_date: str | None = None,
+    to_date: str | None = None,
+):
+    """Wastage records of one branch, one row per item, newest first.
 
-    Fails closed if branch is missing/blank. Pure frappe.get_all read; never
-    creates or approves any wastage record.
+    A department head only gets the departments they manage, with or without a
+    ``department`` filter.
     """
     if not branch:
         frappe.throw(_("Branch is required"), frappe.ValidationError)
     if not frappe.has_permission(WASTAGE_DOCTYPE, "read"):
         frappe.throw(_("Not permitted to read Issue Wastage"), frappe.PermissionError)
 
-    filters = {"branch": branch}
+    wastage = frappe.qb.DocType(WASTAGE_DOCTYPE)
+    item = frappe.qb.DocType("Wastage Item")
+    query = (
+        frappe.qb.from_(wastage)
+        .left_join(item)
+        .on((item.parent == wastage.name) & (item.parenttype == WASTAGE_DOCTYPE))
+        .select(
+            wastage.name,
+            item.item_code.as_("component_item"),
+            item.item_name.as_("component_item_name"),
+            item.qty.as_("wasted_qty"),
+            item.uom,
+            wastage.status,
+            wastage.docstatus,
+            wastage.wastage_source,
+            wastage.issue_authorization,
+            wastage.reason_category,
+            wastage.reason_notes,
+            wastage.captured_by,
+            wastage.captured_on,
+            wastage.approved_by,
+            wastage.approved_on,
+            wastage.department,
+            wastage.branch,
+            wastage.company,
+            wastage.stock_entry,
+            item.rate.as_("valuation_rate"),
+            item.amount.as_("valuation_amount"),
+        )
+        .where(wastage.branch == branch)
+        .orderby(wastage.creation, order=frappe.qb.desc)
+        .orderby(item.idx)
+    )
     if department:
-        filters["department"] = department
+        if is_department_restricted():
+            assert_managed_department(department)
+        query = query.where(wastage.department == department)
+    elif is_department_restricted():
+        managed = get_managed_departments(branch=branch)
+        if not managed:
+            return []
+        query = query.where(wastage.department.isin(managed))
     if company:
-        filters["company"] = company
-    if from_date and to_date:
-        filters["creation"] = ["between", [from_date, to_date]]
-    elif from_date:
-        filters["creation"] = [">=", from_date]
-    elif to_date:
-        filters["creation"] = ["<=", to_date]
-
-    # Rewrite using SQL to join child table
-    conditions = []
-    values = {}
-    for k, v in filters.items():
-        if k == "creation":
-            if isinstance(v, list):
-                if v[0] == "between":
-                    conditions.append("w.creation BETWEEN %(from_date)s AND %(to_date)s")
-                    values["from_date"] = v[1][0]
-                    
-                    to_date_val = v[1][1]
-                    if isinstance(to_date_val, str) and len(to_date_val) == 10:
-                        to_date_val += " 23:59:59.999999"
-                    values["to_date"] = to_date_val
-                elif v[0] == ">=":
-                    conditions.append("w.creation >= %(from_date)s")
-                    values["from_date"] = v[1]
-                elif v[0] == "<=":
-                    conditions.append("w.creation <= %(to_date)s")
-                    to_date_val = v[1]
-                    if isinstance(to_date_val, str) and len(to_date_val) == 10:
-                        to_date_val += " 23:59:59.999999"
-                    values["to_date"] = to_date_val
-        else:
-            conditions.append(f"w.`{k}` = %({k})s")
-            values[k] = v
-
-    where_clause = ("WHERE " + " AND ".join(conditions)) if conditions else ""
-    query = f"""
-        SELECT 
-            w.name, 
-            i.item_code AS component_item, 
-            i.qty AS wasted_qty, 
-            w.status, 
-            w.reason_category, 
-            w.reason_notes, 
-            w.captured_by, 
-            w.captured_on, 
-            w.approved_by, 
-            w.approved_on, 
-            w.department, 
-            w.branch, 
-            w.company, 
-            i.rate AS valuation_rate, 
-            i.amount AS valuation_amount
-        FROM `tab{WASTAGE_DOCTYPE}` w
-        LEFT JOIN `tabWastage Item` i ON w.name = i.parent
-        {where_clause}
-        ORDER BY w.creation DESC
-    """
-    return frappe.db.sql(query, values, as_dict=True)
+        query = query.where(wastage.company == company)
+    if from_date:
+        query = query.where(wastage.creation >= getdate(from_date))
+    if to_date:
+        query = query.where(wastage.creation < getdate(add_days(to_date, 1)))
+    return query.run(as_dict=True)

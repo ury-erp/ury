@@ -21,11 +21,14 @@ describe('Sidebar', () => {
     window.localStorage.clear();
   });
 
-  it('shows only the Production Board to a Department Head who is not a manager', () => {
+  it('shows only the pages a Department Head can open', () => {
     auth.isManager = false;
     auth.roles = ['URY Department Head'];
     renderSidebar();
     expect(screen.getByRole('link', { name: /Production Board/ })).toHaveAttribute('href', '/production-board');
+    expect(screen.getByRole('link', { name: 'Wastage' })).toHaveAttribute('href', '/wastage');
+    expect(screen.getByRole('link', { name: 'Stock Correction' })).toHaveAttribute('href', '/stock-correction');
+    expect(screen.queryByRole('link', { name: /Yield Checks/ })).toBeNull();
     expect(screen.queryByRole('link', { name: /Sales Plan/ })).toBeNull();
     expect(screen.queryByRole('link', { name: /Requirements/ })).toBeNull();
     expect(screen.queryByTestId('day-status')).toBeNull();

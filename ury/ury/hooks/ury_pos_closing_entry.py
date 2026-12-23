@@ -333,6 +333,8 @@ def process_stock_correction(closing_entry, stock_correction_name, pos_profile, 
 		)
 		frappe.db.commit()
 	except Exception as e:
+		# Undo any Stock Entry posted before the failure; only the status is kept.
+		frappe.db.rollback()
 		error_msg = f"Stock Correction Failed for POS Closing Entry {closing_entry}: {str(e)}"
 		sc_doc = frappe.get_doc("Stock Correction", stock_correction_name)
 		sc_doc.db_set("status", "Failed")
