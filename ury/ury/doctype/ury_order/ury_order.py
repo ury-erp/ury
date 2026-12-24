@@ -38,6 +38,7 @@ from ury.ury.api.ury_production_context import (
 from ury.ury.api.ury_stock_policy import get_branch_stock_policy
 from ury.ury.api.table_occupancy import publish_table_occupancy_updates
 from ury.ury.doctype.alert_settings.alert_settings import get_alert_rule
+from ury.ury.utils.menu_price import get_menu_rates
 from ury.ury.api.ury_kot_notification import create_system_notification, get_users_with_role
 
 from frappe import cache
@@ -1078,6 +1079,8 @@ def price_items_for_invoice(items, price_list, pos_profile, branch, menu):
             fields=["item_code", "price_list_rate"],
         ):
             prices.setdefault(row.item_code, row.price_list_rate)
+        # The POS shows the menu's own rate, so that is the rate to bill.
+        prices.update(get_menu_rates(item_codes, price_list))
         prefetch_production_contexts(item_codes, branch)
     cost_center = frappe.db.get_value("POS Profile", pos_profile, "cost_center")
 
