@@ -1,5 +1,9 @@
 import frappe
-from ury.ury.services.bom_cost_resolver import resolve_item_cost, resolve_product_bundle_cost
+from ury.ury.services.bom_cost_resolver import (
+	get_rate_per_stock_unit,
+	resolve_item_cost,
+	resolve_product_bundle_cost,
+)
 
 
 def _resolve_disposable_cost(item_code, buying_price_list):
@@ -73,14 +77,8 @@ def execute(filters=None):
 			a.item_code AS "item_code",
 			a.item_name AS "Item Name",
 			a.item_group AS "Item Group",
-			c.price_list_rate AS "Selling Price",
-			b.price_list_rate AS "Food Cost"
+			c.price_list_rate AS "Selling Price"
 		FROM `tabItem` a
-		LEFT JOIN `tabItem Price` b ON (
-			b.item_code = a.item_code
-			AND b.`price_list` = %(buying_price_list)s
-			AND b.buying = 1
-		)
 		LEFT JOIN `tabItem Price` c ON (
 			c.item_code = a.item_code
 			AND c.`price_list` = %(selling_price_list)s
@@ -88,8 +86,13 @@ def execute(filters=None):
 		)
 		LEFT JOIN `tabProduct Bundle` d ON d.new_item_code = a.item_code
 		WHERE
-			b.item_code IS NOT NULL
-			AND c.item_code IS NOT NULL
+			c.item_code IS NOT NULL
+			AND EXISTS (
+				SELECT 1 FROM `tabItem Price` b
+				WHERE b.item_code = a.item_code
+				AND b.`price_list` = %(buying_price_list)s
+				AND b.buying = 1
+			)
 			AND d.new_item_code IS NULL
 		ORDER BY
 			a.item_name ASC
@@ -98,7 +101,10 @@ def execute(filters=None):
 	# Process non-product-bundle items
 	for item in non_pb_items:
 		selling_price = float(item["Selling Price"]) if item["Selling Price"] else 0
-		base_food_cost = float(item["Food Cost"]) if item["Food Cost"] else 0
+		base_food_cost = get_rate_per_stock_unit(item["item_code"], buying_price_list)
+		if base_food_cost is None:
+			continue
+
 		disposable_cost = round(_resolve_disposable_cost(item["item_code"], buying_price_list), 2)
 		food_cost = round(base_food_cost + disposable_cost, 2)
 

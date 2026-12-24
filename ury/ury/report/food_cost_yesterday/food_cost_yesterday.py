@@ -5,6 +5,7 @@ import frappe
 from frappe.utils import getdate, flt
 from datetime import datetime, timedelta, date
 from ury.ury.doctype.ury_daily_p_and_l.ury_daily_p_and_l import inner_bom_process
+from ury.ury.services.bom_cost_resolver import get_rate_per_stock_unit, get_stock_conversion_factor
 
 def execute(filters=None):
     columns, data = [], []
@@ -155,15 +156,15 @@ def execute(filters=None):
 
     cogs_items = {}
     for item in non_pb_item_sales:
-        items_price = frappe.db.get_all("Item Price",fields = ['name','price_list_rate'],filters = {'price_list':report_settings.buying_price_list,'item_code':item['Item Code']})
+        rate = get_rate_per_stock_unit(item['Item Code'], report_settings.buying_price_list, yesterday)
         item_name = item['Item Name']
-        if len(items_price) > 0:
+        if rate is not None:
             qty = int(item['Qty'])
             if item['Item Group'] in cogs_items:
-                cogs_items[item['Item Group']] += items_price[0].price_list_rate * qty
+                cogs_items[item['Item Group']] += rate * qty
             else:
-                cogs_items[item['Item Group']] = items_price[0].price_list_rate * qty
-            cogs = cogs + items_price[0].price_list_rate * qty
+                cogs_items[item['Item Group']] = rate * qty
+            cogs = cogs + rate * qty
 	
     unset_bom_item_prices = []
     for item in bom_item_sales:
@@ -171,7 +172,7 @@ def execute(filters=None):
         buying_price_list = report_settings.buying_price_list
         boms = frappe.db.get_all("BOM",fields = ("*"),filters = {'item':item['Item Code'],'is_active':1,'is_default':1,'docstatus':1})
         bom = frappe.get_doc("BOM",boms[0].name)
-        bom_data = inner_bom_process(buying_price_list,bom)
+        bom_data = inner_bom_process(buying_price_list,bom,yesterday)
         bom_buying_price = bom_data['bom_buying_price']
         unset_bom_items = bom_data['unset_bom_items']
         buying_price += float(bom_buying_price)
@@ -192,12 +193,12 @@ def execute(filters=None):
         pb = frappe.get_doc("Product Bundle",pb_items[0].name)
         buying_price = 0
         for pb_item in pb.items:
-            item_qty = pb_item.qty
+            item_qty = pb_item.qty * get_stock_conversion_factor(pb_item.item_code, pb_item.uom)
             boms = frappe.db.get_all("BOM",fields = ("*"),filters = {'item':pb_item.item_code,'is_active':1,'is_default':1,'docstatus':1})
             if len(boms) > 0:
                 buying_price_list = report_settings.buying_price_list
                 bom = frappe.get_doc("BOM",boms[0].name)
-                bom_data = inner_bom_process(buying_price_list,bom)
+                bom_data = inner_bom_process(buying_price_list,bom,yesterday)
                 bom_buying_price = bom_data['bom_buying_price']
                 unset_bom_items = bom_data['unset_bom_items']
                 buying_price += float(bom_buying_price)*item_qty
@@ -207,12 +208,12 @@ def execute(filters=None):
             else:
                 sub_item = frappe.get_doc("Item",pb_item.item_code)
                 item_name = sub_item.item_name
-                items_price = frappe.db.get_all("Item Price",fields = ['name','price_list_rate'],filters = {'price_list':report_settings.buying_price_list,'item_code':pb_item.item_code})
-                if len(items_price) == 0:
+                rate = get_rate_per_stock_unit(pb_item.item_code, report_settings.buying_price_list, yesterday)
+                if rate is None:
                     if item_name not in unset_pb_item_prices:
                         unset_pb_item_prices.append(item_name)
                 else:
-                    buying_price += float(items_price[0].price_list_rate)*item_qty
+                    buying_price += rate*item_qty
 		
         if buying_price > 0:
             qty = float(item['Qty'])
