@@ -910,15 +910,14 @@ class TestMakeInvoice(FrappeTestCase):
                 secondary, [{"mode_of_payment": "Cash", "amount": 250}], stack, table=None
             )
         mock_free.assert_called_once_with("T1", "T2")
-        # The tendered amount covers this bill only; the primary keeps its own
-        # dues rather than being credited twice for the same cash.
-        self.assertEqual([row.amount for row in secondary.payments], [250])
-        self.assertEqual(primary.payments, [])
+        # The other bill is paid first; the printed bill carries the shortfall
+        # rather than being credited twice for the same cash.
+        self.assertEqual([row.amount for row in primary.payments], [250])
+        self.assertEqual([row.amount for row in secondary.payments], [0])
 
     def test_a_merged_pair_splits_one_tender_across_both_bills(self):
-        """A single tendered amount larger than the secondary's own total
-        spills over onto the primary, capped at each bill's rounded total --
-        this is the whole point of the merged-bill branch."""
+        """The other bill gets exactly its own total and the printed bill keeps
+        the rest, including the 50 the guest gets back as change."""
         primary = self._invoice(name="POS-INV-PRIMARY", restaurant_table="T1", rounded_total=100)
         secondary = self._invoice(
             name="POS-INV-SECONDARY",
@@ -932,12 +931,84 @@ class TestMakeInvoice(FrappeTestCase):
             self._run(
                 secondary, [{"mode_of_payment": "Cash", "amount": 400}], stack, table=None
             )
-        self.assertEqual([row.amount for row in secondary.payments], [250])
+        self.assertEqual([row.amount for row in secondary.payments], [300])
         self.assertEqual([row.amount for row in primary.payments], [100])
         primary.save.assert_called_once()
         for bill in (primary, secondary):
             bill.db_set.assert_called_once_with(
                 "owner", "cashier@example.com", update_modified=False
+            )
+
+    def _settle_merged(self, payments, printed_total=498, other_total=499, rounded=True, **run_args):
+        """Settle a printed bill merged with another; returns both bills."""
+        other = self._invoice(name="POS-INV-OTHER", rounded_total=other_total if rounded else 0, grand_total=other_total)
+        printed = self._invoice(
+            name="POS-INV-PRINTED",
+            custom_merged_pos_invoice="POS-INV-OTHER",
+            rounded_total=printed_total if rounded else 0,
+            grand_total=printed_total,
+        )
+        profile = MagicMock()
+        profile.custom_enable_discount = 1
+        documents = {"POS Invoice": other, "POS Profile": profile}
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(f"{MODULE}.frappe.get_doc", side_effect=lambda doctype, name=None: documents[doctype])
+            )
+            stack.enter_context(
+                patch(
+                    f"{MODULE}.frappe.get_cached_value",
+                    side_effect=lambda doctype, name, field: "Cash" if name == "Cash" else "Bank",
+                )
+            )
+            stack.enter_context(patch(f"{MODULE}._free_tables_if_no_open_invoices"))
+            self._run(
+                printed,
+                [{"mode_of_payment": mode, "amount": amount} for mode, amount in payments],
+                stack,
+                table=None,
+                **run_args,
+            )
+        return printed, other
+
+    def _rows(self, invoice):
+        return [(row.mode_of_payment, row.amount) for row in invoice.payments]
+
+    def test_merged_exact_payment_keeps_every_mode(self):
+        printed, other = self._settle_merged([("Cash", 497), ("Card", 500)])
+        self.assertEqual(self._rows(printed), [("Cash", 497), ("Card", 1)])
+        self.assertEqual(self._rows(other), [("Card", 499)])
+
+    def test_merged_overpayment_keeps_the_card_and_leaves_change_on_the_printed_bill(self):
+        printed, other = self._settle_merged([("Cash", 1000), ("Card", 500)])
+        self.assertEqual(self._rows(printed), [("Cash", 1000), ("Card", 1)])
+        self.assertEqual(self._rows(other), [("Card", 499)])
+
+    def test_merged_shortfall_stays_on_the_printed_bill(self):
+        printed, other = self._settle_merged([("Cash", 992)])
+        self.assertEqual(self._rows(printed), [("Cash", 493)])
+        self.assertEqual(self._rows(other), [("Cash", 499)])
+
+    def test_merged_payment_works_when_rounding_is_disabled(self):
+        printed, other = self._settle_merged(
+            [("Cash", 5)], printed_total=2.31, other_total=1.78, rounded=False
+        )
+        self.assertEqual(self._rows(other), [("Cash", 1.78)])
+        self.assertEqual(self._rows(printed), [("Cash", 3.22)])
+
+    def test_merged_percentage_discount_covers_both_bills_on_the_printed_bill(self):
+        printed, other = self._settle_merged(
+            [("Cash", 900)], printed_total=600, other_total=400, discount=10, discount_type="percentage"
+        )
+        self.assertEqual(printed.discount_amount, 100)
+        self.assertEqual(printed.additional_discount_percentage, 0)
+        self.assertEqual(self._rows(other), [("Cash", 400)])
+        self.assertEqual(self._rows(printed), [("Cash", 500)])
+
+    def test_merged_percentage_discount_above_the_printed_bill_is_rejected(self):
+        with self.assertRaises(frappe.ValidationError):
+            self._settle_merged(
+                [("Cash", 990)], printed_total=100, other_total=1000, discount=10, discount_type="percentage"
             )
 
     def test_settlement_gives_the_invoice_to_the_closing_user_before_saving(self):
