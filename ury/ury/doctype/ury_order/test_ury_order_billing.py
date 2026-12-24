@@ -719,7 +719,7 @@ class TestMakeInvoice(FrappeTestCase):
         return invoice
 
     def _run(self, invoice, payments, stack, discount=None, table="T1", roles=None, submit_invoice=1,
-             closing_user="cashier@example.com", discount_type=None):
+             closing_user="cashier@example.com", discount_type=None, limits=None):
         stack.enter_context(patch(f"{MODULE}.get_order_invoice", return_value=invoice))
         stack.enter_context(patch(f"{MODULE}._get_closing_user", return_value=closing_user))
         stack.enter_context(
@@ -743,6 +743,7 @@ class TestMakeInvoice(FrappeTestCase):
                     allow_discount_change=1,
                     custom_enable_discount=1,
                     apply_discount_on="Grand Total",
+                    **(limits or {}),
                 ),
             )
         )
@@ -1068,6 +1069,46 @@ class TestMakeInvoice(FrappeTestCase):
                 discount_type="percentage",
             )
         self.assertEqual(invoice.discount_amount, 0)
+
+
+class TestMakeInvoiceDiscountLimit(FrappeTestCase):
+    """POS Profile Max Discount %."""
+
+    _invoice = TestMakeInvoice._invoice
+    _run = TestMakeInvoice._run
+
+    def _pay(self, discount, discount_type, limit=10, **saved):
+        invoice = self._invoice(grand_total=500, net_total=500, **saved)
+        with ExitStack() as stack:
+            stack.enter_context(patch(f"{MODULE}.frappe.get_doc", return_value=MagicMock(custom_enable_discount=1)))
+            stack.enter_context(patch(f"{MODULE}._free_tables_if_no_open_invoices"))
+            self._run(
+                invoice,
+                [{"mode_of_payment": "Cash", "amount": 450}],
+                stack,
+                discount=discount,
+                discount_type=discount_type,
+                limits={"custom_max_discount_percentage": limit},
+            )
+        invoice.submit.assert_called_once()
+
+    def test_discount_above_the_limit_is_refused(self):
+        # Older clients send no discount type
+        for discount, discount_type in ((15, "percentage"), (60, "amount"), (15, None)):
+            with self.subTest(discount=discount, discount_type=discount_type):
+                self.assertRaises(frappe.ValidationError, self._pay, discount, discount_type)
+
+    def test_discount_up_to_the_limit_is_accepted(self):
+        self._pay(10, "percentage")
+        self._pay(50, "amount")
+
+    def test_zero_means_no_limit(self):
+        self._pay(90, "percentage", limit=0)
+
+    def test_discount_already_on_the_bill_is_accepted(self):
+        # A Pricing Rule's discount comes back from the payment screen unchanged
+        self._pay(15, "percentage", additional_discount_percentage=15)
+        self._pay(75, "amount", additional_discount_percentage=0, discount_amount=75)
 
 
 class TestGetClosingUser(unittest.TestCase):

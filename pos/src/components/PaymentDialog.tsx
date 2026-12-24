@@ -67,6 +67,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
     initialDiscountValue ? parseFloat(initialDiscountValue) : null
   );
   const [paymentInputs, setPaymentInputs] = useState<{ [mode: string]: string }>({});
+  const maxDiscountPercentage = Number(storePosProfile?.max_discount_percentage) || 0;
 
   useEffect(() => {
     fetchPaymentModes();
@@ -81,19 +82,18 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
       setError(t('errors.invalid_discount'));
       return;
     }
-    if (discountType === 'percentage') {
-      if (value > 100) {
-        setError(t('errors.discount_exceeds_max'));
-        return;
-      }
-      setAppliedDiscount((baseTotal * value) / 100);
-    } else {
-      if (value > baseTotal) {
-        setError(t('errors.discount_amount_exceeds_total'));
-        return;
-      }
-      setAppliedDiscount(value);
+    const isPercentage = discountType === 'percentage';
+    const amount = isPercentage ? (baseTotal * value) / 100 : value;
+    const percentage = isPercentage ? value : (value * 100) / baseTotal;
+    if (amount > baseTotal) {
+      setError(t(isPercentage ? 'errors.discount_exceeds_max' : 'errors.discount_amount_exceeds_total'));
+      return;
     }
+    if (maxDiscountPercentage && percentage > maxDiscountPercentage + 0.005) {
+      setError(t('errors.discount_above_limit', { limit: `${maxDiscountPercentage}%` }));
+      return;
+    }
+    setAppliedDiscount(amount);
     setAppliedDiscountValue(value);
     setError(null);
   };
@@ -314,6 +314,11 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                   {t('common.apply')}
                 </Button>
               </div>
+              {maxDiscountPercentage > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  {t('payment.discount_limit_hint', { limit: `${maxDiscountPercentage}%` })}
+                </p>
+              )}
             </div>
           )}
 
