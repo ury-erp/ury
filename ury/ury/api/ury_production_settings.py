@@ -96,6 +96,23 @@ def get_dip_downlift_percent():
 	return min(max(flt(value), 0.0), MAX_DIP_DOWNLIFT_PERCENT)
 
 
+def transfer_whole_day():
+	"""True when one Store transfer covers all blocks, raised with the first plan."""
+	value = frappe.db.get_single_value("URY Production Settings", "production_stock_transfer_rule")
+	return value == "Whole Day with First Plan"
+
+
+def transfer_in_purchase_uom():
+	"""Store transfers move whole units of the Item's purchase UOM."""
+	return bool(frappe.db.get_single_value("URY Production Settings", "transfer_in_purchase_uom"))
+
+
+def buffer_all_purchases():
+	"""Item Buffer Stock % is also added to hand-made purchases."""
+	value = frappe.db.get_single_value("URY Production Settings", "add_buffer_stock_on")
+	return value == "All Purchases"
+
+
 def production_job_stale_minutes():
 	"""Heartbeat staleness threshold (D17), not a total-runtime limit.
 

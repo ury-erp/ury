@@ -912,9 +912,9 @@ class TestPurchaseUomConfig(FrappeTestCase):
 		self.assertEqual((config["uom"], config["conversion_factor"], config["whole"]), ("Packet", 5.0, True))
 		self.assertFalse(config["missing"])
 
-	def test_non_whole_purchase_uom_is_not_rounded(self):
+	def test_purchase_uom_is_always_bought_whole(self):
 		config = self._config({"stock_uom": "Kg", "purchase_uom": "Box", "variant_of": None}, conversion=5.0, whole=False)
-		self.assertEqual((config["uom"], config["whole"]), ("Box", False))
+		self.assertEqual((config["uom"], config["whole"]), ("Box", True))
 
 	def test_missing_conversion_falls_back_and_is_flagged(self):
 		config = self._config({"stock_uom": "Kg", "purchase_uom": "Packet", "variant_of": None}, conversion=0)
@@ -1033,7 +1033,7 @@ class TestApplyPurchaseUom(FrappeTestCase):
 		with patch(f"{MOD}.frappe.get_cached_value", side_effect=fake_cached_value), \
 				patch(f"{MOD}._purchase_conversion_factor", return_value=3.0):
 			config = _purchase_uom_config("EGG")
-		self.assertEqual((config["whole"], config["stock_whole"]), (False, True))
+		self.assertEqual((config["whole"], config["stock_whole"]), (True, True))
 
 	def test_non_whole_uom_converts_but_keeps_exact_stock_qty(self):
 		allocations = [self._allocation(23.0)]

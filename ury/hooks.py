@@ -281,8 +281,10 @@ doc_events = {
         "on_trash": "ury.ury.hooks.ury_pos_invoice.on_trash",
     },
     "Material Request": {
+        "before_validate": "ury.ury.api.ury_buffer_stock.add_buffer_on_submit",
         "on_submit": "ury.ury.api.ury_purchase_schedule.on_material_request_submit",
     },
+    "Purchase Order": {"before_validate": "ury.ury.api.ury_buffer_stock.add_buffer_on_submit"},
     "POS Profile": {"validate": "ury.ury.hooks.ury_pos_profile.validate"},
     "Sales Invoice": {
         "validate": "ury.ury.hooks.ury_sales_invoice.validate",
@@ -591,6 +593,7 @@ fixtures = [
                     "Material Request Plan Item-custom_ury_base_demand_qty",
                     "Material Request Plan Item-custom_ury_buffer_qty",
                     "Material Request Item-custom_ury_buffer_qty",
+                    "Purchase Order Item-custom_ury_buffer_qty",
                     "Material Request-custom_ury_purchase_schedule",
                     "Material Request-custom_ury_cycle_date",
                     "Material Request Item-custom_ury_purchase_projection_section",

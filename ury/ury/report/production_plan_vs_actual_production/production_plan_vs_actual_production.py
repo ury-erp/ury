@@ -3,13 +3,13 @@
 
 """Suggested, approved and produced quantities of sales-plan Production Plan Items.
 
-MTO rows (custom_ury_no_work_order) are excluded because they have no work
-order to produce against.
+Made-to-order rows (custom_ury_no_work_order) have no Work Order on the plan:
+they are produced per order, so their produced qty is read from the Work Orders
+raised for that day's KOTs.
 """
 
 import frappe
 from frappe import _
-from frappe.query_builder.functions import IfNull
 from frappe.utils import add_days, cint, flt, getdate
 
 PRODUCTION_PLAN = "Production Plan"
@@ -43,6 +43,8 @@ def get_columns():
 
 def get_data(filters):
 	lines = get_plan_item_lines(filters)
+	if any(cint(line.custom_ury_no_work_order) for line in lines):
+		fill_made_to_order(lines, get_order_production(filters))
 	sequences = get_block_sequences({line.block for line in lines})
 	rows = [build_row(line, sequences) for line in lines]
 	if filters.department:
@@ -73,6 +75,7 @@ def get_plan_item_lines(filters):
 			PPI.planned_start_date,
 			PPI.planned_qty,
 			PPI.produced_qty,
+			PPI.custom_ury_no_work_order,
 			PPI.custom_ury_suggested_qty.as_("suggested_qty"),
 			PPI.custom_ury_department.as_("item_department"),
 		)
@@ -81,13 +84,37 @@ def get_plan_item_lines(filters):
 		.where(SP.branch == filters.branch)
 		.where(PPI.planned_start_date >= filters.from_date)
 		.where(PPI.planned_start_date < add_days(filters.to_date, 1))
-		.where(IfNull(PPI.custom_ury_no_work_order, 0) != 1)
 	)
 	if filters.item_code:
 		query = query.where(PPI.item_code == filters.item_code)
 	if filters.production_block:
 		query = query.where(PP.custom_ury_production_block == filters.production_block)
 	return query.run(as_dict=True)
+
+
+def get_order_production(filters):
+	"""Return {(date, item_code): produced qty} of the branch's per-order Work Orders."""
+	WO = frappe.qb.DocType("Work Order")
+	KOT_ITEM = frappe.qb.DocType("URY KOT Items")
+	KOT = frappe.qb.DocType("URY KOT")
+	rows = (
+		frappe.qb.from_(WO)
+		.inner_join(KOT_ITEM)
+		.on(KOT_ITEM.name == WO.custom_ury_kot_item)
+		.inner_join(KOT)
+		.on(KOT.name == KOT_ITEM.parent)
+		.select(WO.production_item, WO.planned_start_date, WO.produced_qty)
+		.where(WO.docstatus == SUBMITTED)
+		.where(WO.company == filters.company)
+		.where(KOT.branch == filters.branch)
+		.where(WO.planned_start_date >= filters.from_date)
+		.where(WO.planned_start_date < add_days(filters.to_date, 1))
+	).run(as_dict=True)
+	produced = {}
+	for row in rows:
+		key = (getdate(row.planned_start_date), row.production_item)
+		produced[key] = flt(produced.get(key)) + flt(row.produced_qty)
+	return produced
 
 
 def get_block_sequences(block_names):
@@ -99,6 +126,13 @@ def get_block_sequences(block_names):
 
 
 # Pure helpers
+
+def fill_made_to_order(lines, produced):
+	"""Put each day's order production on the item's first made-to-order row."""
+	for line in lines:
+		if cint(line.custom_ury_no_work_order):
+			key = (getdate(line.planned_start_date), line.item_code)
+			line.produced_qty = produced.pop(key, 0.0)
 
 def build_row(line, sequences):
 	block = line.block or ""

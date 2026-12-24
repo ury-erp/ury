@@ -7,25 +7,25 @@ Per item, in stock UOM::
 
     coverage_days = interval_days + lead_time_days
     forecast_qty  = avg_daily_consumption * coverage_days
+                    (with no consumption: the schedule row's fallback qty)
     buffer_qty    = compute_buffer_qty(forecast_qty, Item buffer %)
     target_qty    = forecast_qty + buffer_qty
     net_qty       = max(0, target_qty - projected_available)
     qty           = max(net_qty, min_order_qty) if net_qty > 0
-    qty           = ceil(qty / order_multiple) * order_multiple
     suggested_qty = qty in the purchase (packet) UOM
+
+The purchase UOM is the schedule row's UOM, else the item's purchase UOM, else
+its stock UOM; the fallback qty is in that UOM.
 
 ``Item.min_order_qty`` is in the item's STOCK UOM (ERPNext Item field
 description: "Minimum quantity should be as per Stock UOM"), so it is applied
-to ``net_qty`` before the packet conversion. The schedule row's order
-multiple (``purchase_qty``) is likewise treated as a stock UOM quantity.
+to ``net_qty`` before the packet conversion.
 
 ``projected_available`` is ``sum(Bin.projected_qty over scope)`` minus active
 URY stock reservations, minus the open qty of in-scope Material Transfer requests
 (ERPNext books it as indented qty on the target Bin, but it is not new supply), minus
 expired batch stock in scope.
 """
-
-from math import ceil
 
 import frappe
 from frappe.query_builder.functions import Sum
@@ -273,41 +273,39 @@ def compute_suggestion(
 	buffer_percent,
 	projected_available,
 	min_order_qty,
-	order_multiple,
+	fallback_qty,
 	purchase_uom_config,
 ):
 	"""Pure formula. Returns every intermediate value (stock UOM unless noted).
 
 	Keys: coverage_days, forecast_qty, buffer_qty, target_qty, net_qty, qty
-	(after min order / multiple), min_order_applied, multiple_applied,
+	(after min order), min_order_applied,
 	suggested_qty (purchase UOM), purchase_uom, conversion_factor,
 	stock_qty_after_rounding (stock UOM equivalent of suggested_qty),
 	blocker (None, or ``purchase_uom_conversion_missing``) and reason
 	(text when suggested_qty is 0 or blocked, else None).
 
-	`min_order_qty` and `order_multiple` are stock UOM. When the packet
+	`min_order_qty` is stock UOM; `fallback_qty` is in the packet UOM and is the
+	forecast only when there is no consumption. When the packet
 	conversion is missing, or `purchase_uom_config` is None, `blocker` is set
 	and the suggestion stays in stock UOM (conversion factor 1).
 	"""
 	coverage_days = cint(interval_days) + cint(lead_time_days)
 	forecast_qty = flt(flt(avg_daily_consumption) * coverage_days, PRECISION)
+	if forecast_qty <= 0:
+		factor = flt((purchase_uom_config or {}).get("conversion_factor")) or 1.0
+		forecast_qty = flt(flt(fallback_qty) * factor, PRECISION)
 	buffer_qty = flt(compute_buffer_qty(forecast_qty, buffer_percent), PRECISION)
 	target_qty = flt(forecast_qty + buffer_qty, PRECISION)
 	net_qty = flt(max(0.0, target_qty - flt(projected_available)), PRECISION)
 
 	qty = 0.0
-	min_order_applied = multiple_applied = False
+	min_order_applied = False
 	if net_qty > 0:
 		qty = net_qty
 		if flt(min_order_qty) > qty:
 			qty = flt(min_order_qty)
 			min_order_applied = True
-		if flt(order_multiple) > 0:
-			# round before ceil so float noise (0.3 / 0.1) never adds a multiple
-			multiples = ceil(flt(qty / flt(order_multiple), PRECISION))
-			rounded = flt(multiples * flt(order_multiple), PRECISION)
-			multiple_applied = rounded != qty
-			qty = rounded
 	qty = flt(qty, PRECISION)
 
 	blocker = None
@@ -337,7 +335,6 @@ def compute_suggestion(
 		"net_qty": net_qty,
 		"qty": qty,
 		"min_order_applied": min_order_applied,
-		"multiple_applied": multiple_applied,
 		"suggested_qty": flt(suggested_qty, PRECISION),
 		"purchase_uom": config.get("uom"),
 		"conversion_factor": flt(config["conversion_factor"]),
@@ -367,7 +364,7 @@ def build_projection(schedule_doc, as_of_date, rows=None):
 	conversion lookup per packet item).
 
 	Each dict has item_code, item_name, item_group, supplier, stock_uom,
-	interval_days, lead_time_days, order_multiple, min_order_qty,
+	interval_days, lead_time_days, uom, fallback_qty, min_order_qty,
 	buffer_percent, avg_daily_consumption, actual_qty, projected_qty,
 	ury_reserved_qty, projected_available, plus every `compute_suggestion` key.
 	"""
@@ -405,8 +402,8 @@ def build_projection(schedule_doc, as_of_date, rows=None):
 			buffer_percent=buffers.get(row.item_code, 0.0),
 			projected_available=stock.get("projected_available", 0.0),
 			min_order_qty=item.get("min_order_qty") or 0,
-			order_multiple=row.get("purchase_qty") or 0,
-			purchase_uom_config=_purchase_uom_config(row.item_code),
+			fallback_qty=row.get("fallback_qty") or 0,
+			purchase_uom_config=_purchase_uom_config(row.item_code, row.get("uom")),
 		)
 		out.append(
 			{
@@ -417,7 +414,8 @@ def build_projection(schedule_doc, as_of_date, rows=None):
 				"stock_uom": item.get("stock_uom"),
 				"interval_days": interval_days,
 				"lead_time_days": cint(row.get("lead_time_days")),
-				"order_multiple": flt(row.get("purchase_qty")),
+				"uom": row.get("uom"),
+				"fallback_qty": flt(row.get("fallback_qty")),
 				"min_order_qty": flt(item.get("min_order_qty")),
 				"buffer_percent": buffers.get(row.item_code, 0.0),
 				"avg_daily_consumption": consumption.get(row.item_code, 0.0),

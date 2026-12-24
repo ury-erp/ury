@@ -301,6 +301,9 @@ def _setup_interval_fixtures(cls):
 	a.save(ignore_permissions=True)
 	b = frappe.get_doc("Item", cls.item_b)
 	b.lead_time_days = 2
+	if not frappe.db.exists("UOM", "ZZ Lot 2"):
+		frappe.get_doc({"doctype": "UOM", "uom_name": "ZZ Lot 2"}).insert(ignore_permissions=True)
+	b.append("uoms", {"uom": "ZZ Lot 2", "conversion_factor": 2})
 	b.save(ignore_permissions=True)
 
 	today = nowdate()
@@ -327,7 +330,7 @@ def _setup_interval_fixtures(cls):
 			"consumption_lookback_days": 28,
 			"stock_scope_warehouses": [{"warehouse": cls.recv}, {"warehouse": cls.second}],
 			"items": [
-				{"item_code": cls.item_b, "supplier": cls.supplier_b, "purchase_qty": 2},
+				{"item_code": cls.item_b, "supplier": cls.supplier_b, "uom": "ZZ Lot 2"},
 				{"item_code": cls.item_a, "supplier": cls.supplier_a},
 			],
 		}
@@ -608,7 +611,7 @@ class TestIntervalPurchaseCycleCommits(_SettingsMixin, FrappeTestCase):
 		self.assertAlmostEqual(flt(a.custom_ury_buffer_qty), 0.9)
 		self.assertEqual(flt(a.custom_ury_projected_available), 2.0)
 		b = rows[self.item_b]
-		self.assertEqual((flt(b.qty), b.uom), (8.0, b.stock_uom))
+		self.assertEqual((flt(b.qty), b.uom, flt(b.stock_qty)), (4.0, "ZZ Lot 2", 8.0))
 		self.assertEqual(flt(b.custom_ury_buffer_qty), 0.0)
 
 		schedule = frappe.get_doc("URY Purchase Schedule", self.schedule.name)

@@ -142,6 +142,8 @@ from ury.ury.api.ury_production_settings import (
 	PURCHASE_WAREHOUSE_DEPARTMENT,
 	get_store_warehouse,
 	purchase_request_warehouse_mode,
+	transfer_in_purchase_uom,
+	transfer_whole_day,
 )
 from ury.ury.api.ury_production_blocks import BLOCK_DOCTYPE, carry_walk, compile_plan_bucket, is_block_plan
 from ury.ury.api.ury_production_plan_quantities import (
@@ -214,20 +216,34 @@ def _generate_transfer(production_plan):
 	department_warehouse = plan_doc.get(PP_DEPARTMENT_WAREHOUSE_FIELD)
 
 	sales_plan_doc = frappe.get_doc(SALES_PLAN_DOCTYPE, sales_plan)
-	bucket, blockers = _compile_department_bucket(sales_plan_doc, department, production_plan)
+	whole_day = is_block_plan(production_plan) and transfer_whole_day()
+	if whole_day:
+		# One request for all the department's blocks, kept on the first block plan.
+		plan_names = _department_block_plan_names(production_plan, all_blocks=True)
+		production_plan = plan_names[0]
+		plan_doc = frappe.get_doc(PRODUCTION_PLAN_DOCTYPE, production_plan)
+		bucket, blockers = _day_bucket(sales_plan_doc, department, plan_names)
+	else:
+		plan_names = [production_plan]
+		bucket, blockers = _compile_department_bucket(sales_plan_doc, department, production_plan)
 	blockers = list(blockers)
 
 	store_warehouse = get_store_warehouse(plan_doc.get("company"))
 	readiness = compute_readiness({department: bucket}, store_warehouse=store_warehouse)
 	blockers.extend(readiness["blockers"])
-	_reserve_earlier_block_stock(sales_plan_doc, department, production_plan, store_warehouse, readiness["rows"])
+	if not whole_day:
+		_reserve_earlier_block_stock(sales_plan_doc, department, production_plan, store_warehouse, readiness["rows"])
 
-	if is_block_plan(production_plan) and purchase_request_warehouse_mode() == PURCHASE_WAREHOUSE_DEPARTMENT:
+	if (
+		not whole_day
+		and is_block_plan(production_plan)
+		and purchase_request_warehouse_mode() == PURCHASE_WAREHOUSE_DEPARTMENT
+	):
 		outstanding_by_item = _block_supply_by_item(
 			sales_plan_doc, department, production_plan, department_warehouse, store_warehouse, readiness["rows"]
 		)
 	else:
-		outstanding_by_item = _transfer_supply_by_item(production_plan, department_warehouse, readiness["rows"])
+		outstanding_by_item = _transfer_supply_by_item(plan_names, department_warehouse, readiness["rows"])
 
 	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in readiness["rows"]})
 	whole_uoms = _whole_number_uoms({row["stock_uom"] for row in readiness["rows"]})
@@ -273,6 +289,8 @@ def _generate_transfer(production_plan):
 		blockers.append(_store_warehouse_not_configured_blocker())
 		return {"production_plan": production_plan, "material_request": None, "rows": [], "blockers": blockers}
 
+	for allocation in allocations:
+		_set_request_uom(allocation)
 	_append_mr_items_and_assign_names(plan_doc, allocations, department_warehouse)
 	mr_name = _create_and_submit_transfer_material_request(
 		company=sales_plan_doc.get("company"),
@@ -284,6 +302,21 @@ def _generate_transfer(production_plan):
 
 	rows = [{"item_code": allocation["item_code"], "qty": allocation["qty"]} for allocation in allocations]
 	return {"production_plan": production_plan, "material_request": mr_name, "rows": rows, "blockers": blockers}
+
+
+def _day_bucket(sales_plan_doc, department, block_plans):
+	"""All of a department's blocks as one bucket; carried quantity counts once."""
+	taken_by_plan = _carry_taken_by_plan(block_plans, sales_plan_doc.get("plan_date"))
+	day = {"warehouse": None, "targets": [], "external_receipt_targets": []}
+	blockers = []
+	for plan_name in block_plans:
+		bucket, found = _compile_department_bucket(sales_plan_doc, department, plan_name)
+		kept = _kept_bucket(bucket, plan_name, taken_by_plan.get(plan_name, {}))
+		blockers.extend(found)
+		day["warehouse"] = day["warehouse"] or kept.get("warehouse")
+		for key in ("targets", "external_receipt_targets"):
+			day[key].extend(kept.get(key) or [])
+	return day, blockers
 
 
 def _reserve_earlier_block_stock(sales_plan_doc, department, production_plan, store_warehouse, rows):
@@ -334,7 +367,7 @@ def _block_supply_by_item(sales_plan_doc, department, production_plan, departmen
 	"""
 	from ury.ury.api.ury_production_plan_material_request import department_purchase_qty_by_item_for_plans
 
-	supply = _transfer_supply_by_item(production_plan, department_warehouse, readiness_rows, with_purchase=False)
+	supply = _transfer_supply_by_item([production_plan], department_warehouse, readiness_rows, with_purchase=False)
 	free = _block_purchase_remaining_by_item(
 		sales_plan_doc, department, production_plan, department_warehouse, store_warehouse
 	)
@@ -521,10 +554,11 @@ def _kept_bucket(bucket, plan_name, taken):
 	return apply_quantities_to_bucket(bucket, kept_by_target)
 
 
-def _department_block_plan_names(production_plan):
+def _department_block_plan_names(production_plan, all_blocks=False):
 	"""Live block plans of ``production_plan``'s department for the same Sales Plan
 	and snapshot generation, ordered by block sequence, ending with
-	``production_plan`` itself. One plan per block (newest wins)."""
+	``production_plan`` itself (``all_blocks``: with the later ones too).
+	One plan per block (newest wins)."""
 	plan = frappe.db.get_value(
 		PRODUCTION_PLAN_DOCTYPE,
 		production_plan,
@@ -551,7 +585,7 @@ def _department_block_plan_names(production_plan):
 	names = [plan_by_block[block] for block in ordered]
 	if production_plan not in names:
 		names.append(production_plan)
-	return names[: names.index(production_plan) + 1]
+	return names if all_blocks else names[: names.index(production_plan) + 1]
 
 
 def _compile_department_bucket(sales_plan_doc, department, production_plan=None):
@@ -588,8 +622,8 @@ def _compile_department_bucket(sales_plan_doc, department, production_plan=None)
 	return bucket, blockers
 
 
-def _transfer_supply_by_item(production_plan, department_warehouse, readiness_rows, with_purchase=True):
-	"""Supply already answered for this plan's department, per ``item_code``:
+def _transfer_supply_by_item(plan_names, department_warehouse, readiness_rows, with_purchase=True):
+	"""Supply already answered for these plans' department, per ``item_code``:
 	its Transfer requests and, in Department purchase modes, the purchases into
 	the department warehouse, combined before ``counted_supply`` so arrived
 	stock and consumption are each counted once. Consumption counts with or
@@ -603,10 +637,10 @@ def _transfer_supply_by_item(production_plan, department_warehouse, readiness_ro
 		request_totals,
 	)
 
-	sources = [request_totals(MATERIAL_REQUEST_TYPE_TRANSFER, [production_plan])]
+	sources = [request_totals(MATERIAL_REQUEST_TYPE_TRANSFER, plan_names)]
 	if with_purchase and purchase_request_warehouse_mode() == PURCHASE_WAREHOUSE_DEPARTMENT and department_warehouse:
-		sources.append(request_totals("Purchase", [production_plan], warehouse=department_warehouse))
-	consumed = consumed_totals([production_plan])
+		sources.append(request_totals("Purchase", plan_names, warehouse=department_warehouse))
+	consumed = consumed_totals(plan_names)
 	if not any(sources) and not consumed:
 		return {}
 	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in readiness_rows})
@@ -682,11 +716,35 @@ def _with_whole_stock_rounded_rows(rows, buffer_pcts):
 
 
 def apply_issue_multiples(allocations):
-	"""Round each transfer request up to its Item.custom_ury_issue_multiple (0 = as is)."""
+	"""Round each transfer request up to its Item.custom_ury_issue_multiple (0 = as is),
+	or to whole purchase packs when "Transfer in Purchase UOM" is on."""
+	in_packs = transfer_in_purchase_uom()
 	for allocation in allocations:
 		multiple = flt(frappe.get_cached_value("Item", allocation["item_code"], "custom_ury_issue_multiple"))
+		if in_packs:
+			factor = _pack(allocation["item_code"])[1]
+			multiple = factor if factor != 1 else multiple
 		allocation["qty"] = round_up_to_multiple(allocation["qty"], multiple)
 	return allocations
+
+
+def _pack(item_code):
+	"""``(purchase UOM, stock units in it)`` of an item; factor 1 when it has none."""
+	# Imported here: the Purchase MR module imports this one.
+	from ury.ury.api.ury_production_plan_material_request import _purchase_uom_config
+
+	config = _purchase_uom_config(item_code)
+	return config["uom"], config["conversion_factor"]
+
+
+def _set_request_uom(allocation):
+	"""The UOM and quantity the request row is written in; ``qty`` stays in stock UOM."""
+	uom, factor = _pack(allocation["item_code"]) if transfer_in_purchase_uom() else (None, 1.0)
+	if factor == 1:
+		uom = allocation["stock_uom"]
+	allocation["uom"] = uom
+	allocation["conversion_factor"] = factor
+	allocation["uom_qty"] = flt(allocation["qty"] / factor, 9)
 
 
 def _consolidate_allocations_by_item_code(allocations):
@@ -724,8 +782,9 @@ def _append_mr_items_and_assign_names(plan_doc, allocations, department_warehous
 				"item_code": allocation["item_code"],
 				"warehouse": department_warehouse,
 				"material_request_type": MATERIAL_REQUEST_TYPE_TRANSFER,
-				"quantity": allocation["qty"],
-				"uom": allocation["stock_uom"],
+				"quantity": allocation["uom_qty"],
+				"uom": allocation["uom"],
+				"conversion_factor": allocation["conversion_factor"],
 				"schedule_date": nowdate(),
 				"custom_ury_base_demand_qty": flt(allocation.get("base_demand_qty")),
 				"custom_ury_buffer_qty": flt(allocation.get("buffer_qty")),
@@ -745,8 +804,9 @@ def _create_and_submit_transfer_material_request(company, store_warehouse, depar
 	items = [
 		{
 			"item_code": allocation["item_code"],
-			"qty": allocation["qty"],
-			"uom": allocation["stock_uom"],
+			"qty": allocation["uom_qty"],
+			"uom": allocation["uom"],
+			"conversion_factor": allocation["conversion_factor"],
 			"warehouse": department_warehouse,
 			"from_warehouse": store_warehouse,
 			"schedule_date": nowdate(),
@@ -777,6 +837,28 @@ def _create_and_submit_transfer_material_request(company, store_warehouse, depar
 
 
 @frappe.whitelist(methods=["POST"])
+def _pending_store_shortages(transfer_mrs, store_warehouse, department):
+	"""Shortage blockers for Transfer quantity still to move that Store does not hold."""
+	pending = {}
+	for row in frappe.get_all(
+		"Material Request Item",
+		filters={"parent": ["in", transfer_mrs or [""]]},
+		fields=["item_code", "stock_uom", "stock_qty", "ordered_qty"],
+	):
+		item = pending.setdefault(row.item_code, {"qty": 0.0, "stock_uom": row.stock_uom})
+		item["qty"] += max(flt(row.stock_qty) - flt(row.ordered_qty), 0.0)
+	blockers = []
+	for item_code, item in sorted(pending.items()):
+		in_store = flt(frappe.db.get_value("Bin", {"item_code": item_code, "warehouse": store_warehouse}, "actual_qty"))
+		short = flt(item["qty"] - in_store, 9)
+		if short > 0:
+			blockers.append(store_shortage_blocker({
+				"item_code": item_code, "department": department,
+				"store_shortage": short, "stock_uom": item["stock_uom"],
+			}))
+	return blockers
+
+
 def execute_store_to_department_transfer(production_plan):
 	"""Move Store stock into ``production_plan``'s Department Warehouse by
 	mapping its already-submitted Transfer Material Request(s) to Material
@@ -867,7 +949,20 @@ def execute_store_to_department_transfer(production_plan):
 		}
 
 	# 4. Only now: create anything.
-	transfer_mrs = _linked_transfer_material_requests(production_plan)
+	linked_plans = [production_plan]
+	whole_day = is_block_plan(production_plan) and transfer_whole_day()
+	if whole_day:
+		linked_plans = _department_block_plan_names(production_plan, all_blocks=True)
+	transfer_mrs = [mr for plan in linked_plans for mr in _linked_transfer_material_requests(plan)]
+	# The day's Transfer moves more than this block needs, so check all of it.
+	short = _pending_store_shortages(transfer_mrs, store_warehouse, department) if whole_day else []
+	if short:
+		return {
+			"production_plan": production_plan,
+			"stock_entries": [],
+			"blockers": blockers + short,
+			"locked_bins": locked_bins,
+		}
 	if not transfer_mrs:
 		return {
 			"production_plan": production_plan,

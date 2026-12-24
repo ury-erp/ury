@@ -111,7 +111,7 @@ class TestConsumptionWithoutRequest(NettingCase):
 		plans = self.lock_half_consumed()
 		row = {"item_code": self.raw, "required_qty": 10, "department_available": 6, "department_shortage": 4}
 
-		supply = _transfer_supply_by_item(plans[self.block1], self.wh, [row])
+		supply = _transfer_supply_by_item([plans[self.block1]], self.wh, [row])
 
 		self.assertEqual(supply, {self.raw: 4})
 

@@ -76,3 +76,13 @@ frappe.ui.form.on("URY Purchase Schedule", {
 		frm.set_value("warehouse", null);
 	},
 });
+
+frappe.ui.form.on("URY Purchase Schedule Item", {
+	item_code(frm, cdt, cdn) {
+		const row = locals[cdt][cdn];
+		if (!row.item_code) return;
+		frappe.db.get_value("Item", row.item_code, ["purchase_uom", "stock_uom"], (item) => {
+			frappe.model.set_value(cdt, cdn, "uom", item.purchase_uom || item.stock_uom);
+		});
+	},
+});

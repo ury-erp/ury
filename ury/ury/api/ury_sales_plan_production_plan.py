@@ -329,14 +329,22 @@ def create_or_get_department_production_plans(sales_plan_doc, submit=False):
 			"docstatus": 1 if submit else 0,
 		})
 
+	from ury.ury.api.ury_production_settings import transfer_whole_day
+
 	# A Draft plan's quantities may still be edited (Chef UI), so its
 	# requests are generated when it is submitted (on_submit_generate_material_requests).
 	submitted_results = [row for row in results if int(row.get("docstatus") or 0) == 1]
 	# Block plans are Drafts, yet their Purchase must cover the whole day now.
-	# Only submitted rows get Transfers, so a block-only batch runs Purchase alone.
+	# Only submitted rows get Transfers, unless the Production Stock Transfer
+	# Rule raises the block Drafts' Transfer together with the Purchase.
 	has_block_results = any(row.get("production_block") for row in results)
 	if submitted_results or has_block_results:
-		material_requests = _generate_material_requests(sales_plan_doc.name, submitted_results)
+		transfers_for = submitted_results
+		if transfer_whole_day():
+			transfers_for = submitted_results + [
+				row for row in results if row.get("production_block") and not int(row.get("docstatus") or 0)
+			]
+		material_requests = _generate_material_requests(sales_plan_doc.name, transfers_for)
 	else:
 		material_requests = {"purchases": [], "transfers": [], "errors": []}
 
