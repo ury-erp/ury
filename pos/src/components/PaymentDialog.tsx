@@ -4,17 +4,18 @@ import { usePOSStore } from '../store/pos-store';
 import { formatCurrency, parseFrappeError } from '@ury/core';
 import { Button, Input, Dialog, DialogContent, showToast } from '@ury/ui';
 import { call } from '@ury/core';
+import { getPaymentTotals, type DiscountType, type PaymentTotals } from '../lib/payment-api';
 import { DEFAULT_PAYMENT_MODE } from '../data/order-types';
 import { t } from '../i18n';
 import { printOrder } from '../lib/print';
 import { resolvePrintFormat, type POSInvoice } from '../lib/invoice-api';
 
+/** Removes floating point noise. No currency uses more than 3 decimals. */
+const roundMoney = (value: number) => Math.round(value * 1000) / 1000;
 
 interface PaymentDialogProps {
   order?: (Pick<POSInvoice, 'custom_merged_pos_invoice'> & { invoice_printed?: string | number }) | null;
   onClose: () => void;
-  grandTotal: number;
-  roundedTotal: number;
   invoice: string;
   customer: string;
   posProfile: string;
@@ -31,8 +32,6 @@ interface PaymentDialogProps {
 const PaymentDialog: React.FC<PaymentDialogProps> = ({
   order,
   onClose,
-  grandTotal,
-  roundedTotal,
   invoice,
   customer,
   posProfile,
@@ -54,26 +53,59 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
   const [printInvoice, setPrintInvoice] = useState(enablePaymentWithoutPrinting);
   const [error, setError] = useState<string | null>(null);
   // Reopened orders keep their discount type: percentage wins, otherwise a fixed amount
-  const initialDiscountType: 'percentage' | 'amount' =
+  const initialDiscountType: DiscountType =
     !discountPercentage && discountAmount && discountAmount > 0 ? 'amount' : 'percentage';
   const initialDiscountValue = discountPercentage
     ? String(discountPercentage)
     : (discountAmount && discountAmount > 0 ? String(discountAmount) : '');
-  const [discountType, setDiscountType] = useState<'percentage' | 'amount'>(initialDiscountType);
+  const [discountType, setDiscountType] = useState<DiscountType>(initialDiscountType);
   const [discountValue, setDiscountValue] = useState<string>(initialDiscountValue);
-  const [appliedDiscount, setAppliedDiscount] = useState<number>(discountAmount || 0); // Only tracking transaction discount!
-  // The discount value sent to the server: only what was applied, so the payment matches the total shown
+  // The discount sent to the server: only what was applied, so the payment matches the total shown
   const [appliedDiscountValue, setAppliedDiscountValue] = useState<number | null>(
     initialDiscountValue ? parseFloat(initialDiscountValue) : null
   );
+  // Always the server's figures, so the amount collected is the amount on the saved bill
+  const [totals, setTotals] = useState<PaymentTotals | null>(null);
+  const [isLoadingTotals, setIsLoadingTotals] = useState(true);
   const [paymentInputs, setPaymentInputs] = useState<{ [mode: string]: string }>({});
 
   useEffect(() => {
     fetchPaymentModes();
   }, [fetchPaymentModes]);
 
-  // baseTotal represents the amount before any invoice-level discount (like pricing rule or manual discount)
-  const baseTotal = grandTotal + (discountAmount || 0);
+  // Without an applied discount the type does not change the total
+  const appliedDiscountType = appliedDiscountValue === null ? 'percentage' : discountType;
+
+  useEffect(() => {
+    let cancelled = false;
+    setIsLoadingTotals(true);
+    getPaymentTotals({
+      invoice,
+      pos_profile: posProfile,
+      table,
+      additionalDiscount: appliedDiscountValue,
+      discountType: appliedDiscountType,
+    })
+      .then((result) => {
+        if (cancelled) return;
+        setTotals(result);
+        setIsLoadingTotals(false);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setError(parseFrappeError(err, t('errors.payment_total_failed')));
+        if (appliedDiscountValue !== null) {
+          // The server refused the discount: go back to the full bill
+          setAppliedDiscountValue(null);
+        } else {
+          setTotals(null);
+          setIsLoadingTotals(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [invoice, posProfile, table, appliedDiscountValue, appliedDiscountType]);
 
   const handleApplyDiscount = () => {
     const value = parseFloat(discountValue);
@@ -81,18 +113,13 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
       setError(t('errors.invalid_discount'));
       return;
     }
-    if (discountType === 'percentage') {
-      if (value > 100) {
-        setError(t('errors.discount_exceeds_max'));
-        return;
-      }
-      setAppliedDiscount((baseTotal * value) / 100);
-    } else {
-      if (value > baseTotal) {
-        setError(t('errors.discount_amount_exceeds_total'));
-        return;
-      }
-      setAppliedDiscount(value);
+    if (discountType === 'percentage' && value > 100) {
+      setError(t('errors.discount_exceeds_max'));
+      return;
+    }
+    if (discountType === 'amount' && totals && value > totals.subtotal) {
+      setError(t('errors.discount_amount_exceeds_total'));
+      return;
     }
     setAppliedDiscountValue(value);
     setError(null);
@@ -102,29 +129,24 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
   const handleDiscountValueChange = (value: string) => {
     setDiscountValue(value);
     if (appliedDiscountValue !== null && parseFloat(value) !== appliedDiscountValue) {
-      setAppliedDiscount(0);
       setAppliedDiscountValue(null);
     }
   };
 
-  const handleDiscountTypeChange = (type: 'percentage' | 'amount') => {
+  const handleDiscountTypeChange = (type: DiscountType) => {
     if (type === discountType) return;
     setDiscountType(type);
     setDiscountValue('');
-    setAppliedDiscount(0);
     setAppliedDiscountValue(null);
     setError(null);
   };
 
   // Order summary logic
-  const subtotal = baseTotal;
-  const adjustment = roundedTotal - grandTotal;
-  const roundedAdjustment = Math.round(adjustment * 100) / 100;
-  const showAdjustment = Math.abs(roundedAdjustment) > 0.001;
-  const totalDiscount = appliedDiscount;
-  const discountedTotal = Math.max(0, subtotal - totalDiscount);
-  // If discount is applied, round up; else, round normally
-  const finalTotal = appliedDiscount > 0 ? Math.ceil(discountedTotal) : Math.round(discountedTotal);
+  const subtotal = totals?.subtotal ?? 0;
+  const appliedDiscount = totals?.discount ?? 0;
+  const finalTotal = totals?.payable ?? 0;
+  const finalAdjustment = roundMoney(finalTotal - (subtotal - appliedDiscount));
+  const canPay = !isProcessing && !isLoadingTotals && totals !== null;
 
   // Calculate split payment total
   const payments = paymentModes
@@ -134,13 +156,9 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
       return amount > 0 ? { mode_of_payment: id, amount } : null;
     })
     .filter(Boolean);
-  const paymentsTotal = payments.reduce((sum, p: any) => sum + p.amount, 0);
-  const shortfall = finalTotal - paymentsTotal;
-  const isShort = shortfall > 0.005;
-
-  const finalAdjustment = finalTotal - discountedTotal;
-  const roundedFinalAdjustment = Math.round(finalAdjustment * 100) / 100;
-  const showFinalAdjustment = Math.abs(roundedFinalAdjustment) > 0.001;
+  const paymentsTotal = roundMoney(payments.reduce((sum, p: any) => sum + p.amount, 0));
+  const shortfall = roundMoney(finalTotal - paymentsTotal);
+  const isShort = shortfall > 0;
 
   useEffect(()=>{
     const defaultPaymentModePresent=paymentModes.find((mode)=>mode===DEFAULT_PAYMENT_MODE)
@@ -160,7 +178,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
     const totalEntered = Object.entries(paymentInputs)
       .filter(([id]) => id !== currentId)
       .reduce((sum, [_, val]) => sum + (parseFloat(val) || 0), 0);
-    return Math.max(0, finalTotal - totalEntered);
+    return Math.max(0, roundMoney(finalTotal - totalEntered));
   };
 
   // Handler for input focus to auto-fill remaining balance
@@ -336,7 +354,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                       placeholder={t('payment.amount_placeholder')}
                       className="flex-1"
                       size="sm"
-                      disabled={isProcessing}
+                      disabled={!canPay}
                     />
                   </div>
                 );
@@ -399,10 +417,10 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                 </div>
               )}
               {/* Adjustment (if any) */}
-              {showFinalAdjustment && (
+              {finalAdjustment !== 0 && (
                 <div className="flex justify-between text-blue-600">
                   <span>{t('payment.adjustment')}</span>
-                  <span>{roundedFinalAdjustment > 0 ? '+' : ''}{formatCurrency(roundedFinalAdjustment)}</span>
+                  <span>{finalAdjustment > 0 ? '+' : ''}{formatCurrency(finalAdjustment)}</span>
                 </div>
               )}
               {/* Final Total (Rounded) */}
@@ -438,8 +456,8 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
           {/* Payment Button */}
           <Button
             onClick={handlePayment}
-            disabled={isProcessing || payments.length === 0}
-            variant={isProcessing || payments.length === 0 ? "secondary" : "default"}
+            disabled={!canPay || payments.length === 0}
+            variant={!canPay || payments.length === 0 ? "secondary" : "default"}
             className="w-full"
           >
             {isProcessing ? t('payment.processing') : t('payment.pay_button', { amount: formatCurrency(paymentsTotal > 0 ? paymentsTotal : finalTotal) })}

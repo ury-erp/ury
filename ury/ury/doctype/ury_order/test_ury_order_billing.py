@@ -28,12 +28,14 @@ from unittest.mock import MagicMock, call, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import flt
 
 from ury.ury.api.ury_stock_policy import StockPolicy
 from ury.ury.doctype.ury_order.test_ury_order import _FakeInvoice, _FakeRow
 from ury.ury.doctype.ury_order.ury_order import (
     _get_closing_user,
     _validate_additional_discount,
+    get_payment_totals,
     make_invoice,
     submit_order_invoice,
     merge_free_tables,
@@ -1068,6 +1070,92 @@ class TestMakeInvoice(FrappeTestCase):
                 discount_type="percentage",
             )
         self.assertEqual(invoice.discount_amount, 0)
+
+
+class _CalculatedInvoice(_FakeInvoice):
+    """Calculates a percentage or fixed discount and rounds, like ERPNext does."""
+
+    rounding_disabled = False
+
+    def calculate_taxes_and_totals(self):
+        if self.additional_discount_percentage:
+            self.discount_amount = self.bill_total * self.additional_discount_percentage / 100
+        self.grand_total = flt(self.bill_total - (self.discount_amount or 0), 2)
+        self.rounded_total = 0 if self.rounding_disabled else round(self.grand_total)
+
+    def precision(self, _fieldname):
+        return 2
+
+
+class TestGetPaymentTotals(FrappeTestCase):
+    """`get_payment_totals`: the amount the payment screen asks for."""
+
+    def _invoice(self, bill_total, **overrides):
+        fields = dict(
+            name="POS-INV-SRC",
+            bill_total=bill_total,
+            additional_discount_percentage=0,
+            discount_amount=0,
+            custom_merged_pos_invoice=None,
+        )
+        fields.update(overrides)
+        invoice = _CalculatedInvoice(**fields)
+        invoice.save = MagicMock()
+        return invoice
+
+    def _run(self, invoice, discount=None, discount_type="percentage", other_bill=None, roles=None):
+        profile = frappe._dict(
+            company="Test Company",
+            currency="INR",
+            custom_enable_discount=1,
+            apply_discount_on="Grand Total",
+        )
+        documents = {"POS Profile": profile, "POS Invoice": other_bill}
+        with ExitStack() as stack:
+            stack.enter_context(patch(f"{MODULE}.get_order_invoice", return_value=invoice))
+            stack.enter_context(patch(f"{MODULE}.frappe.get_value", return_value="Dine In"))
+            stack.enter_context(patch(f"{MODULE}.frappe.get_cached_doc", return_value=profile))
+            stack.enter_context(
+                patch(f"{MODULE}.frappe.get_doc", side_effect=lambda doctype, name: documents[doctype])
+            )
+            stack.enter_context(
+                patch(f"{MODULE}.frappe.get_roles", return_value=roles or ["URY Cashier"])
+            )
+            return get_payment_totals(
+                pos_profile="Test Profile",
+                invoice=invoice.name,
+                additionalDiscount=discount,
+                discountType=discount_type,
+            )
+
+    def test_a_discounted_bill_is_rounded_by_the_server(self):
+        invoice = self._invoice(99)
+        self.assertEqual(self._run(invoice, discount=10), {"subtotal": 99, "discount": 9.9, "payable": 89})
+        invoice.save.assert_not_called()
+
+    def test_a_fixed_amount_discount(self):
+        totals = self._run(self._invoice(99), discount=9.6, discount_type="amount")
+        self.assertEqual(totals, {"subtotal": 99, "discount": 9.6, "payable": 89})
+
+    def test_the_decimals_are_kept_when_rounding_is_disabled(self):
+        totals = self._run(self._invoice(2.31, rounding_disabled=True))
+        self.assertEqual(totals, {"subtotal": 2.31, "discount": 0, "payable": 2.31})
+
+    def test_a_removed_discount_gives_the_full_bill(self):
+        invoice = self._invoice(99, additional_discount_percentage=10, discount_amount=9.9)
+        self.assertEqual(self._run(invoice), {"subtotal": 99, "discount": 0, "payable": 99})
+
+    def test_merged_bills_are_rounded_one_by_one(self):
+        invoice = self._invoice(10.4, custom_merged_pos_invoice="POS-INV-OTHER")
+        other_bill = self._invoice(20.4, name="POS-INV-OTHER")
+        # Each bill is saved with its own rounding: 10 + 20, not round(30.8)
+        totals = self._run(invoice, other_bill=other_bill)
+        self.assertEqual(totals, {"subtotal": 30.8, "discount": 0, "payable": 30})
+        other_bill.save.assert_not_called()
+
+    def test_a_role_without_discount_rights_is_refused(self):
+        with self.assertRaises(frappe.PermissionError):
+            self._run(self._invoice(99), discount=10, roles=["URY Captain"])
 
 
 class TestGetClosingUser(unittest.TestCase):
