@@ -18,7 +18,7 @@ from ury.ury.tests.factories import make_user
 from ury.ury.api.ury_kot_validation import (
     get_unprocessed_invoices,
     process_invoice,
-    get_productions_for_branch,
+    needs_fallback_kot,
     create_kot,
     create_kot_log,
     get_kot_errors,
@@ -76,24 +76,11 @@ def _pos_profile_dict(**values):
         {
             "name": "POS-001",
             "branch": "Branch1",
-            "kot_naming_series": "KOT-.YYYY.-.MM.-.###",
+            "custom_kot_naming_series": "KOT-.YYYY.-.MM.-.###",
         }
     )
     profile.update(values)
     return profile
-
-
-def _production_unit_dict(**values):
-    """Helper to create a test Production Unit object."""
-    production = frappe._dict(
-        {
-            "name": "PROD-001",
-            "branch": "Branch1",
-            "item_groups": [frappe._dict({"item_group": "Food"})],
-        }
-    )
-    production.update(values)
-    return production
 
 
 def _kot_item_dict(**values):
@@ -162,41 +149,6 @@ class TestGetUnprocessedInvoices(FrappeTestCase):
         call_args = mock_db_sql.call_args
         self.assertIsNotNone(call_args)
         self.assertEqual(call_args[0][1], (start_time, end_time))
-
-
-class TestGetProductionsForBranch(FrappeTestCase):
-    """Tests for get_productions_for_branch() lookup."""
-
-    def setUp(self):
-        frappe.set_user("Administrator")
-
-    def tearDown(self):
-        frappe.set_user("Administrator")
-
-    @patch(f"{MODULE}.frappe.get_all")
-    def test_get_productions_for_branch_returns_list(self, mock_get_all):
-        """Should fetch production units filtered by branch."""
-        mock_get_all.return_value = [
-            frappe._dict({"name": "PROD-001", "item_groups": []}),
-            frappe._dict({"name": "PROD-002", "item_groups": []}),
-        ]
-
-        result = get_productions_for_branch("Branch1")
-
-        self.assertEqual(len(result), 2)
-        self.assertEqual(result[0].name, "PROD-001")
-        mock_get_all.assert_called_once_with(
-            "URY Production Unit", filters={"branch": "Branch1"}, fields=["name", "item_groups"]
-        )
-
-    @patch(f"{MODULE}.frappe.get_all")
-    def test_get_productions_for_branch_empty_result(self, mock_get_all):
-        """Should return empty list when no production units exist for branch."""
-        mock_get_all.return_value = []
-
-        result = get_productions_for_branch("NonexistentBranch")
-
-        self.assertEqual(len(result), 0)
 
 
 @patch("ury.ury.api.ury_kot_validation.publish_to_branch", new=direct_publish)
@@ -305,7 +257,7 @@ class TestCreateKot(FrappeTestCase):
         )
         mock_get_doc.return_value = pos_invoice
 
-        pos_profile = frappe._dict({"name": "POS-001", "kot_naming_series": "KOT-.###"})
+        pos_profile = frappe._dict({"name": "POS-001", "custom_kot_naming_series": "KOT-.###"})
 
         # frappe._dict.update/.items are real dict methods -- attribute
         # assignment on a _dict (__setattr__ = dict.__setitem__) stores under
@@ -355,7 +307,7 @@ class TestCreateKot(FrappeTestCase):
         )
         mock_get_doc.return_value = pos_invoice
 
-        pos_profile = frappe._dict({"name": "POS-001", "kot_naming_series": "KOT-.###"})
+        pos_profile = frappe._dict({"name": "POS-001", "custom_kot_naming_series": "KOT-.###"})
 
         # See test_create_kot_inserts_and_submits_document for why this is
         # a MagicMock and not a frappe._dict (its .update collides with the
@@ -429,76 +381,79 @@ class TestCreateKot(FrappeTestCase):
         self.assertEqual(kot_doc.append.call_count, 2)
 
 
+class TestNeedsFallbackKot(FrappeTestCase):
+    """Only a new bill that never reached the kitchen gets a fallback KOT."""
+
+    def _needs(self, has_kot=False, **values):
+        with patch(f"{MODULE}.frappe.db.exists", return_value=has_kot):
+            return needs_fallback_kot(_invoice_dict(**values))
+
+    def test_a_bill_without_a_kot(self):
+        self.assertTrue(self._needs())
+
+    def test_a_bill_that_has_a_kot(self):
+        self.assertFalse(self._needs(has_kot=True))
+
+    def test_food_already_sent_under_another_bill(self):
+        self.assertFalse(self._needs(custom_split_from="POS-INV-000"))
+        self.assertFalse(self._needs(amended_from="POS-INV-000"))
+
+    def test_a_return(self):
+        self.assertFalse(self._needs(is_return=1))
+
+    def test_a_bill_without_a_pos_profile(self):
+        self.assertFalse(self._needs(pos_profile=None))
+
+
 class TestProcessInvoice(FrappeTestCase):
     """Tests for process_invoice() workflow."""
 
-    def setUp(self):
-        frappe.set_user("Administrator")
+    ROUTES = {"PANEER": ["Kitchen"], "COKE": ["Bar"], "PLATTER": ["Bar", "Kitchen"], "BAG": []}
 
-    def tearDown(self):
-        frappe.set_user("Administrator")
+    def _process(self, create_kot, item_codes, **profile):
+        invoice = _InvoiceStub(
+            _invoice_dict(items=[_kot_item_dict(item_code=code) for code in item_codes])
+        )
+        docs = {"POS Invoice": invoice, "POS Profile": _pos_profile_dict(**profile)}
+        with patch(f"{MODULE}.frappe.get_doc", side_effect=lambda doctype, name: docs[doctype]), patch(
+            f"{MODULE}.frappe.db.exists", return_value=False
+        ), patch(
+            f"{MODULE}.resolve_production_units",
+            side_effect=lambda item_code, branch, company: self.ROUTES[item_code],
+        ), patch(f"{MODULE}.create_kot", create_kot):
+            process_invoice(invoice)
 
-    @patch(f"{MODULE}.create_kot")
-    @patch(f"{MODULE}.get_productions_for_branch")
-    @patch(f"{MODULE}.frappe.get_list")
-    @patch(f"{MODULE}.frappe.get_doc")
-    def test_process_invoice_creates_kot_when_none_exists(
-        self, mock_get_doc, mock_get_list, mock_get_productions, mock_create_kot
-    ):
-        """Should create KOT if none exists for invoice."""
-        pos_invoice = _InvoiceStub(
-            _invoice_dict(
-                name="POS-INV-001",
-                waiter="Waiter1",
-                pos_profile="POS-001",
-                customer="Customer1",
-                branch="Branch1",
-                items=[_kot_item_dict(item_code="BURGER")],
-            )
+    def _sent(self, create_kot):
+        return {
+            call.args[5]: [item.item_code for item in call.args[3]]
+            for call in create_kot.call_args_list
+        }
+
+    def test_each_unit_gets_only_its_own_items(self):
+        create_kot = MagicMock()
+        self._process(create_kot, ["COKE", "PANEER", "PLATTER", "BAG"])
+
+        self.assertEqual(
+            self._sent(create_kot), {"Bar": ["COKE", "PLATTER"], "Kitchen": ["PANEER", "PLATTER"]}
         )
 
-        pos_profile = _pos_profile_dict()
-        production_unit = _production_unit_dict()
-        item = frappe._dict({"item_group": "Food"})
+    def test_one_failing_unit_does_not_stop_the_others(self):
+        create_kot = MagicMock(side_effect=[Exception("printer"), None])
+        with patch(f"{MODULE}.frappe.log_error") as log_error:
+            self._process(create_kot, ["COKE", "PANEER"])
 
-        def get_doc_side_effect(doctype, name):
-            if doctype == "POS Invoice":
-                return pos_invoice
-            elif doctype == "POS Profile":
-                return pos_profile
-            elif doctype == "URY Production Unit":
-                return production_unit
-            elif doctype == "Item":
-                return item
-            raise ValueError(f"Unexpected doctype: {doctype}")
+        self.assertEqual(create_kot.call_count, 2)
+        log_error.assert_called_once()
 
-        mock_get_doc.side_effect = get_doc_side_effect
-        mock_get_list.return_value = []
-        mock_get_productions.return_value = [frappe._dict(name="PROD-001")]
+    def test_a_profile_without_a_kot_series_is_skipped(self):
+        create_kot = MagicMock()
+        self._process(create_kot, ["COKE"], custom_kot_naming_series=None)
 
-        process_invoice(pos_invoice)
+        create_kot.assert_not_called()
 
-        mock_create_kot.assert_called_once()
-
-    @patch(f"{MODULE}.create_kot")
-    @patch(f"{MODULE}.get_productions_for_branch")
-    @patch(f"{MODULE}.frappe.get_list")
-    @patch(f"{MODULE}.frappe.get_doc")
-    def test_process_invoice_skips_when_kot_exists(
-        self, mock_get_doc, mock_get_list, mock_get_productions, mock_create_kot
-    ):
-        """Should not create KOT if one already exists for invoice."""
-        pos_invoice = _invoice_dict(name="POS-INV-001")
-        pos_profile = _pos_profile_dict()
-
-        mock_get_doc.side_effect = lambda doctype, name: (
-            pos_invoice if doctype == "POS Invoice" else pos_profile
-        )
-        mock_get_list.return_value = [frappe._dict(name="KOT-001")]
-
-        process_invoice(pos_invoice)
-
-        mock_create_kot.assert_not_called()
+    def test_the_kot_series_field_exists_on_pos_profile(self):
+        """The other tests use a stand-in, which hides a wrong field name."""
+        self.assertTrue(frappe.get_meta("POS Profile").has_field("custom_kot_naming_series"))
 
 
 class TestGetKotErrors(FrappeTestCase):
@@ -684,3 +639,19 @@ class TestKotValidationThread(FrappeTestCase):
         kotValidationThread()
 
         mock_process_invoice.assert_not_called()
+
+    @patch(f"{MODULE}.frappe.log_error")
+    @patch(f"{MODULE}.process_invoice", side_effect=[Exception("bad bill"), None])
+    @patch(f"{MODULE}.get_unprocessed_invoices")
+    def test_one_bad_bill_does_not_stop_the_others(
+        self, mock_get_unprocessed, mock_process_invoice, mock_log_error
+    ):
+        mock_get_unprocessed.return_value = [
+            frappe._dict(name="POS-INV-001"),
+            frappe._dict(name="POS-INV-002"),
+        ]
+
+        kotValidationThread()
+
+        self.assertEqual(mock_process_invoice.call_count, 2)
+        mock_log_error.assert_called_once()

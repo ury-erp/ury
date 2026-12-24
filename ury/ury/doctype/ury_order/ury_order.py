@@ -20,7 +20,7 @@ from ury.ury.utils.branch_settings import (
 	get_branch_settings,
 )
 from ury.ury_pos.default_customer import get_default_customer_config, resolve_default_customer
-from ury.ury.api.ury_kot_generate import kot_execute
+from ury.ury.api.ury_kot_generate import ORDER_KOT_TYPES, kot_execute
 from ury.ury.api.ury_kot_generate import process_items_for_cancel_kot
 from ury.ury.api.ury_order_reservation_service import (
     _line_ref,
@@ -3384,7 +3384,7 @@ def cancel_kot(invoice_id):
     # profile without a KOT series) has nothing to cancel there.
     if not frappe.db.exists(
         "URY KOT",
-        {"invoice": invoice_id, "type": ("in", ("New Order", "Order Modified"))},
+        {"invoice": invoice_id, "type": ("in", ORDER_KOT_TYPES)},
     ):
         return
 
@@ -3427,7 +3427,7 @@ def cancel_kot(invoice_id):
         "URY KOT",
         filters={
             "invoice": invoice_id,
-            "type": ("in", ("New Order", "Order Modified")),
+            "type": ("in", ORDER_KOT_TYPES),
             "docstatus": 1,
         },
         fields=("*"),
