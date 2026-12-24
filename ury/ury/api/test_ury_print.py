@@ -16,6 +16,7 @@ from ury.ury.api.ury_print import (
 	_mark_invoice_printed,
 	get_bill_print_copies as get_bill_print_copies_api,
 )
+from ury.ury.api.test_realtime import direct_publish
 
 
 class TestNetworkPrinting(FrappeTestCase):
@@ -269,6 +270,7 @@ class TestQzPrintUpdate(FrappeTestCase):
 		mock_db_set_value.assert_not_called()
 
 
+@patch("ury.ury.api.ury_print.publish_to_branch", new=direct_publish)
 class TestPrintPosPage(FrappeTestCase):
 	@patch("ury.ury.api.ury_print.frappe.db.commit")
 	@patch("ury.ury.api.ury_print._get_table_group", side_effect=lambda t: [t])

@@ -22,9 +22,18 @@ from ury.ury.doctype.ury_order.ury_order import _get_table_group, release_tables
 from ury.ury.printing.notifications import notify_print_failure
 from ury.ury.printing.print_job_monitor import get_print_job, update_print_job
 from ury.ury.printing.state_machine import CANCELED, COMPLETED, FAILED, UNKNOWN
+from ury.ury.api.realtime import publish_to_invoice_branch
 
 FINALIZED_KEY_PREFIX = "print_job_finalized:"
 FINALIZED_KEY_TTL_SECONDS = 86400  # 24 hours
+
+
+def _publish_print_result(invoice, job_owner, event, payload):
+    """Failures go to the job owner, other results to the invoice's branch."""
+    if job_owner:
+        frappe.publish_realtime(event, payload, user=job_owner)
+    else:
+        publish_to_invoice_branch(invoice, event, payload)
 
 
 def _redis():
@@ -142,7 +151,8 @@ def _finalize_bill(print_job_id, final_state, metadata, failure_reason):
             release_tables_without_open_order(_get_table_group(restaurant_table), exclude_invoices=[invoice])
             frappe.db.commit()
 
-        frappe.publish_realtime(
+        publish_to_invoice_branch(
+            invoice,
             "invoice_print_completed",
             {
                 "invoice": invoice,
@@ -260,7 +270,8 @@ def _finalize_kot(print_job_id, final_state, metadata, failure_reason):
     reference_doctype = metadata.get("reference_doctype")
 
     if final_state == COMPLETED:
-        frappe.publish_realtime(
+        publish_to_invoice_branch(
+            invoice,
             "kot_print_completed",
             {
                 "kot": kot_name,
@@ -361,11 +372,7 @@ def _finalize_waiter_slip(print_job_id, final_state, metadata, failure_reason):
     if job_owner:
         payload["job_owner"] = job_owner
 
-    frappe.publish_realtime(
-        event,
-        payload,
-        user=job_owner,
-    )
+    _publish_print_result(invoice, job_owner, event, payload)
 
     frappe.logger("printing").info(
         {
@@ -426,11 +433,7 @@ def _finalize_kot_reprint(print_job_id, final_state, metadata, failure_reason):
     if job_owner:
         payload["job_owner"] = job_owner
 
-    frappe.publish_realtime(
-        event,
-        payload,
-        user=job_owner,
-    )
+    _publish_print_result(invoice, job_owner, event, payload)
 
     frappe.logger("printing").info(
         {

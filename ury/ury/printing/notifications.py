@@ -9,6 +9,7 @@ import frappe
 import redis.exceptions
 
 from ury.ury.printing.file_store import get_job
+from ury.ury.api.realtime import publish_to_invoice_branch
 
 PRINT_FAILURE_NOTIFIED_PREFIX = "print_failure_notified:"
 PRINT_FAILURE_TTL_SECONDS = 86400  # 24 hours
@@ -256,7 +257,7 @@ def notify_long_running_print(
         }
         event_name = "print_long_running"
 
-    frappe.publish_realtime(event_name, payload)
+    publish_to_invoice_branch(invoice, event_name, payload)
 
     frappe.logger("printing").info(
         {

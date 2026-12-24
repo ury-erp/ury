@@ -4,6 +4,7 @@ import json
 from frappe import _
 from frappe.utils import get_datetime, datetime
 from ury.ury_pos.api import getBranch
+from ury.ury.api.realtime import publish_to_branch
 
 
 SUPERVISOR_ROLES = {"URY Manager", "System Manager"}
@@ -183,7 +184,8 @@ def create_kot_log(kotdoc, invoice):
     # since that channel is already consumed by the existing KDS mosaic app with an
     # incompatible payload shape; reusing it would break that feature.
     kot_error_channel = "kot_error_{}_{}".format(posInvoice.branch, kotdoc.production)
-    frappe.publish_realtime(
+    publish_to_branch(
+        posInvoice.branch,
         kot_error_channel,
         {
             "kot": kotdoc.name,

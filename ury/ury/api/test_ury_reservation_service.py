@@ -31,6 +31,7 @@ from ury.ury.api.ury_reservation_service import (
     release_reservation,
     _active_reservation_qty,
 )
+from ury.ury.api.test_realtime import direct_publish
 
 
 MODULE = "ury.ury.api.ury_reservation_service"
@@ -1231,6 +1232,7 @@ class TestStockAvailableSalesPlanCounters(FrappeTestCase):
         )
 
 
+@patch("ury.ury.api.ury_bom_compiler.publish_to_branch", new=direct_publish)
 class TestRealtimeEventEmission(FrappeTestCase):
 	"""Tests for realtime event emissions on reservation create/release."""
 
