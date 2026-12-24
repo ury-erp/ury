@@ -2,7 +2,7 @@ import frappe
 
 from frappe.utils import add_to_date, get_datetime
 
-from ury.ury.api.ury_dashboard import _business_day_bounds, get_needs_attention
+from ury.ury.api.ury_dashboard import _business_day_bounds, find_needs_attention
 from ury.ury.report_api.utils import require_manager
 
 # Recent-window used both for the "long-open ticket" / "cancellation spike"
@@ -137,12 +137,12 @@ def _rule_long_open_tickets(branch):
 
 
 def _rule_aging_unpaid_orders(branch):
-	"""Aging unpaid orders. Reuses get_needs_attention() from
+	"""Aging unpaid orders. Reuses find_needs_attention() from
 	ury_dashboard.py directly rather than duplicating its query — that
 	function's "pending_payment" item is already capped to the current
 	shift/business-day window (the bug #2 fix).
 	"""
-	items = get_needs_attention(branch=branch)
+	items = find_needs_attention(branch=branch)
 	pending = [i for i in items if i.get("type") == "pending_payment"]
 	if not pending:
 		return []
