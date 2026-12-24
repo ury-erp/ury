@@ -1,5 +1,6 @@
 import frappe
 from frappe.utils import cint
+from ury.ury.api.realtime import publish_to_branch
 
 TABLE_OCCUPANCY_EVENT = "ury_table_occupancy_updated"
 TABLE_OCCUPANCY_FIELDS = [
@@ -26,7 +27,7 @@ def publish_table_occupancy_update(table):
 	if payload.get("latest_invoice_time") is not None:
 		payload["latest_invoice_time"] = str(payload["latest_invoice_time"])
 
-	frappe.publish_realtime(TABLE_OCCUPANCY_EVENT, payload, after_commit=True)
+	publish_to_branch(row.get("branch"), TABLE_OCCUPANCY_EVENT, payload, after_commit=True)
 
 
 def publish_table_occupancy_updates(tables):

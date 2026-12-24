@@ -86,6 +86,7 @@ upstream task starts populating an explicit control_mode source.
 
 import frappe
 from frappe import _
+from ury.ury.api.realtime import publish_to_branch
 
 
 BOM_DOCTYPE = "BOM"
@@ -722,7 +723,8 @@ def publish_component_stock_change(
 	logger = frappe.logger(logger_name)
 
 	try:
-		frappe.publish_realtime(
+		publish_to_branch(
+			branch,
 			"ury_component_stock_changed",
 			{
 				"component_item": component_item,
@@ -751,7 +753,8 @@ def publish_component_stock_change(
 		affected_items = [row["top_level_item"] for row in affected if row.get("top_level_item")]
 		if not affected_items:
 			return
-		frappe.publish_realtime(
+		publish_to_branch(
+			branch,
 			"menu_availability_update_{0}".format(branch),
 			{
 				"affected_items": affected_items,
@@ -1017,7 +1020,8 @@ def publish_pending_menu_availability_updates(groups):
 				]
 				if not affected_items:
 					continue
-				frappe.publish_realtime(
+				publish_to_branch(
+					branch,
 					"menu_availability_update_{0}".format(branch),
 					{
 						"affected_items": affected_items,

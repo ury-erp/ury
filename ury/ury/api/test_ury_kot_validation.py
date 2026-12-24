@@ -24,6 +24,7 @@ from ury.ury.api.ury_kot_validation import (
     get_kot_errors,
     kotValidationThread,
 )
+from ury.ury.api.test_realtime import direct_publish
 
 MODULE = "ury.ury.api.ury_kot_validation"
 
@@ -198,6 +199,7 @@ class TestGetProductionsForBranch(FrappeTestCase):
         self.assertEqual(len(result), 0)
 
 
+@patch("ury.ury.api.ury_kot_validation.publish_to_branch", new=direct_publish)
 class TestCreateKotLog(FrappeTestCase):
     """Tests for create_kot_log() function."""
 

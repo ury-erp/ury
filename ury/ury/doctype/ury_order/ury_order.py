@@ -41,6 +41,7 @@ from ury.ury.doctype.alert_settings.alert_settings import get_alert_rule
 from ury.ury.api.ury_kot_notification import create_system_notification, get_users_with_role
 
 from frappe import cache
+from ury.ury.api.realtime import publish_to_branch
 
 
 class URYOrder(Document):
@@ -3455,4 +3456,4 @@ def change_table_in_kot(invoice, new_table, branch):
         frappe.db.set_value("URY KOT", kot.name, "restaurant_table", new_table)
         production = frappe.db.get_value("URY KOT", kot.name, "production")
         kot_channel = "{}_{}_{}".format("kot_update", branch, production)
-        frappe.publish_realtime(kot_channel)
+        publish_to_branch(branch, kot_channel)
