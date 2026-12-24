@@ -7,6 +7,21 @@ def validate(doc, method):
 	update_variants_add_on(doc, method)
 	validate_yield_tracking(doc, method)
 	validate_yield_standard_permission(doc, method)
+	validate_buffer_stock_percent(doc, method)
+
+
+def validate_buffer_stock_percent(doc, method=None):
+	"""Item Buffer Stock % must be within 0 and the URY Production Settings maximum."""
+	from ury.ury.api.ury_production_settings import get_max_buffer_stock_percent
+
+	value = doc.get("custom_ury_buffer_stock_percent") or 0
+	if value < 0:
+		frappe.throw(_("Buffer Stock % cannot be negative."))
+	if not value:
+		return
+	maximum = get_max_buffer_stock_percent()
+	if value > maximum:
+		frappe.throw(_("Buffer Stock % cannot exceed the maximum of {0}% set in URY Production Settings.").format(maximum))
 
 
 def update_menu_item(doc, event):
