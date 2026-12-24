@@ -147,15 +147,16 @@ class BulkProduction(Document):
 			)
 
 			bom_qty = frappe.db.get_value("BOM", bom, "quantity")
+			# stock_qty, not qty: the row carries no unit, so ERPNext reads it in the stock unit.
 			bom_items = frappe.get_all(
 				"BOM Item",
-				fields=["item_code", "qty"],
+				fields=["item_code", "stock_qty"],
 				filters={"parent": bom, "parenttype": "BOM"},
 				order_by="idx",
 			)
 
 			for bom_item in bom_items:
-				bom_item_qty = (qty / bom_qty) * bom_item["qty"]
+				bom_item_qty = (qty / bom_qty) * bom_item["stock_qty"]
 				item_cost = calculate_individual_price(bom_item["item_code"])
 
 				stock_entry.append(
