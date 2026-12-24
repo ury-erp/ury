@@ -43,7 +43,10 @@ PERMISSIONS = [
 	("Production Plan", {**READ_REPORT, "write": 1, "submit": 1}),
 	("Work Order", {**READ_REPORT, "write": 1, "create": 1, "submit": 1}),
 	("Stock Entry", {**READ_REPORT, "write": 1, "create": 1, "submit": 1}),
-	("Material Request", READ_REPORT),
+	# A block release generates the Transfer and top-up Purchase Material Requests
+	# as the department manager. Without create they fail into the Error Log only.
+	# No cancel or delete: a department head does not withdraw requests.
+	("Material Request", {**READ_REPORT, "write": 1, "create": 1, "submit": 1}),
 	("Item", READ),
 	("Item Group", READ),
 	("BOM", READ),

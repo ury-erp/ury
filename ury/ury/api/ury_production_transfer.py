@@ -109,7 +109,13 @@ native mapper, and it is what keeps Material Request progress
 (``per_ordered``, status) updating for free.
 """
 
+import json
+
 import frappe
+
+from ury.ury.api.ury_production_stock_offset import frozen_offsets
+
+from ury.ury.api.ury_batch_calc import round_up_to_multiple
 from frappe import _
 from frappe.utils import flt, nowdate
 
@@ -124,16 +130,25 @@ from ury.ury.api.ury_production_settings import (
 	get_store_warehouse,
 	purchase_request_warehouse_mode,
 )
-from ury.ury.api.ury_production_plan_quantities import apply_production_plan_quantities
+from ury.ury.api.ury_production_blocks import BLOCK_DOCTYPE, carry_walk, compile_plan_bucket, is_block_plan
+from ury.ury.api.ury_production_plan_quantities import (
+	apply_production_plan_quantities,
+	apply_quantities_to_bucket,
+)
 from ury.ury.api.ury_production_target_compiler import compile_production_targets
 from ury.ury.api.ury_sales_plan_production_plan import (
+	PP_BLOCK_FIELD,
 	PP_DEPARTMENT_FIELD,
 	PP_DEPARTMENT_WAREHOUSE_FIELD,
+	PP_HASH_FIELD,
 	PP_SALES_PLAN_FIELD,
+	get_live_production_plans,
 )
 
 SALES_PLAN_DOCTYPE = "URY Sales Plan"
+PP_PURCHASE_CONSUMED_FIELD = "custom_ury_purchase_consumed"
 PRODUCTION_PLAN_DOCTYPE = "Production Plan"
+PLAN_ITEM_DOCTYPE = "Production Plan Item"
 MATERIAL_REQUEST_DOCTYPE = "Material Request"
 STOCK_ENTRY_DOCTYPE = "Stock Entry"
 BIN_DOCTYPE = "Bin"
@@ -166,6 +181,15 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 	frappe.has_permission(PRODUCTION_PLAN_DOCTYPE, "read", production_plan, throw=True)
 	frappe.has_permission(MATERIAL_REQUEST_DOCTYPE, "create", throw=True)
 
+	result = _generate_transfer(production_plan)
+	# The submit hook raises the top-up Purchase before this Transfer, so the
+	# block's use of the day purchase is final here.
+	if frappe.db.get_value(PRODUCTION_PLAN_DOCTYPE, production_plan, "docstatus") == 1:
+		record_purchase_consumption(production_plan)
+	return result
+
+
+def _generate_transfer(production_plan):
 	plan_doc = frappe.get_doc(PRODUCTION_PLAN_DOCTYPE, production_plan)
 	sales_plan = plan_doc.get(PP_SALES_PLAN_FIELD)
 	if not sales_plan:
@@ -190,7 +214,12 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 		# readiness/settings and must not form an import cycle with this one.
 		from ury.ury.api.ury_production_plan_material_request import department_purchase_qty_by_item
 
-		purchase_by_item = department_purchase_qty_by_item(production_plan, department_warehouse)
+		if is_block_plan(production_plan):
+			purchase_by_item = _block_purchase_remaining_by_item(
+				sales_plan_doc, department, production_plan, department_warehouse, store_warehouse
+			)
+		else:
+			purchase_by_item = department_purchase_qty_by_item(production_plan, department_warehouse)
 		outstanding_by_item = {
 			item_code: flt(outstanding_by_item.get(item_code, 0.0)) + flt(purchase_by_item.get(item_code, 0.0))
 			for item_code in set(outstanding_by_item) | set(purchase_by_item)
@@ -209,6 +238,10 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 	# Same raw material shared by multiple finished goods in this department
 	# must become one Transfer MR row with summed qty (e.g. lemon 0.1 + 0.1 → 0.2).
 	allocations = _consolidate_allocations_by_item_code(allocations)
+	# Store issue multiple (Item.custom_ury_issue_multiple): the request is
+	# rounded up so the store issues whole packs; the excess is carried in the
+	# department and nets off the next request (track sa-batch-production-release-1).
+	allocations = apply_issue_multiples(allocations)
 
 	if not allocations:
 		return {"production_plan": production_plan, "material_request": None, "rows": [], "blockers": blockers}
@@ -230,12 +263,209 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 	return {"production_plan": production_plan, "material_request": mr_name, "rows": rows, "blockers": blockers}
 
 
+def _block_purchase_remaining_by_item(sales_plan_doc, department, production_plan, department_warehouse, store_warehouse):
+	"""Department Warehouse purchase still free for this block, ``{item_code: qty}``.
+
+	Purchase of a block department hangs on the first block plan (bypass mode)
+	or on the block that raised it, so a later block's own lookup misses the
+	day's purchase and would request the same supply from Store twice. The free
+	qty of block k is the purchase linked to blocks 1..k, minus what each earlier
+	block j < k consumed: ``consumed_j = min(department_shortage_j, free_j)``.
+	Purchase linked to a later block is never free for an earlier one. For the
+	first block nothing is consumed, so this is its own linked purchase, as before.
+
+	Carry: a block's unproduced quantity can be carried into a later block
+	(``carry_walk``, which adds it to that block's requirement). Block j only
+	consumes the quantity it keeps (``_kept_bucket``), so the carried share is
+	not counted once here and again in block k's own shortage.
+
+	Stored consumption: when a submitted block's Transfer is generated it records
+	what it consumed of the day purchase (``record_purchase_consumption``), per
+	raw item with the requirement it was measured against. Netting uses that
+	figure, scaled down when later carry reduced what the block keeps, so stock
+	that lands and is used since does not shrink it. A plan submitted before the
+	field existed has no stored figure and falls back to the live
+	``department_shortage``, which reads too small once earlier stock has landed
+	and been consumed.
+	"""
+	from ury.ury.api.ury_production_plan_material_request import department_purchase_qty_by_item_for_plans
+
+	block_plans = _department_block_plan_names(production_plan)
+	taken_by_plan = _carry_taken_by_plan(block_plans, sales_plan_doc.get("plan_date"))
+	consumed = {}
+	for plan_name in block_plans:
+		linked = department_purchase_qty_by_item_for_plans(
+			block_plans[: block_plans.index(plan_name) + 1], department_warehouse
+		)
+		free = {item_code: flt(qty) - consumed.get(item_code, 0.0) for item_code, qty in linked.items()}
+		if plan_name == production_plan:
+			return free
+
+		bucket, _blockers = _compile_department_bucket(sales_plan_doc, department, plan_name)
+		kept = _kept_bucket(bucket, plan_name, taken_by_plan.get(plan_name, {}))
+		readiness = compute_readiness({department: kept}, store_warehouse=store_warehouse)
+		stored = _stored_consumption(plan_name)
+		shortage_by_item, required_by_item = {}, {}
+		for row in readiness["rows"]:
+			item_code = row["item_code"]
+			shortage_by_item[item_code] = shortage_by_item.get(item_code, 0.0) + flt(row["department_shortage"])
+			required_by_item[item_code] = required_by_item.get(item_code, 0.0) + flt(row["required_qty"])
+		if stored is None:
+			takes = {
+				item_code: min(shortage, max(0.0, free.get(item_code, 0.0)))
+				for item_code, shortage in shortage_by_item.items()
+			}
+		else:
+			takes = {}
+			for item_code, (qty, required) in stored.items():
+				kept_share = min(1.0, required_by_item.get(item_code, 0.0) / required) if required > 0 else 1.0
+				takes[item_code] = min(qty * kept_share, max(0.0, free.get(item_code, 0.0)))
+		for item_code, take in takes.items():
+			consumed[item_code] = consumed.get(item_code, 0.0) + take
+	return {}
+
+
+def _carry_taken_by_plan(block_plans, plan_date):
+	"""``{plan_name: {item_code: qty}}`` that later blocks took from each plan's shortfall."""
+	rows = {
+		row["name"]: row
+		for row in frappe.get_all(
+			PRODUCTION_PLAN_DOCTYPE, filters={"name": ["in", block_plans]}, fields=["name", "docstatus"]
+		)
+	}
+	_pool, taken = carry_walk([rows[name] for name in block_plans if name in rows], None, plan_date)
+	by_plan = {}
+	for plan_name, by_key in taken.items():
+		for (item_code, _warehouse), qty in by_key.items():
+			items = by_plan.setdefault(plan_name, {})
+			items[item_code] = flt(items.get(item_code)) + qty
+	return by_plan
+
+
+def _consumption_field_exists():
+	return frappe.get_meta(PRODUCTION_PLAN_DOCTYPE).has_field(PP_PURCHASE_CONSUMED_FIELD)
+
+
+def _stored_consumption(plan_name):
+	"""``{item_code: (consumed, required)}`` recorded at submit, or None when absent."""
+	if not _consumption_field_exists():
+		return None
+	raw = frappe.db.get_value(PRODUCTION_PLAN_DOCTYPE, plan_name, PP_PURCHASE_CONSUMED_FIELD)
+	if not raw:
+		return None
+	return {item_code: (flt(pair[0]), flt(pair[1])) for item_code, pair in json.loads(raw).items()}
+
+
+def record_purchase_consumption(production_plan):
+	"""Store, once, how much of the day purchase a submitted block plan consumes.
+
+	Per raw item: ``min(department_shortage, free purchase)`` and the requirement
+	it was measured against, as JSON on the plan. Later blocks net against this
+	instead of recomputing the shortage from stock that has moved on. Only block
+	plans in Department Warehouse purchase mode record; others have no use for it.
+	"""
+	if (
+		not is_block_plan(production_plan)
+		or purchase_request_warehouse_mode() != PURCHASE_WAREHOUSE_DEPARTMENT
+		or not _consumption_field_exists()
+		or frappe.db.get_value(PRODUCTION_PLAN_DOCTYPE, production_plan, PP_PURCHASE_CONSUMED_FIELD)
+	):
+		return
+	plan_doc = frappe.get_doc(PRODUCTION_PLAN_DOCTYPE, production_plan)
+	department = plan_doc.get(PP_DEPARTMENT_FIELD)
+	sales_plan_doc = frappe.get_doc(SALES_PLAN_DOCTYPE, plan_doc.get(PP_SALES_PLAN_FIELD))
+	store_warehouse = get_store_warehouse(plan_doc.get("company"))
+	free = _block_purchase_remaining_by_item(
+		sales_plan_doc, department, production_plan, plan_doc.get(PP_DEPARTMENT_WAREHOUSE_FIELD), store_warehouse
+	)
+	bucket, _blockers = _compile_department_bucket(sales_plan_doc, department, production_plan)
+	readiness = compute_readiness({department: bucket}, store_warehouse=store_warehouse)
+	shortage_by_item, required_by_item = {}, {}
+	for row in readiness["rows"]:
+		item_code = row["item_code"]
+		shortage_by_item[item_code] = shortage_by_item.get(item_code, 0.0) + flt(row["department_shortage"])
+		required_by_item[item_code] = required_by_item.get(item_code, 0.0) + flt(row["required_qty"])
+	stored = {
+		item_code: [min(shortage, max(0.0, flt(free.get(item_code)))), required_by_item.get(item_code, 0.0)]
+		for item_code, shortage in shortage_by_item.items()
+	}
+	frappe.db.set_value(
+		PRODUCTION_PLAN_DOCTYPE, production_plan, PP_PURCHASE_CONSUMED_FIELD, json.dumps(stored),
+		update_modified=False,
+	)
+
+
+def _kept_bucket(bucket, plan_name, taken):
+	"""Block ``plan_name``'s bucket reduced to the quantity the block keeps.
+
+	``taken`` is ``{item_code: qty}`` that later blocks carried out of this
+	block's shortfall (``_carry_taken_by_plan``). Per finished Production Plan
+	Item row, carried = min(unproduced, carry still unassigned for that item);
+	kept = planned - carried. The kept planned qty per (item_code, bom_no) is
+	applied with ``apply_quantities_to_bucket``, so each finished item's
+	raw-material vector is scaled exactly, and only the raws that item consumes
+	move. With no carry the kept quantities equal the planned ones and the
+	bucket is unchanged.
+	"""
+	rows = frappe.get_all(
+		PLAN_ITEM_DOCTYPE,
+		filters={"parenttype": PRODUCTION_PLAN_DOCTYPE, "parent": plan_name},
+		fields=["item_code", "bom_no", "planned_qty", "produced_qty"],
+		order_by="idx",
+	)
+	carry_left = dict(taken)
+	kept_by_target = {}
+	for row in rows:
+		planned = flt(row["planned_qty"])
+		unproduced = max(0.0, planned - flt(row["produced_qty"]))
+		carried = min(unproduced, carry_left.get(row["item_code"], 0.0))
+		carry_left[row["item_code"]] = carry_left.get(row["item_code"], 0.0) - carried
+		key = (row["item_code"], row["bom_no"])
+		kept_by_target[key] = flt(kept_by_target.get(key)) + planned - carried
+	return apply_quantities_to_bucket(bucket, kept_by_target)
+
+
+def _department_block_plan_names(production_plan):
+	"""Live block plans of ``production_plan``'s department for the same Sales Plan
+	and snapshot generation, ordered by block sequence, ending with
+	``production_plan`` itself. One plan per block (newest wins)."""
+	plan = frappe.db.get_value(
+		PRODUCTION_PLAN_DOCTYPE,
+		production_plan,
+		[PP_SALES_PLAN_FIELD, PP_DEPARTMENT_FIELD, PP_HASH_FIELD],
+		as_dict=True,
+	)
+	live = [
+		row
+		for row in get_live_production_plans(plan[PP_SALES_PLAN_FIELD])
+		if row.get(PP_BLOCK_FIELD)
+		and row.get(PP_DEPARTMENT_FIELD) == plan[PP_DEPARTMENT_FIELD]
+		and row.get(PP_HASH_FIELD) == plan[PP_HASH_FIELD]
+	]
+	plan_by_block = {}
+	for row in live:  # newest first: the first row per block wins
+		plan_by_block.setdefault(row[PP_BLOCK_FIELD], row["name"])
+	sequences = {
+		row["name"]: row["sequence"]
+		for row in frappe.get_all(
+			BLOCK_DOCTYPE, filters={"name": ["in", list(plan_by_block)]}, fields=["name", "sequence"]
+		)
+	} if plan_by_block else {}
+	ordered = sorted(plan_by_block, key=lambda block: sequences.get(block, float("inf")))
+	names = [plan_by_block[block] for block in ordered]
+	if production_plan not in names:
+		names.append(production_plan)
+	return names[: names.index(production_plan) + 1]
+
+
 def _compile_department_bucket(sales_plan_doc, department, production_plan=None):
 	"""One department's compiled bucket, in the one-entry-dict shape both
 	``compute_readiness`` and this module's callers need (see that module's
 	docstring). Recompiled fresh on every call -- cheap, read-only, and the
 	only way ``execute_store_to_department_transfer`` can revalidate under
 	Bin locks (D17) against the current snapshot rather than a stale one."""
+	if production_plan and is_block_plan(production_plan):
+		return compile_plan_bucket(sales_plan_doc, department, production_plan)
 	snapshot = sales_plan_doc.get("approval_snapshot")
 	if not snapshot:
 		frappe.throw(
@@ -246,7 +476,10 @@ def _compile_department_bucket(sales_plan_doc, department, production_plan=None)
 		)
 	branch = sales_plan_doc.get("branch")
 	company = sales_plan_doc.get("company")
-	departments, blockers = compile_production_targets(snapshot, branch, company)
+	departments, blockers = compile_production_targets(
+		snapshot, branch, company,
+		stock_offsets=frozen_offsets(sales_plan_doc.name, sales_plan_doc.get("approval_snapshot_hash")),
+	)
 	bucket = departments.get(department) or {
 		"warehouse": None,
 		"targets": [],
@@ -287,6 +520,14 @@ def _existing_transfer_qty_by_item(production_plan_names):
 		.groupby(MaterialRequestItem.item_code)
 	).run(as_dict=True)
 	return {row["item_code"]: flt(row["qty"]) for row in rows}
+
+
+def apply_issue_multiples(allocations):
+	"""Round each transfer request up to its Item.custom_ury_issue_multiple (0 = as is)."""
+	for allocation in allocations:
+		multiple = flt(frappe.get_cached_value("Item", allocation["item_code"], "custom_ury_issue_multiple"))
+		allocation["qty"] = round_up_to_multiple(allocation["qty"], multiple)
+	return allocations
 
 
 def _consolidate_allocations_by_item_code(allocations):

@@ -36,7 +36,8 @@ import {
   describeApiError,
   describeBlocker,
 } from '../../components/production/productionStatus';
-import { chefProductionService } from '../../services/chefProduction';
+import { chefProductionService, type SalesPlanBlockPreview } from '../../services/chefProduction';
+import { SalesPlanBlockSplit } from '../../components/production-board/SalesPlanBlockSplit';
 
 type PlanStatus =
   | 'Draft'
@@ -304,6 +305,7 @@ export const SalesPlanPage: React.FC = () => {
   const [historyScope, setHistoryScope] = useState<Pick<ComparableHistoryResponse, 'branch' | 'company' | 'plan_date'> | null>(null);
   const [planName, setPlanName] = useState<string | null>(null);
   const [planStatus, setPlanStatus] = useState<PlanStatus | null>(null);
+  const [blockPreview, setBlockPreview] = useState<SalesPlanBlockPreview | null>(null);
   // Per-department Production Plan states (D12): the whole
   // get_sales_plan_production_states response, plus which single
   // department's "Open" action is currently in flight (createAll is a
@@ -805,6 +807,22 @@ export const SalesPlanPage: React.FC = () => {
       setPpStates(null);
     }
   };
+
+  // Read-only block split, fetched once per plan load. Optional: errors are ignored.
+  useEffect(() => {
+    setBlockPreview(null);
+    if (!planName) return;
+    let cancelled = false;
+    chefProductionService
+      .getSalesPlanBlockPreview(planName)
+      .then((preview) => {
+        if (!cancelled) setBlockPreview(preview);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [planName]);
 
   useEffect(() => {
     if (!planName || (planStatus !== 'Approved' && planStatus !== 'Locked for Production')) {
@@ -1491,6 +1509,7 @@ export const SalesPlanPage: React.FC = () => {
                     </span>
                   </div>
                 </div>
+                <SalesPlanBlockSplit department={department} items={departmentItems} preview={blockPreview} />
                 {productionState && productionState.link_state !== 'ineligible' && (
                   <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hair px-[14px] py-2">
                     <div className="flex flex-wrap items-center gap-2 text-xs">

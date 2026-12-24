@@ -24,6 +24,10 @@
   "policy_column",
   "sourcing_mode",
   "product_bundle",
+  "minimum_production_qty",
+  "batch_size",
+  "production_cut",
+  "production_blocks",
   "warehouses_section",
   "direct_retail_warehouse",
   "warehouses_column",
@@ -127,18 +131,50 @@
   },
   {
    "depends_on": "eval:doc.production_policy==\"BUNDLE\"",
-   "mandatory_depends_on": "eval:doc.production_policy==\"BUNDLE\"",
    "description": "The ERPNext Product Bundle whose children define the components of this combo item. Required when Production Policy is BUNDLE.",
    "fieldname": "product_bundle",
    "fieldtype": "Link",
    "label": "Product Bundle",
+   "mandatory_depends_on": "eval:doc.production_policy==\"BUNDLE\"",
    "options": "Product Bundle"
   },
   {
+   "depends_on": "eval:doc.production_policy==\"PRE_PRODUCED\"",
+   "description": "Pre-Produced only. When production is needed, it is never less than this quantity. 0 means no floor. In the item's stock UOM.",
+   "fieldname": "minimum_production_qty",
+   "fieldtype": "Float",
+   "label": "Minimum Production Qty",
+   "non_negative": 1
+  },
+  {
+   "depends_on": "eval:doc.production_policy==\"PRE_PRODUCED\"",
+   "description": "Pre-Produced only. Production is a multiple of this quantity. 0 means no rounding. In the item's stock UOM.",
+   "fieldname": "batch_size",
+   "fieldtype": "Float",
+   "label": "Batch Size",
+   "non_negative": 1
+  },
+  {
+   "depends_on": "eval:doc.production_policy==\"PRE_PRODUCED\"",
+   "description": "Pre-Produced only. A partial batch at or below this quantity is not produced; above it a full batch is produced. 0 means any partial batch is rounded up. Must be less than Batch Size.",
+   "fieldname": "production_cut",
+   "fieldtype": "Float",
+   "label": "Production Cut",
+   "non_negative": 1
+  },
+  {
+   "depends_on": "eval:doc.production_policy==\"PRE_PRODUCED\"",
+   "description": "Pre-Produced only. The department's production blocks this item is produced in. Empty means the department's first block.",
+   "fieldname": "production_blocks",
+   "fieldtype": "Table MultiSelect",
+   "label": "Production Blocks",
+   "options": "URY Item Production Block"
+  },
+  {
+   "depends_on": "eval:doc.production_policy==\"DIRECT_RETAIL\" || doc.sourcing_mode==\"EXTERNAL_RECEIPT\"",
    "fieldname": "warehouses_section",
    "fieldtype": "Section Break",
-   "label": "Warehouses",
-   "depends_on": "eval:doc.production_policy==\"DIRECT_RETAIL\" || doc.sourcing_mode==\"EXTERNAL_RECEIPT\""
+   "label": "Warehouses"
   },
   {
    "depends_on": "eval:doc.production_policy==\"DIRECT_RETAIL\"",
@@ -160,10 +196,10 @@
    "options": "Warehouse"
   },
   {
+   "collapsible": 1,
    "fieldname": "sales_plan_section",
    "fieldtype": "Section Break",
-   "label": "Sales Plan Control",
-   "collapsible": 1
+   "label": "Sales Plan Control"
   },
   {
    "default": "1",
@@ -194,7 +230,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-03 18:00:00.000000",
+ "modified": "2026-12-10 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Item Production Configuration",

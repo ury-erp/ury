@@ -57,3 +57,6 @@ ury.patches.v3_51.backfill_kot_order_no
 ury.patches.v3_52.remove_legacy_pos_checklist_field
 ury.patches.v3_53.repair_moved_doctype_schema
 ury.patches.v3_54.split_table_transfer_roles
+ury.patches.v3_45.grant_serial_and_batch_bundle_to_pos_roles
+ury.patches.v3_52.split_minimum_production_qty
+ury.patches.v3_55.grant_production_roles_material_request_and_plan_read

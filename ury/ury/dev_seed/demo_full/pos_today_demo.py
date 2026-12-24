@@ -647,7 +647,7 @@ def _step_alert_settings(ctx):
 				"threshold_minutes": minutes,
 				"enabled": 1,
 				"branch": ctx.branch,
-				"notify_roles": [{"role": r} for r in roles],
+				"notify_roles": "\n".join(roles),
 			},
 		)
 		changed.append(f"Alert Rule {alert_type} ({minutes} min)")

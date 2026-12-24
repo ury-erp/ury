@@ -3,7 +3,7 @@ import { cleanup, render, screen, waitFor, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import ProductionBoardPage from './ProductionBoardPage';
-import { chefProductionService, type ChefDepartment, type ChefQueueResponse } from '../../services/chefProduction';
+import { chefProductionService, type ChefBlock, type ChefDepartment, type ChefQueueResponse } from '../../services/chefProduction';
 
 const mockAuthState: { isManager: boolean; roles: string[] } = { isManager: false, roles: ['URY Department Head'] };
 vi.mock('../../store/useAuth', () => ({
@@ -31,6 +31,7 @@ vi.mock('../../services/chefProduction', async (importOriginal) => {
       updateProductionQuantities: vi.fn(),
       submitProductionPlan: vi.fn(),
       prepareDepartmentProduction: vi.fn(),
+      refreshBlockPlan: vi.fn(),
     },
   };
 });
@@ -49,6 +50,7 @@ const draftDepartment: ChefDepartment = {
   can_prepare: false,
   blockers: [],
   totals: { items: 1, planned_qty: 20, production_qty: 22 },
+  blocks: [],
   items: [
     {
       row_name: 'row-1',
@@ -64,6 +66,7 @@ const draftDepartment: ChefDepartment = {
       last_weekday_qty: 18,
       last_weekday_date: '2026-11-20',
       produced_qty: null,
+      sizing: null,
     },
   ],
 };
@@ -91,6 +94,45 @@ const submittedDepartment: ChefDepartment = {
       produced_qty: 0,
     },
   ],
+};
+
+const blockPayload = (overrides: Partial<ChefBlock>): ChefBlock => ({
+  ...draftDepartment,
+  department: 'Bakery',
+  department_warehouse: 'Bakery - HH',
+  production_plan: 'MFG-PP-LUNCH',
+  production_block: 'BLK-LUNCH',
+  block_name: 'Lunch',
+  due_time: '12:00',
+  sequence: 2,
+  release_at: '2026-11-27T10:00:00.000Z',
+  releasable: false,
+  release_reasons: ['Not released before 27 Nov 2026 10:00.'],
+  indicative: true,
+  refreshed_at: null,
+  override_reason: null,
+  can_submit: true,
+  ...overrides,
+});
+
+/** Bakery: a submitted Breakfast block and a Draft Lunch block that is the default tab. */
+const bakeryDepartment = (lunch: Partial<ChefBlock> = {}): ChefDepartment => {
+  const breakfast = blockPayload({
+    production_plan: 'MFG-PP-BREAKFAST',
+    production_block: 'BLK-BREAKFAST',
+    block_name: 'Breakfast',
+    due_time: '08:00',
+    sequence: 1,
+    docstatus: 1,
+    erpnext_status: 'Not Started',
+    releasable: true,
+    release_reasons: [],
+    indicative: false,
+    refreshed_at: '2026-11-27T02:30:00.000Z',
+    can_submit: false,
+  });
+  const lunchBlock = blockPayload({ ...lunch });
+  return { ...lunchBlock, department: 'Bakery', blocks: [breakfast, lunchBlock] };
 };
 
 const queue = (departments: ChefDepartment[], overrides: Partial<ChefQueueResponse> = {}): ChefQueueResponse => ({
@@ -154,7 +196,7 @@ describe('ProductionBoardPage', () => {
   });
 
   it('saves only changed quantities and reloads', async () => {
-    vi.mocked(chefProductionService.updateProductionQuantities).mockResolvedValue({ production_plan: 'MFG-PP-0001', changed: 1 });
+    vi.mocked(chefProductionService.updateProductionQuantities).mockResolvedValue({ production_plan: 'MFG-PP-0001', changed: 1, warnings: [] });
     const user = userEvent.setup();
     renderPage();
     const hot = await card('Hot Kitchen');
@@ -262,7 +304,7 @@ describe('ProductionBoardPage', () => {
     vi.mocked(chefProductionService.getProductionQueue).mockResolvedValue(
       queue([{ ...draftDepartment, items: [subAssembly, draftDepartment.items[0]] }]),
     );
-    vi.mocked(chefProductionService.updateProductionQuantities).mockResolvedValue({ production_plan: 'MFG-PP-0001', changed: 1 });
+    vi.mocked(chefProductionService.updateProductionQuantities).mockResolvedValue({ production_plan: 'MFG-PP-0001', changed: 1, warnings: [] });
     const user = userEvent.setup();
     renderPage();
     const hot = await card('Hot Kitchen');
@@ -303,6 +345,71 @@ describe('ProductionBoardPage', () => {
     await user.clear(within(hot).getByLabelText('Production quantity for Chicken Biryani'));
     expect(within(hot).getByText(/must be greater than 0/)).toBeInTheDocument();
     expect(within(hot).getByRole('button', { name: /Save quantities/ })).toBeDisabled();
+  });
+
+  it('renders block tabs with an Indicative badge on the indicative block', async () => {
+    vi.mocked(chefProductionService.getProductionQueue).mockResolvedValue(queue([bakeryDepartment()]));
+    renderPage();
+    const bakery = await card('Bakery');
+    const lunchTab = within(bakery).getByRole('tab', { name: /Lunch · 12:00/ });
+    expect(lunchTab).toHaveAttribute('aria-selected', 'true');
+    expect(within(lunchTab).getByText('Indicative')).toBeInTheDocument();
+    const breakfastTab = within(bakery).getByRole('tab', { name: /Breakfast · 08:00/ });
+    expect(within(breakfastTab).getByText('Submitted')).toBeInTheDocument();
+    expect(within(breakfastTab).queryByText('Indicative')).toBeNull();
+    // The default tab's plan is the one shown in the card.
+    expect(within(bakery).getByRole('link', { name: 'MFG-PP-LUNCH' })).toBeInTheDocument();
+    expect(within(bakery).getByText(/Releases at/)).toBeInTheDocument();
+  });
+
+  it('opens the override dialog for an early submit and sends the trimmed reason', async () => {
+    vi.mocked(chefProductionService.getProductionQueue).mockResolvedValue(queue([bakeryDepartment()]));
+    vi.mocked(chefProductionService.submitProductionPlan).mockResolvedValue({ production_plan: 'MFG-PP-LUNCH', docstatus: 1 });
+    const user = userEvent.setup();
+    renderPage();
+    const bakery = await card('Bakery');
+    await user.click(within(bakery).getByRole('button', { name: /Submit plan/ }));
+    const dialog = await screen.findByRole('dialog');
+    const confirmButton = within(dialog).getByRole('button', { name: 'Submit early' });
+    expect(confirmButton).toBeDisabled();
+    await user.type(within(dialog).getByLabelText('Override reason'), '  Festival order  ');
+    await user.click(confirmButton);
+    await waitFor(() => expect(chefProductionService.submitProductionPlan).toHaveBeenCalledWith('MFG-PP-LUNCH', 'Festival order'));
+  });
+
+  it('submits a releasable block without asking for an override', async () => {
+    vi.mocked(chefProductionService.getProductionQueue).mockResolvedValue(
+      queue([bakeryDepartment({ releasable: true, release_reasons: [], indicative: false })]),
+    );
+    vi.mocked(chefProductionService.submitProductionPlan).mockResolvedValue({ production_plan: 'MFG-PP-LUNCH', docstatus: 1 });
+    const user = userEvent.setup();
+    renderPage();
+    const bakery = await card('Bakery');
+    await user.click(within(bakery).getByRole('button', { name: /Submit plan/ }));
+    const dialog = await screen.findByRole('dialog');
+    expect(within(dialog).queryByLabelText('Override reason')).toBeNull();
+    await user.click(within(dialog).getByRole('button', { name: 'Submit plan' }));
+    await waitFor(() => expect(chefProductionService.submitProductionPlan).toHaveBeenCalledWith('MFG-PP-LUNCH'));
+  });
+
+  it('disables Submit with the server reason when the block cannot be submitted', async () => {
+    const reason = 'Previous block plan MFG-PP-BREAKFAST is not submitted.';
+    vi.mocked(chefProductionService.getProductionQueue).mockResolvedValue(
+      queue([bakeryDepartment({ can_submit: false, releasable: false, release_reasons: [reason] })]),
+    );
+    renderPage();
+    const bakery = await card('Bakery');
+    const submit = within(bakery).getByRole('button', { name: /Submit plan/ });
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAttribute('title', reason);
+    expect(within(bakery).getAllByText(reason).length).toBeGreaterThan(0);
+  });
+
+  it('keeps a plain department free of block tabs', async () => {
+    renderPage();
+    const hot = await card('Hot Kitchen');
+    expect(within(hot).queryByRole('tablist')).toBeNull();
+    expect(within(hot).getByRole('button', { name: /Submit plan/ })).toBeEnabled();
   });
 
   it('shows the four summary cards from the server totals, without descriptions', async () => {

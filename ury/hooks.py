@@ -367,6 +367,7 @@ doc_events = {
     },
     "Production Plan": {
         "before_cancel": "ury.ury.api.ury_production_plan_cancel_hooks.before_cancel",
+        "before_submit": "ury.ury.api.ury_production_blocks.check_block_release",
         "on_submit": "ury.ury.api.ury_sales_plan_production_plan.on_submit_generate_material_requests",
     },
 }
@@ -382,6 +383,9 @@ scheduler_events = {
 			"ury.ury.api.reservation_scheduler.process_reservation_no_shows",
 			"ury.ury.printing.print_job_poller.poll_active_print_jobs",
 			"ury.ury.printing.file_store.prune_expired_jobs",
+		],
+		"0 0 * * *":[
+			"ury.ury.api.ury_expiry_wastage.run",
 		],
 		"*/5 * * * *":[
 			"ury.ury.services.food_cost_alerts.notify_high_food_cost"
@@ -555,6 +559,17 @@ fixtures = [
                     "POS Invoice-custom_merged_tables",
                     "Production Plan Item-custom_ury_department",
                     "Production Plan Item-custom_ury_no_work_order",
+                    "Production Plan-custom_ury_production_block",
+                    "Production Plan-custom_ury_block_refreshed_at",
+                    "Production Plan-custom_ury_release_override_reason",
+                    "Production Plan-custom_ury_purchase_consumed",
+                    "Production Plan Item-custom_ury_suggested_qty",
+                    "Production Plan Item-custom_ury_block_demand",
+                    "Production Plan Item-custom_ury_carried_shortfall",
+                    "Production Plan Item-custom_ury_usable_stock",
+                    "Production Plan Item-custom_ury_net_qty",
+                    "Production Plan Item-custom_ury_rounded_qty",
+                    "Production Plan Item-custom_ury_minimum_applied",
                     # Present on site and in the shipped fixture, but absent
                     # from this filter, so every `bench export-fixtures` dropped
                     # them from custom_field.json. Listed here so the export is
@@ -580,6 +595,7 @@ fixtures = [
                     "Production Plan-custom_ury_tab",
                     "Production Plan-custom_ury_snapshot_section",
                     "Production Plan-custom_ury_snapshot_hash",
+                    "Production Plan-custom_ury_stock_offset",
                     "Production Plan-custom_ury_result_section",
                     "Production Plan-custom_ury_production_result",
                     "Production Plan-custom_ury_execution_section",
@@ -748,6 +764,7 @@ fixtures = [
                     "Item-custom_yield_check_interval_days",
                     "Item-custom_yield_percent",
                     "Item-custom_yield_tracked",
+                    "Item-custom_ury_issue_multiple",
                     "BOM Item-custom_yield_qty",
                     "BOM Item-custom_yield_percent",
                     "Item-disposable_items",

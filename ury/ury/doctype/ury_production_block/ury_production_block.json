@@ -1,0 +1,112 @@
+{
+ "actions": [],
+ "autoname": "format:{department}-{block_name}",
+ "creation": "2026-12-10 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "department",
+  "block_name",
+  "due_time",
+  "sequence",
+  "column_break_1",
+  "demand_share_percent",
+  "release_lead_minutes",
+  "enabled"
+ ],
+ "fields": [
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Department",
+   "options": "URY Production Department",
+   "reqd": 1
+  },
+  {
+   "fieldname": "block_name",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Block Name",
+   "reqd": 1
+  },
+  {
+   "description": "Time by which this block's production must be ready.",
+   "fieldname": "due_time",
+   "fieldtype": "Time",
+   "in_list_view": 1,
+   "label": "Due Time",
+   "reqd": 1
+  },
+  {
+   "fieldname": "sequence",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Sequence",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Used only when there is no sales history to split the day's plan across blocks.",
+   "fieldname": "demand_share_percent",
+   "fieldtype": "Percent",
+   "label": "Demand Share % (fallback)",
+   "non_negative": 1
+  },
+  {
+   "default": "120",
+   "description": "The block's Production Plan can be submitted from this many minutes before the due time.",
+   "fieldname": "release_lead_minutes",
+   "fieldtype": "Int",
+   "label": "Release Lead (minutes)",
+   "non_negative": 1
+  },
+  {
+   "default": "1",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Enabled"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-10 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "URY",
+ "name": "URY Production Block",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "URY Manager",
+   "share": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "sequence",
+ "sort_order": "ASC",
+ "states": [],
+ "title_field": "block_name",
+ "track_changes": 1
+}
