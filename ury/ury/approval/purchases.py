@@ -304,12 +304,36 @@ def before_submit(doc, method=None):
 		return
 	validate_mixed_branch(doc)
 	branch = approval_branch(doc)
+	if not branch and not doc.flags.ury_mixed_branches:
+		_require_branch_for_price_control(doc)
 	if (
 		branch
 		and control_enabled(branch, "purchase_price")
 		and doc.flags.ury_purchase_price_approval_required
 	):
 		assert_approved(doc, "purchase_price")
+
+
+def _require_branch_for_price_control(doc):
+	"""Stop a price-controlled purchase that has no branch, because its limits cannot be checked."""
+	if doc.get("is_return"):
+		return
+	item_codes = {row.item_code for row in doc.get("items") or [] if row.get("item_code")}
+	controlled = [
+		code
+		for code in sorted(item_codes)
+		if frappe.get_cached_value("Item", code, "custom_ury_enable_price_control")
+	]
+	if not controlled or not frappe.db.exists(
+		"Branch", {"company": doc.company, "custom_ury_master_approval_control": 1}
+	):
+		return
+	frappe.throw(
+		_("Set the URY Branch on this {0}. It is needed to check the purchase price of: {1}").format(
+			_(doc.doctype), ", ".join(controlled)
+		),
+		title=_("Branch Missing"),
+	)
 
 
 def on_cancel(doc, method=None):

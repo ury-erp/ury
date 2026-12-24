@@ -2258,6 +2258,21 @@ class TestApprovalControls(IntegrationTestCase):
 			)
 		)
 
+	def test_price_controlled_purchase_without_branch_cannot_be_submitted(self):
+		item = self._price_control_item()
+		cost_center = self._cost_center_without_branch()
+		for purchase_item, blocked in ((item, True), (make_item(is_stock_item=0), False)):
+			invoice = self._purchase_invoice(purchase_item, 125)
+			invoice.custom_ury_branch = None
+			invoice.items[0].cost_center = cost_center
+			invoice.insert(ignore_permissions=True)
+			if blocked:
+				with self.assertRaisesRegex(frappe.ValidationError, "Set the URY Branch"):
+					invoice.submit()
+			else:
+				invoice.submit()
+				self.assertEqual(invoice.docstatus, 1)
+
 	def _cost_center_without_branch(self):
 		name = self._make_cost_center(self.branch)
 		frappe.db.set_value("Cost Center", name, "branch", None)
