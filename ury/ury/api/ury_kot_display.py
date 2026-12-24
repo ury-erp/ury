@@ -4,6 +4,14 @@ from ury.ury_pos.api import getBranch
 from frappe.utils import get_datetime
 from frappe import _
 
+from ury.ury.api.ury_kot_remaining_quantity import (
+    CANCEL_KOT_TYPES,
+    get_fully_cancelled_kots,
+    get_reduced_quantities,
+    get_resolved_cancel_kots,
+    is_cancellation_resolved,
+)
+
 # Function to set order status in a KOT document
 @frappe.whitelist(methods=["POST"])
 def serve_kot(name, time=None):
@@ -68,12 +76,7 @@ def _ensure_ready_before_serve(kot_name):
 # role, so confirmation cannot be self-attributed or forged by the caller.
 @frappe.whitelist()
 def confirm_cancel_kot(name):
-    manager_roles = {"URY Manager", "URY Admin", "System Manager"}
-    if not manager_roles.intersection(frappe.get_roles()) and frappe.session.user != "Administrator":
-        frappe.throw(
-            "Only a manager can confirm a cancelled KOT.",
-            frappe.PermissionError,
-        )
+    require_cancel_kot_manager()
 
     # Fetch the KOT document
     try:
@@ -81,6 +84,32 @@ def confirm_cancel_kot(name):
     except frappe.DoesNotExistError:
         frappe.throw(f"URY KOT {name} not found.", frappe.DoesNotExistError)
 
+    require_cancel_kot_access(kot_doc)
+
+    frappe.db.set_value("URY KOT", name, "verified", 1)
+    frappe.db.set_value("URY KOT", name, "verified_by", frappe.session.user)
+
+
+CANCEL_KOT_MANAGER_ROLES = {"URY Manager", "URY Admin", "System Manager"}
+
+
+def is_cancel_kot_manager():
+    return frappe.session.user == "Administrator" or bool(
+        CANCEL_KOT_MANAGER_ROLES.intersection(frappe.get_roles())
+    )
+
+
+def require_cancel_kot_manager():
+    """Clearing a cancel KOT is a control: whoever cut the order must not also
+    be able to make the kitchen's record of it disappear."""
+    if not is_cancel_kot_manager():
+        frappe.throw(
+            _("Only a manager can confirm a cancelled KOT."),
+            frappe.PermissionError,
+        )
+
+
+def require_cancel_kot_access(kot_doc):
     # Document-level permission check
     if not frappe.has_permission("URY KOT", "write", doc=kot_doc):
         frappe.throw(
@@ -102,9 +131,6 @@ def confirm_cancel_kot(name):
             "You do not have permission to modify KOTs from other branches.",
             frappe.PermissionError
         )
-
-    frappe.db.set_value("URY KOT", name, "verified", 1)
-    frappe.db.set_value("URY KOT", name, "verified_by", frappe.session.user)
 
 
 @frappe.whitelist(allow_guest=True)
@@ -161,33 +187,29 @@ def build_dashboard_summary(kot_list):
 
     return list(summary.values())
 
-def _get_cancel_confirmed_original_kots(branch):
-    """Names of KOTs that a verified cancel-KOT references via `original_kot`.
+def _apply_cancellations(kot_jsons):
+    """Show what is left to cook: reduce rows, drop empty rows and empty KOTs.
 
-    `original_kot` is a comma-separated string of KOT names stamped onto the
-    cancel-KOT record at creation time (see `ury_kot_generate.py`), not a
-    link field, so it has to be matched with LIKE and split in Python rather
-    than joined in the query.
+    Cancel KOTs keep their own quantities; they tell the kitchen what changed.
+    A resolved one is dropped even if it was never verified: tickets resolved
+    before resolving also closed them have no button left to clear them.
     """
-    filters = {
-        "type": ["in", ["Cancelled", "Partially cancelled"]],
-        "verified": 1,
-        "docstatus": 1,
-    }
-    if branch:
-        filters["branch"] = branch
+    reduced = get_reduced_quantities(kot.get("invoice") for kot in kot_jsons)
 
-    cancel_rows = frappe.get_all(
-        "URY KOT",
-        fields=["original_kot"],
-        filters=filters,
-    )
-    original_names = set()
-    for row in cancel_rows:
-        if not row.get("original_kot"):
-            continue
-        original_names.update(name.strip() for name in row.get("original_kot").split(",") if name.strip())
-    return original_names
+    visible = []
+    for kot in kot_jsons:
+        items = kot.get("kot_items") or []
+        if kot.get("type") in CANCEL_KOT_TYPES:
+            if is_cancellation_resolved(items):
+                continue
+        else:
+            for item in items:
+                item["quantity"] = reduced.get(item.get("name"), item.get("quantity"))
+            kot["kot_items"] = [item for item in items if reduced.get(item.get("name"), 1) > 0]
+            if items and not kot["kot_items"]:
+                continue
+        visible.append(kot)
+    return visible
 
 
 KOT_DISPLAY_WINDOW_HOURS = 3
@@ -232,18 +254,21 @@ def production_unit_counts(units=None):
     user = frappe.session.user
     if not (user == "Administrator" or "URY Admin" in frappe.get_roles(user)):
         branch = getBranch()
-    cancelled = _get_cancel_confirmed_original_kots(branch)
 
     def count(order_status):
         rows = frappe.get_list(
             "URY KOT",
-            fields=["name", "production"],
+            fields=["name", "production", "invoice", "type"],
             filters=_kot_display_filters(order_status, branch),
             limit_page_length=0,
         )
+        orders = [r for r in rows if r.type not in CANCEL_KOT_TYPES]
+        hidden = get_fully_cancelled_kots(
+            [r.name for r in orders], get_reduced_quantities(r.invoice for r in orders)
+        ) | get_resolved_cancel_kots([r.name for r in rows if r.type in CANCEL_KOT_TYPES])
         out = {}
         for r in rows:
-            if r.name in cancelled or not r.production:
+            if r.name in hidden or not r.production:
                 continue
             out[r.production] = out.get(r.production, 0) + 1
         return out
@@ -295,13 +320,9 @@ def kot_list():
         filters=filters,
         order_by="creation desc",
     )
-    cancelled_original_kots = _get_cancel_confirmed_original_kots(branch)
     production_filters = {}
     KOT = []
     for kot in kotList:
-        if kot.name in cancelled_original_kots:
-            continue
-
         kotdoc = frappe.get_doc("URY KOT", kot.name)
 
         if kotdoc.production:
@@ -320,11 +341,13 @@ def kot_list():
 
         kotjson = json.loads(frappe.as_json(kotdoc))
         KOT.append(kotjson)
+    KOT = _apply_cancellations(KOT)
     _attach_item_states(KOT)
     dashboard = build_dashboard_summary(KOT)
     return {
         "KOT": KOT,
         "Dashboard": dashboard,
+        "can_clear_cancelled": is_cancel_kot_manager(),
         "Branch": branch,
         "kot_alert_time": kot_alert_time,
         "audio_alert": audio_alert,
@@ -392,6 +415,7 @@ def served_kot_list():
         print(invoice,".....................invoice")
         kotjson = json.loads(frappe.as_json(kotdoc))
         KOT.append(kotjson)
+    KOT = _apply_cancellations(KOT)
     _attach_item_states(KOT)
     return {
         "KOT": KOT,

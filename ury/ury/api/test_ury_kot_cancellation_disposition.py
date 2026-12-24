@@ -17,8 +17,10 @@ bench/site. They are written and hand-traced to the same mocking pattern.
 
 from unittest.mock import MagicMock, patch
 
+import frappe
 from frappe.tests.utils import FrappeTestCase
 
+from ury.ury.api import ury_kot_display
 from ury.ury.api.ury_kot_cancellation_service import (
 	ALREADY_RESOLVED,
 	DISPOSITION_PENDING,
@@ -113,6 +115,23 @@ def _new_wastage_doc_recorder():
 		raise AssertionError("doc lookups should be by dict in these tests")
 
 	return _get_doc, created_wastage
+
+
+_access_patchers = [
+	patch(f"{MODULE}.require_cancel_kot_manager"),
+	patch(f"{MODULE}.require_cancel_kot_access"),
+]
+
+
+def setUpModule():
+	"""Who may resolve is covered by TestWhoMayResolve; the rest test the outcome."""
+	for patcher in _access_patchers:
+		patcher.start()
+
+
+def tearDownModule():
+	for patcher in _access_patchers:
+		patcher.stop()
 
 
 class TestReturnToStockDisposition(FrappeTestCase):
@@ -565,3 +584,79 @@ class TestInvalidQtyError(FrappeTestCase):
 			)
 
 		self.assertEqual(result["qty"], 5)
+
+
+class TestCancelKotClosesWhenResolved(FrappeTestCase):
+	"""Resolving the last cancelled row takes the cancel KOT off the display."""
+
+	def _resolve(self, items, kot_type="Partially cancelled"):
+		kot_doc = _mock_kot_doc(items=items)
+		kot_doc.type = kot_type
+		with patch(f"{MODULE}.frappe.db.exists", side_effect=_existence_side_effect()), patch(
+			f"{MODULE}.frappe.get_doc", return_value=kot_doc
+		), patch(f"{MODULE}.frappe.db.get_value", side_effect=_kot_scope_patches()), patch(
+			f"{MODULE}.frappe.db.set_value"
+		) as set_value, patch(f"{MODULE}.frappe.session") as mock_session:
+			mock_session.user = "manager@example.com"
+			result = resolve_cancellation_disposition(
+				"KOT-1", "ROW-1", "return_to_stock", qty=1, actor="someone.else@example.com"
+			)
+		return result, set_value
+
+	def test_last_row_closes_the_ticket_for_the_session_user(self):
+		result, set_value = self._resolve([_mock_kot_item_row(cancelled_qty=1)])
+
+		self.assertTrue(result["kot_closed"])
+		set_value.assert_called_once_with(
+			"URY KOT", "KOT-1", {"verified": 1, "verified_by": "manager@example.com"}
+		)
+
+	def test_ticket_stays_while_another_row_is_pending(self):
+		result, set_value = self._resolve(
+			[_mock_kot_item_row(cancelled_qty=1), _mock_kot_item_row(name="ROW-2", cancelled_qty=2)]
+		)
+
+		self.assertFalse(result["kot_closed"])
+		set_value.assert_not_called()
+
+	def test_normal_order_ticket_is_never_closed(self):
+		result, set_value = self._resolve([_mock_kot_item_row(cancelled_qty=1)], kot_type="New Order")
+
+		self.assertFalse(result["kot_closed"])
+		set_value.assert_not_called()
+
+
+class TestWhoMayResolve(FrappeTestCase):
+	"""Same rule as confirm_cancel_kot: a manager of the KOT's own branch."""
+
+	def _resolve(self, roles, branch="Branch A"):
+		kot_doc = _mock_kot_doc(items=[_mock_kot_item_row(cancelled_qty=1)])
+		kot_doc.type = "Partially cancelled"
+		kot_doc.branch = "Branch A"
+		with patch(f"{MODULE}.require_cancel_kot_manager", ury_kot_display.require_cancel_kot_manager), patch(
+			f"{MODULE}.require_cancel_kot_access", ury_kot_display.require_cancel_kot_access
+		), patch("ury.ury.api.ury_kot_display.getBranch", return_value=branch), patch(
+			f"{MODULE}.frappe.get_roles", return_value=roles
+		), patch(f"{MODULE}.frappe.has_permission", return_value=True), patch(
+			f"{MODULE}.frappe.db.exists", side_effect=_existence_side_effect()
+		), patch(f"{MODULE}.frappe.get_doc", return_value=kot_doc), patch(
+			f"{MODULE}.frappe.db.get_value", side_effect=_kot_scope_patches()
+		), patch(f"{MODULE}.frappe.db.set_value"), patch(f"{MODULE}.frappe.session") as mock_session:
+			mock_session.user = "someone@example.com"
+			try:
+				return resolve_cancellation_disposition("KOT-1", "ROW-1", "return_to_stock", qty=1)
+			finally:
+				self.saved = kot_doc.save.called
+
+	def test_manager_of_the_branch_may_resolve(self):
+		self.assertTrue(self._resolve(["URY Manager"])["kot_closed"])
+
+	def test_cashier_is_refused_and_nothing_is_saved(self):
+		with self.assertRaisesRegex(frappe.PermissionError, "Only a manager"):
+			self._resolve(["URY Cashier", "URY Captain"])
+		self.assertFalse(self.saved)
+
+	def test_manager_of_another_branch_is_refused_and_nothing_is_saved(self):
+		with self.assertRaisesRegex(frappe.PermissionError, "other branches"):
+			self._resolve(["URY Manager"], branch="Branch B")
+		self.assertFalse(self.saved)
