@@ -233,7 +233,7 @@ def _lock_bin_row(item_code, warehouse):
 
 
 _RESERVATION_SUM_SQL = """
-	SELECT name, qty, reservation_group
+	SELECT name, qty, reservation_group, batch_no
 	FROM `tabURY Stock Reservation`
 	WHERE component_item = %(item_code)s
 	  AND warehouse = %(warehouse)s
@@ -415,7 +415,7 @@ def _own_active_rows(item_code, warehouse, company):
 			"company": company,
 			"status": ["in", list(ACTIVE_STATUSES)],
 		},
-		fields=["name", "qty", "reservation_group"],
+		fields=["name", "qty", "reservation_group", "batch_no"],
 	)
 
 
@@ -649,6 +649,32 @@ def get_available_capacity(
 		item_code, warehouse, company, read_committed=read_committed, committed_conn=committed_conn
 	)
 	return bin_projected_qty - reservation_qty
+
+
+def _batch_capacity(item_code, warehouse, company, committed_conn):
+	"""Per-batch capacity for a batch-tracked component, inside the critical section.
+
+	Batch stock is read from the stock ledger on `committed_conn` (latest
+	commit, like the reservation sum), unexpired batches only, first-expiry-first.
+	Active reservations are reconciled the same way as `_active_reservation_qty`
+	and deducted from their own batch; legacy rows without a batch (created
+	before batch tracking) are deducted from the total.
+
+	Returns (usable_batches, available_qty). Sound under the same argument as
+	the item-level check: every batch of this item in this warehouse lives
+	behind the one Bin row this transaction has already locked.
+	"""
+	from ury.ury.api.ury_batch_service import get_usable_batches
+
+	reserved_by_batch = {}
+	unbatched = 0.0
+	for row in _reconciled_active_rows(committed_conn, item_code, warehouse, company):
+		if row.get("batch_no"):
+			reserved_by_batch[row["batch_no"]] = reserved_by_batch.get(row["batch_no"], 0.0) + flt(row.get("qty"))
+		else:
+			unbatched += flt(row.get("qty"))
+	usable = get_usable_batches(item_code, warehouse, reserved_by_batch, conn=committed_conn)
+	return usable, sum(flt(r.qty) for r in usable) - unbatched
 
 
 # ---------------------------------------------------------------------------
@@ -1004,6 +1030,11 @@ def create_reservation(
 		components,
 		key=lambda c: (c["component_item"], c.get("warehouse") or warehouse),
 	)
+	# Resolved before any lock is taken: no DB reads belong inside the
+	# critical section beyond the capacity reads themselves.
+	from ury.ury.api.ury_batch_service import allocate_fefo, is_batch_tracked
+
+	batch_tracked = {c["component_item"]: is_batch_tracked(c["component_item"]) for c in components_sorted}
 
 	# Step 1: lock every distinct (component_item, warehouse) Bin row, in a stable sorted
 	# order, before reading/deciding anything (avoids lock-order deadlocks
@@ -1051,14 +1082,24 @@ def create_reservation(
 		for component in components_sorted:
 			comp_wh = component.get("warehouse") or warehouse
 			locked_bin = locked_bins.get((component["component_item"], comp_wh)) or locked_bins.get(component["component_item"])
-			available = get_available_capacity(
-				component["component_item"],
-				comp_wh,
-				company,
-				locked_bin=locked_bin,
-				read_committed=True,
-				committed_conn=committed_conn,
-			)
+			if batch_tracked.get(component["component_item"]):
+				# Batch-tracked: capacity is unexpired batch stock (incoming
+				# projected quantity has no batch yet and cannot be reserved),
+				# allocated first-expiry-first. Track sa-batch-production-release-1.
+				usable_batches, available = _batch_capacity(
+					component["component_item"], comp_wh, company, committed_conn
+				)
+				if component["qty"] - available <= QTY_TOLERANCE:
+					component["batch_allocations"] = allocate_fefo(usable_batches, component["qty"])[0]
+			else:
+				available = get_available_capacity(
+					component["component_item"],
+					comp_wh,
+					company,
+					locked_bin=locked_bin,
+					read_committed=True,
+					committed_conn=committed_conn,
+				)
 			# Compare with a tolerance rather than a bare `>`. Component
 			# quantities are products of BOM per-unit rates (e.g. 0.1) and
 			# `available` is a Bin quantity minus an accumulated sum of many such
@@ -1189,34 +1230,39 @@ def create_reservation(
 	for component in components_sorted:
 		comp_wh = component.get("warehouse") or warehouse
 		comp_policy = component.get("policy") or policy
-		doc = frappe.get_doc(
-			{
-				"doctype": RESERVATION_DOCTYPE,
-				"reservation_group": reservation_group,
-				"order_ref": order_ref,
-				"policy": comp_policy,
-				"status": RESERVED,
-				"branch": branch,
-				"company": company,
-				"warehouse": comp_wh,
-				"top_level_item": item_code,
-				"component_item": component["component_item"],
-				"qty": component["qty"],
-				"expires_at": expires_at,
-				"actor": actor,
-			}
-		)
-		row_frozen_context = dict(frozen_context)
-		row_frozen_context["production_policy"] = comp_policy
-		row_frozen_context["policy"] = comp_policy
-		row_frozen_context["warehouse"] = comp_wh
-		row_frozen_context["component_item"] = component["component_item"]
-		row_frozen_context["qty"] = component["qty"]
-		append_audit(doc, actor, event="create", frozen_context=row_frozen_context)
-		doc.insert(ignore_permissions=False)
-		created_names.append(doc.name)
-		if use_batch:
-			batch.own_inserted.add(doc.name)
+		# Batch-tracked components get one row per allocated batch; others one row.
+		allocations = component.get("batch_allocations") or [{"batch_no": None, "qty": component["qty"]}]
+		for allocation in allocations:
+			doc = frappe.get_doc(
+				{
+					"doctype": RESERVATION_DOCTYPE,
+					"reservation_group": reservation_group,
+					"order_ref": order_ref,
+					"policy": comp_policy,
+					"status": RESERVED,
+					"branch": branch,
+					"company": company,
+					"warehouse": comp_wh,
+					"top_level_item": item_code,
+					"component_item": component["component_item"],
+					"batch_no": allocation["batch_no"],
+					"qty": allocation["qty"],
+					"expires_at": expires_at,
+					"actor": actor,
+				}
+			)
+			row_frozen_context = dict(frozen_context)
+			row_frozen_context["production_policy"] = comp_policy
+			row_frozen_context["policy"] = comp_policy
+			row_frozen_context["warehouse"] = comp_wh
+			row_frozen_context["component_item"] = component["component_item"]
+			row_frozen_context["qty"] = allocation["qty"]
+			row_frozen_context["batch_no"] = allocation["batch_no"]
+			append_audit(doc, actor, event="create", frozen_context=row_frozen_context)
+			doc.insert(ignore_permissions=False)
+			created_names.append(doc.name)
+			if use_batch:
+				batch.own_inserted.add(doc.name)
 
 	# Emit realtime events (component stock event + menu availability update) for each
 	# distinct component_item affected. `publish_component_stock_change` is

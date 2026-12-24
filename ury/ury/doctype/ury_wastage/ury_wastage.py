@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt, get_datetime, now_datetime
 from ury.ury.api.ury_stock_check import get_available_stock
@@ -20,6 +21,7 @@ class URYWastage(Document):
         self.total_cost = self.get_total_cost()
         # A rejected record moves no stock, and older drafts have no warehouse.
         if getattr(self, "status", None) != "Rejected":
+            self.validate_batch_rows()
             self.validate_item_stock()
         if not getattr(self, "docstatus", 0):
             self.set_datetime()
@@ -66,7 +68,7 @@ class URYWastage(Document):
         self.validate_item_stock()
         # Captured before the POS Profile override below can set edit_posting_date.
         manual_edit = bool(getattr(self, "edit_posting_date", 0))
-        if not manual_edit and getattr(self, "wastage_source", None) != "KOT Cancellation":
+        if not manual_edit and getattr(self, "wastage_source", None) not in ("KOT Cancellation", "Batch Expiry"):
             if frappe.db.has_column("POS Profile", "custom_enable_opening_date"):
                 enable_opening_date = frappe.get_value("POS Profile", {"branch": self.branch}, "custom_enable_opening_date")
                 if enable_opening_date:
@@ -81,6 +83,35 @@ class URYWastage(Document):
                         self.edit_posting_date = 1
                         self.posting_date = opening_date
                         self.posting_time = wastage_time
+
+    def validate_batch_rows(self):
+        """A row naming a batch must name a batch of that item with enough stock in
+        the wastage warehouse. Expired batches are allowed: writing them off is the
+        point (track sa-batch-production-release-1)."""
+        if not self.warehouse:
+            return
+        from ury.ury.api.ury_batch_service import get_batch_balances
+
+        for item in self.items:
+            batch_no = getattr(item, "batch_no", None)
+            if not batch_no:
+                continue
+            if frappe.db.get_value("Batch", batch_no, "item") != item.item_code:
+                frappe.throw(
+                    _("Row {0}: Batch {1} does not belong to item {2}").format(item.idx, batch_no, item.item_code)
+                )
+            available = sum(
+                flt(row.qty)
+                for row in get_batch_balances(item.item_code, self.warehouse, include_expired=True)
+                if row.batch_no == batch_no
+            )
+            if flt(item.qty) - available > 1e-6:
+                frappe.throw(
+                    _("Row {0}: Batch {1} has {2} in {3}; cannot waste {4}").format(
+                        item.idx, batch_no, available, self.warehouse, item.qty
+                    ),
+                    title=_("Insufficient Batch Stock"),
+                )
 
     def validate_item_stock(self):
         allow_negative_stock = frappe.db.get_single_value("Stock Settings", "allow_negative_stock")
@@ -144,20 +175,23 @@ class URYWastage(Document):
             stock_entry.from_bom = 0
             
             for item in items:
-                stock_entry.append(
-                    "items",
-                    {
-                        "item_code": item["item_code"],
-                        "qty": item["qty"],
-                        "uom": item.get("uom"),
-                        "s_warehouse": self.warehouse,
-                        "cost_center": item["cost_center"],
-                        "expense_account": item["expense_account"],
-                        "basic_rate": item["rate"],
-                        "allow_zero_valuation_rate": 1,
-                        "set_basic_rate_manually": 1,
-                    },
-                )
+                row = {
+                    "item_code": item["item_code"],
+                    "qty": item["qty"],
+                    "uom": item.get("uom"),
+                    "s_warehouse": self.warehouse,
+                    "cost_center": item["cost_center"],
+                    "expense_account": item["expense_account"],
+                    "basic_rate": item["rate"],
+                    "allow_zero_valuation_rate": 1,
+                    "set_basic_rate_manually": 1,
+                }
+                if item.get("batch_no"):
+                    # Issue exactly this batch. Without it ERPNext auto-picks, and
+                    # auto-pick skips expired batches, so an expiry write-off would
+                    # consume fresh stock instead.
+                    row.update({"batch_no": item["batch_no"], "use_serial_batch_fields": 1})
+                stock_entry.append("items", row)
             # This wastage was permission-checked; a URY Manager may use every warehouse.
             stock_entry.insert(ignore_permissions=records_every_warehouse())
             return stock_entry
@@ -226,7 +260,8 @@ class URYWastage(Document):
                         self.posting_time,
                     )
                     items_json = self.get_item_json(
-                        item.item_code, item.qty, getattr(item, "uom", ""), cost_center, account, item_cost
+                        item.item_code, item.qty, getattr(item, "uom", ""), cost_center, account, item_cost,
+                        batch_no=getattr(item, "batch_no", None),
                     )
                     wastageItems.append(items_json)
 
@@ -237,14 +272,15 @@ class URYWastage(Document):
     def get_total_cost(self):
         return sum(flt(getattr(item, "amount", 0)) for item in self.items)
 
-    def get_item_json(self, item_code, qty, uom, cost_center, account, rate):
+    def get_item_json(self, item_code, qty, uom, cost_center, account, rate, batch_no=None):
         return {
             "item_code": item_code,
             "qty": qty,
             "uom": uom,
             "cost_center": cost_center,
             "expense_account": account,
-            "rate": rate
+            "rate": rate,
+            "batch_no": batch_no,
         }
 
     def cancel_stock_entry(self, name):

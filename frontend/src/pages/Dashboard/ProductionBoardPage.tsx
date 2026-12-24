@@ -14,11 +14,23 @@ import {
   Spinner,
   showToast,
 } from '@ury/ui';
-import { chefProductionService, type ChefDepartment, type ChefQueueResponse } from '../../services/chefProduction';
+import {
+  chefProductionService,
+  type ChefBlock,
+  type ChefDepartment,
+  type ChefPlanPayload,
+  type ChefQueueResponse,
+} from '../../services/chefProduction';
 import { PREPARE_POLL_INTERVAL_MS, describeApiError, describeBlocker } from '../../components/production/productionStatus';
 import { useBranchContext } from '../../context/BranchContext';
 import { DepartmentPlanCard } from '../../components/production-board/DepartmentPlanCard';
 import { RawMaterialsDialog } from '../../components/production-board/RawMaterialsDialog';
+import { BlockPanel } from '../../components/production-board/BlockPanel';
+import { ReleaseOverrideDialog } from '../../components/production-board/ReleaseOverrideDialog';
+import {
+  blockSubmitBlockedReason,
+  selectedBlockOf,
+} from '../../components/production-board/blocks';
 import { formatQty } from '../../components/production-board/format';
 import { __ } from '../../i18n';
 
@@ -26,7 +38,7 @@ const todayIso = () => format(new Date(), 'yyyy-MM-dd');
 
 const PERMISSION_MESSAGE = "You don't have permission to act on this department's production.";
 
-type BusyAction = 'save' | 'submit' | 'prepare';
+type BusyAction = 'save' | 'submit' | 'prepare' | 'refresh';
 
 /**
  * Production Board (track sa-chef-ui-production-queue).
@@ -48,7 +60,11 @@ export default function ProductionBoardPage() {
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState<{ department: string; action: BusyAction } | null>(null);
   const [rawMaterials, setRawMaterials] = useState<{ plan: string; department: string } | null>(null);
-  const [confirm, setConfirm] = useState<{ department: ChefDepartment; action: 'submit' | 'prepare' } | null>(null);
+  const [confirm, setConfirm] = useState<{ department: ChefPlanPayload; action: 'submit' | 'prepare' } | null>(null);
+  // Selected block tab per block department, keyed by department name.
+  const [blockSelection, setBlockSelection] = useState<Record<string, string>>({});
+  // Block being submitted ahead of its release time; null when the dialog is closed.
+  const [override, setOverride] = useState<ChefBlock | null>(null);
   const cardRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   const load = useCallback(
@@ -96,11 +112,38 @@ export default function ProductionBoardPage() {
     }
   };
 
-  const saveQuantities = (dept: ChefDepartment, rows: Array<{ row_name: string | null; item_code: string; production_qty: number }>) =>
-    runAction(dept.department, 'save', async () => {
-      await chefProductionService.updateProductionQuantities(dept.production_plan!, rows);
+  const saveQuantities = (plan: ChefPlanPayload, rows: Array<{ row_name: string | null; item_code: string; production_qty: number }>) =>
+    runAction(plan.department, 'save', async () => {
+      const result = await chefProductionService.updateProductionQuantities(plan.production_plan!, rows);
       showToast.success(__('Production quantities saved.'));
+      // Batch-rule warnings are advisory; the save already happened.
+      if (result.warnings?.length) showToast.warning(result.warnings.join('\n'));
     });
+
+  const refreshBlock = (block: ChefBlock) =>
+    runAction(block.department, 'refresh', async () => {
+      await chefProductionService.refreshBlockPlan(block.production_plan!);
+      showToast.success(__('Block quantities refreshed.'));
+    });
+
+  // A block that is not releasable yet goes through the override dialog; the rest submit as usual.
+  const submitPlan = (plan: ChefPlanPayload, block: ChefBlock | null) => {
+    if (block && !block.releasable) {
+      setOverride(block);
+      return;
+    }
+    setConfirm({ department: plan, action: 'submit' });
+  };
+
+  const submitWithOverride = async (reason: string) => {
+    if (!override) return;
+    const block = override;
+    const submitted = await runAction(block.department, 'submit', async () => {
+      await chefProductionService.submitProductionPlan(block.production_plan!, reason);
+      showToast.success(__('Production Plan submitted.'));
+    });
+    if (submitted) setOverride(null);
+  };
 
   const confirmAction = async () => {
     if (!confirm) return;
@@ -138,6 +181,47 @@ export default function ProductionBoardPage() {
   const jumpTo = (department: string) => {
     setCollapsed((current) => ({ ...current, [department]: false }));
     cardRefs.current[department]?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  // A block department shows its selected block as the card payload; a plain
+  // department renders exactly as before (`block` is null).
+  const renderDepartment = (dept: ChefDepartment) => {
+    const block = selectedBlockOf(dept, blockSelection[dept.department]);
+    const plan: ChefPlanPayload = block ?? dept;
+    const refreshing = busy?.department === dept.department && busy.action === 'refresh';
+    return (
+      <DepartmentPlanCard
+        key={dept.department}
+        department={plan}
+        blockPanel={
+          block && (
+            <BlockPanel
+              blocks={dept.blocks}
+              selected={block}
+              refreshing={refreshing}
+              onSelect={(productionBlock) =>
+                setBlockSelection((current) => ({ ...current, [dept.department]: productionBlock }))
+              }
+              onRefresh={() => refreshBlock(block)}
+            />
+          )
+        }
+        submitBlockedReason={block ? blockSubmitBlockedReason(block) : undefined}
+        planDate={planDate}
+        collapsed={Boolean(collapsed[dept.department])}
+        busyAction={busy?.department === dept.department ? busy.action : null}
+        registerRef={(el) => {
+          cardRefs.current[dept.department] = el;
+        }}
+        onToggle={() => setCollapsed((current) => ({ ...current, [dept.department]: !current[dept.department] }))}
+        onOpenRawMaterials={() =>
+          plan.production_plan && setRawMaterials({ plan: plan.production_plan, department: dept.department })
+        }
+        onSaveQuantities={(rows) => saveQuantities(plan, rows)}
+        onSubmit={() => submitPlan(plan, block)}
+        onPrepare={() => setConfirm({ department: plan, action: 'prepare' })}
+      />
+    );
   };
 
   const renderBody = () => {
@@ -196,25 +280,7 @@ export default function ProductionBoardPage() {
           </div>
         )}
         <div className="space-y-5">
-          {departments.map((dept) => (
-            <DepartmentPlanCard
-              key={dept.department}
-              department={dept}
-              planDate={planDate}
-              collapsed={Boolean(collapsed[dept.department])}
-              busyAction={busy?.department === dept.department ? busy.action : null}
-              registerRef={(el) => {
-                cardRefs.current[dept.department] = el;
-              }}
-              onToggle={() => setCollapsed((current) => ({ ...current, [dept.department]: !current[dept.department] }))}
-              onOpenRawMaterials={() =>
-                dept.production_plan && setRawMaterials({ plan: dept.production_plan, department: dept.department })
-              }
-              onSaveQuantities={(rows) => saveQuantities(dept, rows)}
-              onSubmit={() => setConfirm({ department: dept, action: 'submit' })}
-              onPrepare={() => setConfirm({ department: dept, action: 'prepare' })}
-            />
-          ))}
+          {departments.map((dept) => renderDepartment(dept))}
         </div>
       </>
     );
@@ -324,6 +390,13 @@ export default function ProductionBoardPage() {
         loadingLabel={confirm?.action === 'submit' ? __('Submitting…') : __('Preparing…')}
         isSubmitting={busy !== null && confirm !== null && busy.department === confirm.department.department}
         onConfirm={confirmAction}
+      />
+
+      <ReleaseOverrideDialog
+        block={override}
+        busy={busy !== null && override !== null && busy.department === override.department}
+        onCancel={() => setOverride(null)}
+        onConfirm={submitWithOverride}
       />
     </>
   );

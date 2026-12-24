@@ -27,6 +27,41 @@ export interface ChefQueueItem {
   last_weekday_qty: number | null;
   last_weekday_date: string | null;
   produced_qty: number | null;
+  /** Server sizing for the quantity; null when the item has none. */
+  sizing: ChefSizing | null;
+}
+
+/** How the suggested quantity was derived (batch-rounded, minimum applied). */
+export interface ChefSizing {
+  suggested_qty: number;
+  block_demand: number;
+  carried_shortfall: number;
+  usable_stock: number;
+  net_qty: number;
+  rounded_qty: number;
+  /** 1 when the batch minimum raised the quantity. */
+  minimum_applied: number;
+}
+
+/** A department Production Plan payload. A block payload has the same keys. */
+export type ChefPlanPayload = Omit<ChefDepartment, 'blocks'>;
+
+/** One production time block of a block department (sequence order). */
+export interface ChefBlock extends ChefPlanPayload {
+  production_block: string;
+  block_name: string;
+  /** "HH:MM" */
+  due_time: string;
+  sequence: number;
+  /** ISO datetime; shown in local time. */
+  release_at: string;
+  releasable: boolean;
+  /** Server-translated reasons the block cannot be submitted yet. Empty when releasable. */
+  release_reasons: string[];
+  /** True until the block plan is refreshed at its release time. */
+  indicative: boolean;
+  refreshed_at: string | null;
+  override_reason: string | null;
 }
 
 export interface ChefDepartment {
@@ -44,6 +79,8 @@ export interface ChefDepartment {
   blockers: ProductionBlockerLike[];
   totals: { items: number; planned_qty: number; production_qty: number };
   items: ChefQueueItem[];
+  /** Block payloads in sequence order; empty for a plain department. */
+  blocks: ChefBlock[];
 }
 
 export interface ChefQueueResponse {
@@ -92,6 +129,20 @@ export interface PrepareResult {
   blockers?: ProductionBlockerLike[];
 }
 
+export interface BlockRefreshResult {
+  production_plan: string;
+  rows: unknown[];
+  release: { releasable: boolean; reasons: string[]; release_at: string };
+}
+
+/** Read-only per-block split of a Sales Plan (get_sales_plan_block_preview). */
+export interface SalesPlanBlockPreview {
+  departments: Record<string, Array<{ production_block: string; block_name: string; due_time: string }>>;
+  items: Record<string, Array<{ production_block: string; qty: number }>>;
+}
+
+const PREVIEW_API = 'ury.ury.api.ury_production_block_preview';
+
 const unwrap = <T,>(res: unknown): T => ((res as { message?: T })?.message ?? res) as T;
 
 export const chefProductionService = {
@@ -113,19 +164,38 @@ export const chefProductionService = {
   async updateProductionQuantities(
     productionPlan: string,
     rows: Array<{ row_name: string | null; item_code: string; production_qty: number }>,
-  ): Promise<{ production_plan: string; changed: number }> {
-    const res = await call.post<{ production_plan: string; changed: number }>(
+  ): Promise<{ production_plan: string; changed: number; warnings: string[] }> {
+    const res = await call.post<{ production_plan: string; changed: number; warnings: string[] }>(
       `${API}.update_production_quantities`,
       { production_plan: productionPlan, rows: JSON.stringify(rows) },
     );
     return unwrap(res);
   },
 
-  async submitProductionPlan(productionPlan: string): Promise<{ production_plan: string; docstatus: number }> {
+  /** `overrideReason` releases a block plan before its release time; the server requires it then. */
+  async submitProductionPlan(
+    productionPlan: string,
+    overrideReason?: string,
+  ): Promise<{ production_plan: string; docstatus: number }> {
     const res = await call.post<{ production_plan: string; docstatus: number }>(`${API}.submit_production_plan`, {
       production_plan: productionPlan,
+      ...(overrideReason ? { override_reason: overrideReason } : {}),
     });
     return unwrap(res);
+  },
+
+  async refreshBlockPlan(productionPlan: string): Promise<BlockRefreshResult> {
+    const res = await call.post<BlockRefreshResult>(`${API}.refresh_block_production_plan`, {
+      production_plan: productionPlan,
+    });
+    return unwrap<BlockRefreshResult>(res);
+  },
+
+  async getSalesPlanBlockPreview(salesPlan: string): Promise<SalesPlanBlockPreview> {
+    const res = await call.get<SalesPlanBlockPreview>(`${PREVIEW_API}.get_sales_plan_block_preview`, {
+      sales_plan: salesPlan,
+    });
+    return unwrap<SalesPlanBlockPreview>(res);
   },
 
   async prepareDepartmentProduction(productionPlan: string): Promise<PrepareResult> {

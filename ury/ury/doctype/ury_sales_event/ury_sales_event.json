@@ -1,0 +1,161 @@
+{
+	"actions": [],
+	"autoname": "SE-.YYYY.-.#####",
+	"creation": "2026-12-21 12:00:00.000000",
+	"doctype": "DocType",
+	"engine": "InnoDB",
+	"field_order": [
+		"branch",
+		"event_type",
+		"column_break_1",
+		"from_date",
+		"to_date",
+		"forecast_section",
+		"history_treatment",
+		"forecast_adjustment_percent",
+		"recorded_after_event",
+		"reference_section",
+		"reference_doctype",
+		"reference_name",
+		"notes"
+	],
+	"fields": [
+		{
+			"fieldname": "branch",
+			"fieldtype": "Link",
+			"label": "Branch",
+			"options": "Branch",
+			"reqd": 1,
+			"in_list_view": 1,
+			"in_standard_filter": 1
+		},
+		{
+			"fieldname": "event_type",
+			"fieldtype": "Select",
+			"label": "Event Type",
+			"options": "Public Holiday\nLocal Holiday\nFestival\nLocal Event\nPlanned Promotion\nUnplanned Promotion\nPrivate Event / Catering\nExpected High Sales\nExpected Low Sales (Dip)\nOther",
+			"reqd": 1,
+			"in_list_view": 1,
+			"in_standard_filter": 1
+		},
+		{
+			"fieldname": "column_break_1",
+			"fieldtype": "Column Break"
+		},
+		{
+			"fieldname": "from_date",
+			"fieldtype": "Date",
+			"label": "From Date",
+			"reqd": 1,
+			"in_list_view": 1,
+			"in_standard_filter": 1
+		},
+		{
+			"fieldname": "to_date",
+			"fieldtype": "Date",
+			"label": "To Date",
+			"in_list_view": 1,
+			"description": "Defaults to From Date"
+		},
+		{
+			"fieldname": "forecast_section",
+			"fieldtype": "Section Break",
+			"label": "Forecast"
+		},
+		{
+			"fieldname": "history_treatment",
+			"fieldtype": "Select",
+			"label": "History Treatment",
+			"options": "Exclude from normal-day history\nKeep in history",
+			"default": "Exclude from normal-day history",
+			"description": "Excluded days are replaced by an earlier same weekday in Sales Plan history."
+		},
+		{
+			"fieldname": "forecast_adjustment_percent",
+			"fieldtype": "Float",
+			"label": "Forecast Adjustment (%)",
+			"depends_on": "eval:doc.event_type=='Expected Low Sales (Dip)'",
+			"description": "Applied when the plan date falls in this event. Negative lowers the suggestion (for example -20 for a low sales day). 0 uses the default reduction from URY Production Settings for low sales days."
+		},
+		{
+			"fieldname": "recorded_after_event",
+			"fieldtype": "Check",
+			"label": "Recorded After Event",
+			"read_only": 1
+		},
+		{
+			"fieldname": "reference_section",
+			"fieldtype": "Section Break",
+			"label": "Reference",
+			"collapsible": 1
+		},
+		{
+			"fieldname": "reference_doctype",
+			"fieldtype": "Link",
+			"label": "Reference Type",
+			"options": "DocType"
+		},
+		{
+			"fieldname": "reference_name",
+			"fieldtype": "Dynamic Link",
+			"label": "Reference Name",
+			"options": "reference_doctype"
+		},
+		{
+			"fieldname": "notes",
+			"fieldtype": "Small Text",
+			"label": "Notes"
+		}
+	],
+	"is_submittable": 0,
+	"modified": "2026-12-22 12:00:00.000000",
+	"module": "URY",
+	"name": "URY Sales Event",
+	"naming_rule": "Expression (old style)",
+	"owner": "Administrator",
+	"permissions": [
+		{
+			"role": "System Manager",
+			"read": 1,
+			"write": 1,
+			"create": 1,
+			"delete": 1,
+			"report": 1,
+			"export": 1,
+			"print": 1,
+			"email": 1,
+			"share": 1
+		},
+		{
+			"role": "URY Manager",
+			"read": 1,
+			"write": 1,
+			"create": 1,
+			"delete": 1,
+			"report": 1,
+			"export": 1,
+			"print": 1,
+			"email": 1,
+			"share": 1
+		},
+		{
+			"role": "Production Manager",
+			"read": 1,
+			"report": 1,
+			"print": 1
+		},
+		{
+			"role": "URY Admin",
+			"create": 1,
+			"read": 1,
+			"report": 1,
+			"write": 1
+		}
+	],
+	"search_fields": "branch,event_type,from_date",
+	"show_title_field_in_link": 0,
+	"sort_field": "from_date",
+	"sort_order": "DESC",
+	"title_field": "event_type",
+	"track_changes": 1
+}

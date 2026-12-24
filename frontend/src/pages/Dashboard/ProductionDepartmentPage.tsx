@@ -6,6 +6,7 @@ import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { dashboardService } from '../../services/dashboard';
 import { call } from '@ury/core';
 import SideDrawer from '../../components/layout/SideDrawer';
+import { ProductionBlocksEditor } from '../../components/production/ProductionBlocksEditor';
 import { __ } from '../../i18n';
 
 interface ProductionDepartmentRecord {
@@ -343,6 +344,13 @@ export const ProductionDepartmentPage: React.FC = () => {
             </Button>
           </div>
         </form>
+
+        {/* Outside the department form: the block add row must not submit it. */}
+        {editingDepartment && (
+          <div className="mt-6 pt-6 border-t border-border">
+            <ProductionBlocksEditor key={editingDepartment.name} department={editingDepartment.name} />
+          </div>
+        )}
       </SideDrawer>
     </Page>
   );

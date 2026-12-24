@@ -45,10 +45,9 @@ fixtures it created itself.
 
 Every fixture below is created fresh, with a random suffix, inside each test
 class's own ``setUpClass``/``setUp`` -- never touching the shared
-``Demo Branch`` / ``Demo Kitchen Department`` demo data beyond *reading* it
-(so tests cannot corrupt or depend on another test run's leftovers), except
-where reuse is explicitly called out as safe (e.g. reading, never writing,
-``URY Production Settings.store_warehouse``).
+demo data. The Company, Branch, cost center and warehouses come from
+``ensure_test_company`` (``_Test URY PP`` family) and are never assumed to
+pre-exist (so tests cannot corrupt or depend on another test run's leftovers).
 
 Per PLAN.md's own Wave 0 note: the Store Warehouse and every Department
 Warehouse created here are distinct, correctly-oriented Warehouse records
@@ -103,12 +102,65 @@ from ury.ury.api.ury_prepare_production import (
 )
 from ury.ury.api.ury_sales_plan import advance_plan_to_approved, transition_sales_plan
 from ury.ury.api.ury_sales_plan_auto_production_plan import create_production_plans_on_lock
+from ury.ury.tests.factories import make_branch
 
 
-COMPANY = "URY"
-BRANCH = "Demo Branch"
-COST_CENTER = "Main - U"
-STORE_WAREHOUSE = "Stores - U"  # URY Production Settings.store_warehouse on ury.localhost
+# Test-owned Company, created by ``ensure_test_company`` when missing. Every
+# name below derives from the abbreviation, so the module never depends on a
+# pre-existing "URY" company or on the ``Demo Branch`` demo data.
+COMPANY = "_Test URY PP"
+COMPANY_ABBR = "_TUPP"
+BRANCH = "_Test URY PP Branch"
+MENU = "_Test URY PP Menu"  # active menu of BRANCH; planning requires items on it
+COST_CENTER = f"Main - {COMPANY_ABBR}"
+STORE_WAREHOUSE = f"Stores - {COMPANY_ABBR}"
+
+
+def ensure_test_company():
+	"""Create the test Company and its Branch when missing (idempotent).
+
+	ERPNext's ``Company.on_update`` creates the Stores/Work In Progress/
+	Finished Goods warehouses and the ``Main - <abbr>`` cost center, so only
+	the Company and the Branch need explicit inserts.
+	"""
+	if not frappe.db.exists("Company", COMPANY):
+		frappe.get_doc(
+			{
+				"doctype": "Company",
+				"company_name": COMPANY,
+				"abbr": COMPANY_ABBR,
+				"default_currency": "INR",
+				"country": "India",
+			}
+		).insert(ignore_permissions=True)
+	make_branch(branch=BRANCH, company=COMPANY, user=[{"user": "Administrator"}])
+	ensure_test_menu()
+
+
+def ensure_test_menu():
+	"""Get-or-create the enabled URY Menu of the test branch (idempotent).
+
+	Sales Plan validation rejects items that are not on the branch's active
+	menu, so every fixture item is added through ``_put_on_test_menu``.
+	"""
+	if not frappe.db.exists("URY Menu", MENU):
+		frappe.get_doc(
+			{"doctype": "URY Menu", "name": MENU, "enabled": 1, "branch": BRANCH, "items": []}
+		).insert(ignore_permissions=True, ignore_mandatory=True)
+
+
+def _put_on_test_menu(item_code):
+	ensure_test_menu()
+	menu = frappe.get_doc("URY Menu", MENU)
+	# Rows can outlive their Item: a class that commits (TestFullHappyPathEndToEnd)
+	# keeps menu rows whose Items were later rolled back, and the menu's link
+	# validation would then refuse every save. Drop those rows first.
+	menu.items = [row for row in menu.items if frappe.db.exists("Item", row.item)]
+	if any(row.item == item_code for row in menu.items):
+		menu.save(ignore_permissions=True)
+		return
+	menu.append("items", {"item": item_code, "item_name": item_code, "rate": 120})
+	menu.save(ignore_permissions=True)
 
 
 # ---------------------------------------------------------------------------
@@ -132,6 +184,7 @@ def make_item(item_code, stock_uom="Kg", item_group="Products"):
 				"is_stock_item": 1,
 			}
 		).insert(ignore_permissions=True)
+	_put_on_test_menu(item_code)
 	return item_code
 
 
@@ -353,6 +406,7 @@ class TestTargetCompilerRealRecords(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		ensure_test_company()
 		cls.suffix = _uniq("AGT10A")
 		cls.warehouse = make_warehouse(f"{cls.suffix} Dept WH")
 		cls.department = make_department(f"{cls.suffix} Dept", cls.warehouse)
@@ -376,7 +430,7 @@ class TestTargetCompilerRealRecords(FrappeTestCase):
 
 		cls.finished = make_item(f"{cls.suffix}-FINISHED")
 		cls.finished_bom = make_bom(cls.finished, [(cls.assembly, 4, "Kg", cls.assembly_bom)])
-		make_config(cls.finished, cls.department, cls.unit, None, policy="MADE_TO_ORDER")
+		make_config(cls.finished, cls.department, cls.unit, cls.finished_bom, policy="MADE_TO_ORDER")
 
 		# A second department for the cross-department blocker (scenario 14).
 		cls.other_warehouse = make_warehouse(f"{cls.suffix} Other WH")
@@ -388,7 +442,7 @@ class TestTargetCompilerRealRecords(FrappeTestCase):
 
 		cls.cross_finished = make_item(f"{cls.suffix}-CROSSHOST")
 		cls.cross_finished_bom = make_bom(cls.cross_finished, [(cls.cross_item, 1, "Kg", cls.cross_bom)])
-		make_config(cls.cross_finished, cls.department, cls.unit, None, policy="MADE_TO_ORDER")
+		make_config(cls.cross_finished, cls.department, cls.unit, cls.cross_finished_bom, policy="MADE_TO_ORDER")
 
 		# EXTERNAL_RECEIPT target (scenario 19). A BOM is still pinned on
 		# the snapshot row (the compiler requires every PRE_PRODUCED row to
@@ -427,7 +481,14 @@ class TestTargetCompilerRealRecords(FrappeTestCase):
 		self.assertEqual(blockers, [])
 		bucket = departments[self.department]
 		by_item = {t["item_code"]: t for t in bucket["targets"]}
-		self.assertNotIn(self.finished, by_item)
+		# An MTO row is itself a target (D-MTO-PO-ITEM, already on
+		# version-16): it gets a Production Plan Item row so ERPNext's
+		# mandatory po_items is satisfied, but `skip_work_order` keeps a Work
+		# Order from ever being built for it, so it is still never produced
+		# in advance.
+		self.assertIn(self.finished, by_item)
+		self.assertTrue(by_item[self.finished]["skip_work_order"])
+		self.assertFalse(by_item[self.assembly]["skip_work_order"])
 		self.assertIn(self.assembly, by_item)
 		# finished_bom: 4 Kg BASE per FINISHED, needed_qty 5 -> 20 Kg.
 		self.assertEqual(flt(by_item[self.assembly]["required_qty"]), 20.0)
@@ -476,8 +537,17 @@ class TestTargetCompilerRealRecords(FrappeTestCase):
 		# target -- traversal passes straight through it as an unstocked
 		# intermediate (it has a BOM) down to Masala/Rice/deep BOM raw
 		# materials, none of which are targets either.
-		self.assertEqual(departments, {})
+		# The MTO row itself is still a (no-Work-Order) target in the
+		# department named on the row, but nothing beneath it is: no
+		# assembly, deep assembly or raw material becomes a target.
 		self.assertEqual(blockers, [])
+		targets = [t for bucket in departments.values() for t in bucket["targets"]]
+		self.assertEqual([t["item_code"] for t in targets], [self.finished])
+		self.assertTrue(targets[0]["skip_work_order"])
+		# Traversal reads straight through the unconfigured assembly to the raws.
+		self.assertEqual(
+			{c["item_code"] for c in targets[0]["raw_material_vector"]}, {self.masala, self.rice}
+		)
 
 	def test_cross_department_dependency_produces_blocker_not_target(self):
 		"""Scenario 14 (D7): an MTO parent in one department consuming a
@@ -562,6 +632,7 @@ class TestProductionPlanCreationRealRecords(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		ensure_test_company()
 		cls.suffix = _uniq("AGT10B")
 		cls.warehouse = make_warehouse(f"{cls.suffix} Dept WH")
 		cls.department = make_department(f"{cls.suffix} Dept", cls.warehouse)
@@ -626,6 +697,7 @@ class TestSalesPlanLockCreatesProductionPlans(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		ensure_test_company()
 		cls.suffix = _uniq("AGT10C")
 		cls.warehouse = make_warehouse(f"{cls.suffix} Dept WH")
 		cls.department = make_department(f"{cls.suffix} Dept", cls.warehouse)
@@ -718,6 +790,11 @@ class TestReadinessAndTransferRealStock(FrappeTestCase):
 	module: department A's Department Warehouse already held leftover raw
 	material from an earlier test method in this same class, so its own
 	``department_shortage`` read as zero and nothing needed transferring)."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		ensure_test_company()
 
 	def setUp(self):
 		frappe.set_user("Administrator")
@@ -836,6 +913,7 @@ class TestWorkOrderExecutionRealRecords(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		ensure_test_company()
 		cls.suffix = _uniq("AGT10E")
 		cls.warehouse = make_warehouse(f"{cls.suffix} Dept WH")
 		cls.department = make_department(f"{cls.suffix} Dept", cls.warehouse)
@@ -845,11 +923,21 @@ class TestWorkOrderExecutionRealRecords(FrappeTestCase):
 		cls.bom = make_bom(cls.item, [(cls.raw, 2, "Kg")])
 		make_config(cls.item, cls.department, cls.unit, cls.bom)
 
+	def _fresh_item(self, raw_per_unit):
+		"""A new finished item per plan. Tests in this class manufacture the
+		item into the department warehouse; the sizing step nets that stock
+		off the next plan's demand (buffer stock / usable stock, PR #685/#681),
+		so a shared item would leave a later test with nothing to plan."""
+		self.item = make_item(_uniq(f"{self.suffix}-ITEM"))
+		self.bom = make_bom(self.item, [(self.raw, raw_per_unit, "Kg")])
+		make_config(self.item, self.department, self.unit, self.bom)
+
 	def _plan_with_target(self, qty=10):
 		# Pre-stock the raw material directly in the Department Warehouse
 		# so no Store transfer is needed -- isolates Work Order/Manufacture
 		# behaviour from the transfer layer already covered above.
 		stock_receipt(self.raw, self.warehouse, qty * 2)
+		self._fresh_item(2)
 		doc = make_real_sales_plan(
 			[{"item_code": self.item, "qty": qty, "production_policy": "PRE_PRODUCED", "department": self.department, "bom": self.bom}]
 		)
@@ -906,7 +994,7 @@ class TestWorkOrderExecutionRealRecords(FrappeTestCase):
 		behaviour -- the D16 safeguard hook must no-op for it."""
 		plain_item = make_item(_uniq("AGT10-PLAIN"))
 		plain_bom = make_bom(plain_item, [(self.raw, 1, "Kg")])
-		stock_receipt(self.raw, "Stores - U", 100) if frappe.db.exists("Warehouse", "Stores - U") else None
+		stock_receipt(self.raw, STORE_WAREHOUSE, 100) if frappe.db.exists("Warehouse", STORE_WAREHOUSE) else None
 
 		work_order = frappe.get_doc(
 			{
@@ -935,6 +1023,7 @@ class TestCancelGuardsRealRecords(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		ensure_test_company()
 		cls.suffix = _uniq("AGT10F")
 		cls.warehouse = make_warehouse(f"{cls.suffix} Dept WH")
 		cls.department = make_department(f"{cls.suffix} Dept", cls.warehouse)
@@ -944,10 +1033,16 @@ class TestCancelGuardsRealRecords(FrappeTestCase):
 		cls.bom = make_bom(cls.item, [(cls.raw, 1, "Kg")])
 		make_config(cls.item, cls.department, cls.unit, cls.bom)
 
+	def _fresh_item(self, raw_per_unit):
+		self.item = make_item(_uniq(f"{self.suffix}-ITEM"))
+		self.bom = make_bom(self.item, [(self.raw, raw_per_unit, "Kg")])
+		make_config(self.item, self.department, self.unit, self.bom)
+
 	def _plan(self, qty=3, stock=None):
 		amount = stock if stock is not None else qty * 2
 		if amount:
 			stock_receipt(self.raw, self.warehouse, amount)
+		self._fresh_item(1)  # see TestWorkOrderExecutionRealRecords._fresh_item
 		doc = make_real_sales_plan(
 			[{"item_code": self.item, "qty": qty, "production_policy": "PRE_PRODUCED", "department": self.department, "bom": self.bom}]
 		)
@@ -994,6 +1089,23 @@ class TestCancelGuardsRealRecords(FrappeTestCase):
 		self.assertEqual(work_order.docstatus, 1)
 		self.assertEqual(flt(work_order.produced_qty), 0.0)
 
+		# Plan creation already raised a submitted Purchase Material Request for
+		# the shortage, linked to the plan through Material Request Item. The
+		# cancel hook waives only the Sales Plan and Work Order links, so
+		# Frappe's own link check still refuses while a submitted Material
+		# Request points at the plan (version-16 behaviour, unchanged by the
+		# stacked PRs). The manager cancels those first, as for any ERPNext
+		# document; only then does the unstarted Work Order not block.
+		linked_requests = frappe.get_all(
+			"Material Request Item",
+			filters={"production_plan": plan.name, "docstatus": 1},
+			pluck="parent",
+			distinct=True,
+		)
+		self.assertTrue(linked_requests)
+		for request in linked_requests:
+			frappe.get_doc("Material Request", request).cancel()
+
 		plan.reload()
 		plan.cancel()
 
@@ -1017,6 +1129,7 @@ class TestMaterialRequestsRealRecords(FrappeTestCase):
 	@classmethod
 	def setUpClass(cls):
 		super().setUpClass()
+		ensure_test_company()
 		cls.suffix = _uniq("AGT10G")
 		cls.store = make_warehouse(f"{cls.suffix} Store")
 		cls.warehouse = make_warehouse(f"{cls.suffix} Dept WH")
@@ -1137,6 +1250,9 @@ class TestMaterialRequestsRealRecords(FrappeTestCase):
 								"item_code": self.item, "bom_no": self.bom, "required_qty": 8.0,
 								"stock_uom": "Kg", "department": self.department, "warehouse": self.warehouse,
 								"component_vector": [{"item_code": self.raw, "required_qty": 40.0, "stock_uom": "Kg"}],
+								# Readiness (and so the Transfer MR) reads
+								# raw_material_vector, not component_vector.
+								"raw_material_vector": [{"item_code": self.raw, "required_qty": 40.0, "stock_uom": "Kg"}],
 								"sourcing_mode": "IN_HOUSE",
 							}
 						],
@@ -1224,6 +1340,150 @@ class TestMaterialRequestsRealRecords(FrappeTestCase):
 # ---------------------------------------------------------------------------
 
 
+class TestPurchasePacketRealRecords(FrappeTestCase):
+	"""Purchase UOM (packet) rounding through real Material Requests.
+
+	RAW is stocked in Kg and bought in Packets (5 Kg each, whole-number UOM).
+	One ITEM unit needs 5.75 Kg of RAW, so 4 units need 23 Kg = 5 Packets (25 Kg).
+	Everything is created in ``setUpClass`` and rolled back with the class.
+	"""
+
+	PACKET_SIZE = 5
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.suffix = _uniq("AGT10P")
+		if not frappe.db.exists("UOM", "Packet"):
+			frappe.get_doc({"doctype": "UOM", "uom_name": "Packet", "must_be_whole_number": 1}).insert(
+				ignore_permissions=True
+			)
+		elif not frappe.db.get_value("UOM", "Packet", "must_be_whole_number"):
+			frappe.db.set_value("UOM", "Packet", "must_be_whole_number", 1)
+		cls.store = make_warehouse(f"{cls.suffix} Store")
+		cls.warehouse = make_warehouse(f"{cls.suffix} Dept WH")
+		cls.department = make_department(f"{cls.suffix} Dept", cls.warehouse)
+		cls.unit = make_production_unit(f"{cls.suffix} Unit", cls.department)
+		cls.raw = make_item(f"{cls.suffix}-RAW")
+		raw_doc = frappe.get_doc("Item", cls.raw)
+		raw_doc.purchase_uom = "Packet"
+		raw_doc.append("uoms", {"uom": "Packet", "conversion_factor": cls.PACKET_SIZE})
+		raw_doc.save(ignore_permissions=True)
+		cls.item = make_item(f"{cls.suffix}-ITEM")
+		cls.bom = make_bom(cls.item, [(cls.raw, 5.75, "Kg")])
+		make_config(cls.item, cls.department, cls.unit, cls.bom)
+
+	def setUp(self):
+		self._store_before = frappe.db.get_single_value("URY Production Settings", "store_warehouse")
+		self._menu_gate_before = frappe.db.get_single_value("URY Production Settings", "require_active_menu_for_planning")
+		frappe.db.set_single_value("URY Production Settings", "store_warehouse", self.store)
+		# Fixture items are not on a URY Menu; the plan's menu gate is not under test here.
+		frappe.db.set_single_value("URY Production Settings", "require_active_menu_for_planning", 0)
+
+	def tearDown(self):
+		frappe.db.set_single_value("URY Production Settings", "store_warehouse", self._store_before)
+		frappe.db.set_single_value(
+			"URY Production Settings", "require_active_menu_for_planning", self._menu_gate_before
+		)
+
+	def _locked_plan(self, qty):
+		doc = make_real_sales_plan(
+			[{"item_code": self.item, "qty": qty, "production_policy": "PRE_PRODUCED", "department": self.department, "bom": self.bom}]
+		)
+		doc = advance_plan_to_approved(doc)
+		result = create_or_get_department_production_plans(doc, submit=True)
+		return doc, frappe.get_doc("Production Plan", result["production_plans"][0]["production_plan"])
+
+	def _purchase_mrs(self, plan_name):
+		names = frappe.db.sql(
+			"""
+			select distinct mri.parent
+			from `tabMaterial Request Item` mri
+			inner join `tabMaterial Request` mr on mr.name = mri.parent
+			where mri.production_plan = %s and mr.material_request_type = 'Purchase' and mr.docstatus = 1
+			order by mri.parent
+			""",
+			(plan_name,),
+		)
+		return [frappe.get_doc("Material Request", row[0]) for row in names]
+
+	def test_purchase_request_is_whole_packets_with_exact_stock_equivalent(self):
+		sales_plan, plan = self._locked_plan(qty=4)  # 4 * 5.75 = 23 Kg
+
+		mrs = self._purchase_mrs(plan.name)
+		self.assertEqual(len(mrs), 1)
+		rows = [row for row in mrs[0].items if row.item_code == self.raw]
+		self.assertEqual(len(rows), 1)
+		row = rows[0]
+		self.assertEqual((flt(row.qty), row.uom, flt(row.conversion_factor)), (5.0, "Packet", 5.0))
+		self.assertEqual((flt(row.stock_qty), row.stock_uom), (25.0, "Kg"))
+
+		plan.reload()
+		plan_rows = [r for r in plan.mr_items if r.item_code == self.raw and r.material_request_type == "Purchase"]
+		self.assertEqual(len(plan_rows), 1)
+		self.assertEqual((flt(plan_rows[0].quantity), plan_rows[0].uom, flt(plan_rows[0].conversion_factor)), (5.0, "Packet", 5.0))
+		self.assertEqual(flt(plan_rows[0].requested_qty), 5.0)
+
+		# Idempotent: Packet rows net as 25 Kg, not 5 Kg.
+		self.assertEqual(generate_purchase_material_request_for_sales_plan(sales_plan.name)["material_requests"], [])
+		self.assertEqual(len(self._purchase_mrs(plan.name)), 1)
+
+	def test_purchase_order_maps_packets_and_keeps_stock_quantity(self):
+		from erpnext.stock.doctype.material_request.material_request import make_purchase_order
+
+		sales_plan, plan = self._locked_plan(qty=4)
+		mr = self._purchase_mrs(plan.name)[0]
+		po = make_purchase_order(mr.name)
+		rows = [row for row in po.items if row.item_code == self.raw]
+		self.assertEqual(len(rows), 1)
+		self.assertEqual((flt(rows[0].qty), rows[0].uom, flt(rows[0].conversion_factor)), (5.0, "Packet", 5.0))
+		self.assertEqual((flt(rows[0].stock_qty), rows[0].stock_uom), (25.0, "Kg"))
+
+	def test_raised_requirement_requests_only_the_extra_packet(self):
+		sales_plan, plan = self._locked_plan(qty=4)  # 23 Kg -> 5 Packets (25 Kg)
+
+		plan.reload()
+		for row in plan.po_items:
+			if row.item_code == self.item:
+				row.planned_qty = 5  # 5 * 5.75 = 28.75 Kg; 25 Kg already requested
+		plan.flags.ignore_validate_update_after_submit = True
+		plan.save(ignore_permissions=True)
+
+		result = generate_purchase_material_request_for_sales_plan(sales_plan.name)
+		rows = [row for row in result["rows"] if row["item_code"] == self.raw]
+		self.assertEqual(len(rows), 1)
+		self.assertEqual((rows[0]["purchase_qty"], rows[0]["purchase_uom"], rows[0]["qty"]), (1.0, "Packet", 5.0))
+
+		mrs = self._purchase_mrs(plan.name)
+		self.assertEqual(len(mrs), 2)
+		first = [row for row in mrs[0].items if row.item_code == self.raw][0]
+		self.assertEqual(flt(first.qty), 5.0)  # earlier request never amended
+
+		# 30 Kg requested now covers 28.75 Kg: nothing more is owed.
+		self.assertEqual(generate_purchase_material_request_for_sales_plan(sales_plan.name)["material_requests"], [])
+
+	def test_missing_conversion_falls_back_to_stock_uom_with_blocker(self):
+		raw = make_item(f"{self.suffix}-NOCONV")
+		item = make_item(f"{self.suffix}-NOCONVITEM")
+		bom = make_bom(item, [(raw, 5.75, "Kg")])
+		make_config(item, self.department, self.unit, bom)
+		# Purchase UOM set but no UOM Conversion Detail and no global factor.
+		frappe.db.set_value("Item", raw, "purchase_uom", "Packet", update_modified=False)
+		frappe.get_doc("Item", raw).clear_cache()
+
+		doc = make_real_sales_plan(
+			[{"item_code": item, "qty": 4, "production_policy": "PRE_PRODUCED", "department": self.department, "bom": bom}]
+		)
+		doc = advance_plan_to_approved(doc)
+		result = create_or_get_department_production_plans(doc, submit=True)
+		plan_name = result["production_plans"][0]["production_plan"]
+
+		mrs = self._purchase_mrs(plan_name)
+		self.assertEqual(len(mrs), 1)
+		row = [r for r in mrs[0].items if r.item_code == raw][0]
+		self.assertEqual((row.uom, flt(row.qty), flt(row.conversion_factor)), ("Kg", 23.0, 1.0))
+
+
 class TestFullHappyPathEndToEnd(FrappeTestCase):
 	"""Scenario 1, run through the *actual* whitelisted entry points a
 	manager's click would invoke, including the real background job body
@@ -1231,6 +1491,11 @@ class TestFullHappyPathEndToEnd(FrappeTestCase):
 	used elsewhere in this file. This is the only test in the suite that
 	commits, and it is solely responsible for undoing everything it does
 	(see module docstring)."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		ensure_test_company()
 
 	def setUp(self):
 		frappe.set_user("Administrator")

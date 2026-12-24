@@ -77,6 +77,8 @@ import frappe
 from frappe.query_builder.functions import Sum
 from frappe.utils import now_datetime
 
+from ury.ury.api.ury_batch_service import get_usable_qty, is_batch_tracked
+
 from ury.ury.api.ury_reservation_service import (
 	ACTIVE_STATUSES,
 	RESERVATION_DOCTYPE,
@@ -109,6 +111,32 @@ def active_ury_reservation_qty(item_code, warehouse, company):
 		fields=["qty"],
 	)
 	return sum(row.get("qty") or 0 for row in rows)
+
+
+def active_ury_reservation_qty_by_item(item_codes, warehouses, company=None):
+	"""Batched `active_ury_reservation_qty`: ``{item_code: qty}`` summed over `warehouses`.
+
+	One grouped query for many items and warehouses, with the same status
+	filter (`ACTIVE_STATUSES`) and field names as `active_ury_reservation_qty`.
+	`company` is optional; when given it scopes the reservations like the
+	per-item helper. Items without active reservations are left out.
+	"""
+	item_codes = list({code for code in (item_codes or []) if code})
+	warehouses = list({wh for wh in (warehouses or []) if wh})
+	if not item_codes or not warehouses:
+		return {}
+	Reservation = frappe.qb.DocType(RESERVATION_DOCTYPE)
+	query = (
+		frappe.qb.from_(Reservation)
+		.select(Reservation.component_item, Sum(Reservation.qty).as_("qty"))
+		.where(Reservation.component_item.isin(item_codes))
+		.where(Reservation.warehouse.isin(warehouses))
+		.where(Reservation.status.isin(list(ACTIVE_STATUSES)))
+		.groupby(Reservation.component_item)
+	)
+	if company:
+		query = query.where(Reservation.company == company)
+	return {row["component_item"]: row["qty"] or 0 for row in query.run(as_dict=True)}
 
 
 def get_allocatable_qty(item_code, warehouse, company):
@@ -146,6 +174,13 @@ def get_allocatable_qty(item_code, warehouse, company):
 	reservation_qty = active_ury_reservation_qty(item_code, warehouse, company)
 
 	allocatable_qty = (bin_projected_qty or 0) - (reservation_qty or 0)
+
+	if is_batch_tracked(item_code):
+		# Batch-tracked items: only unexpired batch stock is sellable, and only
+		# what is not already reserved against a batch (track
+		# sa-batch-production-release-1). Incoming projected quantity has no
+		# batch yet and is not counted.
+		allocatable_qty = _batch_allocatable_qty(item_code, warehouse, company)
 
 	return {
 		"item_code": item_code,
@@ -308,3 +343,23 @@ def reconcile_projection(item_code, warehouse, company, cached_qty):
 		"reason": "bin_row_missing" if bin_row_missing else "bin_actual_qty_mismatch",
 		"as_of": now_datetime(),
 	}
+
+
+def _batch_allocatable_qty(item_code, warehouse, company):
+	reserved_by_batch = {}
+	unbatched = 0.0
+	for row in frappe.get_all(
+		RESERVATION_DOCTYPE,
+		filters={
+			"component_item": item_code,
+			"warehouse": warehouse,
+			"company": company,
+			"status": ["in", list(ACTIVE_STATUSES)],
+		},
+		fields=["qty", "batch_no"],
+	):
+		if row.get("batch_no"):
+			reserved_by_batch[row.batch_no] = reserved_by_batch.get(row.batch_no, 0.0) + (row.qty or 0)
+		else:
+			unbatched += row.qty or 0
+	return get_usable_qty(item_code, warehouse, reserved_by_batch) - unbatched

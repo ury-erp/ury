@@ -122,6 +122,14 @@ class CustomPOSInvoice(POSInvoice):
 			return super().validate_pos_opening_entry()
 		validate_single_open_opening_entry(self.pos_profile)
 
+	def validate(self):
+		# Batch-tracked items: sell the batch URY reserved (or produced) for
+		# this order, before ERPNext validates batches and expiry.
+		from ury.ury.api.ury_batch_pos import assign_reserved_batches
+
+		assign_reserved_batches(self)
+		super().validate()
+
 	def validate_stock_availablility(self):
 		if self.is_return or frappe.get_cached_doc("Stock Settings").allow_negative_stock:
 			return

@@ -64,6 +64,11 @@ def patch_read_committed_reservation_rows(test_case):
     oversell bug survived a green unit suite.
     """
 
+    # Batch tracking reads Item via the DB, which these tests mock wholesale;
+    # batch-level reservation is covered by test_ury_batch_reservation.
+    patch("ury.ury.api.ury_batch_service.is_batch_tracked", return_value=False).start()
+    test_case.addCleanup(patch.stopall)
+
     def fake_reconciled(conn, item_code, warehouse, company):
         return frappe.get_all(
             RESERVATION_DOCTYPE,

@@ -234,6 +234,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from ury.ury.api.ury_batch_calc import size_production
 from ury.ury.api.ury_bom_tree import walk_bom_tree
 from ury.ury.api.ury_production_context import resolve_production_context
 
@@ -259,7 +260,9 @@ SOURCING_EXTERNAL_RECEIPT = "EXTERNAL_RECEIPT"
 _MAX_EXPANSION_ROUNDS = 2000
 
 
-def compile_production_targets(sales_plan_snapshot, branch, company=None):
+def compile_production_targets(
+    sales_plan_snapshot, branch, company=None, stock_offsets=None, carried_shortfalls=None
+):
     """Compile ``sales_plan_snapshot`` into per-department production targets.
 
     ``sales_plan_snapshot`` is the frozen snapshot produced by
@@ -272,6 +275,19 @@ def compile_production_targets(sales_plan_snapshot, branch, company=None):
     snapshot's own ``branch`` field, so a caller can never accidentally
     compile targets against the wrong branch's configurations.
 
+    ``stock_offsets`` maps ``(item_code, warehouse)`` to usable prepared stock
+    frozen when the Production Plan was created (see
+    ``ury_production_stock_offset``). It is subtracted from an in-house
+    target's demand before batch sizing. Omitted, nothing is subtracted.
+
+    ``carried_shortfalls`` maps ``(item_code, warehouse)`` to quantity still
+    owed from an earlier plan. It is added to an in-house target's demand
+    before batch sizing. Omitted, nothing is added.
+
+    In-house targets are sized by their item's Pre-Produced batch rules (Batch
+    Size, Production Cut, Minimum Production Qty; see ``ury_batch_calc``). The
+    per-target breakdown is kept on the target as ``sizing``.
+
     Returns ``(departments, blockers)`` -- see the module docstring for the
     exact shape of each.
     """
@@ -281,7 +297,7 @@ def compile_production_targets(sales_plan_snapshot, branch, company=None):
     snapshot = _decode_snapshot(sales_plan_snapshot)
     rows = [row for row in (snapshot.get("items") or []) if flt(row.get("qty")) > 0]
 
-    graph = _TargetGraph()
+    graph = _TargetGraph(branch=branch, stock_offsets=stock_offsets, carried_shortfalls=carried_shortfalls)
     blockers = []
 
     for index, row in enumerate(rows):
@@ -487,7 +503,12 @@ class _TargetGraph:
     mutated in place.
     """
 
-    def __init__(self):
+    def __init__(self, branch=None, stock_offsets=None, carried_shortfalls=None):
+        self._branch = branch
+        self._stock_offsets = stock_offsets or {}
+        self._carried_shortfalls = carried_shortfalls or {}
+        self._rules_cache = {}  # item_code -> batch rules, see _batch_rules
+        self._sizing = {}  # key -> size_production breakdown, sized targets only
         self._targets = {}  # key -> target dict (item_code/department/bom_no/warehouse/... base fields)
         self._incoming = {}  # child_key -> {parent_key: {"qty":..., "parent_item":..., "source_type":...}}
         self._outgoing_keys = {}  # parent_key -> set(child_key) this parent currently emits an edge to
@@ -540,8 +561,78 @@ class _TargetGraph:
                 self._dirty.add(child_key)
         self._outgoing_keys[parent_key] = set()
 
-    def required_qty(self, key):
+    def demand_qty(self, key):
         return sum(edge["qty"] for edge in self._incoming.get(key, {}).values())
+
+    def required_qty(self, key):
+        """Quantity to produce for ``key``.
+
+        Applies to targets that become Work Orders (in-house, not MTO): demand
+        plus carried shortfall, minus usable prepared stock, then batch sizing
+        (see ``ury_batch_calc.size_production``). The breakdown is stored in
+        ``self._sizing``. Nested dependencies are walked from this final
+        quantity, so a sub-assembly's demand follows what its parent will
+        actually produce. MTO targets and external receipts keep the plain
+        demand and have no sizing entry.
+        """
+        demand = self.demand_qty(key)
+        target = self._targets.get(key)
+        carried = flt(self._carried_shortfalls.get(self._stock_key(target))) if target else 0.0
+        if not self._is_sized(target, demand + carried):
+            self._sizing.pop(key, None)
+            return demand
+        rules = self._batch_rules(target["item_code"])
+        sizing = size_production(
+            demand,
+            carried,
+            flt(self._stock_offsets.get(self._stock_key(target))),
+            rules["batch_size"],
+            rules["production_cut"],
+            rules["minimum_production_qty"],
+            rules["whole_number"],
+        )
+        self._sizing[key] = sizing
+        return sizing["final_qty"]
+
+    @staticmethod
+    def _is_sized(target, total):
+        return bool(
+            target
+            and not target.get("skip_work_order")
+            and target.get("sourcing_mode") == SOURCING_IN_HOUSE
+            and total > 0
+        )
+
+    @staticmethod
+    def _stock_key(target):
+        return (target["item_code"], target["warehouse"])
+
+    def _batch_rules(self, item_code):
+        if item_code not in self._rules_cache:
+            self._rules_cache[item_code] = self._load_batch_rules(item_code)
+        return self._rules_cache[item_code]
+
+    def _load_batch_rules(self, item_code):
+        # One lookup per item. Batch fields only count for PRE_PRODUCED; any
+        # other policy sizes with zeros, which is the plain net demand.
+        filters = {"item": item_code, "active": 1}
+        if self._branch:
+            filters["branch"] = self._branch
+        config = frappe.db.get_value(
+            CONFIG_DOCTYPE,
+            filters,
+            ["production_policy", "batch_size", "production_cut", "minimum_production_qty"],
+            as_dict=True,
+        ) or {}
+        pre_produced = config.get("production_policy") == POLICY_PRE_PRODUCED
+        stock_uom = frappe.db.get_value("Item", item_code, "stock_uom")
+        whole_number = bool(stock_uom and frappe.db.get_value("UOM", stock_uom, "must_be_whole_number"))
+        return {
+            "batch_size": flt(config.get("batch_size")) if pre_produced else 0.0,
+            "production_cut": flt(config.get("production_cut")) if pre_produced else 0.0,
+            "minimum_production_qty": flt(config.get("minimum_production_qty")) if pre_produced else 0.0,
+            "whole_number": whole_number,
+        }
 
     def sources(self, key):
         return [
@@ -652,6 +743,9 @@ class _TargetGraph:
             row = dict(target)
             row["required_qty"] = required_qty
             row["sources"] = self.sources(key)
+            # required_qty(key) above just refreshed this entry, if any.
+            if key in self._sizing:
+                row["sizing"] = dict(self._sizing[key])
             dest = (
                 bucket["targets"]
                 if target["sourcing_mode"] != SOURCING_EXTERNAL_RECEIPT

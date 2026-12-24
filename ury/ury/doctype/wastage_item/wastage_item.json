@@ -9,6 +9,8 @@
  "field_order": [
   "item_code",
   "item_name",
+  "batch_no",
+  "expiry_date",
   "qty",
   "uom",
   "rate",
@@ -29,6 +31,21 @@
    "fieldtype": "Data",
    "in_list_view": 1,
    "label": "Item Name",
+   "read_only": 1
+  },
+  {
+   "description": "Batch to write off. Required for batch-tracked items so the exact batch is consumed.",
+   "fieldname": "batch_no",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Batch No",
+   "options": "Batch"
+  },
+  {
+   "fetch_from": "batch_no.expiry_date",
+   "fieldname": "expiry_date",
+   "fieldtype": "Date",
+   "label": "Expiry Date",
    "read_only": 1
   },
   {
@@ -64,7 +81,7 @@
  "index_web_pages_for_search": 1,
  "istable": 1,
  "links": [],
- "modified": "2026-10-05 15:08:43.995043",
+ "modified": "2026-11-11 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "Wastage Item",

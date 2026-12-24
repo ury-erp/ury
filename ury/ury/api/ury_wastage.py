@@ -32,7 +32,7 @@ import json
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, getdate
+from frappe.utils import add_days, flt, getdate
 
 from ury.ury.api.ury_issue_authorization import ISSUE_AUTH_DOCTYPE
 from ury.ury.utils.department_scope import assert_managed_department, get_managed_departments, is_department_restricted
@@ -41,11 +41,11 @@ from ury.ury.utils.department_scope import assert_managed_department, get_manage
 WASTAGE_DOCTYPE = "URY Wastage"
 
 # Roles permitted to capture (create) a wastage record.
-CAPTURE_ROLES = {"System Manager", "Production Manager"}
+CAPTURE_ROLES = {"System Manager", "Production Manager", "URY Manager"}
 
 # Roles permitted to approve/reject a captured wastage record. Kept distinct
-# from CAPTURE_ROLES (except the System Manager escape hatch) so approval is
-# never rubber-stamped by the same actor class that captured it.
+# from CAPTURE_ROLES except for System Manager and URY Manager (owner decision
+# OB-9: the restaurant manager runs both steps).
 APPROVE_ROLES = {"System Manager", "Stock Manager", "URY Manager"}
 
 REASON_CATEGORIES = {"Spoilage", "Preparation Error", "Dropped/Damaged", "Expired", "Other"}
@@ -149,8 +149,14 @@ def _resolve_wastage(wastage, actor, approve):
     if doc.get("status") != "Draft":
         frappe.throw(_("Only Draft wastage records can be approved or rejected"), frappe.ValidationError)
 
-    doc_items = doc.get("items")
-    qty = doc_items[0].qty if doc_items else 0
+    doc_items = doc.get("items") or []
+    # The record total is the sum over all rows; the held check and audit use it.
+    qty = sum(flt(row.qty) for row in doc_items)
+    # Multi-row drafts (e.g. one row per expired batch) audit every row, not
+    # only the first (track sa-batch-production-release-1).
+    rows_audit = [
+        {"item_code": row.item_code, "batch_no": row.get("batch_no"), "qty": row.qty} for row in doc_items
+    ]
 
     if approve:
         if doc.get("issue_authorization"):
@@ -177,7 +183,7 @@ def _resolve_wastage(wastage, actor, approve):
         doc,
         "approved" if approve else "rejected",
         actor,
-        {"wasted_qty": qty if approve else 0, "permission_basis": permission_basis},
+        {"wasted_qty": qty if approve else 0, "permission_basis": permission_basis, "rows": rows_audit},
     )
     if approve:
         if getattr(doc, "flags", None) is None:
@@ -192,12 +198,11 @@ def _resolve_wastage(wastage, actor, approve):
 def compute_wastage_valuation(wastage_doc, valuation_rate=None):
     """Valuation hook: attribute a cost to approved wastage.
 
-    ``valuation_rate`` is either the argument passed in — approval passes
-    the BOM-based rate from :func:`_resolve_bom_valuation_rate` — or a
-    ``valuation_rate`` value already present on the doc, defaulting to 0 if
-    neither is available. Simply computes ``qty * valuation_rate``.
-    ``valuation_is_estimated`` stays 1 to flag that this number is BOM
-    standard cost, not a rate sourced from live stock valuation layers.
+    Per item row: the rate is the ``valuation_rate`` argument when given
+    (approval passes the BOM-based rate from :func:`_resolve_bom_valuation_rate`),
+    otherwise the row's existing ``rate``, otherwise 0. Sets ``rate`` and
+    ``amount = qty * rate`` on each row and returns the total. The number is a
+    BOM standard cost, not a rate from live stock valuation layers.
     """
     total = 0
     for item in (wastage_doc.get("items") or []):

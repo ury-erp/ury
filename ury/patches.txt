@@ -57,4 +57,13 @@ ury.patches.v3_51.backfill_kot_order_no
 ury.patches.v3_52.remove_legacy_pos_checklist_field
 ury.patches.v3_53.repair_moved_doctype_schema
 ury.patches.v3_54.split_table_transfer_roles
+ury.patches.v3_57.grant_purchase_schedule_role_access
+ury.patches.v3_45.grant_serial_and_batch_bundle_to_pos_roles
+ury.patches.v3_52.split_minimum_production_qty
+ury.patches.v3_55.grant_production_roles_material_request_and_plan_read
+ury.patches.v3_56.seed_sales_forecast_weeks
+ury.patches.v3_58.report_duplicate_operating_exceptions
+ury.patches.v3_58.set_default_dip_downlift_percent
+ury.patches.v3_58.grant_ury_admin_edit_on_forecast_doctypes
+ury.patches.v3_56.add_ury_manager_wastage_permissions
 ury.patches.v3_63.grant_department_stock_entry_permissions
