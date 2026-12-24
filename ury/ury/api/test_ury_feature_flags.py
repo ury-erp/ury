@@ -151,6 +151,7 @@ class TestFulfilmentVerificationGate(FrappeTestCase):
         idempotency_key="rev-2",
         revision_key="rev-2",
         invoiced_qty=3,
+        quantity_left=None,
     ):
         from ury.ury.api.ury_feature_flags import _verify_fulfilment_posted_for_invoice
 
@@ -181,6 +182,9 @@ class TestFulfilmentVerificationGate(FrappeTestCase):
         with patch("ury.ury.api.ury_feature_flags.frappe.get_all", side_effect=get_all), patch(
             "ury.ury.api.ury_feature_flags.frappe.db.get_value",
             return_value=frappe._dict({"item": "BURGER", "quantity": invoiced_qty}),
+        ), patch(
+            "ury.ury.api.ury_feature_flags.get_quantity_left",
+            return_value=invoiced_qty if quantity_left is None else quantity_left,
         ), patch(
             "ury.ury.api.ury_feature_flags._is_made_to_order", return_value=True
         ):
@@ -284,6 +288,15 @@ class TestFulfilmentVerificationGate(FrappeTestCase):
         """Order edited 1 -> 3 after READY: one was produced, three are sold."""
         with self.assertRaises(frappe.ValidationError):
             self._run(self._posted(accepted_qty=1), invoiced_qty=3)
+
+    def test_posting_for_a_reduced_line_passes(self):
+        """Order edited 5 -> 2: the kitchen posted 2 (after the reduction), or
+        up to 5 (before it). Less than what is left must still be refused."""
+        for posted in (2, 4, 5):
+            self._run(self._posted(accepted_qty=posted), invoiced_qty=5, quantity_left=2)
+        for posted in (1, 6):
+            with self.assertRaises(frappe.ValidationError):
+                self._run(self._posted(accepted_qty=posted), invoiced_qty=5, quantity_left=2)
 
     def test_unproduced_item_is_skipped_not_blocked(self):
         """An item the kitchen has not finished is a workflow question, not a

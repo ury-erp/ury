@@ -6,6 +6,7 @@ from ury.ury.api.ury_kot_display import (
     confirm_cancel_kot,
     serve_kot,
     _apply_cancellations,
+    _ensure_ready_before_serve,
 )
 
 
@@ -120,6 +121,19 @@ class TestApplyCancellations(FrappeTestCase):
         cancel = self._cancel("Wasted", "Pending")
 
         self.assertEqual(self._apply([cancel], {}), [cancel])
+
+
+class TestServeSkipsRemovedItems(FrappeTestCase):
+
+    def test_an_item_removed_from_the_order_is_not_marked_ready(self):
+        with patch("ury.ury.api.ury_kot_display.frappe.get_all", return_value=["ROW-1", "ROW-2", "ROW-3"]), patch(
+            "ury.ury.api.ury_kot_display.frappe.db.get_value", return_value="INV-1"
+        ), patch(
+            "ury.ury.api.ury_kot_display.get_reduced_quantities", return_value={"ROW-1": 2, "ROW-2": 0}
+        ), patch("ury.ury.api.ury_kot_item_execution_service.mark_item_ready") as mark_ready:
+            _ensure_ready_before_serve("KOT-1")
+
+        self.assertEqual([c.args[0] for c in mark_ready.call_args_list], ["ROW-1", "ROW-3"])
 
 
 class TestURYKOTDisplaySEC06(FrappeTestCase):

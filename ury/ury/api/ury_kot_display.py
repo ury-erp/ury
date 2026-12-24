@@ -52,7 +52,8 @@ def _ensure_ready_before_serve(kot_name):
     and the Manufacture Stock Entry is never posted. Rows already READY
     (the normal kitchen-display path) are untouched, and a failure here is
     logged without blocking the customer-facing serve -- the transition's
-    own savepoint guarantees a failed READY never half-applies.
+    own savepoint guarantees a failed READY never half-applies. Rows removed
+    from the order are skipped: nothing was made, so nothing may be posted.
     """
     from ury.ury.api.ury_kot_item_execution_service import mark_item_ready
 
@@ -61,7 +62,11 @@ def _ensure_ready_before_serve(kot_name):
         filters={"kot": kot_name, "state": ["in", ("QUEUED", "IN_PREPARATION")]},
         pluck="kot_item",
     )
+    invoice = frappe.db.get_value("URY KOT", kot_name, "invoice")
+    reduced = get_reduced_quantities([invoice]) if pending_rows else {}
     for kot_item in pending_rows:
+        if reduced.get(kot_item, 1) <= 0:
+            continue
         try:
             mark_item_ready(kot_item, f"serve-auto-ready:{kot_name}:{kot_item}")
         except Exception:
