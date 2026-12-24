@@ -1,11 +1,15 @@
 """Purchase price control must never affect selling."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import IntegrationTestCase
 
+from ury.ury.approval import purchases
 from ury.ury.tests.factories import make_branch, make_item, make_user
 
 LIMIT_DOCTYPES = ("URY Item Price Warning Limit", "URY Item Price Approval Limit")
+SELLING_DOCTYPES = ("POS Invoice", "Sales Invoice")
 
 
 class TestPriceControlSelling(IntegrationTestCase):
@@ -56,3 +60,23 @@ class TestPriceControlSelling(IntegrationTestCase):
 		frappe.set_user(user.name)
 		# The same check ERPNext runs when it loads item details for an invoice.
 		frappe.get_doc("Item", item.name).check_permission()
+
+	def test_price_control_skips_selling_documents(self):
+		for doctype in SELLING_DOCTYPES:
+			doc = frappe.new_doc(doctype)
+			with patch.object(purchases, "approval_branch") as approval_branch:
+				for handler in (
+					purchases.before_validate,
+					purchases.validate,
+					purchases.before_submit,
+					purchases.on_cancel,
+				):
+					handler(doc)
+			approval_branch.assert_not_called()
+
+	def test_price_control_is_only_hooked_to_purchase_documents(self):
+		for doctype, events in frappe.get_hooks("doc_events", app_name="ury").items():
+			handlers = str(events)
+			for event in ("before_validate", "validate'", "before_submit", "on_cancel"):
+				if f"approval.purchases.{event}" in handlers:
+					self.assertIn(doctype, purchases.PURCHASE_DOCTYPES)

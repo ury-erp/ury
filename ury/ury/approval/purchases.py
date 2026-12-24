@@ -12,6 +12,8 @@ from ury.ury.approval.service import assert_approved, invalidate_requests, reque
 from ury.ury.telegram_alert import send_telegram_message
 
 APPROVAL_LIMIT_FIELDS = ("approval_price_limit", "approval_percentage_limit")
+# Price control is for buying only. Selling documents must never be checked or blocked by it.
+PURCHASE_DOCTYPES = ("Purchase Order", "Purchase Receipt", "Purchase Invoice")
 
 
 def validate_item(doc, method=None):
@@ -130,6 +132,8 @@ def _scope_label(key):
 
 
 def before_validate(doc, method=None):
+	if doc.doctype not in PURCHASE_DOCTYPES:
+		return
 	branch = approval_branch(doc)
 	if branch and not doc.flags.ury_mixed_branches and control_enabled(branch, "purchase_price"):
 		_capture_price_snapshot(doc, branch)
@@ -147,6 +151,8 @@ def _send_purchase_hike_alert(subject, lines):
 
 
 def validate(doc, method=None):
+	if doc.doctype not in PURCHASE_DOCTYPES:
+		return
 	doc.flags.ury_purchase_price_approval_required = False
 	branch = approval_branch(doc)
 	company = doc.get("company")
@@ -293,6 +299,8 @@ def validate(doc, method=None):
 
 
 def before_submit(doc, method=None):
+	if doc.doctype not in PURCHASE_DOCTYPES:
+		return
 	validate_mixed_branch(doc)
 	branch = approval_branch(doc)
 	if (
@@ -304,6 +312,8 @@ def before_submit(doc, method=None):
 
 
 def on_cancel(doc, method=None):
+	if doc.doctype not in PURCHASE_DOCTYPES:
+		return
 	branch = approval_branch(doc)
 	if branch and control_enabled(branch, "purchase_price"):
 		invalidate_requests(doc, "purchase_price", remarks="Source document cancelled", force=True)
