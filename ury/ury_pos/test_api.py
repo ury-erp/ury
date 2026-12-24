@@ -54,7 +54,8 @@ class TestGetRestaurantMenuPhase1(unittest.TestCase):
         with patch("ury.ury_pos.api.resolve_restaurant_menu") as mock_resolve:
             mock_resolve.return_value = {"items": [], "modified_time": None, "name": "Menu A"}
             getRestaurantMenu("Test POS Profile")
-            mock_resolve.assert_called_once_with("Branch A", None, None, False)
+            # Every role is billed from the order type's menu.
+            mock_resolve.assert_called_once_with("Branch A", None, None, True)
 
 
 class TestMergeBillsSEC07(unittest.TestCase):

@@ -73,16 +73,9 @@ def resolve_restaurant_menu(branch, room=None, order_type=None, cashier=False):
 
 @frappe.whitelist()
 def getRestaurantMenu(pos_profile, room=None, order_type=None):
-    user_role = frappe.get_roles()
-
-    pos_profile = frappe.get_doc("POS Profile", pos_profile)
-
-    cashier = any(
-        role.role in user_role for role in pos_profile.role_allowed_for_billing
-    )
-    branch_name = getBranch()
-
-    return resolve_restaurant_menu(branch_name, room, order_type, cashier)
+    # Orders of every role are priced from the order type's menu
+    # (`get_menu_name`), so every role is shown that menu.
+    return resolve_restaurant_menu(getBranch(), room, order_type, True)
 
 @frappe.whitelist()
 def getMenuCourses():
