@@ -2187,6 +2187,58 @@ class TestApprovalControls(IntegrationTestCase):
 		)
 		self.assertTrue(request)
 
+	def test_price_levels_come_from_item_without_branch_levels(self):
+		item = self._price_control_item()
+		self.branch.set("custom_ury_purchase_approval_levels", [])
+		self.branch.save(ignore_permissions=True)
+		item.set("custom_ury_price_approval_limits", [])
+		for level, limit, role in (
+			(1, 5, "Restaurant Manager"),
+			(2, 10, "Restaurant Manager"),
+			(3, 20, "Finance Head"),
+		):
+			item.append(
+				"custom_ury_price_approval_limits",
+				{"level": level, "approval_price_limit": limit, "approver_role": role},
+			)
+		item.save(ignore_permissions=True)
+		for rate, role in ((104, None), (107, "Restaurant Manager"), (115, "Finance Head")):
+			invoice = self._purchase_invoice(item, rate).insert(ignore_permissions=True)
+			plan = frappe.db.get_value(
+				"URY Approval Request",
+				{"reference_name": invoice.name, "control_type": "purchase_price"},
+				"approval_plan",
+			)
+			self.assertEqual(json.loads(plan)[0]["approver_role"] if plan else None, role)
+
+	def test_single_item_level_blocks_submit_without_branch_levels(self):
+		item = self._price_control_item()
+		self.branch.set("custom_ury_purchase_approval_levels", [])
+		self.branch.save(ignore_permissions=True)
+		item.set("custom_ury_price_approval_limits", [])
+		item.append(
+			"custom_ury_price_approval_limits",
+			{
+				"level": 1,
+				"entity": self.company,
+				"branch": self.branch.name,
+				"approval_price_limit": 10,
+				"approver_role": "Restaurant Manager",
+			},
+		)
+		item.save(ignore_permissions=True)
+		invoice = self._purchase_invoice(item, 112).insert(ignore_permissions=True)
+		with self.assertRaises(frappe.PermissionError):
+			invoice.submit()
+		invoice.reload()
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": invoice.name, "control_type": "purchase_price"}
+		)
+		self.assertEqual(json.loads(request.approval_plan)[0]["approver_role"], "Restaurant Manager")
+		self._approve(request)
+		invoice.submit()
+		self.assertEqual(invoice.docstatus, 1)
+
 	def test_purchase_price_percentage_limit_represents_hike_amount(self):
 		item = self._price_control_item()
 		# With reference 100 and approval percentage 25%, the hike amount is 25 and threshold is rate 125.

@@ -152,7 +152,8 @@ def validate(doc, method=None):
 	company = doc.get("company")
 	if not branch or doc.flags.ury_mixed_branches or not control_enabled(branch, "purchase_price"):
 		return
-	levels = get_approval_levels(branch, "purchase_price", doc)
+	branch_levels = get_approval_levels(branch, "purchase_price", doc)
+	item_levels = {}
 	if not hasattr(doc.flags, "ury_purchase_price_snapshot"):
 		_capture_price_snapshot(doc, branch)
 	snapshots = doc.flags.ury_purchase_price_snapshot
@@ -164,6 +165,8 @@ def validate(doc, method=None):
 		item = frappe.get_cached_doc("Item", row.item_code)
 		if not item.get("custom_ury_enable_price_control"):
 			continue
+		levels = _price_levels(item, branch_levels, branch, company)
+		item_levels[row.item_code] = levels
 		result = _evaluate_row(
 			row,
 			item,
@@ -230,20 +233,17 @@ def validate(doc, method=None):
 		return
 
 	# Only include non-inherited violations in the approval request
-	target_level = max(row["approval_level"] for row in new_violations)
-	selected_levels = [level for level in levels if level["level"] == target_level]
-	if not selected_levels:
-		frappe.throw(_("No approver is configured for purchase price level {0}").format(target_level))
-
-	# Prefer the approver role configured on the Item's matching approval limit row.
-	item_approver_role = _approver_role_for_item_level(
-		new_violations[0].get("item_code"),
-		target_level,
-		branch,
-		company,
-	)
-	if item_approver_role:
-		selected_levels = [{**selected_levels[0], "approver_role": item_approver_role}]
+	highest = max(new_violations, key=lambda row: row["approval_level"])
+	target_level = highest["approval_level"]
+	levels = item_levels[highest["item_code"]]
+	selected_level = next(level for level in levels if level["level"] == target_level)
+	if not selected_level["approver_role"]:
+		frappe.throw(
+			_("Set an Approver Role for price approval level {0} on Item {1}").format(
+				target_level, highest["item_code"]
+			),
+			title=_("Price Approver Missing"),
+		)
 
 	for warning in warnings:
 		frappe.msgprint(warning, indicator="orange")
@@ -256,7 +256,7 @@ def validate(doc, method=None):
 		doc,
 		"purchase_price",
 		branch,
-		levels=selected_levels,
+		levels=[selected_level],
 		amount=amount,
 		details=json.dumps(new_violations, sort_keys=True),
 	)
@@ -437,7 +437,14 @@ def _capture_price_snapshot(doc, branch):
 def _evaluate_row(row, item, levels, snapshot, branch=None, company=None):
 	reference_rate = flt(snapshot.get("reference_rate"))
 	if reference_rate <= 0:
+		if not levels:
+			return {
+				"warning": _(
+					"Item {0} has no Last Purchase Rate or Price List price, so its price increase was not checked."
+				).format(row.item_code)
+			}
 		return {
+			"item_code": row.item_code,
 			"approval_level": levels[-1]["level"],
 			"missing_reference": True,
 			"warning": _(
@@ -513,6 +520,25 @@ def _evaluate_row(row, item, levels, snapshot, branch=None, company=None):
 	}
 
 
+def _price_levels(item, branch_levels, branch, company):
+	"""Return the approval levels set on the Item.
+
+	Older items have no approver role on their rows, so the Branch levels fill it in.
+	"""
+	branch_roles = {level["level"]: level["approver_role"] for level in branch_levels}
+	rows = _score_item_approval_rows(item.custom_ury_price_approval_limits or [], branch, company)
+	levels = [
+		{
+			"level": number,
+			"approver_role": _approver_role_for_item_level(item, number, branch, company)
+			or branch_roles.get(number),
+			"approver_user": None,
+		}
+		for number in sorted({row.level for _score, row in rows})
+	]
+	return levels or branch_levels
+
+
 def _approval_limits_for_context(item, levels, branch, company):
 	limits = {}
 	for level in levels:
@@ -526,13 +552,8 @@ def _approval_limits_for_context(item, levels, branch, company):
 	return limits
 
 
-def _approver_role_for_item_level(item_code, level, branch, company):
-	item = frappe.get_cached_doc("Item", item_code) if item_code else None
-	if not item or not item.get("custom_ury_price_approval_limits"):
-		return None
+def _approver_role_for_item_level(item, level, branch, company):
 	candidates = [row for row in item.custom_ury_price_approval_limits if row.level == level]
-	if not candidates:
-		return None
 	scored = _score_item_approval_rows(candidates, branch, company)
 	if not scored:
 		return None
