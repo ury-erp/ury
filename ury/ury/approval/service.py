@@ -6,7 +6,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt, get_time, now_datetime
 
-from ury.ury.approval.config import get_approval_levels
+from ury.ury.approval.config import control_enabled, get_approval_levels
 
 OPEN_STATUSES = ("Pending", "Changes Requested")
 FINAL_STATUSES = ("Approved", "Rejected", "Invalidated")
@@ -263,6 +263,11 @@ def get_document_approvals(reference_doctype: str, reference_name: str, action: 
 		if request_doc.control_type in seen_controls:
 			continue
 		seen_controls.add(request_doc.control_type)
+		# Old requests must not block the form once purchase total approval is off.
+		if request_doc.control_type == "purchase_total" and not control_enabled(
+			request_doc.branch, "purchase_total"
+		):
+			continue
 		levels = json.loads(request_doc.approval_plan)
 		level = next(
 			(item for item in levels if item["level"] == request_doc.current_level),

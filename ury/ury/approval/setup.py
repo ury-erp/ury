@@ -128,12 +128,14 @@ def get_approval_custom_fields():
 			"insert_after": "custom_ury_master_approval_control",
 			"description": "Role allowed to finalize and reopen P&L periods for this Branch.",
 		},
+		# Purchase total approval is switched off for now, so its settings are hidden.
 		_section(
 			"custom_ury_purchase_approval_section",
 			"Purchase Approval",
 			"custom_ury_period_admin_role",
-			"Configure transaction-total approval and shared purchase approvers. Item price hikes are controlled on each Item.",
-		),
+			"Configure transaction-total approval. Item price hikes are controlled on each Item.",
+		)
+		| {"hidden": 1},
 		_check(
 			"custom_ury_enable_purchase_approval",
 			"Enable Purchase Approval",
@@ -144,7 +146,8 @@ def get_approval_custom_fields():
 				"Level 1 need no total approval; higher amounts route to the highest matching level. Price-hike "
 				"approval is independently controlled by Enable Price Control and the limits on each Item."
 			),
-		),
+		)
+		| {"hidden": 1},
 		_table(
 			"custom_ury_purchase_approval_levels",
 			"Purchase Approval Levels",
@@ -157,7 +160,8 @@ def get_approval_custom_fields():
 				"with each level. The highest applicable threshold determines the required approver. "
 				"Example: Level 1 = Restaurant Manager at 5000 and Level 2 = Finance Head at 10000."
 			),
-		),
+		)
+		| {"hidden": 1},
 		_section(
 			"custom_ury_payment_approval_section",
 			"Payment Approval",

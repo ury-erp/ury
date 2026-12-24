@@ -2239,6 +2239,15 @@ class TestApprovalControls(IntegrationTestCase):
 		invoice.submit()
 		self.assertEqual(invoice.docstatus, 1)
 
+	def test_purchase_approval_settings_are_hidden(self):
+		fields = {field["fieldname"]: field for field in get_approval_custom_fields()["Branch"]}
+		for fieldname in (
+			"custom_ury_purchase_approval_section",
+			"custom_ury_enable_purchase_approval",
+			"custom_ury_purchase_approval_levels",
+		):
+			self.assertEqual(fields[fieldname].get("hidden"), 1)
+
 	def test_purchase_price_percentage_limit_represents_hike_amount(self):
 		item = self._price_control_item()
 		# With reference 100 and approval percentage 25%, the hike amount is 25 and threshold is rate 125.
