@@ -1,7 +1,7 @@
 import frappe
-from frappe.utils import get_datetime
+from frappe.utils import get_datetime, get_time, getdate
 from frappe import _
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from ury.ury_pos.api import (
 	_goal_submitted_since,
@@ -296,9 +296,31 @@ def submit_stock_correction(doc, method=None):
 					period_start_date=doc.period_start_date
 				)
 
+
+def get_last_sale_datetime(closing_entry):
+	"""When the last consolidated sale or return of the closing was posted, or None."""
+	merge_logs = frappe.get_all(
+		"POS Invoice Merge Log",
+		filters={"pos_closing_entry": closing_entry, "docstatus": 1},
+		fields=["posting_date", "posting_time", "consolidated_invoice", "consolidated_credit_note"],
+	)
+	invoices = [log.consolidated_invoice for log in merge_logs] + [
+		log.consolidated_credit_note for log in merge_logs
+	]
+	postings = frappe.get_all(
+		"Sales Invoice",
+		filters={"name": ["in", [name for name in invoices if name]], "docstatus": 1},
+		fields=["posting_date", "posting_time"],
+	)
+	# A log with only returns may not name its credit note; it is posted at the log's own time.
+	postings += [log for log in merge_logs if not (log.consolidated_invoice or log.consolidated_credit_note)]
+	return max(
+		(datetime.combine(row.posting_date, get_time(row.posting_time)) for row in postings),
+		default=None,
+	)
+
+
 def process_stock_correction(closing_entry, stock_correction_name, pos_profile, period_start_date):
-	from frappe.utils import getdate, get_time
-	from datetime import datetime, timedelta
 	try:
 		wstg_time = frappe.db.get_value("POS Profile", pos_profile, "custom_wastage_time")
 		sales_time = frappe.db.get_value("POS Profile", pos_profile, "custom_sales_closing_time")
@@ -312,7 +334,13 @@ def process_stock_correction(closing_entry, stock_correction_name, pos_profile, 
 			
 		delay_minutes = 10
 		new_date_time = date_time + timedelta(minutes=delay_minutes)
-		
+
+		# The count is compared with stock at the posting time. Before the sales
+		# are posted, the sold items would be removed twice.
+		last_sale = get_last_sale_datetime(closing_entry)
+		if last_sale and last_sale > new_date_time:
+			new_date_time = last_sale
+
 		date = new_date_time.date()
 		time = new_date_time.time()
 		

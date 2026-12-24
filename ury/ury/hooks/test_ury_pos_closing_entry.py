@@ -18,12 +18,17 @@ Pinned here:
 """
 
 import unittest
-from unittest.mock import patch
+from datetime import date, datetime, time
+from unittest.mock import MagicMock, patch
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from ury.ury.hooks.ury_pos_closing_entry import populate_pos_transactions
+from ury.ury.hooks.ury_pos_closing_entry import (
+	get_last_sale_datetime,
+	populate_pos_transactions,
+	process_stock_correction,
+)
 
 MODULE = "ury.ury.hooks.ury_pos_closing_entry"
 
@@ -200,3 +205,56 @@ class TestWastageClosingCheck(unittest.TestCase):
 
 		fake_frappe.throw.assert_called_once()
 		self.assertIn("Wastage: No recording for today", fake_frappe.throw.call_args[0][0])
+
+
+class TestStockCorrectionPostingTime(unittest.TestCase):
+	"""The count is made after the sales, so its correction must be posted after them."""
+
+	def post(self, last_sale, wastage_time="23:00:00"):
+		"""Post a correction of a shift opened on 23 December; return its posting time."""
+		correction = MagicMock()
+		fake_frappe = MagicMock()
+		fake_frappe.db.get_value.side_effect = [wastage_time, None]
+		fake_frappe.get_doc.return_value = correction
+		with (
+			patch(f"{MODULE}.frappe", fake_frappe),
+			patch(f"{MODULE}.get_last_sale_datetime", return_value=last_sale),
+		):
+			process_stock_correction("CLOSING-1", "CORRECTION-1", "Profile-1", "2026-12-23 17:00:00")
+		correction.submit.assert_called_once()
+		return datetime.combine(correction.posting_date, correction.posting_time)
+
+	def test_posted_with_the_last_sale_when_the_shift_closes_after_midnight(self):
+		last_sale = datetime(2026, 12, 24, 0, 30)
+		self.assertEqual(self.post(last_sale), last_sale)
+
+	def test_posted_with_the_last_sale_when_wastage_time_is_earlier_that_day(self):
+		last_sale = datetime(2026, 12, 23, 22, 0)
+		self.assertEqual(self.post(last_sale, wastage_time="08:00:00"), last_sale)
+
+	def test_keeps_the_configured_time_when_it_is_after_the_last_sale(self):
+		self.assertEqual(self.post(datetime(2026, 12, 23, 22, 0)), datetime(2026, 12, 23, 23, 10))
+
+	def test_keeps_the_configured_time_for_a_shift_without_sales(self):
+		self.assertEqual(self.post(None), datetime(2026, 12, 23, 23, 10))
+
+
+class TestLastSaleDatetime(unittest.TestCase):
+	def last_sale(self, merge_logs, invoices):
+		with patch(f"{MODULE}.frappe.get_all", side_effect=[merge_logs, invoices]):
+			return get_last_sale_datetime("CLOSING-1")
+
+	def row(self, day, hour, **links):
+		links = {"consolidated_invoice": None, "consolidated_credit_note": None, **links}
+		return frappe._dict(posting_date=date(2026, 12, day), posting_time=time(hour), **links)
+
+	def test_uses_the_latest_invoice_and_not_the_time_of_its_log(self):
+		logs = [self.row(24, 9, consolidated_invoice="SI-1"), self.row(24, 9, consolidated_invoice="SI-2")]
+		invoices = [self.row(22, 23), self.row(23, 23)]
+		self.assertEqual(self.last_sale(logs, invoices), datetime(2026, 12, 23, 23))
+
+	def test_uses_the_log_when_it_has_only_returns(self):
+		self.assertEqual(self.last_sale([self.row(24, 1)], []), datetime(2026, 12, 24, 1))
+
+	def test_none_without_sales(self):
+		self.assertIsNone(self.last_sale([], []))
