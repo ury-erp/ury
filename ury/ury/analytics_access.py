@@ -105,8 +105,11 @@ _WRITE_PTYPES = ("write", "create", "delete", "submit", "cancel", "amend")
 
 # ----------------------------------------------------------------------------- helpers
 def insights_installed():
+	# Insights 2.x (its main branch) has no "Insights Dashboard v3"; treat it as not installed.
 	try:
-		return "insights" in (frappe.get_installed_apps() or [])
+		return "insights" in (frappe.get_installed_apps() or []) and bool(
+			frappe.db.exists("DocType", DASHBOARD_DOCTYPE)
+		)
 	except Exception:
 		return False
 
