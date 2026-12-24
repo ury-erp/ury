@@ -87,6 +87,31 @@ class TestMenuPriceSingleSource(FrappeTestCase):
 		self._add_item_price(self.price_list, 35, other)
 		self.assertEqual(self._billed(item=other), 35)
 
+	def test_editing_the_price_of_a_menu_item_is_refused(self):
+		item_price = self._item_price()
+		item_price.price_list_rate = 120
+		with self.assertRaisesRegex(frappe.ValidationError, self.menu.name):
+			item_price.save(ignore_permissions=True)
+
+	def test_edits_that_keep_or_restore_the_menu_rate_are_allowed(self):
+		item_price = self._item_price()
+		item_price.note = "Reviewed"
+		item_price.save(ignore_permissions=True)
+
+		item_price.db_set("price_list_rate", 120)
+		item_price.price_list_rate = 100
+		item_price.save(ignore_permissions=True)
+		self.assertEqual(self._item_price().price_list_rate, 100)
+
+	def test_prices_outside_the_menu_stay_editable(self):
+		for item_price in (
+			self._add_item_price(self._other_price_list(), 140),
+			self._add_item_price(self.price_list, 35, make_item(standard_rate=0).item_code),
+		):
+			item_price.price_list_rate = 50
+			item_price.save(ignore_permissions=True)
+			self.assertEqual(item_price.price_list_rate, 50)
+
 	def test_adding_a_missing_price_is_allowed(self):
 		# ERPNext does this while an order is saved.
 		frappe.db.delete("Item Price", {"price_list": self.price_list})

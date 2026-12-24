@@ -299,6 +299,7 @@ doc_events = {
         "validate": "ury.ury.hooks.ury_item.validate",
         "on_update": "ury.ury.hooks.ury_item.on_update"
     },
+    "Item Price": {"validate": "ury.ury.hooks.ury_item_price.validate"},
     "POS Opening Entry": {
         "validate":[
             "ury.ury.hooks.ury_pos_opening_entry.set_cashier_room",
