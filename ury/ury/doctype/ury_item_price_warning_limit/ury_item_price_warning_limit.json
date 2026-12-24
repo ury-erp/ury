@@ -21,24 +21,22 @@
    "reqd": 1
   },
   {
-   "description": "Enter the maximum permitted price increase amount above the reference purchase price. Example: If the reference price is \u20b9100 and the limit is \u20b925, a purchase rate above \u20b9125 triggers the warning. Entering this value automatically calculates the percentage.",
+   "description": "Enter the maximum permitted price increase amount above the reference purchase price. Example: If the reference price is \u20b9100 and the limit is \u20b925, a purchase rate above \u20b9125 triggers the warning. Changing this updates the percentage from the current reference price.",
    "fieldname": "warning_price_limit",
    "fieldtype": "Currency",
    "in_list_view": 1,
    "columns": 3,
    "label": "Warning Price Limit",
-   "non_negative": 1,
-   "read_only_depends_on": "eval:doc.warning_percentage_limit"
+   "non_negative": 1
   },
   {
-   "description": "Enter the maximum permitted percentage increase above the reference purchase price. Example: If the reference price is \u20b9100 and the percentage is 25%, the calculated price increase limit is \u20b925. A purchase rate above \u20b9125 triggers the warning.",
+   "description": "Enter the maximum permitted percentage increase above the reference purchase price. Example: If the reference price is \u20b9100 and the percentage is 25%, the calculated price increase limit is \u20b925. A purchase rate above \u20b9125 triggers the warning. Changing this updates the amount from the current reference price.",
    "fieldname": "warning_percentage_limit",
    "fieldtype": "Percent",
    "in_list_view": 1,
    "columns": 3,
    "label": "Warning Percentage Limit",
-   "non_negative": 1,
-   "read_only_depends_on": "eval:doc.warning_price_limit"
+   "non_negative": 1
   },
   {
    "default": "1",
@@ -53,7 +51,7 @@
  "istable": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-09 11:50:06.669873",
+ "modified": "2026-12-24 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Item Price Warning Limit",

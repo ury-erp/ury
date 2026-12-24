@@ -11,26 +11,19 @@ frappe.ui.form.on("Item", {
 });
 
 frappe.ui.form.on("URY Item Price Warning Limit", {
-	form_render(frm, cdt, cdn) {
-		_set_row_read_only(frm, cdt, cdn, "warning_price_limit", "warning_percentage_limit");
-	},
-
 	warning_price_limit(frm, cdt, cdn) {
 		if (frm.ury_price_control_updating) return;
 		_auto_calculate(frm, cdt, cdn, "warning_price_limit", "warning_percentage_limit", "price");
-		_set_row_read_only(frm, cdt, cdn, "warning_price_limit", "warning_percentage_limit");
 	},
 
 	warning_percentage_limit(frm, cdt, cdn) {
 		if (frm.ury_price_control_updating) return;
 		_auto_calculate(frm, cdt, cdn, "warning_price_limit", "warning_percentage_limit", "percentage");
-		_set_row_read_only(frm, cdt, cdn, "warning_price_limit", "warning_percentage_limit");
 	},
 });
 
 frappe.ui.form.on("URY Item Price Approval Limit", {
 	form_render(frm, cdt, cdn) {
-		_set_row_read_only(frm, cdt, cdn, "approval_price_limit", "approval_percentage_limit");
 		_set_branch_query(frm, cdt, cdn);
 	},
 
@@ -49,13 +42,11 @@ frappe.ui.form.on("URY Item Price Approval Limit", {
 	approval_price_limit(frm, cdt, cdn) {
 		if (frm.ury_price_control_updating) return;
 		_auto_calculate(frm, cdt, cdn, "approval_price_limit", "approval_percentage_limit", "price");
-		_set_row_read_only(frm, cdt, cdn, "approval_price_limit", "approval_percentage_limit");
 	},
 
 	approval_percentage_limit(frm, cdt, cdn) {
 		if (frm.ury_price_control_updating) return;
 		_auto_calculate(frm, cdt, cdn, "approval_price_limit", "approval_percentage_limit", "percentage");
-		_set_row_read_only(frm, cdt, cdn, "approval_price_limit", "approval_percentage_limit");
 	},
 });
 
@@ -122,23 +113,12 @@ function _auto_calculate(frm, cdt, cdn, price_field, percentage_field, source) {
 	});
 }
 
-function _set_row_read_only(frm, cdt, cdn, price_field, percentage_field) {
-	const row = locals[cdt][cdn];
-	const grid_row = frm.fields_dict[cdt === "URY Item Price Warning Limit" ? "custom_ury_price_warning_limits" : "custom_ury_price_approval_limits"].grid.get_row(cdn);
-	if (!grid_row) return;
-	if (flt(row[price_field]) > 0) {
-		grid_row.toggle_editable(percentage_field, false);
-		grid_row.toggle_editable(price_field, true);
-	} else if (flt(row[percentage_field]) > 0) {
-		grid_row.toggle_editable(price_field, false);
-		grid_row.toggle_editable(percentage_field, true);
-	} else {
-		grid_row.toggle_editable(price_field, true);
-		grid_row.toggle_editable(percentage_field, true);
-	}
-}
-
 function _fetch_reference_price(frm, callback) {
+	// An unsaved item has no purchase history to convert against.
+	if (frm.is_new()) {
+		callback(0);
+		return;
+	}
 	if (frm.doc.__ury_reference_price) {
 		callback(frm.doc.__ury_reference_price);
 		return;

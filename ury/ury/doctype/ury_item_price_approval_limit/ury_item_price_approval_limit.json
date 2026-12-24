@@ -50,30 +50,28 @@
    "reqd": 1
   },
   {
-   "description": "Enter the maximum permitted price increase amount above the reference purchase price for this approval level. Example: Reference price \u20b9100 and limit \u20b925 means the effective approval threshold is \u20b9125.",
+   "description": "Enter the maximum permitted price increase amount above the reference purchase price for this approval level. Example: Reference price \u20b9100 and limit \u20b925 means the effective approval threshold is \u20b9125. Changing this updates the percentage from the current reference price.",
    "fieldname": "approval_price_limit",
    "fieldtype": "Currency",
    "in_list_view": 1,
    "columns": 2,
    "label": "Approval Price Limit",
-   "non_negative": 1,
-   "read_only_depends_on": "eval:doc.approval_percentage_limit"
+   "non_negative": 1
   },
   {
-   "description": "Enter the maximum permitted percentage increase above the reference purchase price for this approval level. Example: Reference price \u20b9100 and percentage 25% means the effective approval threshold is \u20b9125.",
+   "description": "Enter the maximum permitted percentage increase above the reference purchase price for this approval level. Example: Reference price \u20b9100 and percentage 25% means the effective approval threshold is \u20b9125. Changing this updates the amount from the current reference price.",
    "fieldname": "approval_percentage_limit",
    "fieldtype": "Percent",
    "in_list_view": 1,
    "columns": 2,
    "label": "Approval Percentage Limit",
-   "non_negative": 1,
-   "read_only_depends_on": "eval:doc.approval_price_limit"
+   "non_negative": 1
   }
  ],
  "istable": 1,
  "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-09 11:50:35.263487",
+ "modified": "2026-12-24 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Item Price Approval Limit",

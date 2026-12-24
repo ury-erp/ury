@@ -340,7 +340,7 @@ def get_approval_custom_fields():
 			"description": (
 				"Configure per-branch warning thresholds. A valid row must have either a Warning Price Limit "
 				"or a Warning Percentage Limit. The limit represents the price increase above the reference "
-				"purchase price, not the final rate. If both are entered, only the last-edited field is used."
+				"purchase price, not the final rate. Changing one value updates the other."
 			),
 		},
 		{
@@ -353,7 +353,15 @@ def get_approval_custom_fields():
 			"description": (
 				"Authority levels and thresholds for purchase price hike approval. A valid row must have either "
 				"an Approval Price Limit or an Approval Percentage Limit. The limit represents the price increase "
-				"above the reference purchase price, not the final rate."
+				"above the reference purchase price, not the final rate. Changing one value updates the other."
+				"<br><br><b>How to add levels:</b> number the rows 1, 2, 3 without gaps and increase the limit in "
+				"each row."
+				"<br><b>How it works:</b> Level 1 is where approval starts; a smaller increase needs no approval. "
+				"With one level, its approver handles every increase from that limit. With more levels, an increase "
+				"between two limits goes to the approver of the higher level, and the last level handles the rest."
+				"<br><b>Example:</b> Level 1 = 5 (Restaurant Manager), Level 2 = 10 (Restaurant Manager), "
+				"Level 3 = 20 (Finance Head). Below 5: no approval. From 5 to below 10: Restaurant Manager. "
+				"10 or more: Finance Head."
 			),
 		},
 	]
