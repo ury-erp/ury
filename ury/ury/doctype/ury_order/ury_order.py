@@ -2762,6 +2762,13 @@ def table_transfer(table, newTable, invoice):
             frappe.PermissionError,
         )
 
+    # A stale screen can still show an order on a table it has already left;
+    # moving it "from" there would leave its real table stuck as occupied.
+    if pos_invoice.restaurant_table != table:
+        frappe.throw(
+            _("Order {0} is not on table {1}. Refresh and try again.").format(pos_invoice.name, table)
+        )
+
     merge_members, _table_map = _get_merge_cluster(table)
     if len(merge_members) > 1:
         frappe.throw(_("Table transfer is not allowed for merged tables. Unmerge first."))
