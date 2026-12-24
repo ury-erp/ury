@@ -25,6 +25,7 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ury.ury.hooks.ury_pos_closing_entry import (
+	enqueue_stock_corrections,
 	get_last_sale_datetime,
 	populate_pos_transactions,
 	process_stock_correction,
@@ -258,3 +259,40 @@ class TestLastSaleDatetime(unittest.TestCase):
 
 	def test_none_without_sales(self):
 		self.assertIsNone(self.last_sale([], []))
+
+
+class TestStockCorrectionWaitsForSales(unittest.TestCase):
+	"""With 10 or more bills ERPNext creates the sales in a background job and
+	sets the closing's status to Submitted when it is done."""
+
+	def closing(self, status="Submitted", docstatus=1, status_changed=True):
+		doc = MagicMock(docstatus=docstatus, status=status, flags=frappe._dict())
+		doc.has_value_changed.return_value = status_changed
+		doc.get.return_value = [
+			frappe._dict(stock_correction="CORRECTION-1"),
+			frappe._dict(stock_correction="CORRECTION-2"),
+		]
+		return doc
+
+	def enqueued(self, doc, times=1, enabled=1):
+		with (
+			patch(f"{MODULE}.frappe.db", MagicMock(get_value=MagicMock(return_value=enabled))),
+			patch(f"{MODULE}.frappe.enqueue") as enqueue,
+		):
+			for _run in range(times):
+				enqueue_stock_corrections(doc)
+		return [call.kwargs["stock_correction_name"] for call in enqueue.call_args_list]
+
+	def test_posts_every_correction_once_when_the_sales_are_in(self):
+		self.assertEqual(self.enqueued(self.closing(), times=3), ["CORRECTION-1", "CORRECTION-2"])
+
+	def test_waits_while_the_sales_are_queued_or_failed(self):
+		self.assertEqual(self.enqueued(self.closing(status="Queued")), [])
+		self.assertEqual(self.enqueued(self.closing(status="Failed")), [])
+
+	def test_later_changes_to_the_closing_do_not_post_again(self):
+		self.assertEqual(self.enqueued(self.closing(status_changed=False)), [])
+
+	def test_nothing_when_cancelled_or_switched_off(self):
+		self.assertEqual(self.enqueued(self.closing(docstatus=2)), [])
+		self.assertEqual(self.enqueued(self.closing(), enabled=0), [])

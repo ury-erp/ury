@@ -279,22 +279,42 @@ def validate_daily_checklists(doc, method):
 
 
 def submit_stock_correction(doc, method=None):
-	submit_stock_correction_val = frappe.get_value("POS Profile", doc.pos_profile, "submit_stock_correction")
-	if submit_stock_correction_val == 1:
-		if not doc.get("draft_stock_correction"):
-			frappe.throw("Cannot submit POS Closing Entry: No draft stock correction entries found against the branch.", title="Stock Correction Required")
-		
-		for row in doc.get("draft_stock_correction"):
-			if row.stock_correction:
-				frappe.enqueue(
-					"ury.ury.hooks.ury_pos_closing_entry.process_stock_correction",
-					queue="long",
-					timeout=1500,
-					closing_entry=doc.name,
-					stock_correction_name=row.stock_correction,
-					pos_profile=doc.pos_profile,
-					period_start_date=doc.period_start_date
-				)
+	if not submits_stock_correction(doc):
+		return
+	if not doc.get("draft_stock_correction"):
+		frappe.throw("Cannot submit POS Closing Entry: No draft stock correction entries found against the branch.", title="Stock Correction Required")
+
+
+def submits_stock_correction(doc):
+	return frappe.db.get_value("POS Profile", doc.pos_profile, "submit_stock_correction") == 1
+
+
+def enqueue_stock_corrections(doc, method=None):
+	"""Post the shift's stock corrections once its sales have left stock.
+
+	ERPNext sets the status to Submitted after it has created the consolidated
+	Sales Invoices. For 10 or more bills, or after a retry, that happens in a
+	background job, long after the closing itself was submitted.
+	"""
+	if doc.docstatus != 1 or doc.status != "Submitted" or not doc.has_value_changed("status"):
+		return
+	# This event runs again for every later change made through the same document.
+	if doc.flags.stock_corrections_enqueued or not submits_stock_correction(doc):
+		return
+	doc.flags.stock_corrections_enqueued = True
+
+	for row in doc.get("draft_stock_correction") or []:
+		if row.stock_correction:
+			frappe.enqueue(
+				"ury.ury.hooks.ury_pos_closing_entry.process_stock_correction",
+				queue="long",
+				timeout=1500,
+				enqueue_after_commit=True,
+				closing_entry=doc.name,
+				stock_correction_name=row.stock_correction,
+				pos_profile=doc.pos_profile,
+				period_start_date=doc.period_start_date,
+			)
 
 
 def get_last_sale_datetime(closing_entry):
