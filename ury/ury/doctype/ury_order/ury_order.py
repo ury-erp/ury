@@ -1108,6 +1108,28 @@ def price_items_for_invoice(items, price_list, pos_profile, branch, menu):
     return priced_items
 
 
+def _keep_quoted_prices(priced_items, previous_items, invoice_items):
+    """Price lines already on the order as they were saved, not as the price
+    list reads now.
+
+    `previous_items` is the aligned snapshot of `invoice_items`, row for row.
+    A line is matched by its line key, then by item, so a line whose key
+    changed (an edited instruction) keeps its price too.
+    """
+    saved = list(zip(previous_items, invoice_items))
+    unmatched = list(priced_items)
+    for fields in (("item_code", "reservation_line_key"), ("item_code",)):
+        for line in list(unmatched):
+            for index, (previous, row) in enumerate(saved):
+                if all(line.get(field) == previous.get(field) for field in fields):
+                    line["rate"] = row.rate
+                    line["price_list_rate"] = row.price_list_rate
+                    line["base_price_list_rate"] = row.base_price_list_rate
+                    del saved[index]
+                    unmatched.remove(line)
+                    break
+
+
 def _has_role(user_roles, role_permitted_rows):
     """True if any role in `user_roles` appears in a POS Profile Table MultiSelect
     of "Role Permitted" rows (e.g. transfer_role_permissions, role_allowed_for_billing,
@@ -2244,6 +2266,7 @@ def _sync_order(
         return {"status": "Failure"}
 
     order_type_change = _resolve_order_type_change(invoice, order_type, posprofile)
+    previous_order_type = previous_customer = None  # stays unset when the order type changes
     if order_type_change:
         # Load by name without the table lookup: the price list then comes from
         # the new order type's menu, and a requested Dine In table (not the
@@ -2252,6 +2275,7 @@ def _sync_order(
         table = _apply_order_type_change(invoice, order_type_change, table)
     else:
         invoice = get_order_invoice(table, invoice,order_type)
+        previous_order_type, previous_customer = invoice.order_type, invoice.customer
 
     if invoice.name and not frappe.has_permission("POS Invoice", "write", doc=invoice):
         frappe.throw(_("Not permitted to modify this order"), frappe.PermissionError)
@@ -2549,6 +2573,11 @@ def _sync_order(
     menu = _resolve_menu_for_sync(invoice.branch, table=table or invoice.restaurant_table, room=opening_room or room, order_type=effective_order_type) or frappe.db.get_value("URY Menu", {"branch": invoice.branch}, "name")
 
     priced_items = price_items_for_invoice(items, price_list, pos_profile, invoice.branch, menu)
+    # A new order type, or another aggregator, means another price list.
+    if invoice.order_type == previous_order_type and (
+        invoice.order_type != "Aggregators" or invoice.customer == previous_customer
+    ):
+        _keep_quoted_prices(priced_items, past_item, invoice.items)
 
     _sync_order_company = invoice.company or getattr(posprofile, "company", None) or frappe.db.get_value("Branch", invoice.branch, "company")
     if get_branch_stock_policy(branch=invoice.branch, company=_sync_order_company).reservation_control_enabled:
