@@ -72,7 +72,10 @@ doctype_js = {
     "Expense Claim": "public/js/approval_documents.js",
     "Material Request": "public/js/approval_documents.js",
     "Journal Entry": "public/js/approval_documents.js",
-    "POS Invoice": "public/js/approval_documents.js",
+    "POS Invoice": [
+        "public/js/pos_invoice_cancel_reason.js",
+        "public/js/approval_documents.js",
+    ],
     "Sales Invoice": "public/js/approval_documents.js",
     "Stock Entry": "public/js/approval_documents.js",
     "Stock Reconciliation": "public/js/approval_documents.js",
@@ -235,6 +238,7 @@ override_doctype_class = {
 	"POS Invoice Merge Log": "ury.ury.class_overrides.pos_invoice_merge_log.CustomPOSInvoiceMergeLog",
 	"Network Printer Settings": "ury.ury.printing.custom_network_printer_settings.CustomNetworkPrinterSettings",
 	"POS Invoice": "ury.ury.class_overrides.pos_invoice.CustomPOSInvoice",
+	"Sales Invoice": "ury.ury.class_overrides.sales_invoice.CustomSalesInvoice",
 	"Report": "ury.ury.class_overrides.report.CustomReport",
 }
 
@@ -759,6 +763,7 @@ fixtures = [
                     "POS Profile-qz_host",
                     "POS Profile-section_break_tjhrm",
                     "POS Profile-transfer_role_permissions",
+                    "POS Profile-role_allowed_for_table_transfer",
                     "POS Profile-role_allowed_for_billing",
                     "POS Profile-column_break_bvzw2",
                     "POS Profile-role_restricted_for_table_order",
@@ -771,7 +776,6 @@ fixtures = [
                     "POS Profile-show_image",
                     "POS Profile-custom_daily_pos_close",
                     "POS Profile-validate_outdated_pos_opening",
-                    "POS Profile-custom_checklist_items",
                     "POS Profile-section_break_wp1tv",
                     "POS Profile-dependent_checklist",
                     "POS Profile-paid_limit",
@@ -883,6 +887,7 @@ fixtures = [
                     "Stock Entry-branch",
                     "Stock Entry-custom_ury_posting_intent",
                     "POS Profile-cash_discount_account",
+                    "Sales Invoice-ury_pos_discount_account",
                     "Sales Invoice-cash_discount_journal_entry",
                     "POS Profile-validate_stock_correction",
                     "POS Profile-validate_daily_p_and_l",

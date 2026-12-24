@@ -13,7 +13,7 @@ const Spotlight = () => {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const { menuItems, setSelectedItem } = usePOSStore();
+  const { menuItems, setSelectedItem, posProfile } = usePOSStore();
 
   const filteredItems = menuItems.filter(item =>
     item.name.toLowerCase().includes(query.toLowerCase()) ||
@@ -97,11 +97,13 @@ const Spotlight = () => {
                   index === selectedIndex && 'bg-blue-50'
                 )}
               >
-                <img
-                  src={item.image ?? undefined}
-                  alt={item.name}
-                  className="w-12 h-12 object-cover rounded me-4"
-                />
+                {Boolean(posProfile?.show_image) && item.image && (
+                  <img
+                    src={item.image}
+                    alt={item.name}
+                    className="w-12 h-12 object-cover rounded me-4"
+                  />
+                )}
                 <div className="flex-1 text-start">
                   <div className="font-medium">{item.name}</div>
                   <div className="text-sm text-gray-500">{item.category}</div>

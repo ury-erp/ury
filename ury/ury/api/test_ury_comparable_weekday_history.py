@@ -143,6 +143,8 @@ class TestComparableWeekdayHistory(FrappeTestCase):
 		]
 
 		with patch("ury.ury.api.ury_dashboard.frappe.db.sql", return_value=rows), patch(
+			"ury.ury.api.ury_sales_plan.get_off_menu_items", return_value=set()
+		), patch(
 			"ury.ury.api.ury_dashboard.frappe.db.get_all",
 			return_value=[
 				{"item_code": "ITEM-1", "item_name": "Item One", "stock_uom": "Nos"},
@@ -163,3 +165,33 @@ class TestComparableWeekdayHistory(FrappeTestCase):
 		self.assertEqual(item_one["total_qty"], 16)
 		self.assertEqual(item_one["average_qty"], 8)
 		self.assertEqual(len(item_one["history"]), 2)
+
+
+class TestHistoryOnlyListsActiveMenuItems(FrappeTestCase):
+	ROWS = [
+		{"item_code": "ON-MENU", "posting_date": "2026-09-05", "net_qty": 4},
+		{"item_code": "OFF-MENU", "posting_date": "2026-09-05", "net_qty": 9},
+	]
+
+	def _wrap(self, off_menu):
+		from ury.ury.api.ury_dashboard import _wrap_comparable_weekday_history
+
+		with patch(
+			"ury.ury.api.ury_sales_plan.get_off_menu_items", return_value=off_menu
+		) as get_off, patch(
+			"ury.ury.api.ury_dashboard.frappe.db.get_all", return_value=[]
+		), patch(
+			"ury.ury.api.ury_sales_plan_rate.resolve_item_rates", return_value={}
+		):
+			result = _wrap_comparable_weekday_history("2026-09-12", "Branch A", "Company A", self.ROWS)
+		return result, get_off
+
+	def test_items_off_the_active_menu_are_dropped(self):
+		result, get_off = self._wrap({"OFF-MENU"})
+		self.assertEqual([i["item_code"] for i in result["items"]], ["ON-MENU"])
+		self.assertEqual(get_off.call_args.args[0], "Branch A")
+		self.assertEqual(set(get_off.call_args.args[1]), {"ON-MENU", "OFF-MENU"})
+
+	def test_nothing_dropped_when_every_item_is_on_the_menu(self):
+		result, _ = self._wrap(set())
+		self.assertEqual({i["item_code"] for i in result["items"]}, {"ON-MENU", "OFF-MENU"})

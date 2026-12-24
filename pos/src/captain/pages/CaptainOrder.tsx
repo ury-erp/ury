@@ -3,7 +3,7 @@ import { t } from '../../i18n';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ChevronLeft, ClipboardList, Loader2, UtensilsCrossed } from 'lucide-react';
 import { Button, Spinner, cn, showToast } from '@ury/ui';
-import { formatCurrency } from '@ury/core';
+import { createSendGuard, formatCurrency, isServerAnswer } from '@ury/core';
 import { usePOSStore } from '../../store/pos-store';
 import { useRootStore, RootState } from '../../store/root-store';
 import {
@@ -108,6 +108,8 @@ export default function CaptainOrder() {
   const [editingItemUniqueId, setEditingItemUniqueId] = useState<string | null>(null);
   const [noteEditingLine, setNoteEditingLine] = useState<OrderDeltaLine | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  // Taken synchronously at the top of the send handler; `isSubmitting` lags a fast second tap.
+  const [sendGuard] = useState(createSendGuard);
 
   // Secondary actions (PLAN.md §5/§6/§10): overflow menu state + the two
   // picker dialogs, reused as-is from the Cashier `Table.tsx` flow.
@@ -198,6 +200,7 @@ export default function CaptainOrder() {
 
   const handleSend = async () => {
     if (!table) return;
+    if (!sendGuard.tryAcquire()) return;
     try {
       if (!posProfile) {
         showToast.error(t('captain.pos_profile_not_found'));
@@ -253,7 +256,9 @@ export default function CaptainOrder() {
         comments: orderComment || undefined,
       };
 
-      const result = await syncOrder(orderData);
+      const result = await syncOrder({ ...orderData, request_id: sendGuard.requestIdFor(orderData) });
+      // The server answered (accepted or rejected): the next send is a new request.
+      sendGuard.settle();
 
       if (result?.message && typeof result.message === 'object' && 'status' in result.message && result.message.status === 'Failure') {
         showToast.error(
@@ -268,6 +273,7 @@ export default function CaptainOrder() {
       showToast.success(isUpdatingOrder ? 'Order updated.' : 'Order sent to kitchen.');
       navigate('/order');
     } catch (error) {
+      if (isServerAnswer(error)) sendGuard.settle();
       console.error('Failed to sync order:', error);
       const serverMessages =
         error && typeof error === 'object' && '_server_messages' in error
@@ -287,6 +293,7 @@ export default function CaptainOrder() {
         showToast.error(t('captain.send_failed'));
       }
     } finally {
+      sendGuard.release();
       setIsSubmitting(false);
     }
   };

@@ -690,9 +690,7 @@ def _pool_for_menu(ctx, menu):
 				policy = cfg.production_policy if cfg else None
 				if policy in ("PRE_PRODUCED", "DIRECT_RETAIL"):
 					continue  # availability-gated / not sent to a kitchen unit
-				units = resolve_production_units(
-					item_code=r.item, company=ctx.company, branch=ctx.branch, production_policy=policy
-				)
+				units = resolve_production_units(item_code=r.item, branch=ctx.branch)
 			except Exception:
 				continue
 			if not units:

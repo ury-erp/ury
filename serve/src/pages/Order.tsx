@@ -13,7 +13,7 @@ import {
   cn,
   showToast,
 } from '@ury/ui'
-import { formatCurrency } from '@ury/core'
+import { createSendGuard, formatCurrency } from '@ury/core'
 import { useServeStore } from '../store/serve-store'
 import { useRootStore, type RootState } from '../store/root-store'
 import {
@@ -31,6 +31,8 @@ import {
   type ReconcileReason,
 } from '../lib/sync-outcome'
 import { printOrder } from '../lib/print'
+import { clearBillPrintFailure } from '../lib/bill-print-failures'
+import { BILL_PRINT_RESULT_EVENT, type BillPrintResultDetail } from '../lib/bill-print-events'
 import { resolvePrintFormat } from '../lib/invoice-api'
 import { getVacantTablesForBranch, type Table } from '../lib/table-api'
 import { DINE_IN, TAKEAWAY } from '../data/order-types'
@@ -116,6 +118,8 @@ export default function OrderPage() {
   const [orderNoteOpen, setOrderNoteOpen] = useState(false)
   const [mode, setMode] = useState<Mode>('order')
   const initializedTable = useRef<string | null>(null)
+  // Taken before the first await in handleSend; `submitting` state lags behind a fast second tap.
+  const [sendGuard] = useState(createSendGuard)
   const [noteLine, setNoteLine] = useState<OrderDeltaLine | null>(null)
   const [isActionsOpen, setIsActionsOpen] = useState(false)
   const [isReprintingKot, setIsReprintingKot] = useState(false)
@@ -223,6 +227,21 @@ export default function OrderPage() {
   const canReduce = isTakeaway ? profileAllowsRemove : (permissions?.reduce_items ?? false)
   const canRemove = isTakeaway ? profileAllowsRemove : (permissions?.remove_items ?? false)
   const invoiceId = orderId ?? context?.order?.name ?? null
+
+  // A network bill print ends after the request returns (PrintResultListener).
+  // Refresh this order quietly so its billed state and actions are current.
+  const refreshContextRef = useRef(refreshContext)
+  refreshContextRef.current = refreshContext
+  useEffect(() => {
+    if (!invoiceId) return
+    const onBillPrintResult = (event: Event) => {
+      const detail = (event as CustomEvent<BillPrintResultDetail>).detail
+      if (detail?.invoice !== invoiceId) return
+      void refreshContextRef.current()
+    }
+    window.addEventListener(BILL_PRINT_RESULT_EVENT, onBillPrintResult)
+    return () => window.removeEventListener(BILL_PRINT_RESULT_EVENT, onBillPrintResult)
+  }, [invoiceId])
   const splitServerItems = context?.order?.items ?? []
   const splitEligible =
     Boolean(invoiceId) && canSplitBill(context?.order, splitServerItems, invoiceId)
@@ -283,7 +302,8 @@ export default function OrderPage() {
   }
 
   const handleSend = async () => {
-    if (submitting || needsReconcile) return
+    if (submitting || needsReconcile || !sendGuard.tryAcquire()) return
+    setSubmitting(true)
     try {
       if (!posProfile || !user?.name) {
         showToast.error('Session or POS profile missing.')
@@ -371,18 +391,24 @@ export default function OrderPage() {
         waiter: user.name,
         comments: orderComment ?? '',
       }
+      // Same id for the same payload until the server answers, so a retry after a
+      // dropped response is recognised instead of creating a second invoice.
+      orderData.request_id = sendGuard.requestIdFor(orderData)
 
       let result: Awaited<ReturnType<typeof syncOrder>>
       try {
         result = await syncOrder(orderData)
       } catch (error) {
         const thrown = classifySyncThrownError(error)
+        // A definite failure rolled the order back; an unclear one keeps the id for a safe retry.
+        if (thrown.kind === 'failure') sendGuard.settle()
         enterReconcileGate(thrown.kind, thrown.message)
         return
       }
 
       const outcome = classifySyncOutcome(result)
       if (outcome.kind === 'failure') {
+        sendGuard.settle()
         enterReconcileGate(
           'failure',
           isTakeaway
@@ -402,6 +428,7 @@ export default function OrderPage() {
       }
 
       // Success only when backend returned invoice.as_dict() with name
+      sendGuard.settle()
       clearTableOrder()
       showToast.success(isUpdatingOrder ? 'Order updated.' : 'Order sent to kitchen.')
       navigate('/')
@@ -412,6 +439,7 @@ export default function OrderPage() {
         error instanceof Error ? error.message : 'Failed to send order.'
       )
     } finally {
+      sendGuard.release()
       setSubmitting(false)
     }
   }
@@ -538,6 +566,11 @@ export default function OrderPage() {
                 if (line.curQty <= 1) removeFromOrder(line.uniqueId)
                 else updateQuantity(line.uniqueId, line.curQty - 1)
               }}
+              onRemove={() => {
+                // Unsent line: drop it. Sent line increased: revert only the unsent increase.
+                if (line.baseQty === 0) removeFromOrder(line.uniqueId)
+                else updateQuantity(line.uniqueId, line.baseQty)
+              }}
               onEditNote={() => setNoteLine(line)}
             />
           ))}
@@ -625,25 +658,25 @@ export default function OrderPage() {
         className="relative z-40 flex shrink-0 items-center justify-between border-b border-border bg-white px-3 py-3 max-lg:pt-[calc(0.75rem+env(safe-area-inset-top))]"
         data-testid="order-header"
       >
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 items-center gap-2">
           <Button onClick={() => navigate('/')} variant="ghost" size="icon" aria-label="Back">
             <ChevronLeft className="h-5 w-5" />
           </Button>
-          <div>
-            <h1 className="font-semibold leading-tight text-gray-900">
+          <div className="min-w-0">
+            <h1 className="truncate font-semibold leading-tight text-gray-900">
               {isDelivery ? 'Delivery' : isTakeaway ? 'Takeaway' : `Table ${table}`}
             </h1>
             <p className="text-xs text-gray-500">{isUpdatingOrder ? 'Updating order' : 'New order'}</p>
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-2">
           {canModify && (
-            <div className="flex items-center gap-1 rounded-full bg-gray-100 p-1 lg:hidden">
+            <div className="flex shrink-0 items-center gap-0.5 rounded-full bg-gray-100 p-0.5 sm:gap-1 sm:p-1 lg:hidden">
               <button
                 type="button"
                 onClick={() => setMode('menu')}
                 className={cn(
-                  'flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium',
+                  'flex min-h-11 items-center gap-1 rounded-full px-2 py-1.5 text-sm font-medium sm:gap-1.5 sm:px-3',
                   mode === 'menu' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
                 )}
               >
@@ -654,7 +687,7 @@ export default function OrderPage() {
                 type="button"
                 onClick={() => setMode('order')}
                 className={cn(
-                  'flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-sm font-medium',
+                  'flex min-h-11 items-center gap-1 rounded-full px-2 py-1.5 text-sm font-medium sm:gap-1.5 sm:px-3',
                   mode === 'order' ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600'
                 )}
               >
@@ -708,19 +741,18 @@ export default function OrderPage() {
             onPrintBill={async () => {
               if (!invoiceId || !posProfile || submitting) return
               setIsPrintingBill(true)
+              clearBillPrintFailure(table, invoiceId)
               try {
-                await printOrder({
+                const transport = await printOrder({
                   orderId: invoiceId,
                   posProfile,
                   printFormat: resolvePrintFormat(context?.order ?? {}, posProfile.print_format),
                 })
-                showToast.success('Printed')
-                const refreshed = await refreshContext()
-                if (!refreshed) {
-                  showToast.error(
-                    'Printed, but could not refresh permissions. Reload the table.'
-                  )
-                }
+                // Network: CUPS only accepted the job; the table frees when it prints.
+                showToast.success(transport === 'network' ? 'Bill sent to printer' : 'Printed')
+                // Back to the floor so the captain sees the table state; a failed print
+                // is reported by the realtime toast and the table stays occupied.
+                navigate('/')
               } catch (e) {
                 showToast.error(e instanceof Error ? e.message : 'Print failed')
               } finally {

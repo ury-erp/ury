@@ -6,6 +6,8 @@ import { __ } from '../i18n';
 export type BuildDashboardStatsKpiOptions = {
   /** When true, return em-dash placeholders instead of numbers. */
   loading?: boolean;
+  /** Hide the sales figure (user holds a role in the POS Profile's `role_masked_for_amounts`). */
+  maskSales?: boolean;
   /**
    * Maps a response currency code to a symbol-aware ``CurrencyInfo``. Money is
    * always formatted in the currency the stats came back in, so figures can
@@ -45,7 +47,10 @@ export function buildDashboardStatsKpiItems(
   // Mixed-currency scope: one figure per currency instead of a meaningless sum.
   const breakdown = stats?.currency_breakdown ?? [];
   const isMixed = breakdown.length > 1;
-  const salesValue = isMixed
+  const salesMasked = Boolean(options.maskSales || stats?.sales_masked);
+  const salesValue = salesMasked
+    ? '—'
+    : isMixed
     ? breakdown.map((row) => money(row.sales, row.currency)).join(' · ')
     : money(todaysSales, stats?.currency);
   const avgValue = isMixed
@@ -57,7 +62,7 @@ export function buildDashboardStatsKpiItems(
       label: __("Today's Sales"),
       value: salesValue,
       tone: 'success',
-      hint: isMixed ? __('Multiple currencies — not summed') : undefined,
+      hint: isMixed && !salesMasked ? __('Multiple currencies — not summed') : undefined,
     },
     {
       label: __('Orders Today'),

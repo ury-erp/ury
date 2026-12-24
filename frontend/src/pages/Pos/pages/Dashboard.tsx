@@ -8,7 +8,8 @@ import {
 import { Badge, Card, CardContent, KpiStrip, cn, type KpiItemProps } from '@ury/ui';
 import { useState, useEffect } from 'react';
 import { usePOSStore } from '../store/pos-store';
-import { formatCurrency } from '@ury/core';
+import { formatCurrency, shouldMaskAmounts } from '@ury/core';
+import { useRootStore } from '../store/root-store';
 import { getOpenPosOpeningEntries, type OpenPosOpeningEntry } from '../lib/pos-closing-api';
 import {
   getBranchOperationalState,
@@ -253,6 +254,9 @@ function BranchOperationalStatePanel({
 
 export default function Dashboard() {
   const { posProfile } = usePOSStore();
+  const { user } = useRootStore();
+  // Roles on the POS Profile's `role_masked_for_amounts` do not see sales figures.
+  const maskSales = shouldMaskAmounts(user, posProfile);
   const [operationalState, setOperationalState] = useState<BranchOperationalState | null>(null);
   const [stats, setStats] = useState<KpiItemProps[]>([]);
   const [serviceLine, setServiceLine] = useState<any[]>([]);
@@ -310,6 +314,7 @@ export default function Dashboard() {
         // symbol when it is the same currency.
         const { currency: posCurrency, currencySymbol } = usePOSStore.getState();
         setStats(buildDashboardStatsKpiItems(statsData, {
+          maskSales,
           currencyFor: (code) => {
             const resolved = code || posCurrency;
             return { code: resolved, symbol: resolved === posCurrency ? currencySymbol : null };
@@ -446,7 +451,7 @@ export default function Dashboard() {
     };
 
     fetchDashboardData();
-  }, [posProfile?.branch]);
+  }, [posProfile?.branch, maskSales]);
 
   // Fetch open sessions
   useEffect(() => {
@@ -481,6 +486,8 @@ export default function Dashboard() {
 
   const hasHighSeverity = needsAttention.some((item) => item.severity === 'high');
   const attentionResolved = !needsAttentionLoading && !needsAttentionError && needsAttention.length === 0;
+
+  const salesHidden = maskSales || Boolean(shiftMetrics?.sales_masked) || Boolean(baseline?.sales_masked);
 
   return (
     <div className="h-full overflow-y-auto bg-muted">
@@ -716,9 +723,9 @@ export default function Dashboard() {
                 <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                   <MetricTile
                     label="Sales"
-                    value={formatCurrency(shiftMetrics.sales)}
+                    value={salesHidden ? '—' : formatCurrency(shiftMetrics.sales)}
                     delta={
-                      baseline.sample_days > 0 && baseline.median_sales
+                      !salesHidden && baseline.sample_days > 0 && baseline.median_sales
                         ? {
                             up: shiftMetrics.sales >= baseline.median_sales,
                             text: `${shiftMetrics.sales >= baseline.median_sales ? '+' : ''}${(((shiftMetrics.sales - baseline.median_sales) / baseline.median_sales) * 100).toFixed(0)}%`,

@@ -397,13 +397,22 @@ class TestManagerRemoveSentItems(unittest.TestCase):
         ):
             self.assertTrue(_can_remove_sent_items(profile, self._invoice()))
 
-    def test_ordinary_captain_still_denied_without_the_flag(self):
+    def test_billing_user_denied_without_the_flag(self):
         profile = _pos_profile(remove_items=0)
         with patch(
             "ury.ury.doctype.ury_order.ury_order._order_ownership_flags",
-            return_value={"has_elevated_access": False},
+            return_value={"has_elevated_access": False, "is_billing_user": True},
         ):
             self.assertFalse(_can_remove_sent_items(profile, self._invoice()))
+
+    def test_captain_may_remove_without_the_flag(self):
+        """A user without the billing role (a captain) is not restricted."""
+        profile = _pos_profile(remove_items=0)
+        with patch(
+            "ury.ury.doctype.ury_order.ury_order._order_ownership_flags",
+            return_value={"has_elevated_access": False, "is_billing_user": False},
+        ):
+            self.assertTrue(_can_remove_sent_items(profile, self._invoice()))
 
     def test_no_invoice_falls_back_to_the_profile_flag(self):
         self.assertFalse(_can_remove_sent_items(_pos_profile(remove_items=0)))

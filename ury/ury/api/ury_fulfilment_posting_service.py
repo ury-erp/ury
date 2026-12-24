@@ -930,6 +930,18 @@ def create_or_get_posting_intent_for_ready(execution_doc, actor=None):
 
 	_authorize_posting(actor, execution_doc)
 
+	# One Item Group on several units puts the item on several KOTs; only the
+	# production owner's line posts, so the item is manufactured once.
+	if not _is_production_owner_line(execution_doc):
+		return {
+			"name": None,
+			"status": "SKIPPED_NOT_PRODUCTION_OWNER",
+			"production_policy": None,
+			"idempotency_key": None,
+			"erpnext_stock_entry": None,
+			"idempotent_replay": False,
+		}
+
 	# Always Available items hold no reservation by design. MTO ones are
 	# built from the BOM instead; every other AA policy posts nothing.
 	aa_plan = _always_available_plan(execution_doc)
@@ -1040,6 +1052,16 @@ def create_or_get_posting_intent_for_ready(execution_doc, actor=None):
 	with _service_mutation():
 		doc.insert(ignore_permissions=False)
 	return _intent_result(doc.as_dict(), idempotent=False)
+
+
+def _is_production_owner_line(execution_doc):
+	from ury.ury.api.ury_kot_routing import is_production_owner
+
+	kot = frappe.db.get_value(KOT_DOCTYPE, execution_doc.get("kot"), ["production", "branch"], as_dict=True)
+	if not isinstance(kot, dict) or not kot.get("production"):
+		return True
+	item_code = frappe.db.get_value(KOT_ITEM_DOCTYPE, execution_doc.get("kot_item"), "item")
+	return is_production_owner(kot.get("production"), item_code, kot.get("branch") or execution_doc.get("branch"))
 
 
 def enqueue_posting_intent(intent_name):

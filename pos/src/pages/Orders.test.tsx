@@ -63,8 +63,20 @@ const mockPosStore: {
     enable_payment_without_printing?: number;
     enable_kot_reprint?: number;
   } | null;
+  resetOrderState: ReturnType<typeof vi.fn>;
+  setSelectedOrderType: ReturnType<typeof vi.fn>;
+  setOrderForUpdate: ReturnType<typeof vi.fn>;
+  setSelectedTable: ReturnType<typeof vi.fn>;
+  setSelectedCustomer: ReturnType<typeof vi.fn>;
+  loadOrderItems: ReturnType<typeof vi.fn>;
 } = {
   posProfile: { name: "POS-001" },
+  resetOrderState: vi.fn(),
+  setSelectedOrderType: vi.fn(),
+  setOrderForUpdate: vi.fn(),
+  setSelectedTable: vi.fn(),
+  setSelectedCustomer: vi.fn(),
+  loadOrderItems: vi.fn(),
 };
 
 vi.mock("../store/pos-store", () => ({
@@ -302,6 +314,80 @@ describe("Orders Page", () => {
         expect(showToast.error).toHaveBeenCalledWith("No KOT reprint printers configured");
       });
       expect(showToast.success).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("Edit order", () => {
+    it("loads the saved invoice rows into the POS cart and opens the register", async () => {
+      const rows = [
+        {
+          name: "row-a",
+          item_code: "LATTE",
+          item_name: "Latte",
+          description: "",
+          item_group: "Beverages",
+          image: "",
+          qty: 2,
+          comment: "hot",
+          reservation_line_key: "LATTE|||15||0",
+          rate: 15,
+          amount: 30,
+          discount_percentage: 0,
+          discount_amount: 0,
+        },
+        {
+          name: "row-b",
+          item_code: "LATTE",
+          item_name: "Latte",
+          description: "",
+          item_group: "Beverages",
+          image: "",
+          qty: 1,
+          comment: "",
+          reservation_line_key: "LATTE|||15||1",
+          rate: 15,
+          amount: 15,
+          discount_percentage: 0,
+          discount_amount: 0,
+        },
+      ];
+      mockRootStoreState.selectedOrder = {
+        name: "ACC-PSINV-0002",
+        status: "Unbilled",
+        invoice_printed: 0,
+        rounded_total: 45,
+      } as any;
+
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          message: {
+            name: "ACC-PSINV-0002",
+            order_type: "Dine In",
+            customer: "CUST-1",
+            customer_name: "Walk-in",
+            mobile_number: "",
+            restaurant_table: null,
+            items: rows,
+          },
+        }),
+      } as unknown as Response);
+
+      try {
+        render(<Orders />);
+        fireEvent.click(screen.getByRole("button", { name: "orders.edit_order" }));
+
+        await waitFor(() => {
+          expect(navigateMock).toHaveBeenCalledWith("/register");
+        });
+        expect(mockPosStore.loadOrderItems).toHaveBeenCalledWith(rows);
+        expect(fetchSpy).toHaveBeenCalledWith(
+          expect.stringContaining("name=ACC-PSINV-0002")
+        );
+      } finally {
+        fetchSpy.mockRestore();
+        mockRootStoreState.selectedOrder = null;
+      }
     });
   });
 });

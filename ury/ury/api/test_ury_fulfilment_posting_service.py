@@ -165,6 +165,20 @@ class TestCreatePostingIntent(FrappeTestCase):
 			with self.assertRaises(frappe.PermissionError):
 				_authorize_posting("customer@example.com", _execution_doc())
 
+	def test_line_on_a_unit_that_does_not_own_production_posts_nothing(self):
+		"""An item on two units' KOTs is manufactured once: the line on the
+		unit that does not own its production gets no intent."""
+		with patch(f"{MODULE}._is_production_owner_line", return_value=False), patch(
+			f"{MODULE}.frappe.db.exists", return_value=True
+		), patch(f"{MODULE}.frappe.get_doc") as get_doc, patch(
+			f"{MODULE}.frappe.session"
+		) as session:
+			session.user = "chef@example.com"
+			result = create_or_get_posting_intent_for_ready(_execution_doc(), actor="chef@example.com")
+		self.assertIsNone(result["name"])
+		self.assertEqual(result["status"], "SKIPPED_NOT_PRODUCTION_OWNER")
+		get_doc.assert_not_called()
+
 	def test_create_intent_refuses_when_pos_stock_authority_flag_is_off(self):
 		# sa-architecture-closure (Gap A): with the flag off -- today's
 		# universal default -- native POS `update_stock=1` is already the

@@ -1,4 +1,4 @@
-import { useEffect, useRef, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   ArrowRightLeft,
   Ban,
@@ -9,7 +9,7 @@ import {
   Split,
   UserRound,
 } from 'lucide-react';
-import { Button } from '@ury/ui';
+import { Button, cn } from '@ury/ui';
 
 /**
  * Captain order screen's secondary-actions overflow menu (PLAN.md §5/§6/§10:
@@ -69,9 +69,18 @@ const CaptainActionsMenu = ({
   splitDisabled = false,
 }: CaptainActionsMenuProps) => {
   const menuRef = useRef<HTMLDivElement>(null);
+  const [alignEnd, setAlignEnd] = useState(true);
 
   useEffect(() => {
     if (!isOpen) return;
+
+    // Align the popup to the side with more viewport space so it never clips
+    // the viewport edge on small devices.
+    const rect = menuRef.current?.getBoundingClientRect();
+    if (rect) {
+      const centerX = rect.left + rect.width / 2;
+      setAlignEnd(centerX > window.innerWidth / 2);
+    }
 
     const handleClickOutside = (event: globalThis.MouseEvent) => {
       if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
@@ -149,7 +158,12 @@ const CaptainActionsMenu = ({
       </Button>
 
       {isOpen && (
-        <div className="absolute right-0 top-full z-50 mt-1 w-56 rounded-lg border border-border bg-white py-1 shadow-lg">
+        <div
+          className={cn(
+            'absolute top-full z-50 mt-1 min-w-[12rem] max-w-[calc(100vw-1rem)] rounded-lg border border-border bg-white py-1 shadow-lg',
+            alignEnd ? 'right-0' : 'left-0'
+          )}
+        >
           {showReprintKot && (
             <Button
               variant="ghost"

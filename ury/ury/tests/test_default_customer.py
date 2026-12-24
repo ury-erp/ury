@@ -164,6 +164,6 @@ class TestSyncOrderFallbackWiring(unittest.TestCase):
 
 		from ury.ury.doctype.ury_order import ury_order
 
-		src = inspect.getsource(ury_order.sync_order)
+		src = inspect.getsource(ury_order._sync_order)
 		self.assertIn("if not customer and not invoice.name:", src)
 		self.assertIn("resolve_default_customer(", src)

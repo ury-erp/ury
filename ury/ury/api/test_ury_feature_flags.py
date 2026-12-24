@@ -196,6 +196,32 @@ class TestFulfilmentVerificationGate(FrappeTestCase):
         intent.update(overrides)
         return intent
 
+    def test_line_on_a_unit_that_does_not_own_production_owes_no_posting(self):
+        with patch("ury.ury.api.ury_kot_routing.is_production_owner", return_value=False):
+            self._run(None)  # no intent at all, and no throw
+
+    def test_removed_qty_counts_only_the_production_owners_cancel_kot(self):
+        """One removal makes a cancel KOT per unit the item routes to; it is
+        counted once."""
+        from ury.ury.api.ury_feature_flags import _removed_qty_by_item
+
+        def get_all(doctype, **kwargs):
+            if doctype == "URY KOT":
+                return [
+                    frappe._dict({"name": "CNCL-HOT", "production": "Hot Kitchen"}),
+                    frappe._dict({"name": "CNCL-PASTRY", "production": "Pastry"}),
+                ]
+            return [
+                frappe._dict({"parent": "CNCL-HOT", "item": "CROISSANT", "quantity": 1}),
+                frappe._dict({"parent": "CNCL-PASTRY", "item": "CROISSANT", "quantity": 1}),
+            ]
+
+        with patch("ury.ury.api.ury_feature_flags.frappe.get_all", side_effect=get_all), patch(
+            "ury.ury.api.ury_kot_routing.is_production_owner",
+            side_effect=lambda unit, item, branch: unit == "Pastry",
+        ):
+            self.assertEqual(_removed_qty_by_item("POS-INV-001", "Main Branch"), {"CROISSANT": 1})
+
     def test_matching_posted_intent_passes(self):
         self._run(self._posted())
 

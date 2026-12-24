@@ -45,10 +45,10 @@ export const showToast = {
       toastId: getToastId(message),
     });
   },
-  error: (message: string) => {
+  error: (message: string, options?: { autoClose?: number | false }) => {
     toast.error(toastContent(message), {
       position: 'top-right',
-      autoClose: 2000,
+      autoClose: options?.autoClose ?? 2000,
       hideProgressBar: false,
       closeOnClick: true,
       pauseOnHover: true,

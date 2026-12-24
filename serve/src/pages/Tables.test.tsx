@@ -1,6 +1,6 @@
 import { render, screen, waitFor, within, act } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DINE_IN, TAKEAWAY } from '../data/order-types'
 import { TAKEAWAY_DRAFT_KEY, useServeStore } from '../store/serve-store'
 
@@ -129,6 +129,7 @@ type StubOpts = {
   canSettlePayment?: boolean
   canTakeawayOrder?: boolean
   canTransferCaptain?: boolean
+  canTransferTable?: boolean
   contextError?: string | null
 }
 
@@ -169,7 +170,7 @@ function stubContext(opts: StubOpts = {}) {
       canApplyDiscount: false,
       canCancelOrder: false,
       canTransferCaptain: opts.canTransferCaptain ?? false,
-      canTransferTable: false,
+      canTransferTable: opts.canTransferTable ?? false,
       canPrintBill: true,
       canReprintKot: false,
     },
@@ -221,6 +222,7 @@ describe('TablesPage room selection + ownership', () => {
     useServeStore.setState({
       selectedTable: null,
       selectedRoom: null,
+      lastBrowsedRoom: null,
       draftTable: null,
       activeOrders: [],
       needsReconcile: false,
@@ -469,6 +471,61 @@ describe('TablesPage room selection + ownership', () => {
     unmount()
     expect(unsubscribe).toHaveBeenCalledOnce()
   })
+
+  it('keeps the last browsed room selected after the page remounts', async () => {
+    const user = userEvent.setup()
+    stubContext({
+      rooms: [{ name: null, branch: 'Main' }],
+      multipleCashier: true,
+    })
+    getRooms.mockResolvedValue([
+      { name: 'Hall A', branch: 'Main' },
+      { name: 'Hall B', branch: 'Main' },
+      { name: 'Hall C', branch: 'Main' },
+    ])
+
+    const first = render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Hall C' })).toBeInTheDocument()
+    })
+    expect(screen.getByRole('button', { name: 'Hall A' })).toHaveAttribute('data-selected', 'true')
+
+    await user.click(screen.getByRole('button', { name: 'Hall C' }))
+    expect(screen.getByRole('button', { name: 'Hall C' })).toHaveAttribute('data-selected', 'true')
+    expect(useServeStore.getState().lastBrowsedRoom).toBe('Hall C')
+    first.unmount()
+
+    render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Hall C' })).toHaveAttribute('data-selected', 'true')
+    })
+    expect(screen.getByRole('button', { name: 'Hall A' })).toHaveAttribute('data-selected', 'false')
+  })
+
+  it('falls back to the default room when the browsed room is no longer allowed', async () => {
+    stubContext({
+      rooms: [{ name: 'Hall B', branch: 'Main' }],
+      multipleCashier: true,
+    })
+    getRooms.mockResolvedValue([
+      { name: 'Hall A', branch: 'Main' },
+      { name: 'Hall B', branch: 'Main' },
+    ])
+    useServeStore.setState({ lastBrowsedRoom: 'Hall A' })
+
+    render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Hall B' })).toHaveAttribute('data-selected', 'true')
+    })
+    expect(screen.queryByRole('button', { name: 'Hall A' })).not.toBeInTheDocument()
+  })
+
+  afterEach(() => {
+    useServeStore.setState({ lastBrowsedRoom: null })
+  })
 })
 
 describe('TablesPage draft confirmation', () => {
@@ -630,7 +687,7 @@ describe('TablesPage actions menu', () => {
 
   it('exposes transfer table and transfer captain for an occupied table', async () => {
     const user = userEvent.setup()
-    stubContext({ canTransferCaptain: true, canAccessOther: true })
+    stubContext({ canTransferCaptain: true, canTransferTable: true, canAccessOther: true })
     getTables.mockResolvedValue([
       {
         name: 'T9',
@@ -671,7 +728,7 @@ describe('TablesPage actions menu', () => {
 
   it('hides captain transfer without the capability', async () => {
     const user = userEvent.setup()
-    stubContext({ canTransferCaptain: false, canAccessOther: true })
+    stubContext({ canTransferCaptain: false, canTransferTable: true, canAccessOther: true })
     getTables.mockResolvedValue([
       {
         name: 'T9',
@@ -707,6 +764,46 @@ describe('TablesPage actions menu', () => {
 
     expect(screen.getByRole('button', { name: 'Transfer table' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Transfer captain' })).not.toBeInTheDocument()
+  })
+
+  it('hides transfer table without the table-transfer capability', async () => {
+    const user = userEvent.setup()
+    stubContext({ canTransferCaptain: true, canTransferTable: false, canAccessOther: true })
+    getTables.mockResolvedValue([
+      {
+        name: 'T9',
+        occupied: 1,
+        latest_invoice_time: '2026-09-08 10:00:00',
+        is_take_away: 0,
+        restaurant_room: 'Hall A',
+        table_shape: 'Square',
+      },
+    ])
+    getActiveTableOrders.mockResolvedValue(
+      new Map([
+        [
+          'T9',
+          {
+            invoiceName: 'INV-9',
+            waiter: 'captain1',
+            grandTotal: 40,
+            invoicePrinted: false,
+          },
+        ],
+      ])
+    )
+    getUserFullNames.mockResolvedValue(new Map())
+
+    render(<TablesPage />)
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /T9/i })).toBeInTheDocument()
+    })
+
+    await user.click(screen.getAllByRole('button', { name: 'Table actions' })[0])
+
+    expect(screen.queryByRole('button', { name: 'Transfer table' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Transfer captain' })).toBeInTheDocument()
   })
 
   it('runs merge from the table actions menu', async () => {

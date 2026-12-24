@@ -57,8 +57,7 @@ guess a schema and risk baking in an incompatible shape,
   `department_disabled`). Any of those fields the real V3-13/V3-15 schema
   names differently will simply come back as `None` on that dict -- this
   function does not fabricate values for missing fields, so downstream
-  reason-code logic keeps failing closed (`MISSING_PRODUCTION_UNIT`/
-  `MISSING_DEPARTMENT`/`CONFIGURATION_ERROR`) rather than silently
+  reason-code logic keeps failing closed (`MISSING_DEPARTMENT`/`CONFIGURATION_ERROR`) rather than silently
   misreporting availability.
 
 TODO(V3-13/V3-15 merge): once the real DocType lands, replace the guessed
@@ -329,17 +328,9 @@ def get_item_availability(item_code, branch, company, department=None):
 			item_code, company, branch, resolved_department, production_policy, "CONFIGURATION_ERROR"
 		)
 
-	if production_policy in (POLICY_PRE_PRODUCED, POLICY_MADE_TO_ORDER) and not production_unit:
-		return _fail_closed(
-			item_code, company, branch, resolved_department, production_policy, "MISSING_PRODUCTION_UNIT"
-		)
-
-	if production_policy in (POLICY_PRE_PRODUCED, POLICY_MADE_TO_ORDER) and config.get(
-		"production_unit_disabled"
-	):
-		return _fail_closed(
-			item_code, company, branch, resolved_department, production_policy, "PRODUCTION_UNIT_DISABLED"
-		)
+	# The configuration's production_unit is not checked: KOT routing uses
+	# URY Production Unit Item Groups only, so a missing or disabled unit here
+	# must not make the item unavailable.
 
 	# BUNDLE items do not require a warehouse on the parent IPC — availability
 	# is computed by delegating to each child's own warehouse.

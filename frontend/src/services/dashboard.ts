@@ -169,6 +169,8 @@ export interface DashboardStats {
   total_tables: number;
   currency?: string | null;
   currency_breakdown?: CurrencyBreakdownRow[];
+  /** True when the server withheld sales figures (role in POS Profile `role_masked_for_amounts`). */
+  sales_masked?: boolean;
 }
 
 export interface NeedsAttentionReference {
