@@ -258,3 +258,85 @@ class TestCancel(FrappeTestCase):
 		entry.cancel.side_effect = frappe.ValidationError
 		with self.assertRaises(frappe.ValidationError):
 			self._cancel({"STE-1": entry})
+
+
+class TestIngredientQuantity(FrappeTestCase):
+	"""Real Stock Entries: ingredients leave stock in the stock unit, whatever unit the recipe uses."""
+
+	def setUp(self):
+		self.company = frappe.db.get_value("Company", {"stock_adjustment_account": ["is", "set"]})
+		self.warehouse = frappe.db.get_value(
+			"Warehouse", {"company": self.company, "is_group": 0, "disabled": 0}
+		)
+		self.branch = frappe.db.get_value("Branch", {})
+		self.suffix = frappe.generate_hash(length=6)
+		self.onion = self.make_item("Onion", "Kg", [{"uom": "Gram", "conversion_factor": 0.001}])
+		self.curry = self.make_item("Curry", "Nos")
+		self.receive(self.onion, 2)
+
+	def make_item(self, name, stock_uom, uoms=None):
+		item = frappe.get_doc(
+			{
+				"doctype": "Item",
+				"item_code": f"PROD02 {name} {self.suffix}",
+				"item_group": frappe.db.get_value("Item Group", {"is_group": 0}),
+				"stock_uom": stock_uom,
+				"uoms": uoms or [],
+			}
+		)
+		return item.insert().name
+
+	def receive(self, item_code, qty):
+		receipt = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"stock_entry_type": "Material Receipt",
+				"company": self.company,
+				"branch": self.branch,
+				"items": [
+					{"item_code": item_code, "qty": qty, "basic_rate": 40, "t_warehouse": self.warehouse}
+				],
+			}
+		)
+		receipt.insert()
+		receipt.submit()
+
+	def onion_left_after(self, recipe_qty, uom, bom_qty=1, produce=10):
+		bom = frappe.get_doc(
+			{
+				"doctype": "BOM",
+				"item": self.curry,
+				"quantity": bom_qty,
+				"company": self.company,
+				"currency": frappe.get_cached_value("Company", self.company, "default_currency"),
+				"items": [{"item_code": self.onion, "qty": recipe_qty, "uom": uom}],
+			}
+		)
+		bom.insert()
+		bom.submit()
+
+		doc = frappe.get_doc(
+			{
+				"doctype": "Bulk Production",
+				"posting_date": frappe.utils.nowdate(),
+				"company": self.company,
+				"branch": self.branch,
+				"warehouse": self.warehouse,
+				"bulk_production_items": [{"bom": bom.name, "qty": produce}],
+			}
+		)
+		doc.insert()
+		doc.submit()
+		self.assertEqual(doc.status, "Submitted", doc.error)
+		return frappe.db.get_value(
+			"Bin", {"item_code": self.onion, "warehouse": self.warehouse}, "actual_qty"
+		)
+
+	def test_recipe_in_grams_consumes_kilograms(self):
+		self.assertEqual(self.onion_left_after(150, "Gram"), 0.5)
+
+	def test_recipe_in_the_stock_unit_is_unchanged(self):
+		self.assertEqual(self.onion_left_after(0.15, "Kg"), 0.5)
+
+	def test_recipe_for_several_pieces_is_scaled(self):
+		self.assertEqual(self.onion_left_after(750, "Gram", bom_qty=5), 0.5)
