@@ -865,8 +865,6 @@ export default function Orders() {
         <PaymentDialog
           order={selectedOrder}
           onClose={() => setShowPaymentDialog(false)}
-          grandTotal={selectedOrderTotals.grandTotal}
-          roundedTotal={selectedOrderTotals.roundedTotal}
           invoice={selectedOrder.name}
           customer={selectedOrder.customer}
           posProfile={posStore.posProfile?.name || ''}

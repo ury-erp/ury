@@ -227,6 +227,7 @@
     "order_modified": "Este pedido fue modificado. Recarga la página para ver los últimos cambios.",
     "order_sync_failed": "No se pudo sincronizar este pedido. Recarga la página e inténtalo de nuevo.",
     "payment_failed": "No se pudo completar el pago. Inténtalo de nuevo.",
+    "payment_total_failed": "No se pudo cargar el total de la cuenta. Cierra esta ventana e inténtalo de nuevo.",
     "posOpening": {
       "permission_denied": "No tienes permiso para abrir una sesión. Contacta a tu administrador.",
       "daily_close_pending": "La sesión de ayer no se cerró. Contacta a tu administrador para cerrarla antes de abrir hoy.",
