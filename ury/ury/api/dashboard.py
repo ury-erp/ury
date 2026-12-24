@@ -1,6 +1,7 @@
 import frappe
 
 from ury.ury.api.ury_dashboard import get_dashboard_stats
+from ury.ury.utils.branch_access import get_branch_scope, get_permitted_branches
 
 
 @frappe.whitelist()
@@ -14,17 +15,16 @@ def get_dashboard_summary(branch=None, company=None):
 	company_arg = None if not company or company == "all" else company
 	stats = get_dashboard_stats(branch_arg, company_arg) or {}
 
-	table_filters = {"branch": branch_arg} if branch_arg else None
+	branches = get_branch_scope(branch_arg)
+	branch_filter = {"branch": ["in", branches]} if branches else {}
 	item_filters = None
 	user_filters = {"enabled": 1}
-	kot_filters = {"docstatus": 0}
-	if branch_arg:
-		kot_filters = {"docstatus": 0, "branch": branch_arg}
+	kot_filters = {"docstatus": 0, **branch_filter}
 
 	total_tables = stats.get("total_tables")
 	if total_tables is None:
 		total_tables = (
-			frappe.db.count("URY Table", table_filters or {})
+			frappe.db.count("URY Table", branch_filter)
 			if frappe.db.exists("DocType", "URY Table")
 			else 0
 		)
@@ -69,14 +69,15 @@ def get_dashboard_charts(branch=None, company=None):
 @frappe.whitelist()
 def get_recent_transactions(branch=None, limit=10, company=None):
 	filters = {"docstatus": ["in", [0, 1]]}
-	if branch and branch != "all":
-		filters["branch"] = branch
+	branches = get_branch_scope(None if branch == "all" else branch)
+	if branches:
+		filters["branch"] = ["in", branches]
 	if company and company != "all":
 		filters["company"] = company
 
 	if frappe.db.exists("DocType", "POS Invoice"):
 		try:
-			invoices = frappe.get_all(
+			invoices = frappe.get_list(
 				"POS Invoice",
 				filters=filters,
 				fields=[
@@ -112,14 +113,18 @@ def get_module_records(doctype, branch=None):
 		return []
 
 	filters = {}
-	if branch and branch != "all":
-		meta = frappe.get_meta(doctype)
-		if meta.has_field("branch"):
-			filters["branch"] = branch
-		elif meta.has_field("custom_branch"):
-			filters["custom_branch"] = branch
+	meta = frappe.get_meta(doctype)
+	branch_field = next((field for field in ("branch", "custom_branch") if meta.has_field(field)), None)
+	if branch_field:
+		branches = get_permitted_branches()
+		if branch and branch != "all":
+			branches = [branch] if branches is None or branch in branches else []
+		if branches == []:
+			return []
+		if branches:
+			filters[branch_field] = ["in", branches]
 
 	try:
-		return frappe.get_all(doctype, filters=filters, fields=["*"])
+		return frappe.get_list(doctype, filters=filters, fields=["*"], limit_page_length=0)
 	except Exception:
 		return []
