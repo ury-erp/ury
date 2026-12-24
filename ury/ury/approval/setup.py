@@ -226,8 +226,11 @@ def get_approval_custom_fields():
 			"Payment Approval Rules",
 			"custom_ury_default_payment_approver_role",
 			description=(
-				"Route payments by type, optional mode, amount threshold, and authority level. Example: "
-				"Bank Level 1 up to 100000 = Restaurant Manager; higher amounts = Finance Head."
+				"Route payments by type, optional mode, amount threshold, and authority level. A level applies "
+				"from its limit upwards; smaller payments need no approval. The limit is checked against the "
+				"payment total and against the total paid so far on each bill. Example: Bank Level 1 = 50000 "
+				"(Restaurant Manager) and Level 2 = 100000 (Finance Head). To approve every cash payment, add "
+				"Cash Level 1 = 1."
 			),
 		),
 		_section(

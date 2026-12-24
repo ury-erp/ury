@@ -1299,6 +1299,45 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual({row["reference_name"] for row in exposures}, {invoice.name for invoice in invoices})
 		self.assertEqual([row["cumulative_amount"] for row in exposures], [16000, 16000])
 
+	def test_payment_total_across_bills_uses_payment_limit(self):
+		self._configure_payment_branch(self.branch, 20000)
+		payment = self._two_bill_payment(15000)
+		request = self._payment_request(payment)
+		self.assertEqual(json.loads(request.approval_plan)[-1]["approver_role"], "Finance Head")
+		with self.assertRaises(frappe.PermissionError):
+			payment.submit()
+
+	def test_payment_total_across_bills_uses_default_limit(self):
+		self._configure_payment_branch(self.branch, 20000)
+		self.branch.set("custom_ury_payment_approval_levels", [])
+		self.branch.custom_ury_default_payment_approver_role = "Finance Head"
+		self.branch.save(ignore_permissions=True)
+		request = self._payment_request(self._two_bill_payment(15000))
+		self.assertEqual(json.loads(request.approval_plan)[-1]["approver_role"], "Finance Head")
+		below = self._two_bill_payment(9000)
+		self.assertFalse(
+			frappe.db.exists(
+				"URY Approval Request", {"reference_name": below.name, "control_type": "payment"}
+			)
+		)
+
+	def _two_bill_payment(self, amount_per_bill):
+		supplier = self._supplier()
+		bills = [
+			self._submitted_purchase_invoice(amount_per_bill, supplier=supplier.name) for _ in range(2)
+		]
+		payment = self._linked_payment(bills[0], amount_per_bill * 2, amount_per_bill)
+		payment.append(
+			"references",
+			{
+				"reference_doctype": "Purchase Invoice",
+				"reference_name": bills[1].name,
+				"allocated_amount": amount_per_bill,
+				"exchange_rate": 1,
+			},
+		)
+		return payment.insert(ignore_permissions=True)
+
 	def test_cumulative_exposure_uses_company_currency_conversion(self):
 		self._configure_payment_branch(self.branch, 20000)
 		accounts = {}

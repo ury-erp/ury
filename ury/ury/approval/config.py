@@ -176,11 +176,7 @@ def get_payment_levels(config, doc):
 	threshold = _default_threshold(config, payment_type)
 	role = _default_payment_approver_role(config, payment_type)
 	if threshold > 0 and role:
-		amount = _payment_amount(doc)
-		if exposures:
-			if any(flt(e.get("cumulative_amount", 0)) >= threshold for e in exposures):
-				return [{"level": 1, "approver_role": role, "approver_user": None}]
-		elif flt(amount) >= threshold:
+		if _payment_approval_amount(doc, exposures) >= threshold:
 			return [{"level": 1, "approver_role": role, "approver_user": None}]
 	return []
 
@@ -212,16 +208,7 @@ def _select_payment_levels(rows, config, doc, payment_type, exposures):
 	limits = {
 		row.level: flt(row.get("threshold") or _default_threshold(config, payment_type)) for row in rows
 	}
-	amount = _payment_amount(doc)
-	if exposures:
-		results = []
-		for exposure in exposures:
-			level = select_threshold_level(exposure["cumulative_amount"], rows, limits)
-			if level is not None:
-				results.append(level)
-		target_level = max(results) if results else None
-	else:
-		target_level = select_threshold_level(amount, rows, limits)
+	target_level = select_threshold_level(_payment_approval_amount(doc, exposures), rows, limits)
 	if target_level is None:
 		return []
 	selected = next(level for level in rows if _level_value(level) == target_level)
@@ -391,6 +378,15 @@ def _set_payment_exposure_snapshot(doc, payment_type, exposures):
 			"Allocate only up to each invoice outstanding amount; the unallocated excess remains a supplier advance."
 		)
 	doc.custom_ury_payment_exposure_snapshot = json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+def _payment_approval_amount(doc, exposures):
+	"""Return the amount to check against the limits.
+
+	The payment total catches one payment split over many bills. The cumulative
+	amount catches one bill split over many payments.
+	"""
+	return max([_payment_amount(doc), *(flt(row["cumulative_amount"]) for row in exposures)])
 
 
 def _payment_amount(doc):
