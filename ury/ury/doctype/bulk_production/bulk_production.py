@@ -94,6 +94,7 @@ class BulkProduction(Document):
 						"stock_entry": stock_entry,
 					},
 				)
+			self.set_actual_cost()
 			self.status = "Submitted"
 			self.error = ""
 			self.save()
@@ -170,22 +171,17 @@ class BulkProduction(Document):
 					},
 				)
 
-			item_code = frappe.db.get_value("BOM", bom, "item")
-			bom_cost = get_bom_cost(bom)
-
+			# No rate here: ERPNext values the finished item from the ingredients issued.
 			stock_entry.append(
 				"items",
 				{
-					"item_code": item_code,
+					"item_code": frappe.db.get_value("BOM", bom, "item"),
 					"qty": qty,
-					"basic_rate": bom_cost,
-					"basic_amount": tt_cost,
-					"set_basic_rate_manually": 1,
 					"is_finished_item": 1,
-					"allow_zero_valuation_rate": 1 if bom_cost == 0.0 else 0,
 					"t_warehouse": self.warehouse,
 				},
 			)
+			self.add_operating_cost(stock_entry, bom, qty / bom_qty)
 
 			# Bulk Production is a pre-existing, shipped flow that hand-builds a
 			# "Manufacture" Stock Entry with no `work_order` (it predates and is
@@ -225,6 +221,37 @@ class BulkProduction(Document):
 				else:
 					self.save_stockentry()
 			raise
+
+	def add_operating_cost(self, stock_entry, bom, batches):
+		"""Add the BOM's operating cost, which no ingredient carries, to the finished item."""
+		operating_cost = flt(frappe.db.get_value("BOM", bom, "base_operating_cost")) * batches
+		if not operating_cost:
+			return
+
+		stock_entry.append(
+			"additional_costs",
+			{
+				"expense_account": frappe.db.get_value("Company", self.company, "default_operating_cost_account")
+				or frappe.db.get_value("Company", self.company, "stock_adjustment_account"),
+				"description": _("Operating Cost as per BOM"),
+				"amount": operating_cost,
+			},
+		)
+
+	def set_actual_cost(self):
+		"""Replace the BOM estimate with the cost the Stock Entries posted."""
+		stock_entries = {row.bom: row.stock_entry for row in self.production_items}
+		for item in self.bulk_production_items:
+			finished = frappe.db.get_value(
+				"Stock Entry Detail",
+				{"parent": stock_entries.get(item.bom), "is_finished_item": 1},
+				["valuation_rate", "amount"],
+				as_dict=True,
+			)
+			if finished:
+				item.cost = finished.valuation_rate
+				item.tt_cost = finished.amount
+		self.total_cost = sum(flt(item.tt_cost) for item in self.bulk_production_items)
 
 	def get_total_cost(self):
 		total_cost = 0
