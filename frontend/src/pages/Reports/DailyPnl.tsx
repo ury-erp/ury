@@ -20,6 +20,7 @@ import { useBranchContext } from '../../context/BranchContext';
 import { toApiDate } from '../../lib/reportDate';
 import { SearchableSelect } from '../../components/common/SearchableSelect';
 import { __ } from '../../i18n';
+import { getErrorMessage } from '../../lib/errorMessage';
 
 interface MissingPriceSection {
   label: string;
@@ -211,7 +212,7 @@ export function DailyPnl() {
       });
       setData(res.message ?? (res as unknown as DailyPnlData));
     } catch (err) {
-      setError(err instanceof Error ? err.message : __('Failed to load report data.'));
+      setError(getErrorMessage(err, __('Failed to load report data.')));
     } finally {
       setIsLoading(false);
     }

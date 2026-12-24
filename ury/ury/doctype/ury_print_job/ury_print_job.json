@@ -210,7 +210,7 @@
  "hide_toolbar": 1,
  "is_virtual": 1,
  "links": [],
- "modified": "2026-09-01 12:35:59.439263",
+ "modified": "2026-12-23 18:38:56.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Print Job",
@@ -266,6 +266,11 @@
    "role": "Guest",
    "select": 1,
    "share": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "URY Admin"
   }
  ],
  "row_format": "Dynamic",

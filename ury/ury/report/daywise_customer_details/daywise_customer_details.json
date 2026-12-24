@@ -32,7 +32,7 @@
  "idx": 6,
  "is_standard": "Yes",
  "letterhead": null,
- "modified": "2024-09-08 13:42:35.264877",
+ "modified": "2026-12-23 18:38:56.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "Daywise Customer Details",
@@ -51,6 +51,12 @@
   },
   {
    "role": "Accounts User"
+  },
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "URY Admin"
   }
  ]
 }

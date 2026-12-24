@@ -6,6 +6,7 @@ import { DeskLink } from '../../components/DeskLink';
 import { toApiDate } from '../../lib/reportDate';
 import { subMonths, endOfDay } from 'date-fns';
 import { __ } from '../../i18n';
+import { getErrorMessage } from '../../lib/errorMessage';
 
 interface WorkOrderRow {
   name: string;
@@ -62,7 +63,7 @@ export function CompletedWorkOrders() {
       );
       setData(res.message ?? (res as unknown as CompletedWorkOrdersData));
     } catch (err) {
-      setError(err instanceof Error ? err.message : __('Failed to load report data.'));
+      setError(getErrorMessage(err, __('Failed to load report data.')));
     } finally {
       setIsLoading(false);
     }

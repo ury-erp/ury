@@ -7,6 +7,7 @@ import { LineChartCard } from '../../components/reports/charts/LineChartCard';
 import { startOfMonth, endOfDay } from 'date-fns';
 import { toApiDate } from '../../lib/reportDate';
 import { __ } from '../../i18n';
+import { getErrorMessage } from '../../lib/errorMessage';
 
 interface DayRow {
   date: string;
@@ -64,7 +65,7 @@ export function DaywiseSales() {
       });
       setData(res.message ?? (res as unknown as DaywiseSalesData));
     } catch (err) {
-      setError(err instanceof Error ? err.message : __('Failed to load report data.'));
+      setError(getErrorMessage(err, __('Failed to load report data.')));
     } finally {
       setIsLoading(false);
     }

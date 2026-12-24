@@ -7,6 +7,7 @@ import { PieChartCard } from '../../components/reports/charts/PieChartCard';
 import { toApiDate } from '../../lib/reportDate';
 import { startOfMonth, endOfDay } from 'date-fns';
 import { __ } from '../../i18n';
+import { getErrorMessage } from '../../lib/errorMessage';
 
 interface ServiceRow {
   order_type: string;
@@ -51,7 +52,7 @@ export function ServiceWiseSales() {
       });
       setData(res.message ?? (res as unknown as ServiceWiseSalesData));
     } catch (err) {
-      setError(err instanceof Error ? err.message : __('Failed to load report data.'));
+      setError(getErrorMessage(err, __('Failed to load report data.')));
     } finally {
       setIsLoading(false);
     }

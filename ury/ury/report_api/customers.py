@@ -1,4 +1,5 @@
 import frappe
+from frappe.desk.query_report import get_report_doc
 
 from ury.ury.report_api.utils import (
 	date_list_cte,
@@ -6,7 +7,6 @@ from ury.ury.report_api.utils import (
 	get_business_day_range_condition,
 	get_prior_business_day_condition,
 	report_settings_join,
-	require_manager,
 	validate_date_range,
 )
 
@@ -18,7 +18,7 @@ def search_customers(query, limit=10):
 	frontend can show a disambiguating preview (multiple customers can
 	share a display name).
 	"""
-	require_manager()
+	get_report_doc("Customer Data")
 
 	if not query or len(query) < 2:
 		return []
@@ -45,7 +45,7 @@ def get_customer_data(customer, start_date, end_date, branch=None, page=1, page_
 	today; `customer` is expected to be a customer_name string (as returned
 	by search_customers above).
 	"""
-	require_manager()
+	get_report_doc("Customer Data")
 	validate_date_range(start_date, end_date)
 
 	if not customer:
@@ -165,7 +165,7 @@ def get_daywise_customer_details(start_date, end_date, branch=None):
 	its date-range/business-day condition shape with get_repeated_customers
 	below, since both derive from the same underlying customer-visit data.
 	"""
-	require_manager()
+	get_report_doc("Daywise Customer Details")
 	validate_date_range(start_date, end_date)
 
 	if branch:
@@ -229,7 +229,7 @@ def get_repeated_customers(start_date, end_date, branch=None):
 	boundaries, since mixing N different branches' hour offsets into one
 	"was this customer here before" check has no single correct answer.
 	"""
-	require_manager()
+	get_report_doc("Repeated Customers")
 	validate_date_range(start_date, end_date)
 
 	date_list = date_list_cte()
