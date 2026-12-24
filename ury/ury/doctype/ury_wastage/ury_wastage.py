@@ -4,18 +4,25 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from erpnext.stock.utils import get_incoming_rate
 from frappe.utils import flt, get_datetime, now_datetime
 from ury.ury.api.ury_stock_check import get_available_stock
+from ury.ury.utils.department_scope import (
+    get_incoming_rate,
+    records_every_warehouse,
+    validate_department_stock_entry,
+)
 
 class URYWastage(Document):
     def validate(self):
+        validate_department_stock_entry(self, [self.warehouse])
         if not getattr(self, "wastage_source", None):
             self.wastage_source = "Physical Audit"
         self.calculate_item_values()
         self.total_cost = self.get_total_cost()
-        self.validate_batch_rows()
-        self.validate_item_stock()
+        # A rejected record moves no stock, and older drafts have no warehouse.
+        if getattr(self, "status", None) != "Rejected":
+            self.validate_batch_rows()
+            self.validate_item_stock()
         if not getattr(self, "docstatus", 0):
             self.set_datetime()
 
@@ -185,7 +192,8 @@ class URYWastage(Document):
                     # consume fresh stock instead.
                     row.update({"batch_no": item["batch_no"], "use_serial_batch_fields": 1})
                 stock_entry.append("items", row)
-            stock_entry.insert()
+            # This wastage was permission-checked; a URY Manager may use every warehouse.
+            stock_entry.insert(ignore_permissions=records_every_warehouse())
             return stock_entry
         except Exception as e:
             frappe.throw(
@@ -202,7 +210,14 @@ class URYWastage(Document):
             if not account:
                 raise Exception(f"Stock Adjustment Account is not set in Company {self.company}")
 
-            cost_center = frappe.db.exists("Cost Center", {"branch": self.branch})
+            cost_center = None
+            if self.get("department"):
+                cost_center = frappe.db.get_value("URY Production Department", self.department, "cost_center")
+            if not cost_center:
+                # A branch can also be tagged on another company's cost center.
+                cost_center = frappe.db.exists(
+                    "Cost Center", {"branch": self.branch, "company": self.company, "is_group": 0, "disabled": 0}
+                )
             if not cost_center:
                 cost_center = frappe.get_value("Company", self.company, "cost_center")
             if not cost_center:
@@ -271,6 +286,9 @@ class URYWastage(Document):
     def cancel_stock_entry(self, name):
         if name:
             stock_entry = frappe.get_doc("Stock Entry", name)
+            # Cancel permission was checked on this wastage; users who may cancel
+            # it do not need cancel rights on every Stock Entry.
+            stock_entry.flags.ignore_permissions = True
             stock_entry.cancel()
 
 @frappe.whitelist()

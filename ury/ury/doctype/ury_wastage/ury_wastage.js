@@ -2,6 +2,12 @@
 // For license information, please see license.txt
 
 frappe.ui.form.on("URY Wastage", {
+    setup: function(frm) {
+        frm.set_query("department", () => ({
+            query: "ury.ury.utils.department_scope.department_query",
+        }));
+    },
+
     refresh: function(frm) {
         if (frm.doc.wastage_source === "Physical Audit" && frm.doc.posting_time) {
             frm.dashboard.add_comment(

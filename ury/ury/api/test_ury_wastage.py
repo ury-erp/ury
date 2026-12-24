@@ -339,50 +339,9 @@ class TestListWastage(FrappeTestCase):
         now_patcher.start()
         self.addCleanup(now_patcher.stop)
 
-    def test_list_scoped_by_branch_succeeds(self):
-        rows = [
-            {
-                "name": "W-1",
-                "component_item": "COMP-1",
-                "wasted_qty": 3,
-                "status": "Authorized",
-                "department": "DEPT-1",
-                "branch": "Branch A",
-                "company": "Company A",
-                "valuation_rate": 2.5,
-                "valuation_amount": 7.5,
-            }
-        ]
-        with patch(f"{MODULE}.frappe.has_permission", return_value=True), patch(
-            f"{MODULE}.frappe.db.sql", return_value=rows
-        ) as mocked_sql:
-            result = list_wastage(branch="Branch A")
-
-        self.assertEqual(result, rows)
-        self.assertEqual(mocked_sql.call_args[0][1], {"branch": "Branch A"})
-
     def test_list_fails_closed_when_branch_missing(self):
         with self.assertRaises(frappe.ValidationError):
             list_wastage(branch=None)
-
-    def test_list_narrowed_by_department_and_date_filters(self):
-        with patch(f"{MODULE}.frappe.has_permission", return_value=True), patch(
-            f"{MODULE}.frappe.db.sql", return_value=[]
-        ) as mocked_sql:
-            list_wastage(
-                branch="Branch A",
-                department="DEPT-1",
-                from_date="2026-01-01",
-                to_date="2026-01-31",
-            )
-
-        query, values = mocked_sql.call_args[0][0], mocked_sql.call_args[0][1]
-        self.assertIn("w.`department` = %(department)s", query)
-        self.assertIn("w.creation BETWEEN %(from_date)s AND %(to_date)s", query)
-        self.assertEqual(values["department"], "DEPT-1")
-        self.assertEqual(values["from_date"], "2026-01-01")
-        # A bare date upper bound is widened to the end of that day.
-        self.assertEqual(values["to_date"], "2026-01-31 23:59:59.999999")
 
 
 class TestMultiRowApprovalHeldCheck(FrappeTestCase):

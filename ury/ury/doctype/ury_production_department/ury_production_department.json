@@ -56,6 +56,7 @@
   {
    "fieldname": "department_warehouse",
    "fieldtype": "Link",
+   "ignore_user_permissions": 1,
    "label": "Department Warehouse",
    "options": "Warehouse",
    "reqd": 1
@@ -70,7 +71,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2024-10-24 10:00:00.000000",
+ "modified": "2026-12-23 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Production Department",

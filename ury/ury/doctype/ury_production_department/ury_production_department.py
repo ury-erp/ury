@@ -5,10 +5,33 @@ import frappe
 from frappe.model.document import Document
 from frappe import _
 
+from ury.ury.utils.department_scope import DEPARTMENT_HEAD_ROLE
+
 
 class URYProductionDepartment(Document):
 	def validate(self):
 		self.validate_company_ownership()
+		self.warn_if_manager_lacks_access()
+
+	def warn_if_manager_lacks_access(self):
+		"""The manager records this department's stock only with the role and an
+		enabled user. Warn rather than block: older departments use Administrator."""
+		manager = self.department_manager
+		if not manager or not self.has_value_changed("department_manager"):
+			return
+		if not frappe.db.get_value("User", manager, "enabled"):
+			reason = _("The user is disabled.")
+		elif DEPARTMENT_HEAD_ROLE not in frappe.get_roles(manager):
+			reason = _("The user does not have the {0} role.").format(frappe.bold(_(DEPARTMENT_HEAD_ROLE)))
+		else:
+			return
+		frappe.msgprint(
+			_("{0} cannot record wastage or stock corrections as manager of {1}. {2}").format(
+				frappe.bold(manager), frappe.bold(self.department_name), reason
+			),
+			title=_("Department Manager Has No Access"),
+			indicator="orange",
+		)
 
 	def validate_company_ownership(self):
 		if self.department_warehouse:

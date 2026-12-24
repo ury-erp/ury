@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import { v4 as uuidv4 } from 'uuid';
 import { storage, siteCurrencyCode, currencyDisplaySymbol } from '@ury/core';
+import { showToast } from '@ury/ui';
 // Subpath import: keeps this pure helper independent of tests that mock the '@ury/core' barrel.
 import { resolveDefaultCustomer, profileLacksDefaultCustomerConfig } from '@ury/core/default-customer';
 import { getRestaurantMenu, getAggregatorMenu, MenuItem as APIMenuItem } from '../lib/menu-api';
@@ -10,6 +11,9 @@ import { getCustomerGroups, getCustomerTerritories } from '../lib/customer-api';
 import { DEFAULT_ORDER_TYPE, OrderType } from '../data/order-types';
 import { getTableOrder, POSInvoiceItem, TableOrder } from '../lib/order-api';
 import { getPaymentModes } from '../lib/payment-api';
+import { getItemAvailability, ItemAvailability } from '../lib/availability-api';
+import { cartQtyByItem, cartQtyForItem, remainingHeadroom } from '../lib/cart-capacity';
+import { t } from '../i18n';
 
 // Constants
 const MAX_QUANTITY = 99;
@@ -175,7 +179,14 @@ interface POSStore extends POSState {
   fetchAggregatorMenu: (aggregator: string) => Promise<void>;
   fetchCategories: () => Promise<void>;
   fetchPaymentModes: () => Promise<void>;
-  addToOrder: (item: OrderItem) => Promise<void>;
+  /** Quantities the order being edited already holds on the server, by item_code. */
+  savedQtyByItem: Record<string, number>;
+  /**
+   * Adds to the cart unless it would exceed the available stock; resolves to
+   * whether it was added. `replaceUniqueId` swaps out an edited line, which
+   * is kept when the new quantity is refused.
+   */
+  addToOrder: (item: OrderItem, replaceUniqueId?: string) => Promise<boolean>;
   /** Replaces the cart with the rows of a saved invoice, keeping each row's line identity. */
   loadOrderItems: (rows: POSInvoiceItem[]) => void;
   removeFromOrder: (uniqueId: string) => Promise<void>;
@@ -288,7 +299,45 @@ export const invoiceRowsToCartItems = (rows: POSInvoiceItem[]): OrderItem[] => {
   });
 };
 
+/** Live stock for `itemCode`; `undefined` (no limit) without a profile or on a failed lookup. */
+const fetchStock = async (
+  posProfile: PosProfileCombined | null,
+  itemCode: string,
+): Promise<ItemAvailability | undefined> => {
+  if (!posProfile?.branch || !posProfile?.company) return undefined;
+  return getItemAvailability(
+    { item_code: itemCode, branch: posProfile.branch, company: posProfile.company },
+    { skipCache: true },
+  ).catch(() => undefined);
+};
+
+/**
+ * The single stock gate for every path that increases a cart quantity; `sync_order`
+ * remains the authority. Call it in the same synchronous step as the cart update,
+ * so quick repeated taps count each other.
+ */
+const fitsStock = (
+  state: POSStore,
+  availability: ItemAvailability | undefined,
+  itemCode: string,
+  quantity: number,
+  replaceUniqueId?: string,
+): boolean => {
+  const { activeOrders, isUpdatingOrder, savedQtyByItem } = state;
+  const savedQty = isUpdatingOrder ? savedQtyByItem[itemCode] || 0 : 0;
+  const otherLines = activeOrders.filter((line) => line.uniqueId !== replaceUniqueId);
+  const newTotal = cartQtyForItem(otherLines, itemCode) + quantity;
+  const headroom = remainingHeadroom(availability, newTotal, savedQty);
+
+  // Keeping or restoring what the order already holds is always allowed.
+  if (newTotal <= savedQty || headroom === undefined || headroom > -1e-6) return true;
+
+  showToast.error(t('cart.insufficient_capacity'));
+  return false;
+};
+
 export const usePOSStore = create<POSStore>((set, get) => ({
+  savedQtyByItem: {},
   menuItems: [],
   categories: [],
   activeOrders: [],
@@ -507,17 +556,32 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     set({ cartId: uuidv4() });
   },
 
-  addToOrder: async (item: OrderItem) => {
+  addToOrder: async (item: OrderItem, replaceUniqueId?: string) => {
     try {
       if (!get().validateQuantity(item.quantity)) {
         throw new CartError(`Quantity must be between ${MIN_QUANTITY} and ${MAX_QUANTITY}`);
       }
 
+      const { orderId, selectedTable, selectedOrderType } = get();
+      const availability = await fetchStock(get().posProfile, item.item);
+
+      // The cashier may have moved to another order during the stock lookup.
+      const current = get();
+      if (
+        current.orderId !== orderId ||
+        current.selectedTable !== selectedTable ||
+        current.selectedOrderType !== selectedOrderType
+      ) {
+        return false;
+      }
+      if (!fitsStock(current, availability, item.item, item.quantity, replaceUniqueId)) return false;
+
       const uniqueId = generateUniqueId(item);
-      const existingItemIndex = get().activeOrders.findIndex(orderItem => orderItem.uniqueId === uniqueId);
+      const cartLines = current.activeOrders.filter((line) => line.uniqueId !== replaceUniqueId);
+      const existingItemIndex = cartLines.findIndex(orderItem => orderItem.uniqueId === uniqueId);
 
       if (existingItemIndex !== -1) {
-        const existingItem = get().activeOrders[existingItemIndex];
+        const existingItem = cartLines[existingItemIndex];
         const newQuantity = existingItem.quantity + item.quantity;
         const newComment = item.comment !== undefined ? item.comment : existingItem?.comment || "";
 
@@ -525,7 +589,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
           throw new CartError(`Cannot add item. Total quantity would exceed ${MAX_QUANTITY}`);
         }
 
-        const newOrders = [...get().activeOrders];
+        const newOrders = [...cartLines];
         newOrders[existingItemIndex] = {
           ...existingItem,
           quantity: newQuantity,
@@ -535,7 +599,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
         set({ activeOrders: newOrders });
       } else {
         const newOrders = [
-          ...get().activeOrders,
+          ...cartLines,
           // A brand-new cart line owns its identity from creation: the
           // server persists this key on the invoice row and we echo it back
           // on every later sync (see OrderItem.reservationLineKey).
@@ -543,17 +607,20 @@ export const usePOSStore = create<POSStore>((set, get) => ({
         ];
         set({ activeOrders: newOrders });
       }
+      return true;
     } catch (error) {
       if (error instanceof CartError) {
         set({ error: error.message });
       } else {
         set({ error: 'Failed to add item to cart' });
       }
+      return false;
     }
   },
 
   loadOrderItems: (rows: POSInvoiceItem[]) => {
-    set({ activeOrders: invoiceRowsToCartItems(rows) });
+    const lines = invoiceRowsToCartItems(rows);
+    set({ activeOrders: lines, savedQtyByItem: cartQtyByItem(lines) });
   },
 
   removeFromOrder: async (uniqueId: string) => {
@@ -569,6 +636,12 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     try {
       if (!get().validateQuantity(quantity)) {
         throw new CartError(`Quantity must be between ${MIN_QUANTITY} and ${MAX_QUANTITY}`);
+      }
+
+      const line = get().activeOrders.find(item => item.uniqueId === uniqueId);
+      if (line && quantity > line.quantity) {
+        const availability = await fetchStock(get().posProfile, line.item);
+        if (!fitsStock(get(), availability, line.item, quantity, uniqueId)) return;
       }
 
       const newOrders = get().activeOrders.map(item =>
@@ -789,9 +862,11 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       const response = await getTableOrder(table);
       const order = response.message;
       if (order && order.name && order.items && order.items.length > 0) {
+        const lines = invoiceRowsToCartItems(order.items);
         set({
           tableOrder: response,
-          activeOrders: invoiceRowsToCartItems(order.items),
+          activeOrders: lines,
+          savedQtyByItem: cartQtyByItem(lines),
           selectedCustomer: order.customer ? {
             id: order.customer,
             name: order.customer_name,

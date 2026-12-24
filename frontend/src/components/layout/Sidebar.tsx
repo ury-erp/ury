@@ -3,6 +3,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { Badge } from '@ury/ui';
 import { useAuth } from '../../store/useAuth';
 import { hasChefUiRole } from '../production/chefRoles';
+import { hasStockEntryRole } from '../stock/stockEntryRoles';
 import { reportsRegistry, groupReports } from '../../pages/Reports/reportsRegistry';
 import { DayStatusCard } from './DayStatusCard';
 import {
@@ -34,6 +35,7 @@ import {
   ClipboardCheck,
   Lock,
   Trash2,
+  Scale,
   Ban,
   PanelLeftClose,
   PanelLeftOpen,
@@ -129,6 +131,7 @@ export const NAV_GROUPS: NavGroup[] = [
     label: 'Control',
     items: [
       { label: __('Wastage'), path: '/wastage', icon: Trash2 },
+      { label: __('Stock Correction'), path: '/stock-correction', icon: Scale },
       { label: __('Yield Checks'), path: '/overdue-yield-checks', icon: ClipboardCheck },
       { label: __('Reservations'), path: '/stock-reservations', icon: BookmarkCheck },
       { label: __('KOT Errors'), path: '/kot-error-log', icon: AlertCircle },
@@ -193,6 +196,7 @@ const reportGroups = groupReports(reportsRegistry);
 const reportGroupEntries = Object.entries(reportGroups);
 const REPORTS_PATH_PREFIX = '/reports';
 const PRODUCTION_BOARD_PATH = '/production-board';
+const STOCK_ENTRY_PATHS = ['/wastage', '/stock-correction'];
 
 /** Every collapse/expand key this rail tracks, persisted together as one JSON blob. */
 type GroupKey = 'Plan' | 'Operate' | 'Observe' | 'Control' | 'Reports' | 'Setup';
@@ -250,20 +254,28 @@ const GroupHeaderButton: React.FC<{
   </button>
 );
 
-const MainPanel: React.FC<{ isManager: boolean; isChefOnly: boolean; isCollapsed: boolean }> = ({
+const MainPanel: React.FC<{
+  isManager: boolean;
+  isChefOnly: boolean;
+  canRecordStock: boolean;
+  isCollapsed: boolean;
+}> = ({
   isManager,
   isChefOnly,
+  canRecordStock,
   isCollapsed
 }) => {
   const location = useLocation();
   const linkClass = getNavLinkClass(isCollapsed);
 
   // A chef-role user who is not a manager (e.g. URY Department Head) cannot open
-  // the RoleGuard-wrapped manager pages, so the rail shows only Production Board.
+  // the RoleGuard-wrapped manager pages, so the rail shows only the pages that
+  // ChefGuard and StockEntryGuard let them open.
+  const chefPaths = canRecordStock ? [PRODUCTION_BOARD_PATH, ...STOCK_ENTRY_PATHS] : [PRODUCTION_BOARD_PATH];
   const visibleGroups = isChefOnly
     ? NAV_GROUPS.map((group) => ({
         ...group,
-        items: group.items.filter((item) => item.path === PRODUCTION_BOARD_PATH)
+        items: group.items.filter((item) => chefPaths.includes(item.path))
       })).filter((group) => group.items.length > 0)
     : NAV_GROUPS;
 
@@ -487,7 +499,12 @@ export const Sidebar: React.FC = () => {
           )}
         </button>
       </div>
-      <MainPanel isManager={isManager} isChefOnly={isChefOnly} isCollapsed={isCollapsed} />
+      <MainPanel
+        isManager={isManager}
+        isChefOnly={isChefOnly}
+        canRecordStock={hasStockEntryRole(roles)}
+        isCollapsed={isCollapsed}
+      />
     </aside>
   );
 };

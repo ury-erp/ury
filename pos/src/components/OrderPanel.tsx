@@ -30,6 +30,7 @@ const OrderPanel = () => {
     activeOrders, 
     removeFromOrder, 
     updateQuantity, 
+    savedQtyByItem,
     clearOrder, 
     setSelectedItem,
     orderLoading,
@@ -349,6 +350,7 @@ const OrderPanel = () => {
                         const headroom = remainingHeadroom(
                           availabilityByItem[item.item],
                           cartQtyForItem(activeOrders, item.item),
+                          isUpdatingOrder ? savedQtyByItem[item.item] : 0,
                         );
                         const atCapacity = headroom !== undefined && headroom <= 0;
                         return (
