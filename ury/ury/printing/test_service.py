@@ -182,3 +182,19 @@ class TestRetryPrintJob(FrappeTestCase):
 		self.assertEqual(metadata["restaurant_table"], "T1")
 		self.assertEqual(metadata["print_format"], "URY Waiter Order Slip")
 		self.assertEqual(metadata["retry_of"], "Tr-Cashier-273")
+
+	@patch("ury.ury.printing.api.frappe.get_doc")
+	@patch("ury.ury.printing.api.frappe.get_print")
+	@patch("ury.ury.printing.api.frappe.has_permission", side_effect=frappe.PermissionError)
+	@patch("ury.ury.printing.api.get_job")
+	def test_retry_refused_without_read_access_to_the_document(
+		self, get_job, has_permission, get_print, get_doc
+	):
+		get_job.return_value = {"invoice": "POS-INV-TEST-0001", "printer": "Takeaway"}
+
+		with self.assertRaises(frappe.PermissionError):
+			retry_print_job("Tr-Cashier-273")
+
+		has_permission.assert_called_once_with("POS Invoice", "read", doc="POS-INV-TEST-0001", throw=True)
+		get_print.assert_not_called()
+		get_doc.assert_not_called()
