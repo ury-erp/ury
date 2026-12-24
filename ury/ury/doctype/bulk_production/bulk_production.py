@@ -62,7 +62,8 @@ class BulkProduction(Document):
 		self.enqueue_save_stockentry()
 
 	def on_cancel(self):
-		self.cancel_stock_entry_queue()
+		self.cancel_stock_entries()
+		self.db_set("status", "Cancelled")
 
 	@frappe.whitelist()
 	def retry(self):
@@ -76,13 +77,6 @@ class BulkProduction(Document):
 			frappe.enqueue(self.save_stockentry, queue='long', job_name=f'save_stockentry_{self.name}')
 		else:
 			self.save_stockentry()
-
-	def cancel_stock_entry_queue(self):
-		boms = self.production_items
-		if len(boms) >= 10:
-			frappe.enqueue(self.cancel_stock_entry, queue="long", job_name=f'cancel_stockentry_{self.name}')
-		else:
-			self.cancel_stock_entry()
 
 	def save_stockentry(self):
 		try:
@@ -112,20 +106,15 @@ class BulkProduction(Document):
 			frappe.db.set_value("Bulk Production", self.name, "error", error_msg, update_modified=False)
 			frappe.db.commit()
 
-	def cancel_stock_entry(self):
-		try:
-			stock_entries = self.production_items
-			for entry in stock_entries:
-				stock_entry_name = entry.get('stock_entry')
-				if stock_entry_name:
-					docstatus = frappe.db.get_value("Stock Entry", stock_entry_name, "docstatus")
-					if docstatus == 1:
-						frappe.db.set_value("Stock Entry", stock_entry_name, "docstatus", 2)
-		except Exception as e:
-			frappe.log_error(
-				message=f"Error occurred while cancelling stock entry({self.name}): {str(e)}",
-				title="Bulk Production Cancel Error"
-			)
+	def cancel_stock_entries(self):
+		"""Cancel through the document so ERPNext reverses the stock and GL entries.
+		Runs inside this cancel, so a failure rolls the whole cancel back."""
+		for row in reversed(self.production_items):
+			if not row.stock_entry:
+				continue
+			stock_entry = frappe.get_doc("Stock Entry", row.stock_entry)
+			if stock_entry.docstatus == 1:
+				stock_entry.cancel()
 
 	def create_stock_entry(self, bom, qty, tt_cost):
 		try:

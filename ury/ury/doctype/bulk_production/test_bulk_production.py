@@ -192,8 +192,7 @@ class TestCreateStockEntryExemptsManufactureEnforcement(FrappeTestCase):
 
 
 class TestEnqueueSaveStockentry(FrappeTestCase):
-	"""Queue-vs-inline dispatch logic in enqueue_save_stockentry()/
-	cancel_stock_entry_queue() -- pure branching on row count, no real Stock
+	"""Queue-vs-inline dispatch logic in enqueue_save_stockentry() -- pure branching on row count, no real Stock
 	Entry writes here (those are covered by save_stockentry/create_stock_entry
 	directly, deferred to the IntegrationTestCase follow-up noted above).
 	"""
@@ -222,3 +221,40 @@ class TestEnqueueSaveStockentry(FrappeTestCase):
 				doc.enqueue_save_stockentry()
 		mock_enqueue.assert_not_called()
 		mock_inline.assert_called_once()
+
+
+class TestCancel(FrappeTestCase):
+	"""Cancel must go through Stock Entry.cancel(), which reverses the stock and
+	GL entries; writing docstatus directly leaves them live."""
+
+	def _cancel(self, stock_entries):
+		doc = _new_doc([])
+		doc.production_items = [frappe._dict(stock_entry=name) for name in stock_entries]
+		with patch(f"{MODULE}.frappe.get_doc", side_effect=lambda _, name: stock_entries[name]):
+			with patch(f"{MODULE}.frappe.db.set_value") as mock_set_value:
+				with patch.object(doc, "db_set") as mock_db_set:
+					doc.on_cancel()
+		mock_set_value.assert_not_called()
+		return mock_db_set
+
+	def test_submitted_stock_entries_are_cancelled_newest_first(self):
+		cancelled = []
+		entries = {name: MagicMock(docstatus=1) for name in ("STE-1", "STE-2")}
+		for name, entry in entries.items():
+			entry.cancel.side_effect = lambda name=name: cancelled.append(name)
+
+		mock_db_set = self._cancel(entries)
+
+		self.assertEqual(cancelled, ["STE-2", "STE-1"])
+		mock_db_set.assert_called_once_with("status", "Cancelled")
+
+	def test_already_cancelled_stock_entry_is_skipped(self):
+		entry = MagicMock(docstatus=2)
+		self._cancel({"STE-1": entry})
+		entry.cancel.assert_not_called()
+
+	def test_failure_to_cancel_a_stock_entry_blocks_the_cancel(self):
+		entry = MagicMock(docstatus=1)
+		entry.cancel.side_effect = frappe.ValidationError
+		with self.assertRaises(frappe.ValidationError):
+			self._cancel({"STE-1": entry})
