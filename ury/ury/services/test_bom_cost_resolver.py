@@ -222,7 +222,7 @@ class TestResolveBOMCost(TestCase):
 RESOLVER = 'ury.ury.services.bom_cost_resolver'
 
 
-@patch(f'{RESOLVER}._get_conversion_factor', side_effect=lambda item, uom: {'Gram': 0.001, 'Box': 10}.get(uom, 1))
+@patch(f'{RESOLVER}.get_stock_conversion_factor', side_effect=lambda item, uom: {'Gram': 0.001, 'Box': 10}.get(uom, 1))
 @patch(f'{RESOLVER}.nowdate', return_value='2026-06-15')
 @patch(f'{RESOLVER}.frappe')
 class TestUnitAndPrice(TestCase):

@@ -47,6 +47,7 @@ def resolve_item_cost(
 	price_list: str,
 	qty: float = 1.0,
 	max_depth: int = 2,
+	price_date: str | date | None = None,
 ) -> dict[str, Any]:
 	"""Resolve the total cost of an item, considering BOM or product bundle structure.
 
@@ -58,6 +59,7 @@ def resolve_item_cost(
 		price_list: The price list (typically buying price list) to use for lookups.
 		qty: Quantity in the item's stock unit (default 1.0).
 		max_depth: Maximum recursion depth for BOM traversal (default 2 limits to parent + 1 child BOM).
+		price_date: Use the prices valid on this date (default today).
 
 	Returns:
 		Dict with:
@@ -65,7 +67,7 @@ def resolve_item_cost(
 			- unset_items: list[str] - item names that lacked prices and were skipped
 			- complete: bool - whether all items had prices resolved
 	"""
-	result = _resolve_cost_recursive(item_code, price_list, depth=0, max_depth=max_depth)
+	result = _resolve_cost_recursive(item_code, price_list, depth=0, max_depth=max_depth, price_date=price_date)
 	result['cost'] = result.get('cost', 0) * qty
 	return result
 
@@ -75,6 +77,7 @@ def _resolve_cost_recursive(
 	price_list: str,
 	depth: int = 0,
 	max_depth: int = 2,
+	price_date: str | date | None = None,
 ) -> dict[str, Any]:
 	"""Internal recursive cost resolver.
 
@@ -105,6 +108,7 @@ def _resolve_cost_recursive(
 				price_list,
 				depth=depth + 1,
 				max_depth=max_depth,
+				price_date=price_date,
 			)
 			bom_cost += item_result['cost'] * bom_item.stock_qty
 			unset_items.extend(item_result.get('unset_items', []))
@@ -119,7 +123,7 @@ def _resolve_cost_recursive(
 		}
 
 	# No BOM (or depth exhausted); look up Item Price
-	rate = get_rate_per_stock_unit(item_code, price_list)
+	rate = get_rate_per_stock_unit(item_code, price_list, price_date)
 	if rate is not None:
 		return {
 			'cost': rate,
@@ -138,13 +142,17 @@ def _resolve_cost_recursive(
 	}
 
 
-def get_rate_per_stock_unit(item_code: str, price_list: str) -> float | None:
+def get_rate_per_stock_unit(
+	item_code: str, price_list: str, price_date: str | date | None = None
+) -> float | None:
 	"""Return the item's rate per stock unit, or None if it has no price.
 
-	A price valid today comes first. An expired one is used only when nothing
-	else is left, since the last known cost is closer than zero.
+	A price valid on ``price_date`` (default today) comes first. Another price
+	that has already started is used only when nothing else is left, since a
+	known cost is closer than zero.
 	"""
 	today = getdate(nowdate())
+	price_date = getdate(price_date) if price_date else today
 	prices = [
 		price
 		for price in frappe.db.get_all(
@@ -160,19 +168,23 @@ def get_rate_per_stock_unit(item_code: str, price_list: str) -> float | None:
 
 	stock_uom = frappe.db.get_value("Item", item_code, "stock_uom")
 
+	def is_valid(price):
+		started = not price.valid_from or getdate(price.valid_from) <= price_date
+		return started and (not price.valid_upto or getdate(price.valid_upto) >= price_date)
+
 	def priority(price):
 		return (
-			not price.valid_upto or getdate(price.valid_upto) >= today,
+			is_valid(price),
 			not price.supplier,
 			not price.uom or price.uom == stock_uom,
 			getdate(price.valid_from or '1900-01-01'),
 		)
 
 	price = max(prices, key=priority)
-	return flt(price.price_list_rate) / _get_conversion_factor(item_code, price.uom)
+	return flt(price.price_list_rate) / get_stock_conversion_factor(item_code, price.uom)
 
 
-def _get_conversion_factor(item_code: str, uom: str | None) -> float:
+def get_stock_conversion_factor(item_code: str, uom: str | None) -> float:
 	"""Return how many stock units one ``uom`` of the item holds."""
 	if not uom:
 		return 1.0
@@ -226,7 +238,7 @@ def resolve_product_bundle_cost(
 		item_result = resolve_item_cost(
 			pb_item.item_code,
 			price_list,
-			qty=pb_item.qty * _get_conversion_factor(pb_item.item_code, pb_item.uom),
+			qty=pb_item.qty * get_stock_conversion_factor(pb_item.item_code, pb_item.uom),
 			max_depth=max_depth,
 		)
 		bundle_cost += item_result['cost']

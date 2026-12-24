@@ -7,51 +7,23 @@ import json
 import calendar
 from datetime import datetime
 
-def inner_bom_process(buying_price_list, bom):
+from ury.ury.services.bom_cost_resolver import (
+	get_rate_per_stock_unit,
+	get_stock_conversion_factor,
+	resolve_item_cost,
+)
+
+
+def inner_bom_process(buying_price_list, bom, price_date=None):
     unset_bom_items = []
     bom_buying_price = 0
 
     for bom_item in bom.items:
-        bom_item_qty = bom_item.qty
-        bom_item_name = bom_item.item_name
-        boms = frappe.db.get_all("BOM", fields=("*"), filters={'item': bom_item.item_code, 'is_active': 1, 'is_default': 1, 'docstatus': 1})
-        
-        if len(boms) > 0:
-            inner_bom = frappe.get_doc("BOM", boms[0].name)
-            inner_bom_data = inner_inner_bom_process(buying_price_list, inner_bom)
-            inner_bom_buying_price = inner_bom_data['bom_buying_price']
-            inner_unset_bom_items = inner_bom_data['unset_bom_items']
-            bom_buying_price += float(inner_bom_buying_price) * bom_item_qty
-
-            for item in inner_unset_bom_items:
-                if item not in unset_bom_items:
-                    unset_bom_items.append(item)
-        else:
-            bom_items_price = frappe.db.get_all("Item Price", fields=['name', 'price_list_rate'], filters={'price_list': buying_price_list, 'item_code': bom_item.item_code})
-
-            if len(bom_items_price) == 0:
-                if bom_item_name not in unset_bom_items:
-                    unset_bom_items.append(bom_item_name)
-            else:
-                bom_buying_price += float(bom_items_price[0].price_list_rate) * bom_item_qty
-
-    bom_buying_price = bom_buying_price / bom.quantity
-    return {"bom_buying_price": bom_buying_price, "unset_bom_items": unset_bom_items}
-
-
-def inner_inner_bom_process(buying_price_list, bom):
-    unset_bom_items = []
-    bom_buying_price = 0
-
-    for bom_item in bom.items:
-        bom_item_qty = bom_item.qty
-        bom_item_name = bom_item.item_name
-        bom_items_price = frappe.db.get_all("Item Price", fields=['name', 'price_list_rate'], filters={'price_list': buying_price_list, 'item_code': bom_item.item_code})
-        if len(bom_items_price) == 0:
-            if bom_item_name not in unset_bom_items:
-                unset_bom_items.append(bom_item_name)
-        else:
-            bom_buying_price += float(bom_items_price[0].price_list_rate) * bom_item_qty
+        cost = resolve_item_cost(bom_item.item_code, buying_price_list, qty=bom_item.stock_qty, max_depth=1, price_date=price_date)
+        bom_buying_price += cost['cost']
+        for item in cost['unset_items']:
+            if item not in unset_bom_items:
+                unset_bom_items.append(item)
 
     bom_buying_price = bom_buying_price / bom.quantity
     return {"bom_buying_price": bom_buying_price, "unset_bom_items": unset_bom_items}
@@ -226,9 +198,9 @@ class URYDailyPandL(Document):
 
 		unset_item_prices = []
 		for item in non_pb_item_sales:
-			items_price = frappe.db.get_all("Item Price",fields = ['name','price_list_rate'],filters = {'price_list':report_settings.buying_price_list,'item_code':item['Item Code']})
+			rate = get_rate_per_stock_unit(item['Item Code'], report_settings.buying_price_list, self.date)
 			item_name = item['Item Name']
-			if len(items_price) == 0:
+			if rate is None:
 				unset_item_prices.append(item_name)
 			else:
 				qty = int(item['Qty'])
@@ -237,10 +209,10 @@ class URYDailyPandL(Document):
 					"item_name":item['Item Name'],
 					"item_group":item['Item Group'],
 					"qty":qty,
-					"buying_price":items_price[0].price_list_rate,
-					"amount":items_price[0].price_list_rate * qty
+					"buying_price":rate,
+					"amount":rate * qty
 				})
-				cogs = cogs + items_price[0].price_list_rate * qty
+				cogs = cogs + rate * qty
 		
 		unset_bom_item_prices = []
 		for item in bom_item_sales:
@@ -248,7 +220,7 @@ class URYDailyPandL(Document):
 			buying_price_list = report_settings.buying_price_list
 			boms = frappe.db.get_all("BOM",fields = ("*"),filters = {'item':item['Item Code'],'is_active':1,'is_default':1,'docstatus':1})
 			bom = frappe.get_doc("BOM",boms[0].name)
-			bom_data = inner_bom_process(buying_price_list,bom)
+			bom_data = inner_bom_process(buying_price_list,bom,self.date)
 			bom_buying_price = bom_data['bom_buying_price']
 			unset_bom_items = bom_data['unset_bom_items']
 			buying_price += float(bom_buying_price)
@@ -273,12 +245,12 @@ class URYDailyPandL(Document):
 			pb = frappe.get_doc("Product Bundle",pb_items[0].name)
 			buying_price = 0
 			for pb_item in pb.items:
-				item_qty = pb_item.qty
+				item_qty = pb_item.qty * get_stock_conversion_factor(pb_item.item_code, pb_item.uom)
 				boms = frappe.db.get_all("BOM",fields = ("*"),filters = {'item':pb_item.item_code,'is_active':1,'is_default':1,'docstatus':1})
 				if len(boms) > 0:
 					buying_price_list = report_settings.buying_price_list
 					bom = frappe.get_doc("BOM",boms[0].name)
-					bom_data = inner_bom_process(buying_price_list,bom)
+					bom_data = inner_bom_process(buying_price_list,bom,self.date)
 					bom_buying_price = bom_data['bom_buying_price']
 					unset_bom_items = bom_data['unset_bom_items']
 					buying_price += float(bom_buying_price)*item_qty
@@ -288,12 +260,12 @@ class URYDailyPandL(Document):
 				else:
 					sub_item = frappe.get_doc("Item",pb_item.item_code)
 					item_name = sub_item.item_name
-					items_price = frappe.db.get_all("Item Price",fields = ['name','price_list_rate'],filters = {'price_list':report_settings.buying_price_list,'item_code':pb_item.item_code})
-					if len(items_price) == 0:
+					rate = get_rate_per_stock_unit(pb_item.item_code, report_settings.buying_price_list, self.date)
+					if rate is None:
 						if item_name not in unset_pb_item_prices:
 							unset_pb_item_prices.append(item_name)
 					else:
-						buying_price += float(items_price[0].price_list_rate)*item_qty
+						buying_price += rate*item_qty
 			
 			if buying_price > 0:
 				qty = float(item['Qty'])
@@ -310,9 +282,9 @@ class URYDailyPandL(Document):
 
 		unset_disposable_item_prices = []
 		for item in disposable_items:
-			items_price = frappe.db.get_all("Item Price",fields = ['name','price_list_rate'],filters = {'price_list':report_settings.buying_price_list,'item_code':item['Item Code']})
+			rate = get_rate_per_stock_unit(item['Item Code'], report_settings.buying_price_list, self.date)
 			item_name = item['Item Name']
-			if len(items_price) == 0:
+			if rate is None:
 				unset_disposable_item_prices.append(item_name)
 			else:
 				qty = float(item['Qty'])
@@ -321,10 +293,10 @@ class URYDailyPandL(Document):
 					"item_name":item['Item Name'],
 					"item_group":item['Item Group'],
 					"qty":qty,
-					"buying_price":items_price[0].price_list_rate,
-					"amount":items_price[0].price_list_rate * qty
+					"buying_price":rate,
+					"amount":rate * qty
 				})
-				disposables_cost = disposables_cost + items_price[0].price_list_rate * qty
+				disposables_cost = disposables_cost + rate * qty
 		self.disposables_cost = disposables_cost
 
 		unset_prices = [
