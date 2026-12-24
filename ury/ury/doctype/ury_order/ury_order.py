@@ -42,10 +42,16 @@ from ury.ury.api.ury_kot_notification import create_system_notification, get_use
 
 from frappe import cache
 from ury.ury.api.realtime import publish_to_branch
+from ury.ury.utils.branch_access import check_permitted_branches
 
 
 class URYOrder(Document):
     pass
+
+def _check_table_access(tables):
+    frappe.has_permission("URY Table", "read", throw=True)
+    check_permitted_branches(frappe.db.get_value("URY Table", table, "branch") for table in tables)
+
 
 @frappe.whitelist()
 def merge_free_tables(table1, table2):
@@ -71,6 +77,8 @@ def merge_tables_batch(anchor_table, tables):
         frappe.throw(
             _("Select at least one table to merge.")
         )
+
+    _check_table_access([anchor_table, *targets])
 
     room = frappe.db.get_value(
         "URY Table",
@@ -489,6 +497,8 @@ def _has_open_pos_invoices_for_cluster(tables):
 
 @frappe.whitelist()
 def unmerge_tables(table):
+
+    _check_table_access([table])
 
     cluster = _get_cluster_table_names(
         table

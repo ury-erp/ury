@@ -6,6 +6,7 @@ import frappe
 from frappe import _
 from ury.ury.printing.bill_copies import get_bill_print_copies
 from ury.ury.printing.file_store import get_job, save_job
+from ury.ury.utils.branch_access import check_permitted_branches
 
 
 @frappe.whitelist()
@@ -21,11 +22,13 @@ def retry_print_job(print_job_id: str, target_printer: str = None) -> dict:
 
     file_path = job.get("file_path")
     invoice = job.get("invoice") or job.get("reference_name")
+    doctype = job.get("reference_doctype") or ("POS Invoice" if invoice else "URY KOT")
+    docname = job.get("reference_name") or invoice
+    frappe.has_permission(doctype, "read", doc=docname, throw=True)
+    check_permitted_branches([frappe.db.get_value(doctype, docname, "branch")])
 
     # If file is missing on disk, regenerate PDF fresh
     if not file_path or not os.path.exists(file_path):
-        doctype = job.get("reference_doctype") or ("POS Invoice" if invoice else "URY KOT")
-        docname = job.get("reference_name") or invoice
         if doctype and docname and frappe.db.exists(doctype, docname):
             pdf_content = frappe.get_print(doctype, docname, print_format=job.get("print_format"), as_pdf=True)
             file_path = os.path.join("/", "tmp", f"frappe-pdf-{frappe.generate_hash()}.pdf")

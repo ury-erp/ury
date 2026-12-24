@@ -21,6 +21,8 @@ def _fake_get_value(invoice=None, profile=None, takeaway_table=False):
 			return invoice
 		if doctype == "POS Profile":
 			return profile
+		if doctype == "URY KOT":
+			return None  # branch lookup
 		raise AssertionError(f"unexpected lookup {doctype}")
 
 	return _get_value
