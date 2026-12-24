@@ -6,10 +6,12 @@ enabling reuse across multiple reports (food cost, product categorization, etc).
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 try:
 	import frappe
+	from frappe.utils import flt, getdate, nowdate
 except ModuleNotFoundError:  # pragma: no cover - allows host-side unit tests
 	class _StubDB:
 		def exists(self, *args: Any, **kwargs: Any) -> bool:
@@ -31,6 +33,13 @@ except ModuleNotFoundError:  # pragma: no cover - allows host-side unit tests
 			raise ModuleNotFoundError("frappe is not available in this host test environment")
 
 	frappe = _StubFrappe()
+	flt = float
+
+	def getdate(value: Any) -> date:
+		return date.fromisoformat(str(value))
+
+	def nowdate() -> str:
+		return date.today().isoformat()
 
 
 def resolve_item_cost(
@@ -47,7 +56,7 @@ def resolve_item_cost(
 	Args:
 		item_code: The item code to resolve cost for.
 		price_list: The price list (typically buying price list) to use for lookups.
-		qty: Quantity multiplier for the item (default 1.0).
+		qty: Quantity in the item's stock unit (default 1.0).
 		max_depth: Maximum recursion depth for BOM traversal (default 2 limits to parent + 1 child BOM).
 
 	Returns:
@@ -97,7 +106,7 @@ def _resolve_cost_recursive(
 				depth=depth + 1,
 				max_depth=max_depth,
 			)
-			bom_cost += item_result['cost'] * bom_item.qty
+			bom_cost += item_result['cost'] * bom_item.stock_qty
 			unset_items.extend(item_result.get('unset_items', []))
 
 		# BOM cost is per unit of BOM output; normalize by BOM quantity
@@ -110,18 +119,10 @@ def _resolve_cost_recursive(
 		}
 
 	# No BOM (or depth exhausted); look up Item Price
-	item_prices = frappe.db.get_all(
-		"Item Price",
-		fields=['name', 'price_list_rate'],
-		filters={
-			'price_list': price_list,
-			'item_code': item_code,
-		},
-	)
-
-	if len(item_prices) > 0:
+	rate = get_rate_per_stock_unit(item_code, price_list)
+	if rate is not None:
 		return {
-			'cost': float(item_prices[0].price_list_rate),
+			'cost': rate,
 			'unset_items': unset_items,
 			'complete': True,
 		}
@@ -135,6 +136,50 @@ def _resolve_cost_recursive(
 		'unset_items': unset_items,
 		'complete': False,
 	}
+
+
+def get_rate_per_stock_unit(item_code: str, price_list: str) -> float | None:
+	"""Return the item's rate per stock unit, or None if it has no price.
+
+	A price valid today comes first. An expired one is used only when nothing
+	else is left, since the last known cost is closer than zero.
+	"""
+	today = getdate(nowdate())
+	prices = [
+		price
+		for price in frappe.db.get_all(
+			"Item Price",
+			fields=['price_list_rate', 'uom', 'supplier', 'valid_from', 'valid_upto'],
+			filters={'price_list': price_list, 'item_code': item_code},
+			order_by='creation desc',
+		)
+		if not price.valid_from or getdate(price.valid_from) <= today
+	]
+	if not prices:
+		return None
+
+	stock_uom = frappe.db.get_value("Item", item_code, "stock_uom")
+
+	def priority(price):
+		return (
+			not price.valid_upto or getdate(price.valid_upto) >= today,
+			not price.supplier,
+			not price.uom or price.uom == stock_uom,
+			getdate(price.valid_from or '1900-01-01'),
+		)
+
+	price = max(prices, key=priority)
+	return flt(price.price_list_rate) / _get_conversion_factor(item_code, price.uom)
+
+
+def _get_conversion_factor(item_code: str, uom: str | None) -> float:
+	"""Return how many stock units one ``uom`` of the item holds."""
+	if not uom:
+		return 1.0
+
+	from erpnext.stock.get_item_details import get_conversion_factor
+
+	return get_conversion_factor(item_code, uom)['conversion_factor']
 
 
 def resolve_product_bundle_cost(
@@ -181,7 +226,7 @@ def resolve_product_bundle_cost(
 		item_result = resolve_item_cost(
 			pb_item.item_code,
 			price_list,
-			qty=pb_item.qty,
+			qty=pb_item.qty * _get_conversion_factor(pb_item.item_code, pb_item.uom),
 			max_depth=max_depth,
 		)
 		bundle_cost += item_result['cost']
