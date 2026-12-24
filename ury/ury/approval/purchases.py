@@ -160,7 +160,8 @@ def validate(doc, method=None):
 		return
 	branch_levels = get_approval_levels(branch, "purchase_price", doc)
 	item_levels = {}
-	if not hasattr(doc.flags, "ury_purchase_price_snapshot"):
+	# hasattr is always true on doc.flags, so compare the value.
+	if doc.flags.ury_purchase_price_snapshot is None:
 		_capture_price_snapshot(doc, branch)
 	snapshots = doc.flags.ury_purchase_price_snapshot
 	violations = []

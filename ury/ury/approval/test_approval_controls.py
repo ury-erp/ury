@@ -2239,6 +2239,30 @@ class TestApprovalControls(IntegrationTestCase):
 		invoice.submit()
 		self.assertEqual(invoice.docstatus, 1)
 
+	def test_price_hike_is_checked_when_branch_is_set_after_before_validate(self):
+		item = self._price_control_item()
+		invoice = self._purchase_invoice(item, 125)
+		invoice.custom_ury_branch = None
+		invoice.items[0].cost_center = self._cost_center_without_branch()
+
+		def set_branch(doc, method=None):
+			doc.custom_ury_branch = self.branch.name
+
+		# Another app can fill the branch after URY's before_validate has run without one.
+		with patch.object(purchases, "before_validate", side_effect=set_branch):
+			invoice.insert(ignore_permissions=True)
+		self.assertTrue(
+			frappe.db.exists(
+				"URY Approval Request",
+				{"reference_name": invoice.name, "control_type": "purchase_price", "status": "Pending"},
+			)
+		)
+
+	def _cost_center_without_branch(self):
+		name = self._make_cost_center(self.branch)
+		frappe.db.set_value("Cost Center", name, "branch", None)
+		return name
+
 	def test_purchase_approval_settings_are_hidden(self):
 		fields = {field["fieldname"]: field for field in get_approval_custom_fields()["Branch"]}
 		for fieldname in (
