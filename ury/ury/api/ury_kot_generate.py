@@ -17,6 +17,10 @@ from ury.ury.api.ury_production_context import request_doc
 # courses, or a plain duplicate) could have the wrong line cancelled.
 from ury.ury.api.ury_order_reservation_service import _line_context, _line_key, _line_ref
 
+# KOTs that ask the kitchen to cook. "Duplicate" is the scheduler's fallback
+# KOT (ury_kot_validation.py) for a bill that never reached the kitchen.
+ORDER_KOT_TYPES = ("New Order", "Order Modified", "Duplicate")
+
 
 # Load JSON data or return as is if it's already a Python dictionary
 def load_json(data):
@@ -442,7 +446,7 @@ def create_cancel_kot_doc(
         "URY KOT",
         filters={
             "invoice": invoice_id,
-            "type": ("in", ("New Order", "Order Modified")),
+            "type": ("in", ORDER_KOT_TYPES),
         },
         fields=("name"),
     )
