@@ -10,6 +10,7 @@ from ury.ury.api.ury_fulfilment_posting_service import (
 	POSTED,
 	FulfilmentPostingError,
 	_authorize_posting,
+	_kot_item_doc,
 	_stock_entry_items,
 	_submit_stock_entry,
 	create_or_get_posting_intent_for_ready,
@@ -1172,3 +1173,23 @@ class TestSharedReservationGroupComponentScaling(FrappeTestCase):
 		with self.assertRaises(FulfilmentPostingError) as ctx:
 			self._serve("KOTITEM-ONLY", 2, rows)
 		self.assertEqual(ctx.exception.reason_code, "KOT_QTY_EXCEEDS_RESERVATION")
+
+
+class TestReducedOrderQuantity(FrappeTestCase):
+	"""Order cut 3 -> 2: the KOT row still says 3, the reservation holds 2."""
+
+	def _scope(self, quantity_left):
+		row = _doc({"parent": "KOT-1", "item": "PLATE-1", "quantity": 3})
+		with patch(f"{MODULE}.frappe.get_doc", return_value=row), patch(
+			f"{MODULE}.get_quantity_left", return_value=quantity_left
+		) as get_left:
+			result = _kot_item_doc("ROW-1")
+		get_left.assert_called_once_with("KOT-1", "ROW-1", 3)
+		return result
+
+	def test_posting_uses_the_quantity_left(self):
+		self.assertEqual(self._scope(2)[1:], ("PLATE-1", 2))
+
+	def test_a_removed_item_cannot_be_posted(self):
+		with self.assertRaises(FulfilmentPostingError):
+			self._scope(0)

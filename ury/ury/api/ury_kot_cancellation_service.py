@@ -114,6 +114,8 @@ from ury.ury.api.ury_kot_execution_service import (
 	append_audit,
 )
 from ury.ury.api import ury_reservation_service
+from ury.ury.api.ury_kot_display import require_cancel_kot_access, require_cancel_kot_manager
+from ury.ury.api.ury_kot_remaining_quantity import CANCEL_KOT_TYPES, is_cancellation_resolved
 
 
 # Reason codes. Reuses V3-53's stable set where applicable, plus this
@@ -535,6 +537,24 @@ def _row_resolvable_qty(row):
 	return None
 
 
+def _close_cancel_kot_if_resolved(kot_doc):
+	"""Take a cancel KOT off the kitchen display once every cancelled row is resolved.
+
+	Resolving the last row is the kitchen's acknowledgement, so no separate
+	confirmation is needed. Returns True when the KOT was closed.
+	"""
+	if kot_doc.get("type") not in CANCEL_KOT_TYPES:
+		return False
+	if not is_cancellation_resolved(kot_doc.get("kot_items") or []):
+		return False
+
+	# The session user, never the client-supplied `actor`: this is the audit trail.
+	frappe.db.set_value(
+		"URY KOT", kot_doc.name, {"verified": 1, "verified_by": frappe.session.user}
+	)
+	return True
+
+
 @frappe.whitelist()
 def resolve_cancellation_disposition(kot, item_row_name, disposition, qty, actor=None, reason=None):
 	"""Resolve one cancelled `URY KOT Items` row to "return_to_stock" or "waste".
@@ -571,7 +591,10 @@ def resolve_cancellation_disposition(kot, item_row_name, disposition, qty, actor
 	is set exactly once by this call; resolving an already-resolved row
 	raises `CancellationError(ALREADY_RESOLVED)` rather than silently
 	double-processing (e.g. double-counting a wastage qty).
+
+	Managers of the KOT's branch only: resolving the last row clears the ticket.
 	"""
+	require_cancel_kot_manager()
 	_require_kot(kot)
 	actor = actor or frappe.session.user
 
@@ -591,6 +614,7 @@ def resolve_cancellation_disposition(kot, item_row_name, disposition, qty, actor
 		raise CancellationError(INVALID_QTY, _("qty must be greater than zero, got {0}").format(qty))
 
 	kot_doc, row = _resolve_kot_item_row(kot, item_row_name)
+	require_cancel_kot_access(kot_doc)
 
 	current_disposition = row.get("disposition") or DISPOSITION_PENDING
 	if current_disposition != DISPOSITION_PENDING:
@@ -683,4 +707,5 @@ def resolve_cancellation_disposition(kot, item_row_name, disposition, qty, actor
 			"Draft-vs-Authorized semantics)."
 		).format(wastage_doc.name)
 
+	result["kot_closed"] = _close_cancel_kot_if_resolved(kot_doc)
 	return result
