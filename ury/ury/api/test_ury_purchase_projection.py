@@ -28,7 +28,7 @@ def suggest(**overrides):
 		buffer_percent=10,
 		projected_available=5,
 		min_order_qty=0,
-		order_multiple=0,
+		fallback_qty=0,
 		purchase_uom_config=STOCK_ONLY,
 	)
 	args.update(overrides)
@@ -64,16 +64,24 @@ class TestComputeSuggestion(FrappeTestCase):
 		self.assertTrue(r["min_order_applied"])
 		self.assertAlmostEqual(r["suggested_qty"], 20)
 
-	def test_order_multiple_ceil(self):
-		r = suggest(order_multiple=10)
-		self.assertTrue(r["multiple_applied"])
-		self.assertAlmostEqual(r["suggested_qty"], 20)
+	def test_fallback_is_the_expected_need_without_consumption(self):
+		# 10 Packets of 5 = 50 expected, +10% buffer, less 20 in stock = 35 -> 7 Packets.
+		r = suggest(avg_daily_consumption=0, fallback_qty=10, projected_available=20, purchase_uom_config=PACKET_5KG)
+		self.assertAlmostEqual(r["forecast_qty"], 50)
+		self.assertAlmostEqual(r["buffer_qty"], 5)
+		self.assertAlmostEqual(r["suggested_qty"], 7)
 
-	def test_order_multiple_exact_not_flagged_and_no_float_noise(self):
-		r = suggest(avg_daily_consumption=0.1, interval_days=3, lead_time_days=0, buffer_percent=0, projected_available=0, order_multiple=0.1)
-		self.assertAlmostEqual(r["net_qty"], 0.3)
-		self.assertAlmostEqual(r["qty"], 0.3)
-		self.assertFalse(r["multiple_applied"])
+	def test_fallback_not_rebought_while_stock_covers_it(self):
+		r = suggest(avg_daily_consumption=0, fallback_qty=10, projected_available=11)
+		self.assertEqual(r["suggested_qty"], 0)
+		self.assertEqual(r["reason"], pp.REASON_STOCK_COVERS)
+
+	def test_fallback_ignored_when_there_is_consumption(self):
+		self.assertAlmostEqual(suggest(fallback_qty=500)["forecast_qty"], 18)
+
+	def test_min_order_qty_applies_to_fallback(self):
+		r = suggest(avg_daily_consumption=0, fallback_qty=1, projected_available=0, min_order_qty=20)
+		self.assertAlmostEqual(r["suggested_qty"], 20)
 
 	def test_whole_packet_ceil(self):
 		r = suggest(purchase_uom_config=PACKET_5KG)
@@ -167,7 +175,7 @@ class TestProjectedAvailable(FrappeTestCase):
 class TestBuildProjection(FrappeTestCase):
 	def _schedule(self, item_codes):
 		rows = [
-			frappe._dict(item_code=c, supplier="S", purchase_qty=0, lead_time_days=2, item_group="G")
+			frappe._dict(item_code=c, supplier="S", uom=None, fallback_qty=0, lead_time_days=2, item_group="G")
 			for c in item_codes
 		]
 		doc = frappe._dict(

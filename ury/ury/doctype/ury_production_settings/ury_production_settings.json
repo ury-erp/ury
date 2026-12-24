@@ -21,6 +21,9 @@
   "purchase_request_warehouse",
   "use_store_stock_before_purchase",
   "max_buffer_stock_percent",
+  "production_stock_transfer_rule",
+  "transfer_in_purchase_uom",
+  "add_buffer_stock_on",
   "procurement_column",
   "enable_auto_supplier_wise_purchase_order",
   "advanced_section",
@@ -33,11 +36,11 @@
    "label": "Stock and Triggers"
   },
   {
+   "description": "Warehouse that receives manufactured stock.",
    "fieldname": "store_warehouse",
    "fieldtype": "Link",
    "label": "Store Warehouse",
-   "options": "Warehouse",
-   "description": "Warehouse that receives manufactured stock."
+   "options": "Warehouse"
   },
   {
    "fieldname": "stock_triggers_column",
@@ -139,6 +142,29 @@
    "non_negative": 1
   },
   {
+   "default": "Per Block",
+   "description": "Per Block: each block raises its Store transfer when submitted. Whole Day with First Plan: one transfer for all blocks, raised with the purchase.",
+   "fieldname": "production_stock_transfer_rule",
+   "fieldtype": "Select",
+   "label": "Production Stock Transfer Rule",
+   "options": "Per Block\nWhole Day with First Plan"
+  },
+  {
+   "default": "0",
+   "description": "Round Store transfers up to whole units of the item's purchase UOM. Purchases are always whole.",
+   "fieldname": "transfer_in_purchase_uom",
+   "fieldtype": "Check",
+   "label": "Transfer in Purchase UOM"
+  },
+  {
+   "default": "Production and Scheduled Purchases",
+   "description": "Items' Buffer Stock % is always added to production plan and scheduled purchases. All Purchases also adds it when a hand-made Purchase Material Request or Purchase Order is submitted.",
+   "fieldname": "add_buffer_stock_on",
+   "fieldtype": "Select",
+   "label": "Add Buffer Stock On",
+   "options": "Production and Scheduled Purchases\nAll Purchases"
+  },
+  {
    "fieldname": "procurement_column",
    "fieldtype": "Column Break"
   },
@@ -150,10 +176,10 @@
    "label": "Enable Automatic Supplier-Wise Purchase Order"
   },
   {
+   "collapsible": 1,
    "fieldname": "advanced_section",
    "fieldtype": "Section Break",
-   "label": "Advanced",
-   "collapsible": 1
+   "label": "Advanced"
   },
   {
    "default": "30",
@@ -166,7 +192,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-12-22 12:00:00.000000",
+ "modified": "2026-12-24 13:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Production Settings",

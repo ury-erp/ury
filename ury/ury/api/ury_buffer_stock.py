@@ -10,8 +10,12 @@ Transfer Material Request generators; it never changes Production Plan
 quantities, Work Orders or production readiness.
 """
 
+import math
+
 import frappe
 from frappe.utils import flt
+
+from ury.ury.api.ury_production_settings import buffer_all_purchases
 
 BUFFER_FIELD = "custom_ury_buffer_stock_percent"
 
@@ -39,6 +43,38 @@ def get_item_buffer_percents(item_codes):
 		fields=["name", BUFFER_FIELD],
 	)
 	return {row["name"]: flt(row[BUFFER_FIELD]) for row in rows if flt(row.get(BUFFER_FIELD)) > 0}
+
+
+def add_buffer_on_submit(doc, method=None):
+	"""Add Buffer Stock % to a hand-made Purchase Material Request or Purchase Order.
+
+	Rows the buffer already covers are left alone: a production plan, a purchase
+	schedule, the request behind an order, or a buffer carried over by amending.
+	"""
+	if doc.get("_action") != "submit" or not buffer_all_purchases():
+		return
+	if doc.doctype == "Material Request" and doc.material_request_type != "Purchase":
+		return
+	if doc.get("custom_ury_purchase_schedule"):
+		return
+	covered = ("production_plan", "material_request", "material_request_item", "custom_ury_buffer_qty")
+	rows = [row for row in doc.items if not any(row.get(field) for field in covered)]
+	percents = get_item_buffer_percents([row.item_code for row in rows])
+	for row in rows:
+		factor = flt(row.conversion_factor) or 1.0
+		buffer_qty = compute_buffer_qty(flt(row.qty) * factor, percents.get(row.item_code))
+		if not buffer_qty:
+			continue
+		qty = flt(row.qty) + buffer_qty / factor
+		if row.uom == frappe.get_cached_value("Item", row.item_code, "purchase_uom") or frappe.get_cached_value(
+			"UOM", row.uom, "must_be_whole_number"
+		):
+			qty = math.ceil(flt(qty, 6))
+		qty = flt(qty, row.precision("qty"))
+		row.custom_ury_buffer_qty = flt((qty - flt(row.qty)) * factor, 9)
+		row.qty = qty
+		row.stock_qty = flt(qty * factor, 9)
+		row.amount = flt(qty * flt(row.rate), row.precision("amount"))
 
 
 def buffered_department_shortage(row, pct):

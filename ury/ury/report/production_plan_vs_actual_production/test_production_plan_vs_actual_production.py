@@ -8,6 +8,8 @@ from types import SimpleNamespace
 from ury.ury.report.production_plan_vs_actual_production.production_plan_vs_actual_production import (
 	build_row,
 	execution_gap,
+	fill_made_to_order,
+	get_order_production,
 	planner_override,
 	sort_rows,
 	with_total_row,
@@ -45,6 +47,25 @@ class TestVarianceHelpers(unittest.TestCase):
 
 	def test_execution_gap_is_produced_minus_approved(self):
 		self.assertEqual(execution_gap(10, 12), -2.0)
+
+
+class TestMadeToOrder(unittest.TestCase):
+	def test_produced_comes_from_the_order_work_orders_once(self):
+		lines = [
+			make_line(custom_ury_no_work_order=1, produced_qty=0, block=block)
+			for block in ("KITCHEN-LUNCH", "KITCHEN-DINNER")
+		]
+		fill_made_to_order(lines, {(datetime.date(2026, 12, 10), "ITEM-A"): 7.0})
+		self.assertEqual([line.produced_qty for line in lines], [7.0, 0.0])
+
+	def test_planned_rows_keep_their_own_produced_qty(self):
+		lines = [make_line(custom_ury_no_work_order=0)]
+		fill_made_to_order(lines, {(datetime.date(2026, 12, 10), "ITEM-A"): 7.0})
+		self.assertEqual(lines[0].produced_qty, 10)
+
+	def test_order_production_query_runs(self):
+		filters = SimpleNamespace(company="_none", branch="_none", from_date="2026-12-01", to_date="2026-12-31")
+		self.assertEqual(get_order_production(filters), {})
 
 
 class TestBuildRow(unittest.TestCase):

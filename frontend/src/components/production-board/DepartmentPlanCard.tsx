@@ -12,7 +12,7 @@ import {
   downloadCsv,
   fileSlug,
 } from '../../components/production/productionStatus';
-import { formatQty } from './format';
+import { formatQty, roundQty } from './format';
 import { SizingBreakdown } from './SizingBreakdown';
 import { __ } from '../../i18n';
 
@@ -142,7 +142,7 @@ export function DepartmentPlanCard({
     header: __('Production Qty'),
     align: 'right',
     width: '16%',
-    render: (row) => <span className="font-semibold">{formatQty(row.production_qty)}</span>,
+    render: (row) => <span className="font-semibold">{roundQty(row.production_qty)}</span>,
   };
 
   const producedColumn: DataTableColumn<ChefQueueItem> = {
@@ -319,8 +319,8 @@ export function DepartmentPlanCard({
                     align: 'right',
                     width: '16%',
                     min: 0,
-                    step: 0.01,
-                    getValue: productionQtyOf,
+                    step: 0.001,
+                    getValue: (row) => roundQty(productionQtyOf(row)),
                     onChange: (row, value) => setDraftQty((current) => ({ ...current, [row.row_key]: value })),
                     getAriaLabel: (row) => __('Production quantity for {0}', [row.item_name || row.item_code]),
                   }}

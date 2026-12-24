@@ -8,6 +8,8 @@ from frappe.utils import cint, flt
 
 from erpnext.stock.doctype.material_request.material_request import get_default_supplier_for_item
 
+from ury.ury.api.ury_production_plan_material_request import _purchase_uom_config
+
 
 class URYPurchaseSchedule(Document):
 	def validate(self):
@@ -16,6 +18,7 @@ class URYPurchaseSchedule(Document):
 		self.validate_duplicate_items()
 		self.set_default_stock_scope()
 		self.set_item_defaults()
+		self.validate_item_uoms()
 		self.validate_item_conflicts()
 		self.sort_items()
 
@@ -83,7 +86,7 @@ class URYPurchaseSchedule(Document):
 			for d in frappe.get_all(
 				"Item",
 				filters={"name": ("in", codes)},
-				fields=["name", "item_name", "item_group", "lead_time_days"],
+				fields=["name", "item_name", "item_group", "lead_time_days", "purchase_uom", "stock_uom"],
 			)
 		}
 		suppliers = {}
@@ -92,12 +95,22 @@ class URYPurchaseSchedule(Document):
 			if item:
 				row.item_name = item.item_name
 				row.item_group = item.item_group
+				row.uom = row.uom or item.purchase_uom or item.stock_uom
 			if not row.supplier:
 				if row.item_code not in suppliers:
 					suppliers[row.item_code] = get_default_supplier_for_item(row.item_code, self.company)
 				row.supplier = suppliers[row.item_code]
 			if not row.lead_time_days:
 				row.lead_time_days = cint(item.lead_time_days) if item else 0
+
+	def validate_item_uoms(self):
+		for row in self.items or []:
+			if _purchase_uom_config(row.item_code, row.uom)["missing"]:
+				frappe.throw(
+					_("Row {0}: Item {1} has no conversion for UOM {2}.").format(
+						row.idx, frappe.bold(row.item_code), frappe.bold(row.uom)
+					)
+				)
 
 	def get_conflicting_items(self):
 		"""Other enabled schedules for the same receiving warehouse that list any of these items."""

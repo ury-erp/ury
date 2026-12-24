@@ -648,14 +648,13 @@ def _allocate_purchase_requirement(rows_for_item, outstanding_qty, buffer_pct=0.
 # --- purchase UOM (packet) rounding -------------------------------------------
 
 
-def _purchase_uom_config(item_code):
+def _purchase_uom_config(item_code, uom=None):
 	"""Purchase UOM settings for ``item_code``, from standard Item fields only.
 
-	Packet purchasing applies when ``Item.purchase_uom`` is set, differs from
-	``stock_uom`` and has a conversion (Item UOM row, template row, or global
-	UOM Conversion Factor). ``whole`` is ``UOM.must_be_whole_number`` of the
-	purchase UOM: only then is the quantity rounded up (ERPNext Production
-	Plan parity). ERPNext's ``get_conversion_factor`` silently returns 1.0 when
+	Packet purchasing applies when ``uom`` (default ``Item.purchase_uom``) is set,
+	differs from ``stock_uom`` and has a conversion (Item UOM row, template row, or global
+	UOM Conversion Factor). Purchases are then always whole packs (``whole``),
+	whether or not the UOM is "Must be Whole Number". ERPNext's ``get_conversion_factor`` silently returns 1.0 when
 	no conversion exists, so existence is checked here; ``missing`` flags it
 	and the config falls back to stock UOM.
 	"""
@@ -671,18 +670,19 @@ def _purchase_uom_config(item_code):
 		"missing": False,
 		"purchase_uom": None,
 	}
-	if not item or not item.purchase_uom or item.purchase_uom == item.stock_uom:
+	purchase_uom = uom or (item.purchase_uom if item else None)
+	if not item or not purchase_uom or purchase_uom == item.stock_uom:
 		return config
 
-	conversion_factor = _purchase_conversion_factor(item_code, item.variant_of, item.purchase_uom, item.stock_uom)
+	conversion_factor = _purchase_conversion_factor(item_code, item.variant_of, purchase_uom, item.stock_uom)
 	if not conversion_factor:
-		config.update(missing=True, purchase_uom=item.purchase_uom)
+		config.update(missing=True, purchase_uom=purchase_uom)
 		return config
 
 	config.update(
-		uom=item.purchase_uom,
+		uom=purchase_uom,
 		conversion_factor=conversion_factor,
-		whole=bool(frappe.get_cached_value("UOM", item.purchase_uom, "must_be_whole_number")),
+		whole=True,
 		stock_whole=bool(frappe.get_cached_value("UOM", item.stock_uom, "must_be_whole_number")),
 	)
 	return config
