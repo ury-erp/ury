@@ -122,7 +122,12 @@ export interface WastageRow {
   name: string;
   component_item: string;
   wasted_qty: number;
+  uom?: string;
+  component_item_name?: string;
   status: string;
+  docstatus: number;
+  wastage_source?: string;
+  issue_authorization?: string;
   reason_category?: string;
   reason_notes?: string;
   captured_by?: string;
@@ -227,8 +232,13 @@ export interface PlanStockOnHand {
 const normalizeWastage = (row: any): WastageRow => ({
   name: String(row.name || ''),
   component_item: String(row.component_item || ''),
+  component_item_name: row.component_item_name || undefined,
   wasted_qty: Number(row.wasted_qty ?? 0),
+  uom: row.uom || undefined,
   status: String(row.status || ''),
+  docstatus: Number(row.docstatus ?? 0),
+  wastage_source: row.wastage_source || undefined,
+  issue_authorization: row.issue_authorization || undefined,
   department: String(row.department || ''),
   branch: row.branch,
   company: row.company,

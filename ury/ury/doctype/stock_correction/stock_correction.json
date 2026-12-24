@@ -18,6 +18,7 @@
   "section_break_8",
   "column_break_pr0l",
   "branch",
+  "department",
   "column_break_nlca",
   "set_warehouse",
   "reference_stock_reconciliation",
@@ -112,12 +113,20 @@
    "options": "Branch"
   },
   {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Department",
+   "options": "URY Production Department"
+  },
+  {
    "fieldname": "column_break_nlca",
    "fieldtype": "Column Break"
   },
   {
    "fieldname": "set_warehouse",
    "fieldtype": "Link",
+   "ignore_user_permissions": 1,
    "label": "Default Warehouse",
    "options": "Warehouse"
   },
@@ -365,6 +374,16 @@
    "role": "URY Admin",
    "read": 1,
    "report": 1
+  },
+  {
+   "cancel": 1,
+   "create": 1,
+   "print": 1,
+   "read": 1,
+   "role": "URY Department Head",
+   "select": 1,
+   "submit": 1,
+   "write": 1
   }
  ],
  "row_format": "Dynamic",

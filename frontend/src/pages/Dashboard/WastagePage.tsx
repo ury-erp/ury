@@ -5,7 +5,6 @@ import {
   Card,
   DataTable,
   DataTableColumn,
-  DatePicker,
   Drawer,
   DrawerSectionLabel,
   KeyValueRow,
@@ -13,96 +12,56 @@ import {
   KpiStrip,
   Page,
   Section,
-  Select,
-  Spinner,
   numericCellClass,
+  showToast,
 } from '@ury/ui';
-import { formatCurrency, getLoggedUser, getUserRoles } from '@ury/core';
+import { formatCurrency, parseFrappeError } from '@ury/core';
 
 // Mirrors the identical helper in StockReservationPage.tsx / PaymentTerminalPage.tsx.
 const formatDateTime = (value?: string) => {
   if (!value) return '';
   return new Date(value).toLocaleString();
 };
-import { useBranchContext } from '../../context/BranchContext';
+import { useAuth } from '../../store/useAuth';
 import { DeskLink } from '../../components/DeskLink';
-import { departmentStockService, DepartmentOption, WastageRow } from '../../services/departmentStock';
+import { DepartmentEntryDrawer, EntryDraft } from '../../components/stock/DepartmentEntryDrawer';
+import { StockEntryFilters } from '../../components/stock/StockEntryFilters';
+import { localToday, localWeekAgo } from '../../components/stock/entryDates';
+import { formatQty } from '../../components/stock/entryQuantities';
+import { useEntryDepartments } from '../../components/stock/useEntryDepartments';
+import { departmentStockService, WastageRow } from '../../services/departmentStock';
+import { WASTAGE_DOCTYPE, departmentStockEntryService } from '../../services/departmentStockEntry';
 import { __ } from '../../i18n';
-
-/** Roles permitted to view wastage records. Mirrors
- * `DEPARTMENT_STOCK_ALLOWED_ROLES` in `DepartmentStockPage.tsx`, since
- * `URY Wastage` shares its permission model with the department
- * stock/issue authorization screens. */
-export const WASTAGE_ALLOWED_ROLES = ['Production Manager', 'Stock Manager', 'System Manager'];
 
 /** Roles permitted to approve/reject a captured wastage record. Mirrors
  * `ury.ury.api.ury_wastage.APPROVE_ROLES`. */
-const APPROVE_ROLES = ['Stock Manager', 'System Manager'];
+const APPROVE_ROLES = ['URY Manager', 'Stock Manager', 'System Manager'];
 
-const getDefaultFromDate = () => {
-  const d = new Date();
-  d.setDate(d.getDate() - 7);
-  return d.toISOString().slice(0, 10);
+/** Approve, reject and cancel each ask for a second click in the drawer. */
+type DrawerAction = 'approve' | 'reject' | 'cancel';
+
+const drawerActionText: Record<DrawerAction, { question: string; confirm: string; failure: string }> = {
+  approve: {
+    question: __('Approve this entry?'),
+    confirm: __('Confirm'),
+    failure: __('Unable to approve this wastage record.'),
+  },
+  reject: {
+    question: __('Reject this entry?'),
+    confirm: __('Confirm'),
+    failure: __('Unable to reject this wastage record.'),
+  },
+  cancel: {
+    question: __('Cancel this entry and return its stock?'),
+    confirm: __('Confirm cancel'),
+    failure: __('Unable to cancel this wastage record.'),
+  },
 };
 
-const getToday = () => new Date().toISOString().slice(0, 10);
+const wastageStatus = (row: WastageRow) => (row.docstatus === 2 ? 'Cancelled' : row.status);
 
-const formatQty = (value: number) => (Number.isInteger(value) ? String(value) : value.toFixed(2));
-
-
-interface WastageRoleGateProps {
-  children: React.ReactNode;
-}
-
-/** Isolated role gate for this screen, matching `DepartmentStockRoleGate`'s
- * pattern: distinct from the app-wide `RoleGuard` (which only recognizes the
- * `URY Manager` role). */
-export const WastageRoleGate: React.FC<WastageRoleGateProps> = ({ children }) => {
-  const [status, setStatus] = useState<'loading' | 'allowed' | 'denied'>('loading');
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const userId = await getLoggedUser();
-        if (!userId) {
-          if (!cancelled) setStatus('denied');
-          return;
-        }
-        const { roles } = await getUserRoles(userId);
-        const allowed = (roles || []).some((role) => WASTAGE_ALLOWED_ROLES.includes(role));
-        if (!cancelled) setStatus(allowed ? 'allowed' : 'denied');
-      } catch (e) {
-        console.error('Failed to check wastage access role', e);
-        if (!cancelled) setStatus('denied');
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  if (status === 'loading') {
-    return (
-      <div className="flex items-center justify-center py-16" data-testid="wastage-role-loading">
-        <Spinner className="h-8 w-8 text-primary" />
-      </div>
-    );
-  }
-
-  if (status === 'denied') {
-    return (
-      <Card className="w-full max-w-md p-6 text-center" data-testid="wastage-access-denied">
-        <h2 className="mb-2 text-lg font-semibold text-foreground">{__('Access Denied')}</h2>
-        <p className="text-muted-foreground">
-          {__('You need the Production Manager, Stock Manager, or System Manager role to view this section.')}
-        </p>
-      </Card>
-    );
-  }
-
-  return <>{children}</>;
-};
+/** Rejected and cancelled entries did not use any stock. */
+const countsAsWastage = (row: WastageRow) => !['Rejected', 'Cancelled'].includes(wastageStatus(row));
 
 const statusBadgeVariant = (status: string): 'success' | 'danger' | 'pending' | 'secondary' => {
   if (status === 'Authorized') return 'success';
@@ -111,62 +70,35 @@ const statusBadgeVariant = (status: string): 'success' | 'danger' | 'pending' | 
   return 'secondary';
 };
 
-const WastageContent: React.FC = () => {
-  const { activeBranchId } = useBranchContext();
-  const [department, setDepartment] = useState('');
-  const [fromDate, setFromDate] = useState(getDefaultFromDate);
-  const [toDate, setToDate] = useState(getToday);
-  const [departmentOptions, setDepartmentOptions] = useState<DepartmentOption[]>([]);
+export const WastagePage: React.FC = () => {
+  const {
+    branch,
+    departments,
+    department,
+    setDepartment,
+    permissions,
+    hasNoDepartment,
+    isLoading: isLoadingDepartments,
+    error: departmentError,
+  } = useEntryDepartments();
+  const { roles } = useAuth();
+  const [fromDate, setFromDate] = useState(localWeekAgo);
+  const [toDate, setToDate] = useState(localToday);
   const [wastageRows, setWastageRows] = useState<WastageRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
-  const [userRoles, setUserRoles] = useState<string[]>([]);
   const [refreshToken, setRefreshToken] = useState(0);
   const [selectedRow, setSelectedRow] = useState<WastageRow | null>(null);
-  const [drawerAction, setDrawerAction] = useState<'approve' | 'reject' | null>(null);
+  const [drawerAction, setDrawerAction] = useState<DrawerAction | null>(null);
   const [drawerActionBusy, setDrawerActionBusy] = useState(false);
+  const [form, setForm] = useState<{ draft?: EntryDraft } | null>(null);
 
-  const canApprove = userRoles.some((role) => APPROVE_ROLES.includes(role));
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const userId = await getLoggedUser();
-        if (!userId) return;
-        const { roles } = await getUserRoles(userId);
-        if (!cancelled) setUserRoles(roles || []);
-      } catch (e) {
-        console.error('Failed to load wastage user roles', e);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const allowed = permissions?.[WASTAGE_DOCTYPE];
+  const canApprove = roles.some((role) => APPROVE_ROLES.includes(role));
 
   useEffect(() => {
-    let cancelled = false;
-    if (!activeBranchId || activeBranchId === 'all') {
-      setDepartmentOptions([]);
-      return;
-    }
-    departmentStockService
-      .listDepartments(activeBranchId)
-      .then((rows) => {
-        if (!cancelled) setDepartmentOptions(rows);
-      })
-      .catch(() => {
-        if (!cancelled) setDepartmentOptions([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [activeBranchId]);
-
-  useEffect(() => {
-    if (!activeBranchId || activeBranchId === 'all') {
+    if (isLoadingDepartments || !branch) {
       setWastageRows([]);
       return;
     }
@@ -178,16 +110,16 @@ const WastageContent: React.FC = () => {
     (async () => {
       try {
         const rows = await departmentStockService.listWastage({
-          branch: activeBranchId,
+          branch,
           department,
           from_date: fromDate,
           to_date: toDate,
         });
         if (!cancelled) setWastageRows(rows);
-      } catch {
+      } catch (err) {
         if (!cancelled) {
           setWastageRows([]);
-          setError(__('Unable to load wastage data.'));
+          setError(parseFrappeError(err, __('Unable to load wastage data.')));
         }
       } finally {
         if (!cancelled) setLoading(false);
@@ -197,7 +129,7 @@ const WastageContent: React.FC = () => {
     return () => {
       cancelled = true;
     };
-  }, [activeBranchId, department, fromDate, toDate, refreshToken]);
+  }, [branch, department, fromDate, toDate, isLoadingDepartments, refreshToken]);
 
   const refresh = () => {
     setRefreshToken((token) => token + 1);
@@ -210,6 +142,7 @@ const WastageContent: React.FC = () => {
   };
 
   const openDrawer = (row: WastageRow) => {
+    setActionError(null);
     setDrawerAction(null);
     setSelectedRow(row);
   };
@@ -221,43 +154,62 @@ const WastageContent: React.FC = () => {
     try {
       if (drawerAction === 'approve') {
         await departmentStockService.approveWastage(selectedRow.name);
-      } else {
+      } else if (drawerAction === 'reject') {
         await departmentStockService.rejectWastage(selectedRow.name);
+      } else {
+        await departmentStockEntryService.cancelEntry(WASTAGE_DOCTYPE, selectedRow.name);
+        showToast.success(__('{0} cancelled. Its stock was returned.', [selectedRow.name]));
       }
       closeDrawer();
       refresh();
-    } catch {
-      setActionError(
-        drawerAction === 'approve' ? __('Unable to approve this wastage record.') : __('Unable to reject this wastage record.')
-      );
+    } catch (err) {
+      setActionError(parseFrappeError(err, drawerActionText[drawerAction].failure));
+      setDrawerAction(null);
       setDrawerActionBusy(false);
     }
   };
 
-  const departmentName = (dept: string) =>
-    departmentOptions.find((d) => d.name === dept)?.department_name || dept;
+  // Entries made from an issue authorization or a cancelled KOT keep the
+  // quantities of that source, so only manual drafts are editable.
+  const canEditSelected = Boolean(
+    selectedRow &&
+      selectedRow.docstatus === 0 &&
+      selectedRow.status === 'Draft' &&
+      selectedRow.wastage_source === 'Physical Audit' &&
+      !selectedRow.issue_authorization &&
+      allowed?.create &&
+      departments.some((dept) => dept.name === selectedRow.department)
+  );
 
-  /**
-   * KPI figures computed strictly from `listWastage()`'s real rows. The
-   * `URY Wastage` backend list endpoint
-   * (`ury.ury.api.ury_wastage.list_wastage`) does not return `stock_uom` or
-   * `issue_authorization`, so those can't drive a KPI. It does now return
-   * `reason_category`, `captured_on`/`approved_on` (timestamps), and
-   * `captured_by`/`approved_by` (in place of `owner`), but a cause
-   * breakdown / time-series KPI is not yet computed from them -- they are
-   * shown in the detail drawer only. So "highest department" below uses
-   * what's used today: department is present. A "% of sales" stat was also
-   * considered per the task brief, but no real daily sales figure is
-   * available from any existing service in this frontend (there is no
-   * `uryDashboardService` module), so it is omitted too.
-   */
+  const editSelected = () => {
+    if (!selectedRow) return;
+    setForm({
+      draft: {
+        name: selectedRow.name,
+        department: selectedRow.department,
+        // The list has one row per item of the same entry.
+        items: wastageRows
+          .filter((row) => row.name === selectedRow.name && row.component_item)
+          .map((row) => ({ item_code: row.component_item, qty: row.wasted_qty })),
+        reasonCategory: selectedRow.reason_category,
+        reasonNotes: selectedRow.reason_notes,
+      },
+    });
+    closeDrawer();
+  };
+
+  const departmentName = (dept: string) =>
+    departments.find((d) => d.name === dept)?.department_name || dept;
+
+  /** Totals of the listed rows, leaving out entries that used no stock. */
   const kpis = useMemo<KpiItemProps[]>(() => {
-    const totalValue = wastageRows.reduce((sum, row) => sum + (row.valuation_amount ?? 0), 0);
-    const entryCount = wastageRows.length;
+    const countedRows = wastageRows.filter(countsAsWastage);
+    const totalValue = countedRows.reduce((sum, row) => sum + (row.valuation_amount ?? 0), 0);
+    const entryCount = new Set(countedRows.map((row) => row.name)).size;
 
     const byDepartment = new Map<string, number>();
-    for (const row of wastageRows) {
-      const key = row.department || __('Unknown');
+    for (const row of countedRows) {
+      const key = departmentName(row.department) || __('Unknown');
       byDepartment.set(key, (byDepartment.get(key) ?? 0) + (row.valuation_amount ?? 0));
     }
     let highestDepartment: { name: string; value: number } | null = null;
@@ -286,13 +238,14 @@ const WastageContent: React.FC = () => {
       },
     ];
     return items;
-  }, [wastageRows]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- departmentName only reads departments
+  }, [wastageRows, departments]);
 
   const columns: DataTableColumn<WastageRow>[] = [
     {
       key: 'component_item',
       header: __('Item'),
-      render: (row) => <span className="font-medium text-foreground">{row.component_item}</span>,
+      render: (row) => <span className="font-medium text-foreground">{row.component_item_name || row.component_item}</span>,
     },
     {
       key: 'department',
@@ -308,7 +261,7 @@ const WastageContent: React.FC = () => {
     {
       key: 'status',
       header: __('Status'),
-      render: (row) => <Badge variant={statusBadgeVariant(row.status)}>{row.status}</Badge>,
+      render: (row) => <Badge variant={statusBadgeVariant(wastageStatus(row))}>{__(wastageStatus(row))}</Badge>,
     },
     {
       key: 'valuation_amount',
@@ -322,63 +275,92 @@ const WastageContent: React.FC = () => {
     },
   ];
 
+  const notice = departmentError
+    ? departmentError
+    : hasNoDepartment
+      ? __('No department is assigned to you. Contact your manager.')
+      : !isLoadingDepartments && !branch
+        ? __('Select a branch to view wastage data.')
+        : null;
+
+  const isOpenDraft = selectedRow?.docstatus === 0 && selectedRow.status === 'Draft';
+  let footer: React.ReactNode;
+  if (drawerAction) {
+    footer = (
+      <>
+        <span className="me-auto self-center text-xs text-muted-foreground">
+          {drawerActionText[drawerAction].question}
+        </span>
+        <Button type="button" variant="outline" onClick={() => setDrawerAction(null)} disabled={drawerActionBusy}>
+          {__('Back')}
+        </Button>
+        <Button type="button" onClick={handleDrawerConfirm} disabled={drawerActionBusy}>
+          {drawerActionText[drawerAction].confirm}
+        </Button>
+      </>
+    );
+  } else if (isOpenDraft && (canApprove || canEditSelected)) {
+    footer = (
+      <>
+        {canApprove && (
+          <Button type="button" variant="outline" onClick={() => setDrawerAction('reject')}>
+            {__('Reject')}
+          </Button>
+        )}
+        {canEditSelected && (
+          <Button type="button" variant={canApprove ? 'outline' : 'default'} onClick={editSelected}>
+            {__('Edit')}
+          </Button>
+        )}
+        {canApprove && (
+          <Button type="button" onClick={() => setDrawerAction('approve')}>
+            {__('Approve')}
+          </Button>
+        )}
+      </>
+    );
+  } else if (selectedRow?.docstatus === 1 && allowed?.cancel) {
+    footer = (
+      <Button type="button" variant="outline" onClick={() => setDrawerAction('cancel')}>
+        {__('Cancel entry')}
+      </Button>
+    );
+  }
+
   return (
     <Page>
       <div className="-mx-page-x -mt-page-top border-b border-border px-page-x pb-4 pt-page-top">
-        <h1 className="text-xl font-semibold text-foreground">{__('Wastage')}</h1>
-        <p className="mt-1 text-sm text-text-tertiary">
-          {__('Read-only view of captured wastage entries and their approval status for a branch and date range.')}
-        </p>
-
-        <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-          <label className="flex flex-col text-xs font-medium text-muted-foreground">
-            {__('Department')}
-            <Select
-              aria-label={__('Department')}
-              value={department}
-              onChange={(event) => setDepartment(event.target.value)}
-              className="mt-1"
-            >
-              <option value="">{__('All departments')}</option>
-              {departmentOptions.map((dept) => (
-                <option key={dept.name} value={dept.name}>
-                  {dept.department_name}
-                </option>
-              ))}
-            </Select>
-          </label>
-          <label className="flex flex-col text-xs font-medium text-muted-foreground">
-            {__('From')}
-            <DatePicker
-              id="from-date"
-              aria-label={__('From date')}
-              value={fromDate}
-              onChange={(_id, next) => setFromDate(next)}
-              className="mt-1 w-[150px]"
-            />
-          </label>
-          <label className="flex flex-col text-xs font-medium text-muted-foreground">
-            {__('To')}
-            <DatePicker
-              id="to-date"
-              aria-label={__('To date')}
-              value={toDate}
-              onChange={(_id, next) => setToDate(next)}
-              className="mt-1 w-[150px]"
-            />
-          </label>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold text-foreground">{__('Wastage')}</h1>
+            <p className="mt-1 text-sm text-text-tertiary">
+              {__('Record wasted items for a department. Submitting an entry takes them out of stock.')}
+            </p>
+          </div>
+          {!notice && !isLoadingDepartments && allowed?.create && (
+            <Button type="button" onClick={() => setForm({})} disabled={departments.length === 0}>
+              {__('Add Wastage')}
+            </Button>
+          )}
         </div>
+        <StockEntryFilters
+          departments={departments}
+          department={department}
+          onDepartmentChange={setDepartment}
+          fromDate={fromDate}
+          onFromDateChange={setFromDate}
+          toDate={toDate}
+          onToDateChange={setToDate}
+        />
       </div>
 
-      {!activeBranchId || activeBranchId === 'all' ? (
+      {notice ? (
         <Section>
-          <Card className="p-10 text-center text-sm text-text-tertiary">{__('Select a branch to view wastage data.')}</Card>
+          <Card className="p-10 text-center text-sm text-text-tertiary">{notice}</Card>
         </Section>
       ) : (
         <Section>
           <KpiStrip items={kpis} />
-
-          {actionError && <Card className="border-destructive-tint-border bg-destructive-tint p-4 text-sm text-destructive">{actionError}</Card>}
 
           {error ? (
             <Card className="border-destructive-tint-border bg-destructive-tint p-6 text-sm text-destructive">{error}</Card>
@@ -386,7 +368,7 @@ const WastageContent: React.FC = () => {
             <DataTable
               columns={columns}
               rows={wastageRows}
-              isLoading={loading}
+              isLoading={loading || isLoadingDepartments}
               emptyMessage={__('No wastage records found for this branch, department, and date range.')}
               onRowClick={openDrawer}
             />
@@ -397,43 +379,29 @@ const WastageContent: React.FC = () => {
       <Drawer
         open={selectedRow !== null}
         onClose={closeDrawer}
-        title={selectedRow ? selectedRow.component_item : __('Wastage entry')}
-        footer={
-          selectedRow && canApprove && selectedRow.status === 'Draft' ? (
-            drawerAction ? (
-              <>
-                <span className="me-auto self-center text-xs text-muted-foreground">
-                  {drawerAction === 'approve' ? __('Approve this entry?') : __('Reject this entry?')}
-                </span>
-                <Button type="button" variant="outline" onClick={() => setDrawerAction(null)} disabled={drawerActionBusy}>
-                  {__('Cancel')}
-                </Button>
-                <Button type="button" onClick={handleDrawerConfirm} disabled={drawerActionBusy}>
-                  {__('Confirm')}
-                </Button>
-              </>
-            ) : (
-              <>
-                <Button type="button" variant="outline" onClick={() => setDrawerAction('reject')}>
-                  {__('Reject')}
-                </Button>
-                <Button type="button" onClick={() => setDrawerAction('approve')}>
-                  {__('Approve')}
-                </Button>
-              </>
-            )
-          ) : undefined
+        title={
+          selectedRow ? selectedRow.component_item_name || selectedRow.component_item : __('Wastage entry')
         }
+        footer={footer}
       >
+        {actionError && (
+          <Card
+            role="alert"
+            className="mb-3 whitespace-pre-line border-destructive-tint-border bg-destructive-tint p-3 text-sm text-destructive"
+          >
+            {actionError}
+          </Card>
+        )}
         {selectedRow && (
           <>
             <DrawerSectionLabel>{__('Details')}</DrawerSectionLabel>
+            <KeyValueRow label={__('Entry')} value={selectedRow.name} />
             <KeyValueRow label={__('Item')} value={selectedRow.component_item} />
             <KeyValueRow label={__('Department')} value={departmentName(selectedRow.department)} />
             <KeyValueRow label={__('Wasted qty')} value={formatQty(selectedRow.wasted_qty)} />
             <KeyValueRow
               label={__('Status')}
-              value={<Badge variant={statusBadgeVariant(selectedRow.status)}>{selectedRow.status}</Badge>}
+              value={<Badge variant={statusBadgeVariant(wastageStatus(selectedRow))}>{__(wastageStatus(selectedRow))}</Badge>}
             />
             {selectedRow.branch !== undefined && <KeyValueRow label={__('Branch')} value={selectedRow.branch} />}
             {selectedRow.company !== undefined && <KeyValueRow label={__('Company')} value={selectedRow.company} />}
@@ -471,23 +439,29 @@ const WastageContent: React.FC = () => {
                 )}
               </>
             )}
-            {/* This screen only ever approves/rejects; editing a wastage
-                record's fields still happens in the desk. Rendered only for
-                users whose desk permissions actually allow opening it. */}
             <div className="pt-3">
               <DeskLink doctype="URY Wastage" name={selectedRow.name} label={__('Open in Desk')} />
             </div>
           </>
         )}
       </Drawer>
+
+      {form && (
+        <DepartmentEntryDrawer
+          kind="wastage"
+          departments={departments}
+          initialDepartment={department}
+          draft={form.draft}
+          canSubmit={Boolean(allowed?.submit)}
+          onClose={() => setForm(null)}
+          onSaved={() => {
+            setForm(null);
+            refresh();
+          }}
+        />
+      )}
     </Page>
   );
 };
-
-export const WastagePage: React.FC = () => (
-  <WastageRoleGate>
-    <WastageContent />
-  </WastageRoleGate>
-);
 
 export default WastagePage;

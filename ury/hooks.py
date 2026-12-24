@@ -59,6 +59,7 @@ page_js = {"point-of-sale": ["public/js/pos_extend.js"]}
 # include js in doctype views
 doctype_js = {
     "POS Closing Entry": "ury/public/js/pos_closing_entry.js",
+    "POS Invoice": "public/js/pos_invoice_cancel_reason.js",
     "Production Plan": [
         "public/js/production_plan_cancel_guard.js",
         "public/js/production_plan_prepare.js",
@@ -212,6 +213,13 @@ before_uninstall = "ury.uninstall.uninstall"
 
 permission_query_conditions = {
     "Quality Review": "ury.ury.hooks.checklist.permission_checklists",
+    "Stock Correction": "ury.ury.utils.department_scope.department_stock_query_conditions",
+    "URY Wastage": "ury.ury.utils.department_scope.department_stock_query_conditions",
+}
+
+has_permission = {
+    "Stock Correction": "ury.ury.utils.department_scope.has_department_stock_permission",
+    "URY Wastage": "ury.ury.utils.department_scope.has_department_stock_permission",
 }
 
 # DocType Class

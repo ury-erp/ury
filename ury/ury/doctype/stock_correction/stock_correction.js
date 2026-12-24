@@ -9,6 +9,10 @@ frappe.ui.form.on("Stock Correction", {
 		if (frm.doc.docstatus === 0 && !frm.doc.amended_from)
 			frm.set_value("period_end_date", frappe.datetime.now_datetime());
 
+		frm.set_query("department", () => ({
+			query: "ury.ury.utils.department_scope.department_query",
+		}));
+
 		frm.set_query("item_code", "items", function (doc, cdt, cdn) {
 			return {
 				query: "erpnext.controllers.queries.item_query",
@@ -76,6 +80,26 @@ frappe.ui.form.on("Stock Correction", {
         
     },
     
+
+	department: function (frm) {
+		if (!frm.doc.department) return;
+		frappe.db
+			.get_value("URY Production Department", frm.doc.department, [
+				"company",
+				"branch",
+				"department_warehouse",
+			])
+			.then(({ message }) => {
+				if (!message) return;
+				frm.set_value({
+					company: message.company,
+					branch: message.branch,
+					set_warehouse: message.department_warehouse,
+					// Filled from the department on save: a department head cannot read Cost Center.
+					cost_center: "",
+				});
+			});
+	},
 
 	set_warehouse: function (frm) {
 		let transaction_controller = new erpnext.TransactionController({ frm: frm });
@@ -265,6 +289,7 @@ frappe.ui.form.on("Stock Correction", {
 		const item = locals[cdt][cdn];
 		item.transfer_qty = flt(item.qty) * flt(item.conversion_factor);
 
+		// A server method of our own, so a URY Manager gets rates in every warehouse.
 		const args = {
 			item_code: item.item_code,
 			posting_date: frm.doc.posting_date,
@@ -272,15 +297,12 @@ frappe.ui.form.on("Stock Correction", {
 			warehouse: cstr(item.warehouse),
 			company: frm.doc.company,
 			qty: item.qty,
-			allow_zero_valuation: 0,
 		};
 
 		if (item.item_code) {
 			frappe.call({
-				method: "erpnext.stock.utils.get_incoming_rate",
-				args: {
-					args: args,
-				},
+				method: "ury.ury.doctype.stock_correction.stock_correction.get_rate_for",
+				args: args,
 				callback: function (r) {
 					const row = frappe.model.get_doc(cdt, cdn);
 					valuation_rate = parseFloat(r.message).toFixed(2); // Rounding to 2 decimal places

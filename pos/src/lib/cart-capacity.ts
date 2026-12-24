@@ -103,14 +103,27 @@ export const cartQtyForItem = <T extends { item: string; quantity: number }>(
  * could add before hitting the last-known available quantity. `undefined`
  * means "unknown -- do not gate" (no availability data fetched yet, lookup
  * failed, or availability isn't tracked for this item).
+ *
+ * `savedQty` is what the order being edited already holds on the server. The
+ * server has subtracted it from `available_qty`, so it is not counted again.
  */
 export const remainingHeadroom = (
   availability: ItemAvailability | undefined,
   currentCartQty: number,
+  savedQty = 0,
 ): number | undefined => {
   if (!availability) return undefined;
   // `available_qty == null` means "unconstrained" (e.g. an "Always
   // Available" override) -- do not gate on it, same as unknown/unfetched.
   if (availability.available_qty == null) return undefined;
-  return availability.available_qty - currentCartQty;
+  return availability.available_qty + savedQty - currentCartQty;
 };
+
+/** Quantity of each item_code across the given cart lines. */
+export const cartQtyByItem = <T extends { item: string; quantity: number }>(
+  lines: T[],
+): Record<string, number> =>
+  lines.reduce<Record<string, number>>((totals, line) => {
+    totals[line.item] = (totals[line.item] || 0) + line.quantity;
+    return totals;
+  }, {});
