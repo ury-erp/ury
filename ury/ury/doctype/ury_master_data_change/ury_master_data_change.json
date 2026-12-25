@@ -1,0 +1,29 @@
+{
+ "actions": [],
+ "autoname": "format:URY-MDC-{#####}",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["target_doctype", "target_name", "action", "branch", "company", "approval_request", "status", "payload", "applied_at"],
+ "fields": [
+  {"fieldname": "target_doctype", "fieldtype": "Link", "label": "Target DocType", "options": "DocType", "reqd": 1},
+  {"fieldname": "target_name", "fieldtype": "Data", "label": "Target Name", "reqd": 1, "search_index": 1},
+  {"fieldname": "action", "fieldtype": "Select", "label": "Action", "options": "Create\nUpdate", "reqd": 1},
+  {"fieldname": "branch", "fieldtype": "Link", "label": "Branch", "options": "Branch"},
+  {"fieldname": "company", "fieldtype": "Link", "label": "Company", "options": "Company"},
+  {"fieldname": "approval_request", "fieldtype": "Link", "label": "Approval Request", "options": "URY Approval Request", "reqd": 1, "unique": 1},
+  {"fieldname": "status", "fieldtype": "Select", "label": "Status", "options": "Pending\nApplied\nRejected", "default": "Pending", "reqd": 1},
+  {"fieldname": "payload", "fieldtype": "Long Text", "label": "Staged Payload", "reqd": 1},
+  {"fieldname": "applied_at", "fieldtype": "Datetime", "label": "Applied At"}
+ ],
+ "permissions": [
+  {"role": "System Manager", "read": 1, "write": 1, "create": 1},
+  {"role": "Finance Head", "read": 1},
+  {"role": "URY Manager", "read": 1},
+  {"role": "Restaurant Manager", "read": 1}
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "track_changes": 1,
+ "module": "URY",
+ "name": "URY Master Data Change"
+}

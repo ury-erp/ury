@@ -1,0 +1,65 @@
+{
+ "actions": [],
+ "creation": "2026-12-06 01:29:49.452866",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "branch",
+  "warning_price_limit",
+  "warning_percentage_limit",
+  "enabled"
+ ],
+ "fields": [
+  {
+   "description": "Select the branch for which this warning configuration applies. The configured warning threshold will be used for purchase transactions belonging to this branch.",
+   "fieldname": "branch",
+   "fieldtype": "Link",
+   "ignore_user_permissions": 1,
+   "in_list_view": 1,
+   "columns": 3,
+   "label": "Branch",
+   "options": "Branch",
+   "reqd": 1
+  },
+  {
+   "description": "Enter the maximum permitted price increase amount above the reference purchase price. Example: If the reference price is \u20b9100 and the limit is \u20b925, a purchase rate above \u20b9125 triggers the warning. Changing this updates the percentage from the current reference price.",
+   "fieldname": "warning_price_limit",
+   "fieldtype": "Currency",
+   "in_list_view": 1,
+   "columns": 3,
+   "label": "Warning Price Limit",
+   "non_negative": 1
+  },
+  {
+   "description": "Enter the maximum permitted percentage increase above the reference purchase price. Example: If the reference price is \u20b9100 and the percentage is 25%, the calculated price increase limit is \u20b925. A purchase rate above \u20b9125 triggers the warning. Changing this updates the amount from the current reference price.",
+   "fieldname": "warning_percentage_limit",
+   "fieldtype": "Percent",
+   "in_list_view": 1,
+   "columns": 3,
+   "label": "Warning Percentage Limit",
+   "non_negative": 1
+  },
+  {
+   "default": "1",
+   "description": "Disable to temporarily exclude this branch from warning evaluation without deleting the configuration.",
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "columns": 1,
+   "label": "Enabled"
+  }
+ ],
+ "istable": 1,
+ "link_display_mode": "Search",
+ "links": [],
+ "modified": "2026-12-24 18:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "URY",
+ "name": "URY Item Price Warning Limit",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

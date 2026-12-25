@@ -1,0 +1,20 @@
+{
+ "actions": [],
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": ["role"],
+ "fields": [
+  {
+   "fieldname": "role",
+   "fieldtype": "Link",
+   "label": "Role",
+   "options": "Role",
+   "reqd": 1,
+   "description": "Role allowed to approve backdated entries. Multiple roles can be selected; order determines escalation sequence."
+  }
+ ],
+ "istable": 1,
+ "module": "URY",
+ "name": "URY Backdated Approval Role",
+ "permissions": []
+}
