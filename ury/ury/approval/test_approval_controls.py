@@ -248,30 +248,17 @@ class TestApprovalControls(IntegrationTestCase):
 		self, amount, posting_date=None, branch=None, mode_of_payment=None, payment_category=None
 	):
 		branch = branch or self.branch
-		parent_account = frappe.db.get_value(
-			"Account", {"company": self.company, "root_type": "Asset", "is_group": 1}, "name"
-		)
-		paid_to = frappe.get_doc(
-			{
-				"doctype": "Account",
-				"account_name": f"URY Bank {random_string(8)}",
-				"company": self.company,
-				"parent_account": parent_account,
-				"account_type": "Bank",
-				"is_group": 0,
-			}
-		).insert(ignore_permissions=True)
-		paid_from = frappe.db.get_value(
-			"Account", {"company": self.company, "account_type": "Cash", "is_group": 0}, "name"
-		)
+		# A customer refund keeps the payment type tied to the mode; a supplier payment would be an advance.
 		doc = frappe.get_doc(
 			{
 				"doctype": "Payment Entry",
 				"company": self.company,
-				"payment_type": "Internal Transfer",
+				"payment_type": "Pay",
+				"party_type": "Customer",
+				"party": self._customer(),
 				"posting_date": posting_date or nowdate(),
-				"paid_from": paid_from,
-				"paid_to": paid_to.name,
+				"paid_from": self._money_account("Cash"),
+				"paid_to": self._money_account("Receivable"),
 				"paid_amount": amount,
 				"received_amount": amount,
 				"custom_ury_branch": branch.name,
@@ -283,6 +270,10 @@ class TestApprovalControls(IntegrationTestCase):
 			doc.custom_ury_payment_category = payment_category
 		doc.insert(ignore_permissions=True)
 		return doc
+
+	def _customer(self):
+		name = f"URY Customer {random_string(8)}"
+		return frappe.get_doc({"doctype": "Customer", "customer_name": name}).insert(ignore_permissions=True).name
 
 	def _budget(self, action="Ignore", budget_amount=120000, distribution_frequency="Monthly"):
 		fiscal_year = get_fiscal_year(nowdate(), company=self.company)[0]
@@ -540,7 +531,14 @@ class TestApprovalControls(IntegrationTestCase):
 
 	def _money_account(self, account_type="Cash"):
 		account = frappe.db.get_value(
-			"Account", {"company": self.company, "account_type": account_type, "is_group": 0}, "name"
+			"Account",
+			{
+				"company": self.company,
+				"account_type": account_type,
+				"account_currency": frappe.get_cached_value("Company", self.company, "default_currency"),
+				"is_group": 0,
+			},
+			"name",
 		)
 		self.assertTrue(account)
 		return account
@@ -1107,6 +1105,22 @@ class TestApprovalControls(IntegrationTestCase):
 		):
 			doc = self._source(amount)
 			self.assertEqual(get_payment_levels(self.branch, doc)[-1]["approver_role"], role)
+
+	def test_payment_entry_needs_approval_only_when_money_goes_out(self):
+		self._configure("payment")
+		self.branch.custom_ury_default_bank_threshold = 1000
+		self.branch.custom_ury_default_payment_approver_role = "Finance Head"
+		self.branch.save(ignore_permissions=True)
+		doc = self._persisted_bank_payment(5000)
+		self.assertEqual(self._payment_request(doc).status, "Pending")
+
+		doc.update(
+			{"payment_type": "Receive", "paid_from": doc.paid_to, "paid_to": doc.paid_from, "party_balance": 0}
+		)
+		doc.save(ignore_permissions=True)
+		self.assertEqual(self._payment_request(doc).status, "Invalidated")
+		doc.submit()
+		self.assertEqual(doc.docstatus, 1)
 
 	def test_real_bank_payment_limit_boundaries(self):
 		self._configure("payment")

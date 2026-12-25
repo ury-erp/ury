@@ -17,8 +17,8 @@ def validate(doc, method=None):
 	doc.flags.ury_payment_approval_required = False
 	if not branch or doc.flags.ury_mixed_branches or not control_enabled(branch, "payment"):
 		return
-	if doc.doctype == "Journal Entry" and not journal_payments.is_payment(doc):
-		invalidate_requests(doc, "payment", remarks="This Journal Entry is not a payment", force=True)
+	if not _pays_money_out(doc):
+		invalidate_requests(doc, "payment", remarks=f"This {doc.doctype} pays no money out", force=True)
 		return
 	levels = get_approval_levels(branch, "payment", doc)
 	if not levels:
@@ -27,6 +27,14 @@ def validate(doc, method=None):
 	amount, details = _request_values(doc)
 	request_approval(doc, "payment", branch, amount=amount, levels=levels, details=details)
 	doc.flags.ury_payment_approval_required = True
+
+
+def _pays_money_out(doc):
+	if doc.doctype == "Journal Entry":
+		return journal_payments.is_payment(doc)
+	if doc.doctype == "Payment Entry":
+		return doc.payment_type == "Pay"
+	return True
 
 
 def _request_values(doc):
