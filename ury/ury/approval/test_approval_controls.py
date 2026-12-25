@@ -680,6 +680,18 @@ class TestApprovalControls(IntegrationTestCase):
 		with self.assertRaises(frappe.PermissionError):
 			doc.submit()
 
+	def test_backdated_journal_request_shows_total_debit(self):
+		self._configure("backdated")
+		old_date = add_days(get_first_day(add_months(nowdate(), -1)), 14)
+		self.branch.custom_ury_backdated_lock_day = 1
+		self.branch.save(ignore_permissions=True)
+		doc = self._journal("Journal Entry", {"account": self.account}, 500, posting_date=old_date)
+		doc.insert(ignore_permissions=True)
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": doc.name, "control_type": "backdated"}
+		)
+		self.assertEqual(request.requested_amount, 500)
+
 	def _linked_payment(self, invoice, paid_amount, allocated_amount):
 		doc = get_payment_entry(invoice.doctype, invoice.name)
 		doc.paid_amount = paid_amount

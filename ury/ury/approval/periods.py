@@ -65,7 +65,10 @@ def validate(doc, method=None):
 		doc,
 		"backdated",
 		branch,
-		amount=doc.get("base_grand_total") or doc.get("base_paid_amount") or doc.get("advance_amount"),
+		amount=doc.get("base_grand_total")
+		or doc.get("base_paid_amount")
+		or doc.get("advance_amount")
+		or doc.get("total_debit"),
 		details=f"Locked period: {period['start']} to {period['end']}",
 	)
 	from ury.ury.approval.notifications import send_approval_event
