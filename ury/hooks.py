@@ -333,6 +333,7 @@ doc_events = {
             "ury.ury.hooks.ury_pos_closing_entry.submit_stock_correction",
             "ury.ury.hooks.ury_pos_closing_entry.update_branch_avg_times",
         ],
+        "on_change": "ury.ury.hooks.ury_pos_closing_entry.enqueue_stock_corrections",
         "on_cancel": [
             "ury.ury.hooks.ury_pos_closing_entry.update_branch_avg_times",
         ],
