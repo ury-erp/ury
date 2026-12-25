@@ -271,8 +271,8 @@ class TestApprovalScreenshotMatrix(IntegrationTestCase):
 			name="ROW-1", item_code=item.name, item_name=item.item_name, rate=1600, qty=1, uom="Nos"
 		)
 		doc = frappe._dict(
-			doctype="Purchase Order",
-			name="PUR-ORD-SCREENSHOT",
+			doctype="Purchase Receipt",
+			name="MAT-PRE-SCREENSHOT",
 			company=self.company,
 			currency="INR",
 			base_grand_total=1600,

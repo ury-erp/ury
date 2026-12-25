@@ -27,7 +27,7 @@ from frappe.utils import add_days, add_months, flt, get_first_day, get_last_day,
 
 from ury.ury.approval import budget as budget_control
 from ury.ury.approval.budget import get_expense_budget_summary
-from ury.ury.approval import payments, periods, purchase_totals, purchases
+from ury.ury.approval import payments, periods, purchase_totals, purchases, service
 from ury.ury.approval.config import CONTROL_FIELDS, ENABLE_FIELDS, get_payment_levels, validate_branch
 from ury.ury.approval.notifications import _message
 from ury.ury.approval.service import (
@@ -2422,45 +2422,99 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertIn(f"Transaction: Purchase Invoice {doc.name}", message)
 		self.assertIn(f"Item: {item.name}", message)
 
-	def test_purchase_price_is_inherited_from_approved_po_to_pr(self):
-		self._configure("purchase_price")
-		self.approver.add_roles("Finance Head", "Purchase User")
+	def test_order_needs_no_price_approval_and_receipt_is_blocked(self):
+		self.approver.add_roles("Finance Head")
 		item = self._price_control_item()
-		po = self._purchase_order(item, 125)
-		po.insert(ignore_permissions=True)
-		po_request = frappe.get_doc(
-			"URY Approval Request", {"reference_name": po.name, "control_type": "purchase_price"}
-		)
-		self._approve(po_request)
+		po = self._purchase_order(item, 125).insert(ignore_permissions=True)
 		po.submit()
+		self.assertEqual(po.docstatus, 1)
+		self.assertFalse(frappe.db.exists("URY Approval Request", {"reference_name": po.name}))
+		self.assertEqual(frappe.db.get_value("Item", item.name, "last_purchase_rate"), 125)
 
 		pr = make_purchase_receipt_from_order(po.name)
 		pr.posting_time = "01:35:00"
 		pr.insert(ignore_permissions=True)
-		self.assertFalse(
-			frappe.db.exists(
-				"URY Approval Request",
-				{"reference_name": pr.name, "control_type": "purchase_price"},
-			)
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": pr.name, "control_type": "purchase_price"}
 		)
+		comparison = json.loads(request.details)[0]
+		self.assertEqual(comparison["reference_rate"], 100)
+		self.assertEqual(comparison["difference"], 25)
+		with self.assertRaisesRegex(frappe.PermissionError, "Purchase Price approval is required"):
+			pr.submit()
+		self._approve(request)
+		pr.reload()
 		pr.submit()
 		self.assertEqual(pr.docstatus, 1)
 
+	def test_order_updating_the_price_list_does_not_hide_the_receipt_hike(self):
+		item = self._price_control_item()
+		self._set_auto_update_item_prices(1)
+		self.approver.add_roles("Finance Head")
+		po = self._purchase_order(item, 125).insert(ignore_permissions=True)
+		po.submit()
+		self.assertEqual(frappe.db.get_value("Item Price", self.item_price.name, "price_list_rate"), 125)
+		self.assertFalse(frappe.db.exists("URY Approval Request", {"reference_name": po.name}))
+
+		pr = make_purchase_receipt_from_order(po.name)
+		pr.posting_time = "01:35:00"
+		pr.insert(ignore_permissions=True)
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": pr.name, "control_type": "purchase_price"}
+		)
+		self.assertEqual(json.loads(request.details)[0]["reference_rate"], 100)
+		with self.assertRaises(frappe.PermissionError):
+			pr.submit()
+
+	def test_order_rate_does_not_replace_the_last_received_rate(self):
+		item = self._price_control_item()
+		self._purchase_invoice(item, 110).insert(ignore_permissions=True).submit()
+		self._purchase_order(item, 135).insert(ignore_permissions=True).submit()
+		self.assertEqual(frappe.db.get_value("Item", item.name, "last_purchase_rate"), 135)
+		self.assertEqual(purchases.last_bought_rate(item.name), 110)
+		self.assertEqual(purchases.get_item_reference_price(item.name), 110)
+
+		pi = self._purchase_invoice(item, 135).insert(ignore_permissions=True)
+		request = frappe.get_doc(
+			"URY Approval Request", {"reference_name": pi.name, "control_type": "purchase_price"}
+		)
+		self.assertEqual(json.loads(request.details)[0]["reference_rate"], 110)
+
+	def test_last_purchase_rate_set_on_item_is_used_without_any_purchase(self):
+		item = self._price_control_item()
+		frappe.db.set_value("Item", item.name, "last_purchase_rate", 90)
+		self.assertEqual(purchases.last_bought_rate(item.name), 90)
+
+	def test_patch_closes_only_waiting_order_price_requests(self):
+		from ury.patches.v3_63.close_purchase_order_price_requests import execute
+
+		self.approver.add_roles("Finance Head")
+		item = self._price_control_item()
+		po = self._purchase_order(item, 125).insert(ignore_permissions=True)
+		pi = self._purchase_invoice(item, 125).insert(ignore_permissions=True)
+		levels = [{"level": 1, "approver_role": "Restaurant Manager", "approver_user": None}]
+		order_request = service.request_approval(po, "purchase_price", self.branch.name, levels=levels)
+		invoice_request = frappe.get_doc("URY Approval Request", {"reference_name": pi.name})
+		execute()
+		execute()
+		self.assertEqual(order_request.reload().status, "Invalidated")
+		self.assertEqual(invoice_request.reload().status, "Pending")
+
 	def test_purchase_price_is_inherited_from_approved_pr_to_pi(self):
-		self._configure("purchase_price")
 		self.approver.add_roles("Finance Head", "Purchase User")
 		item = self._price_control_item()
-		po = self._purchase_order(item, 125)
-		po.insert(ignore_permissions=True)
-		po_request = frappe.get_doc(
-			"URY Approval Request", {"reference_name": po.name, "control_type": "purchase_price"}
-		)
-		self._approve(po_request)
+		po = self._purchase_order(item, 125).insert(ignore_permissions=True)
 		po.submit()
 
 		pr = make_purchase_receipt_from_order(po.name)
 		pr.posting_time = "01:35:00"
 		pr.insert(ignore_permissions=True)
+		self._approve(
+			frappe.get_doc(
+				"URY Approval Request", {"reference_name": pr.name, "control_type": "purchase_price"}
+			)
+		)
+		pr.reload()
 		pr.submit()
 
 		pi = make_purchase_invoice_from_receipt(pr.name)
@@ -2489,21 +2543,20 @@ class TestApprovalControls(IntegrationTestCase):
 		item = self._price_control_item()
 		item.custom_ury_enable_price_control = 0
 		item.save(ignore_permissions=True)
-		history = self._purchase_order(item, 116).insert(ignore_permissions=True)
+		history = self._purchase_invoice(item, 116).insert(ignore_permissions=True)
 		history.submit()
 		item.reload()
 		self.assertEqual(item.last_purchase_rate, 116)
 		item.custom_ury_enable_price_control = 1
 		item.save(ignore_permissions=True)
 
-		doc = self._purchase_order(item, 137)
+		doc = self._purchase_invoice(item, 137)
 		with patch("ury.ury.approval.purchases._price_list_price") as price_list_lookup:
 			doc.set_new_name()
 			purchases.before_validate(doc)
 			doc.insert(ignore_permissions=True)
 		purchases.validate(doc)
 		price_list_lookup.assert_not_called()
-		self.assertEqual(doc.items[0].last_purchase_rate, 116)
 		request = frappe.get_doc(
 			"URY Approval Request", {"reference_name": doc.name, "control_type": "purchase_price"}
 		)
@@ -2515,22 +2568,10 @@ class TestApprovalControls(IntegrationTestCase):
 		self.assertEqual(comparison["difference"], 21)
 		self.assertIn("exceeds the Last Purchase Rate 116", comparison["warning"])
 
-	def test_last_purchase_reference_delegates_currency_and_uom_conversion(self):
+	def test_last_bought_rate_converts_currency_and_uom(self):
 		item = self._price_control_item()
-		doc = self._purchase_order(item, 125)
-		doc.currency = "USD"
-		doc.conversion_rate = 80
-		doc.items[0].conversion_factor = 10
-		with patch(
-			"ury.ury.approval.purchases.item_last_purchase_rate", return_value=14.5
-		) as last_purchase_rate:
-			doc.set_new_name()
-			doc.insert(ignore_permissions=True)
-			purchases.validate(doc)
-		last_purchase_rate.assert_called_once_with(doc.name, 80, item.name, 10)
-		snapshot = json.loads(doc.custom_ury_price_control_snapshot)[doc.items[0].name]
-		self.assertEqual(snapshot["reference_rate"], 14.5)
-		self.assertEqual(snapshot["reference_source"], "Last Purchase Rate")
+		self._purchase_invoice(item, 116).insert(ignore_permissions=True).submit()
+		self.assertEqual(purchases.last_bought_rate(item.name, None, 80, 10), 14.5)
 
 	def test_price_hike_uses_document_price_list_and_approvers_with_legacy_item_limits(self):
 		item = self._price_control_item()
@@ -2704,31 +2745,17 @@ class TestApprovalControls(IntegrationTestCase):
 		client_submit(payload)
 		self.assertEqual(frappe.db.get_value("Purchase Invoice", doc.name, "docstatus"), 1)
 
-	def test_native_last_purchase_rate_refresh_preserves_price_approval(self):
-		item = self._price_control_item()
-		self.approver.add_roles("Finance Head")
-		doc = self._purchase_order(item, 125)
-		doc.set_new_name()
-		purchases.before_validate(doc)
-		doc.insert(ignore_permissions=True)
-		purchases.validate(doc)
-		request = frappe.get_doc(
-			"URY Approval Request", {"reference_name": doc.name, "control_type": "purchase_price"}
-		)
-		self._approve(request)
+	def test_native_last_purchase_rate_refresh_keeps_document_hash(self):
+		doc = self._purchase_order(self._price_control_item(), 125).insert(ignore_permissions=True)
 		doc.reload()
+		before = document_hash(doc)
 		doc.items[0].last_purchase_rate = (doc.items[0].last_purchase_rate or 0) + 1
-		self.assertEqual(document_hash(doc), request.document_version_hash)
-		assert_approved(doc, "purchase_price")
+		self.assertEqual(document_hash(doc), before)
 
 	def test_purchase_receipt_client_submit_ignores_received_stock_qty_lifecycle(self):
 		item = self._price_control_item()
 		self.approver.add_roles("Finance Head")
 		po = self._purchase_order(item, 125).insert(ignore_permissions=True)
-		po_request = frappe.get_doc(
-			"URY Approval Request", {"reference_name": po.name, "control_type": "purchase_price"}
-		)
-		self._approve(po_request)
 		po.submit()
 		pr = make_purchase_receipt_from_order(po.name)
 		pr.posting_time = "01:35:00"
@@ -2750,8 +2777,8 @@ class TestApprovalControls(IntegrationTestCase):
 			"URY Approval Request", {"reference_name": pr.name, "control_type": "purchase_price"}
 		)
 		comparison = json.loads(request.details)[0]
-		self.assertEqual(comparison["reference_rate"], 125)
-		self.assertEqual(comparison["reference_source"], "Last Purchase Rate")
+		self.assertEqual(comparison["reference_rate"], 100)
+		self.assertEqual(comparison["reference_source"], "Price List")
 		self.assertEqual(comparison["rate"], 150)
 		self._approve(request)
 		pr.reload()

@@ -78,5 +78,8 @@ class TestPriceControlSelling(IntegrationTestCase):
 		for doctype, events in frappe.get_hooks("doc_events", app_name="ury").items():
 			handlers = str(events)
 			for event in ("before_validate", "validate'", "before_submit", "on_cancel"):
-				if f"approval.purchases.{event}" in handlers:
-					self.assertIn(doctype, purchases.PURCHASE_DOCTYPES)
+				if f"approval.purchases.{event}" not in handlers:
+					continue
+				if (doctype, event) == ("Purchase Order", "before_validate"):
+					continue  # Orders only record the reference price.
+				self.assertIn(doctype, purchases.PURCHASE_DOCTYPES)

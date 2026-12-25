@@ -1,8 +1,8 @@
 import json
 
 import frappe
-from erpnext.buying.doctype.purchase_order.purchase_order import item_last_purchase_rate
 from erpnext.setup.utils import get_exchange_rate
+from erpnext.stock.doctype.item.item import get_purchase_voucher_details
 from frappe import _
 from frappe.utils import flt, getdate, nowdate
 
@@ -13,7 +13,8 @@ from ury.ury.telegram_alert import send_telegram_message
 
 APPROVAL_LIMIT_FIELDS = ("approval_price_limit", "approval_percentage_limit")
 # Price control is for buying only. Selling documents must never be checked or blocked by it.
-PURCHASE_DOCTYPES = ("Purchase Order", "Purchase Receipt", "Purchase Invoice")
+# Orders are not checked: the receipt or invoice against them is.
+PURCHASE_DOCTYPES = ("Purchase Receipt", "Purchase Invoice")
 
 
 def validate_item(doc, method=None):
@@ -132,7 +133,9 @@ def _scope_label(key):
 
 
 def before_validate(doc, method=None):
-	if doc.doctype not in PURCHASE_DOCTYPES:
+	# An order only records its reference price here. Saving it can update the price list,
+	# so its receipt needs the price from before the order.
+	if doc.doctype not in (*PURCHASE_DOCTYPES, "Purchase Order"):
 		return
 	branch = approval_branch(doc)
 	if branch and not doc.flags.ury_mixed_branches and control_enabled(branch, "purchase_price"):
@@ -393,9 +396,6 @@ def _find_inherited_approval(result, doc):
 def _source_documents(doc):
 	"""Yield (doctype, name, item_row_name) for linked purchase source rows."""
 	for row in doc.get("items") or []:
-		po_detail = row.get("purchase_order_item") or row.get("po_detail")
-		if row.get("purchase_order") and po_detail:
-			yield ("Purchase Order", row.purchase_order, po_detail)
 		if row.get("purchase_receipt") and row.get("pr_detail"):
 			yield ("Purchase Receipt", row.purchase_receipt, row.pr_detail)
 
@@ -425,10 +425,8 @@ def _capture_price_snapshot(doc, branch):
 		item = frappe.get_cached_doc("Item", row.item_code)
 		if not item.get("custom_ury_enable_price_control"):
 			continue
-		last_purchase_rate = flt(
-			item_last_purchase_rate(
-				doc.name, doc.get("conversion_rate"), row.item_code, row.get("conversion_factor")
-			)
+		last_purchase_rate = last_bought_rate(
+			row.item_code, doc.name, doc.get("conversion_rate"), row.get("conversion_factor")
 		)
 		price_list = None
 		price = None
@@ -438,6 +436,7 @@ def _capture_price_snapshot(doc, branch):
 			price_list_reference_rate = _document_currency_rate(doc, price) if price else 0
 			if price and price_list_reference_rate and price.uom != row.get("uom"):
 				price_list_reference_rate *= flt(row.get("conversion_factor")) or 1
+			price_list_reference_rate = _ordered_reference_rate(doc, row) or price_list_reference_rate
 		identity = {
 			"branch": branch,
 			"item_code": row.item_code,
@@ -462,11 +461,51 @@ def _capture_price_snapshot(doc, branch):
 			"last_purchase_rate": last_purchase_rate,
 			"reference_rate": last_purchase_rate or price_list_reference_rate,
 			"reference_source": (
-				"Last Purchase Rate" if last_purchase_rate > 0 else ("Price List" if price else "None")
+				"Last Purchase Rate"
+				if last_purchase_rate > 0
+				else ("Price List" if price_list_reference_rate else "None")
 			),
 		}
 	doc.custom_ury_price_control_snapshot = json.dumps(snapshots, sort_keys=True)
 	doc.flags.ury_purchase_price_snapshot = snapshots
+
+
+def _ordered_reference_rate(doc, row):
+	"""Return the price list rate recorded by the linked order, in this row's UOM and currency."""
+	order_item = row.get("purchase_order_item") or row.get("po_detail")
+	if not row.get("purchase_order") or not order_item:
+		return 0
+	snapshot = frappe.db.get_value(
+		"Purchase Order", row.get("purchase_order"), "custom_ury_price_control_snapshot"
+	)
+	ordered = json.loads(snapshot or "{}").get(order_item) or {}
+	if not ordered or ordered["identity"]["item_code"] != row.item_code:
+		return 0
+	identity = ordered["identity"]
+	company_rate = flt(ordered.get("price_list_reference_rate")) * (flt(identity["conversion_rate"]) or 1)
+	stock_uom_rate = company_rate / (flt(identity["conversion_factor"]) or 1)
+	return stock_uom_rate * (flt(row.get("conversion_factor")) or 1) / (flt(doc.get("conversion_rate")) or 1)
+
+
+def last_bought_rate(item_code, document_name=None, conversion_rate=1, conversion_factor=1):
+	"""Return the rate of the latest submitted receipt or invoice, or 0.
+
+	ERPNext's own last purchase rate also counts orders. An order needs no approval,
+	so its rate would hide the price hike on its own receipt.
+	"""
+	latest = None
+	for doctype in PURCHASE_DOCTYPES:
+		for voucher in get_purchase_voucher_details(doctype, item_code, document_name):
+			if not latest or voucher.posting_date > latest.posting_date:
+				latest = voucher
+	if latest:
+		stock_uom_rate = flt(latest.base_net_rate) / (flt(latest.conversion_factor) or 1)
+	elif frappe.db.exists("Purchase Order Item", {"item_code": item_code, "docstatus": 1}):
+		# The rate on the Item was written by an order.
+		stock_uom_rate = 0
+	else:
+		stock_uom_rate = flt(frappe.get_cached_value("Item", item_code, "last_purchase_rate"))
+	return stock_uom_rate * (flt(conversion_factor) or 1) / (flt(conversion_rate) or 1)
 
 
 def _evaluate_row(row, item, levels, snapshot, branch=None, company=None):
@@ -693,14 +732,13 @@ def _price_list_price(doc, row, price_list):
 
 
 @frappe.whitelist()
-def get_item_reference_price(item_code):
+def get_item_reference_price(item_code: str):
 	"""Return a reference purchase price for Item-master auto-calculation.
 
 	Priority: last purchase rate → Standard Buying price list.
 	Returns 0 if no reference is available.
 	"""
-	item = frappe.get_cached_doc("Item", item_code)
-	last_purchase_rate = flt(item.last_purchase_rate)
+	last_purchase_rate = last_bought_rate(item_code)
 	if last_purchase_rate > 0:
 		return last_purchase_rate
 	price = frappe.get_all(
