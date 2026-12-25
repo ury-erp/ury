@@ -4,7 +4,7 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import flt, get_time, now_datetime
+from frappe.utils import cstr, flt, get_time, now_datetime
 
 from ury.ury.approval.config import control_enabled, get_approval_levels
 
@@ -344,6 +344,8 @@ def _price_comparison_details(request_doc, document):
 def decide_approval(request_name, action, remarks=None):
 	if action not in {"approve", "reject"}:
 		frappe.throw(_("Unsupported approval action"))
+	if action == "reject" and not cstr(remarks).strip():
+		frappe.throw(_("Enter remarks to reject this request"), title=_("Remarks Missing"))
 	request_doc = frappe.get_doc("URY Approval Request", request_name)
 	if request_doc.status not in OPEN_STATUSES:
 		frappe.throw(_("Only an open approval request can be decided"))

@@ -1768,7 +1768,7 @@ class TestApprovalControls(IntegrationTestCase):
 		reservation = frappe.get_doc("URY Budget Reservation", {"reference_name": second.name})
 		self.assertEqual(reservation.status, "Reserved")
 		frappe.set_user(self.approver.name)
-		decide_approval(second_request.name, "reject")
+		decide_approval(second_request.name, "reject", "Not needed")
 		reservation.reload()
 		self.assertEqual(reservation.status, "Released")
 
@@ -2499,6 +2499,19 @@ class TestApprovalControls(IntegrationTestCase):
 		execute()
 		self.assertEqual(order_request.reload().status, "Invalidated")
 		self.assertEqual(invoice_request.reload().status, "Pending")
+
+	def test_reject_needs_remarks(self):
+		self.approver.add_roles("Finance Head")
+		pi = self._purchase_invoice(self._price_control_item(), 125).insert(ignore_permissions=True)
+		request = frappe.get_doc("URY Approval Request", {"reference_name": pi.name})
+		frappe.set_user(self.approver.name)
+		self.addCleanup(frappe.set_user, "Administrator")
+		for remarks in (None, "", "   "):
+			with self.assertRaisesRegex(frappe.ValidationError, "Enter remarks"):
+				decide_approval(request.name, "reject", remarks)
+		self.assertEqual(request.reload().status, "Pending")
+		decide_approval(request.name, "reject", "Too expensive")
+		self.assertEqual(request.reload().status, "Rejected")
 
 	def test_purchase_price_is_inherited_from_approved_pr_to_pi(self):
 		self.approver.add_roles("Finance Head", "Purchase User")
@@ -3461,7 +3474,7 @@ class TestApprovalControls(IntegrationTestCase):
 		doc = self._purchase_invoice(make_item(is_stock_item=0), 125).insert(ignore_permissions=True)
 		request = self._purchase_total_request(doc)
 		frappe.set_user(self.approver.name)
-		decide_approval(request.name, "reject")
+		decide_approval(request.name, "reject", "Not needed")
 		frappe.set_user("Administrator")
 		doc.reload()
 		with self.assertRaises(frappe.PermissionError):
