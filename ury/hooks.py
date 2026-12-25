@@ -301,11 +301,12 @@ doc_events = {
         "on_cancel": "ury.ury.approval.periods.on_cancel",
     },
     "Journal Entry": {
-        "validate": ["ury.ury.approval.periods.validate", "ury.ury.approval.stock.validate", "ury.ury.approval.budget.validate"],
-        "before_submit": ["ury.ury.approval.periods.before_submit", "ury.ury.approval.stock.before_submit", "ury.ury.approval.budget.before_submit"],
+        "before_validate": "ury.ury.approval.payments.before_validate",
+        "validate": ["ury.ury.approval.payments.validate", "ury.ury.approval.periods.validate", "ury.ury.approval.stock.validate", "ury.ury.approval.budget.validate"],
+        "before_submit": ["ury.ury.approval.payments.before_submit", "ury.ury.approval.periods.before_submit", "ury.ury.approval.stock.before_submit", "ury.ury.approval.budget.before_submit"],
         "on_submit": "ury.ury.approval.budget.on_submit",
         "before_cancel": "ury.ury.approval.cancellations.before_cancel",
-        "on_cancel": ["ury.ury.approval.periods.on_cancel", "ury.ury.approval.budget.on_cancel"],
+        "on_cancel": ["ury.ury.approval.payments.on_cancel", "ury.ury.approval.periods.on_cancel", "ury.ury.approval.budget.on_cancel"],
     },
     "POS Invoice": {
         "before_insert": "ury.ury.hooks.ury_pos_invoice.before_insert",

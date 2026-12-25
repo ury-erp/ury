@@ -1,5 +1,6 @@
 import frappe
 
+from ury.ury.approval import journal_payments
 from ury.ury.approval.config import control_enabled, get_approval_levels, lock_payment_invoices
 from ury.ury.approval.documents import approval_branch, validate_mixed_branch
 from ury.ury.approval.service import assert_approved, invalidate_requests, request_approval
@@ -16,14 +17,24 @@ def validate(doc, method=None):
 	doc.flags.ury_payment_approval_required = False
 	if not branch or doc.flags.ury_mixed_branches or not control_enabled(branch, "payment"):
 		return
-	amount = doc.get("advance_amount") if doc.doctype == "Employee Advance" else doc.get("base_paid_amount")
+	if doc.doctype == "Journal Entry" and not journal_payments.is_payment(doc):
+		invalidate_requests(doc, "payment", remarks="This Journal Entry is not a payment", force=True)
+		return
 	levels = get_approval_levels(branch, "payment", doc)
 	if not levels:
 		invalidate_requests(doc, "payment", remarks="No payment approval level applies", force=True)
 		return
-	details = doc.get("custom_ury_payment_exposure_snapshot") if doc.doctype == "Payment Entry" else None
+	amount, details = _request_values(doc)
 	request_approval(doc, "payment", branch, amount=amount, levels=levels, details=details)
 	doc.flags.ury_payment_approval_required = True
+
+
+def _request_values(doc):
+	if doc.doctype == "Journal Entry":
+		return journal_payments.paid_amount(doc), doc.flags.ury_payment_exposure_snapshot
+	if doc.doctype == "Payment Entry":
+		return doc.get("base_paid_amount"), doc.get("custom_ury_payment_exposure_snapshot")
+	return doc.get("advance_amount"), None
 
 
 def before_submit(doc, method=None):

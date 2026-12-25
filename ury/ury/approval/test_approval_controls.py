@@ -28,7 +28,13 @@ from frappe.utils import add_days, add_months, flt, get_first_day, get_last_day,
 from ury.ury.approval import budget as budget_control
 from ury.ury.approval.budget import get_expense_budget_summary
 from ury.ury.approval import payments, periods, purchase_totals, purchases, service
-from ury.ury.approval.config import CONTROL_FIELDS, ENABLE_FIELDS, get_payment_levels, validate_branch
+from ury.ury.approval.config import (
+	CONTROL_FIELDS,
+	ENABLE_FIELDS,
+	get_payment_levels,
+	get_payment_type,
+	validate_branch,
+)
 from ury.ury.approval.notifications import _message
 from ury.ury.approval.service import (
 	assert_approved,
@@ -531,6 +537,148 @@ class TestApprovalControls(IntegrationTestCase):
 		).insert(ignore_permissions=True)
 		doc.submit()
 		return doc
+
+	def _money_account(self, account_type="Cash"):
+		account = frappe.db.get_value(
+			"Account", {"company": self.company, "account_type": account_type, "is_group": 0}, "name"
+		)
+		self.assertTrue(account)
+		return account
+
+	def _journal(self, voucher_type, debit, amount, credit_account=None, posting_date=None):
+		return frappe.get_doc(
+			{
+				"doctype": "Journal Entry",
+				"voucher_type": voucher_type,
+				"company": self.company,
+				"branch": self.branch.name,
+				"posting_date": posting_date or nowdate(),
+				"cheque_no": "TEST-REF",
+				"cheque_date": nowdate(),
+				"accounts": [
+					{"debit_in_account_currency": amount, "cost_center": self.cost_center, **debit},
+					{
+						"account": credit_account or self._money_account(),
+						"credit_in_account_currency": amount,
+						"cost_center": self.cost_center,
+					},
+				],
+			}
+		)
+
+	def _supplier_line(self, invoice=None):
+		line = {
+			"account": frappe.get_cached_value("Company", self.company, "default_payable_account"),
+			"party_type": "Supplier",
+			"party": invoice.supplier if invoice else self._supplier().name,
+		}
+		if invoice:
+			line.update({"reference_type": invoice.doctype, "reference_name": invoice.name})
+		return line
+
+	def _configure_journal_payment(self):
+		self.approver.add_roles("Restaurant Manager", "Finance Head")
+		self.branch.custom_ury_master_approval_control = 1
+		self.branch.custom_ury_enable_payment_approval = 1
+		self.branch.set("custom_ury_payment_approval_levels", [])
+		for level, limit, role in ((1, 1000, "Restaurant Manager"), (2, 5000, "Finance Head")):
+			self.branch.append(
+				"custom_ury_payment_approval_levels",
+				{"level": level, "threshold": limit, "approver_role": role},
+			)
+		self.branch.save(ignore_permissions=True)
+
+	def _has_payment_request(self, doc):
+		return bool(
+			frappe.db.exists(
+				"URY Approval Request", {"reference_name": doc.name, "control_type": "payment"}
+			)
+		)
+
+	def test_journal_payment_routes_by_amount_and_blocks_until_approved(self):
+		self._configure_journal_payment()
+		for voucher_type in ("Cash Entry", "Bank Entry", "Credit Card Entry", "Journal Entry"):
+			for amount, role in ((999.99, None), (1000, "Restaurant Manager"), (5000, "Finance Head")):
+				with self.subTest(voucher_type=voucher_type, amount=amount):
+					doc = self._journal(voucher_type, self._supplier_line(), amount)
+					doc.insert(ignore_permissions=True)
+					if not role:
+						self.assertFalse(self._has_payment_request(doc))
+						doc.submit()
+						continue
+					request = self._payment_request(doc)
+					self.assertEqual(json.loads(request.approval_plan)[0]["approver_role"], role)
+					self.assertEqual(request.requested_amount, amount)
+					with self.assertRaisesRegex(frappe.PermissionError, "Payment approval is required"):
+						doc.submit()
+					self._approve(request)
+					doc.reload()
+					doc.submit()
+					self.assertEqual(doc.docstatus, 1)
+
+	def test_journal_without_payment_needs_no_payment_approval(self):
+		self._configure_journal_payment()
+		cash = self._money_account()
+		cases = {
+			"expense": self._journal("Journal Entry", {"account": self.account}, 9000),
+			"transfer": self._journal("Bank Entry", {"account": cash}, 9000, credit_account=cash),
+			"money received": self._journal("Cash Entry", {"account": cash}, 9000, self.account),
+		}
+		for label, doc in cases.items():
+			with self.subTest(label):
+				doc.insert(ignore_permissions=True)
+				self.assertFalse(self._has_payment_request(doc))
+
+	def test_cash_entry_for_an_expense_needs_payment_approval(self):
+		self._configure_journal_payment()
+		doc = self._journal("Cash Entry", {"account": self.account}, 1500).insert(ignore_permissions=True)
+		self.assertEqual(self._payment_request(doc).requested_amount, 1500)
+
+	def test_journal_payment_type_follows_the_money_account(self):
+		cash = self._journal("Journal Entry", self._supplier_line(), 10).insert(ignore_permissions=True)
+		self.assertEqual(get_payment_type(cash), "Cash")
+		bank = self._journal("Bank Entry", self._supplier_line(), 10)
+		bank.accounts[1].account = self._money_account("Bank")
+		bank.insert(ignore_permissions=True)
+		self.assertEqual(get_payment_type(bank), "Bank")
+		cash.accounts[0].is_advance = "Yes"
+		self.assertEqual(get_payment_type(cash), "Supplier Advance")
+
+	def test_journal_and_payment_entries_on_one_bill_are_added_up(self):
+		self._configure_journal_payment()
+		invoice = self._submitted_purchase_invoice(2000)
+		first = self._journal("Cash Entry", self._supplier_line(invoice), 800).insert(ignore_permissions=True)
+		self.assertFalse(self._has_payment_request(first))
+		first.submit()
+		frappe.db.commit()
+		second = self._journal("Cash Entry", self._supplier_line(invoice), 700)
+		second.insert(ignore_permissions=True)
+		self.assertEqual(
+			json.loads(self._payment_request(second).details)["invoice_exposures"][0]["cumulative_amount"], 1500
+		)
+		payment = self._linked_payment(invoice, 700, 700)
+		payment.reference_no = "TEST-REF"
+		payment.reference_date = nowdate()
+		payment.insert(ignore_permissions=True)
+		self.assertTrue(self._has_payment_request(payment))
+
+	def test_rejected_and_edited_journal_payment_cannot_be_submitted(self):
+		self._configure_journal_payment()
+		doc = self._journal("Cash Entry", self._supplier_line(), 1000).insert(ignore_permissions=True)
+		request = self._payment_request(doc)
+		self._approve(request)
+		doc.reload()
+		doc.accounts[0].debit_in_account_currency = doc.accounts[1].credit_in_account_currency = 1200
+		doc.save(ignore_permissions=True)
+		self.assertEqual(request.reload().status, "Invalidated")
+		second = self._payment_request(doc)
+		frappe.set_user(self.approver.name)
+		self.addCleanup(frappe.set_user, "Administrator")
+		decide_approval(second.name, "reject", "Not needed")
+		frappe.set_user("Administrator")
+		doc.reload()
+		with self.assertRaises(frappe.PermissionError):
+			doc.submit()
 
 	def _linked_payment(self, invoice, paid_amount, allocated_amount):
 		doc = get_payment_entry(invoice.doctype, invoice.name)

@@ -5,6 +5,8 @@ from frappe import _
 from frappe.database import get_db
 from frappe.utils import flt
 
+from ury.ury.approval import journal_payments
+
 CONTROL_FIELDS = {
 	"purchase_price": "custom_ury_purchase_approval_levels",
 	"purchase_total": "custom_ury_purchase_approval_levels",
@@ -243,6 +245,8 @@ def get_payment_type(doc):
 	):
 		return "Supplier Advance"
 	mode = doc.get("mode_of_payment")
+	if doc.doctype == "Journal Entry" and not mode:
+		return journal_payments.payment_type(doc)
 	mode_type = frappe.db.get_value("Mode of Payment", mode, "type") if mode else None
 	if mode_type == "Cash":
 		return "Cash"
@@ -252,8 +256,31 @@ def get_payment_type(doc):
 
 
 def _invoice_exposures(doc):
-	if doc.doctype != "Payment Entry":
+	if doc.doctype == "Journal Entry":
+		current = {
+			key: {"reference_doctype": key[0], "reference_name": key[1], "current_allocated_amount": amount}
+			for key, amount in journal_payments.invoice_payments(doc).items()
+		}
+	elif doc.doctype == "Payment Entry":
+		current = _payment_entry_allocations(doc)
+	else:
 		return []
+	if not current:
+		return []
+
+	lock_payment_invoices(doc)
+	submitted = _submitted_invoice_payments(doc, tuple(current))
+	exposures = []
+	for key in sorted(current):
+		exposure = current[key]
+		existing = flt(submitted.get(key))
+		exposure["existing_submitted_amount"] = existing
+		exposure["cumulative_amount"] = existing + flt(exposure["current_allocated_amount"])
+		exposures.append(exposure)
+	return exposures
+
+
+def _payment_entry_allocations(doc):
 	current = {}
 	for row in doc.get("references") or []:
 		if row.reference_doctype not in {"Purchase Invoice", "Sales Invoice"} or not row.reference_name:
@@ -276,22 +303,13 @@ def _invoice_exposures(doc):
 			},
 		)
 		exposure["current_allocated_amount"] += flt(row.allocated_amount) * exchange_rate
-	if not current:
-		return []
-
-	lock_payment_invoices(doc)
-	submitted = _submitted_invoice_payments(doc, tuple(current))
-	exposures = []
-	for key in sorted(current):
-		exposure = current[key]
-		existing = flt(submitted.get(key))
-		exposure["existing_submitted_amount"] = existing
-		exposure["cumulative_amount"] = existing + flt(exposure["current_allocated_amount"])
-		exposures.append(exposure)
-	return exposures
+	return current
 
 
 def lock_payment_invoices(doc):
+	if doc.doctype == "Journal Entry":
+		_lock_invoices(journal_payments.paid_invoices(doc))
+		return
 	if doc.doctype != "Payment Entry":
 		return
 	references = sorted(
@@ -301,6 +319,10 @@ def lock_payment_invoices(doc):
 			if row.reference_doctype in {"Purchase Invoice", "Sales Invoice"} and row.reference_name
 		}
 	)
+	_lock_invoices(references)
+
+
+def _lock_invoices(references):
 	for reference_doctype, reference_name in references:
 		frappe.db.get_value(reference_doctype, reference_name, "name", for_update=True)
 
@@ -330,8 +352,11 @@ def _submitted_invoice_payments(doc, references):
 			values,
 			as_dict=True,
 		)
+		totals = journal_payments.submitted_invoice_payments(
+			read_db, [name for doctype, name in references if doctype == "Purchase Invoice"], doc.name
+		)
 		if not rows:
-			return {}
+			return totals
 		parents = list({row.parent for row in rows})
 		placeholders = ", ".join(["%s"] * len(parents))
 		payment_rows = read_db.sql(
@@ -347,7 +372,6 @@ def _submitted_invoice_payments(doc, references):
 		or 1
 		for row in payment_rows
 	}
-	totals = {}
 	for row in rows:
 		key = (row.reference_doctype, row.reference_name)
 		totals[key] = totals.get(key, 0) + flt(row.allocated_amount) * exchange_rates.get(row.parent, 1)
@@ -355,6 +379,11 @@ def _submitted_invoice_payments(doc, references):
 
 
 def _set_payment_exposure_snapshot(doc, payment_type, exposures):
+	if doc.doctype == "Journal Entry":
+		doc.flags.ury_payment_exposure_snapshot = json.dumps(
+			{"payment_classification": payment_type, "invoice_exposures": exposures}, sort_keys=True
+		)
+		return
 	if doc.doctype != "Payment Entry" or not doc.meta.has_field("custom_ury_payment_exposure_snapshot"):
 		return
 	exchange_rate = (
@@ -390,8 +419,8 @@ def _payment_approval_amount(doc, exposures):
 
 
 def _payment_amount(doc):
-	from frappe.utils import flt
-
+	if doc.doctype == "Journal Entry":
+		return journal_payments.paid_amount(doc)
 	return flt(
 		doc.get("advance_amount") if doc.doctype == "Employee Advance" else doc.get("base_paid_amount")
 	)

@@ -234,7 +234,7 @@ def get_approval_custom_fields():
 				"from its limit upwards; smaller payments need no approval. The limit is checked against the "
 				"payment total and against the total paid so far on each bill. Example: Bank Level 1 = 50000 "
 				"(Restaurant Manager) and Level 2 = 100000 (Finance Head). To approve every cash payment, add "
-				"Cash Level 1 = 1."
+				"Cash Level 1 = 1. Journal Entries that pay money out follow the same rules."
 			),
 		),
 		_section(
