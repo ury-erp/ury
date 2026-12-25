@@ -286,7 +286,6 @@ doc_events = {
         "before_insert": "ury.ury.hooks.ury_sales_invoice.before_insert",
         "on_update":"ury.ury.hooks.ury_sales_invoice.on_update",
         "on_submit": [
-            "ury.ury.hooks.ury_sales_invoice.round_off_journal_entry",
             # Close out URY stock reservations at the consolidated Sales
             # Invoice submit -- the single point at which a POS session's
             # sale-side stock actually leaves Bin. Guarded internally on
