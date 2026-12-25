@@ -293,6 +293,31 @@ class TestApprovalScreenshotMatrix(IntegrationTestCase):
 			["Screenshot Level 3"],
 		)
 
+	def test_price_increase_is_rounded_for_text_and_limits(self):
+		item = frappe._dict(
+			custom_ury_price_warning_limits=[],
+			custom_ury_price_approval_limits=[
+				frappe._dict(level=1, approval_price_limit=10, approver_role="Restaurant Manager")
+			]
+		)
+		levels = [{"level": 1, "approver_role": "Restaurant Manager"}]
+
+		def evaluate(rate, reference_rate):
+			return purchases._evaluate_row(
+				frappe._dict(name="ROW-1", item_code="SCREENSHOT-ITEM", rate=rate),
+				item,
+				levels,
+				{"reference_rate": reference_rate, "reference_source": "Last Purchase Rate"},
+			)
+
+		self.assertLess(20.08 - 10.08, 10)
+		at_limit = evaluate(20.08, 10.08)
+		self.assertEqual(at_limit["difference"], 10)
+		self.assertEqual(at_limit["approval_level"], 1)
+		self.assertIn("rate 20.08 exceeds the Last Purchase Rate 10.08 by 10.00 (", at_limit["warning"])
+		self.assertEqual(evaluate(91.99, 82), {})
+		self.assertIn("by 10.01 (", evaluate(92.01, 82)["warning"])
+
 	def test_missing_purchase_reference_requires_exception_approval(self):
 		result = purchases._evaluate_row(
 			frappe._dict(item_code="SCREENSHOT-ITEM", rate=1200),

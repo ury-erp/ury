@@ -4,7 +4,7 @@ import frappe
 from erpnext.setup.utils import get_exchange_rate
 from erpnext.stock.doctype.item.item import get_purchase_voucher_details
 from frappe import _
-from frappe.utils import flt, getdate, nowdate
+from frappe.utils import flt, fmt_money, getdate, nowdate
 
 from ury.ury.approval.config import control_enabled, get_approval_levels
 from ury.ury.approval.documents import approval_branch, validate_mixed_branch
@@ -280,21 +280,7 @@ def validate(doc, method=None):
 		_("Branch: {0}").format(branch),
 		_("Authority Level: {0}").format(target_level),
 	]
-	for result in new_violations:
-		if result.get("missing_reference"):
-			approval_lines.append(result.get("warning", ""))
-			continue
-		approval_lines.append(
-			_(
-				"Item {0}: rate {1} exceeds reference {2} by {3} ({4:.2f}%)."
-			).format(
-				result.get("item_code"),
-				result.get("rate"),
-				result.get("reference_rate"),
-				result.get("difference"),
-				result.get("percentage"),
-			)
-		)
+	approval_lines.extend(result["warning"] for result in new_violations)
 	_send_purchase_hike_alert(
 		_("Purchase Price Approval Required: {0}").format(doc.name),
 		approval_lines,
@@ -526,18 +512,24 @@ def _evaluate_row(row, item, levels, snapshot, branch=None, company=None):
 			).format(row.item_code, snapshot.get("price_list") or _("the configured buying price list")),
 		}
 	rate = flt(row.get("rate"))
-	difference = max(rate - reference_rate, 0)
+	# 20.08 - 10.08 gives 9.999999999999998, which would miss a limit of 10.
+	difference = flt(rate - reference_rate, 6)
 	if difference <= 0:
 		return {}
-	percentage = difference / reference_rate * 100
+	percentage = flt(difference / reference_rate * 100, 6)
 	reference_source = snapshot.get("reference_source") or "Price List"
 	if reference_source == "Last Purchase Rate":
 		warning = _("Item {0}: rate {1} exceeds the Last Purchase Rate {2} by {3} ({4:.2f}%).").format(
-			row.item_code, rate, reference_rate, difference, percentage
+			row.item_code, fmt_money(rate), fmt_money(reference_rate), fmt_money(difference), percentage
 		)
 	else:
 		warning = _("Item {0}: rate {1} exceeds the {2} price {3} by {4} ({5:.2f}%).").format(
-			row.item_code, rate, snapshot.get("price_list"), reference_rate, difference, percentage
+			row.item_code,
+			fmt_money(rate),
+			snapshot.get("price_list"),
+			fmt_money(reference_rate),
+			fmt_money(difference),
+			percentage,
 		)
 	warning_limits = _warning_limits_for_context(item, branch)
 	warning_crossed = _crosses(
