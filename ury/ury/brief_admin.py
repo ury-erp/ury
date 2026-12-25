@@ -15,7 +15,12 @@ def ensure_default():
 	if frappe.conf.get(KEY) is None:
 		update_site_config(KEY, 1)
 	try:
-		if frappe.db.exists("Agent", AGENT) and not frappe.db.get_single_value("URY Chairman Settings", "chat_agent"):
+		# Agent is a Huf doctype: without Huf there is no table to look in.
+		if (
+			"huf" in frappe.get_installed_apps()
+			and frappe.db.exists("Agent", AGENT)
+			and not frappe.db.get_single_value("URY Chairman Settings", "chat_agent")
+		):
 			frappe.db.set_single_value("URY Chairman Settings", "chat_agent", AGENT)
 	except Exception:
 		frappe.log_error(title="URY Brief: could not set chat agent")
