@@ -829,3 +829,12 @@ fixtures = [
     {"doctype": "Role Profile", "filters": [["name", "in", ["URY Cashier"]]]},
     {"doctype": "Module Profile", "filters": [["name", "in", ["URY Cashier"]]]},
 ]
+
+# Payment dialog extension points (for other apps)
+# ------------------------------------------------
+# ury_payment_panels: dotted paths to functions returning {"name": "<panel>", "script": "/assets/<app>/<file>.js"}
+#   (or None). The POS loads the script lazily, only when a panel is registered, and calls its `mount(el, ctx)` export.
+# ury_make_invoice_extension: dotted paths called as fn(invoice_doc, payload) from make_invoice, before the invoice is
+#   saved, with the opaque `extension_payload` the panel handed to the payment dialog.
+# ury_payment_panels = ["myapp.pos.payment_panel"]
+# ury_make_invoice_extension = ["myapp.pos.on_make_invoice"]

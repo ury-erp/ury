@@ -308,3 +308,7 @@ src/i18n/
 - `posProfile` can be `null` during initialisation. Always null-check before reading `.name`, `.cashier`, etc.
 - QZ Tray printing requires `qz_print === 1` on the POS profile. Check `posProfile.qz_print` before calling `printWithQz` (from `@ury/core`).
 - Do not add dependencies to `package.json` without confirming the build still outputs to `../ury/public/pos/`.
+
+### Payment dialog extensions
+
+An installed app can add a panel to the payment dialog with the `ury_payment_panels` hook (see `ury/hooks.py`). The server lists the panels in `frappe.boot.ury_payment_panels`; with none registered, nothing is loaded and `make_invoice` is called exactly as before. `PaymentPanelSlot` is lazy-loaded and imports the panel's ES module, which exports `mount(element, context)` (see `src/lib/payment-panels.ts`). The panel's own strings stay in its app. `make_invoice` accepts an opaque `extension_payload` and passes it to `ury_make_invoice_extension` hooks before the invoice is saved.

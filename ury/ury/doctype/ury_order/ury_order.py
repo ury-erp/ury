@@ -3191,9 +3191,24 @@ def _check_discount_allowed(pos_prof):
         frappe.throw(_("Not permitted to apply discounts"), frappe.PermissionError)
 
 
+def _run_make_invoice_extensions(invoice, extension_payload):
+    """Pass the opaque `extension_payload` of the payment dialog to apps that registered `ury_make_invoice_extension`.
+
+    Each hook is called as `hook(invoice, payload)` with the unsaved POS Invoice before it is saved. It may change the
+    document or raise to refuse the payment. Nothing is called when no app registers one.
+    """
+    hooks = frappe.get_hooks("ury_make_invoice_extension")
+    if not hooks:
+        return
+    if isinstance(extension_payload, str):
+        extension_payload = frappe.parse_json(extension_payload) if extension_payload else {}
+    for path in hooks:
+        frappe.get_attr(path)(invoice, extension_payload or {})
+
+
 # Method for URY POS
 @frappe.whitelist()
-def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1, discountType=None):
+def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1, discountType=None, extension_payload=None):
     submit_invoice = frappe.utils.cint(submit_invoice) if submit_invoice is not None else 1
     discount_type = (discountType or "percentage").strip().lower()
     additionalDiscount = _validate_additional_discount(additionalDiscount, pos_profile, discount_type)
@@ -3289,6 +3304,7 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
 
     invoice.set_paid_amount()
     _set_closing_owner(invoice, closing_user)
+    _run_make_invoice_extensions(invoice, extension_payload)
     invoice.save()
 
     if not submit_invoice:
