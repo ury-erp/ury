@@ -41,10 +41,17 @@ from ury.ury.doctype.alert_settings.alert_settings import get_alert_rule
 from ury.ury.api.ury_kot_notification import create_system_notification, get_users_with_role
 
 from frappe import cache
+from ury.ury.api.realtime import publish_to_branch
+from ury.ury.utils.branch_access import check_permitted_branches
 
 
 class URYOrder(Document):
     pass
+
+def _check_table_access(tables):
+    frappe.has_permission("URY Table", "read", throw=True)
+    check_permitted_branches(frappe.db.get_value("URY Table", table, "branch") for table in tables)
+
 
 @frappe.whitelist()
 def merge_free_tables(table1, table2):
@@ -70,6 +77,8 @@ def merge_tables_batch(anchor_table, tables):
         frappe.throw(
             _("Select at least one table to merge.")
         )
+
+    _check_table_access([anchor_table, *targets])
 
     room = frappe.db.get_value(
         "URY Table",
@@ -488,6 +497,8 @@ def _has_open_pos_invoices_for_cluster(tables):
 
 @frappe.whitelist()
 def unmerge_tables(table):
+
+    _check_table_access([table])
 
     cluster = _get_cluster_table_names(
         table
@@ -1106,6 +1117,28 @@ def price_items_for_invoice(items, price_list, pos_profile, branch, menu):
         )
 
     return priced_items
+
+
+def _keep_quoted_prices(priced_items, previous_items, invoice_items):
+    """Price lines already on the order as they were saved, not as the price
+    list reads now.
+
+    `previous_items` is the aligned snapshot of `invoice_items`, row for row.
+    A line is matched by its line key, then by item, so a line whose key
+    changed (an edited instruction) keeps its price too.
+    """
+    saved = list(zip(previous_items, invoice_items))
+    unmatched = list(priced_items)
+    for fields in (("item_code", "reservation_line_key"), ("item_code",)):
+        for line in list(unmatched):
+            for index, (previous, row) in enumerate(saved):
+                if all(line.get(field) == previous.get(field) for field in fields):
+                    line["rate"] = row.rate
+                    line["price_list_rate"] = row.price_list_rate
+                    line["base_price_list_rate"] = row.base_price_list_rate
+                    del saved[index]
+                    unmatched.remove(line)
+                    break
 
 
 def _has_role(user_roles, role_permitted_rows):
@@ -2244,6 +2277,7 @@ def _sync_order(
         return {"status": "Failure"}
 
     order_type_change = _resolve_order_type_change(invoice, order_type, posprofile)
+    previous_order_type = previous_customer = None  # stays unset when the order type changes
     if order_type_change:
         # Load by name without the table lookup: the price list then comes from
         # the new order type's menu, and a requested Dine In table (not the
@@ -2252,6 +2286,7 @@ def _sync_order(
         table = _apply_order_type_change(invoice, order_type_change, table)
     else:
         invoice = get_order_invoice(table, invoice,order_type)
+        previous_order_type, previous_customer = invoice.order_type, invoice.customer
 
     if invoice.name and not frappe.has_permission("POS Invoice", "write", doc=invoice):
         frappe.throw(_("Not permitted to modify this order"), frappe.PermissionError)
@@ -2549,6 +2584,11 @@ def _sync_order(
     menu = _resolve_menu_for_sync(invoice.branch, table=table or invoice.restaurant_table, room=opening_room or room, order_type=effective_order_type) or frappe.db.get_value("URY Menu", {"branch": invoice.branch}, "name")
 
     priced_items = price_items_for_invoice(items, price_list, pos_profile, invoice.branch, menu)
+    # A new order type, or another aggregator, means another price list.
+    if invoice.order_type == previous_order_type and (
+        invoice.order_type != "Aggregators" or invoice.customer == previous_customer
+    ):
+        _keep_quoted_prices(priced_items, past_item, invoice.items)
 
     _sync_order_company = invoice.company or getattr(posprofile, "company", None) or frappe.db.get_value("Branch", invoice.branch, "company")
     if get_branch_stock_policy(branch=invoice.branch, company=_sync_order_company).reservation_control_enabled:
@@ -2731,6 +2771,13 @@ def table_transfer(table, newTable, invoice):
         frappe.throw(
             _("You are not permitted to transfer tables."),
             frappe.PermissionError,
+        )
+
+    # A stale screen can still show an order on a table it has already left;
+    # moving it "from" there would leave its real table stuck as occupied.
+    if pos_invoice.restaurant_table != table:
+        frappe.throw(
+            _("Order {0} is not on table {1}. Refresh and try again.").format(pos_invoice.name, table)
         )
 
     merge_members, _table_map = _get_merge_cluster(table)
@@ -3191,6 +3238,13 @@ def _check_discount_allowed(pos_prof):
         frappe.throw(_("Not permitted to apply discounts"), frappe.PermissionError)
 
 
+def _check_discount_limit(pos_prof, discount_percentage):
+    """POS Profile Max Discount %; 0 means no limit."""
+    max_percentage = flt(pos_prof.get("custom_max_discount_percentage"))
+    if max_percentage and flt(discount_percentage, 2) > max_percentage:
+        frappe.throw(_("Discount is above the limit of {0}%").format(max_percentage))
+
+
 # Method for URY POS
 @frappe.whitelist()
 def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1, discountType=None):
@@ -3209,6 +3263,12 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
     invoice.company = pos_prof.company
     invoice.currency = pos_prof.currency
     
+    # A discount already on the bill is not checked again: it may come from a Pricing Rule
+    saved_discount = invoice.get(
+        "discount_amount" if discount_type == "amount" else "additional_discount_percentage"
+    )
+    is_new_discount = additionalDiscount and flt(additionalDiscount) != flt(saved_discount)
+
     if additionalDiscount and discount_type == "amount":
         _check_discount_allowed(pos_prof)
         # Fixed-amount invoice discount: a standard ERPNext discount_amount,
@@ -3227,12 +3287,13 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
                 )
             )
         invoice.discount_amount = flt(additionalDiscount)
+        discount_percentage = flt(additionalDiscount) * 100 / discount_base
     elif additionalDiscount:
         discount_val = frappe.utils.flt(additionalDiscount)
         if discount_val < 0 or discount_val > 100:
             frappe.throw(_("Discount percentage must be between 0 and 100"))
         _check_discount_allowed(pos_prof)
-        invoice.additional_discount_percentage = discount_val
+        invoice.additional_discount_percentage = discount_percentage = discount_val
         if discountType:
             # New POS clients: a percentage replaces any earlier amount discount.
             invoice.discount_amount = 0
@@ -3241,6 +3302,9 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
         if discountType:
             # New POS clients send discountType; no discount clears an earlier amount.
             invoice.discount_amount = 0
+
+    if is_new_discount:
+        _check_discount_limit(pos_prof, discount_percentage)
 
     invoice.calculate_taxes_and_totals()
 
@@ -3419,4 +3483,4 @@ def change_table_in_kot(invoice, new_table, branch):
         frappe.db.set_value("URY KOT", kot.name, "restaurant_table", new_table)
         production = frappe.db.get_value("URY KOT", kot.name, "production")
         kot_channel = "{}_{}_{}".format("kot_update", branch, production)
-        frappe.publish_realtime(kot_channel)
+        publish_to_branch(branch, kot_channel)

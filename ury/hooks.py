@@ -291,7 +291,6 @@ doc_events = {
         "before_insert": "ury.ury.hooks.ury_sales_invoice.before_insert",
         "on_update":"ury.ury.hooks.ury_sales_invoice.on_update",
         "on_submit": [
-            "ury.ury.hooks.ury_sales_invoice.round_off_journal_entry",
             # Close out URY stock reservations at the consolidated Sales
             # Invoice submit -- the single point at which a POS session's
             # sale-side stock actually leaves Bin. Guarded internally on
@@ -725,6 +724,7 @@ fixtures = [
                     "Branch-custom_order_type_menu",
                     "Price List-restaurant_menu",
                     "POS Profile-custom_enable_discount",
+                    "POS Profile-custom_max_discount_percentage",
                     "POS Invoice-custom_comments",
                     "POS Profile-custom_multiple_cashier_configuration",
                     "POS Profile-custom_enable_multiple_cashier",

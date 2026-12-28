@@ -68,7 +68,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-02 00:41:57.090866",
+ "modified": "2026-12-23 18:38:56.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Room",
@@ -115,6 +115,11 @@
    "role": "URY Cashier",
    "select": 1,
    "write": 1
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "URY Admin"
   }
  ],
  "quick_entry": 1,

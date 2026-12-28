@@ -33,7 +33,7 @@
  "idx": 173,
  "is_standard": "Yes",
  "letter_head": null,
- "modified": "2026-03-31 12:01:08.813610",
+ "modified": "2026-12-23 18:38:56.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "Cancelled KOT's",
@@ -67,6 +67,12 @@
   },
   {
    "role": "System Manager"
+  },
+  {
+   "role": "URY Manager"
+  },
+  {
+   "role": "URY Admin"
   }
  ],
  "timeout": 0

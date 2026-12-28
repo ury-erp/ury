@@ -350,7 +350,7 @@ class TestRuleLongOpenTickets(FrappeTestCase):
 class TestRuleAgingUnpaidOrders(FrappeTestCase):
     """Test _rule_aging_unpaid_orders logic."""
 
-    @patch(f"{MODULE}.get_needs_attention")
+    @patch(f"{MODULE}.find_needs_attention")
     @patch(f"{MODULE}._upsert_insight")
     def test_returns_empty_when_no_pending_payment(self, mock_upsert, mock_get_attention):
         """No insights when there are no pending payment items."""
@@ -363,7 +363,7 @@ class TestRuleAgingUnpaidOrders(FrappeTestCase):
         self.assertEqual(result, [])
         mock_upsert.assert_not_called()
 
-    @patch(f"{MODULE}.get_needs_attention")
+    @patch(f"{MODULE}.find_needs_attention")
     @patch(f"{MODULE}._upsert_insight")
     def test_creates_insight_for_pending_payment(self, mock_upsert, mock_get_attention):
         """Insight created when pending_payment item exists."""
@@ -385,7 +385,7 @@ class TestRuleAgingUnpaidOrders(FrappeTestCase):
         self.assertEqual(call_args.kwargs["title"], "Orders awaiting payment")
         self.assertEqual(call_args.kwargs["severity"], "Critical")
 
-    @patch(f"{MODULE}.get_needs_attention")
+    @patch(f"{MODULE}.find_needs_attention")
     @patch(f"{MODULE}._upsert_insight")
     def test_severity_warning_for_non_high_severity(self, mock_upsert, mock_get_attention):
         """Severity should be Warning when item severity is not 'high'."""
@@ -403,7 +403,7 @@ class TestRuleAgingUnpaidOrders(FrappeTestCase):
         call_args = mock_upsert.call_args
         self.assertEqual(call_args.kwargs["severity"], "Warning")
 
-    @patch(f"{MODULE}.get_needs_attention")
+    @patch(f"{MODULE}.find_needs_attention")
     @patch(f"{MODULE}._upsert_insight")
     def test_passes_branch_to_get_needs_attention(self, mock_upsert, mock_get_attention):
         """Branch parameter should be passed to get_needs_attention."""

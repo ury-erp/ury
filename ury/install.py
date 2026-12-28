@@ -37,6 +37,7 @@ def ensure_role_permissions():
 	from ury.patches.v3_57 import grant_purchase_schedule_role_access
 	from ury.patches.v3_55 import grant_production_roles_material_request_and_plan_read
 	from ury.patches.v3_63 import grant_department_stock_entry_permissions
+	from ury.patches.v3_55 import grant_report_permissions
 
 	default_permissions.execute()
 	grant_item_yield_standard_permlevel.execute()
@@ -45,6 +46,7 @@ def ensure_role_permissions():
 	# Also re-applies the v3_47 grants; adds the Production Manager report reads.
 	grant_production_roles_material_request_and_plan_read.execute()
 	grant_department_stock_entry_permissions.execute()
+	grant_report_permissions.execute()
 	frappe.db.commit()
 
 

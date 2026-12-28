@@ -32,6 +32,7 @@ from ury.ury.printing.state_machine import (
     SUBMITTED,
     UNKNOWN,
 )
+from ury.ury.api.test_realtime import direct_publish
 
 
 class FakeCache:
@@ -101,6 +102,8 @@ class FakeCache:
         return True
 
 
+@patch("ury.ury.printing.print_job_poller.publish_to_invoice_branch", new=direct_publish)
+@patch("ury.ury.printing.notifications.publish_to_invoice_branch", new=direct_publish)
 class TestCupsPoller(FrappeTestCase):
     def setUp(self):
         super().setUp()

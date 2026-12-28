@@ -6,7 +6,7 @@ sales-reporting functions with zero test reference; test_sales.py already
 covers the negative-permission gate for all of them per TRACK.md's stated
 acceptance criterion, but none of the actual query/normalization logic that
 feeds the financial dashboards had a test). Administrator bypasses
-require_manager(), so these run as Administrator and mock only
+the report permission check, which these skip to mock only
 `frappe.db.sql` per this track's read-path convention -- never a real
 POS Invoice fixture set for a dashboard-aggregation query.
 """
@@ -21,6 +21,7 @@ from ury.ury.report_api import sales
 MODULE = "ury.ury.report_api.sales"
 
 
+@patch(f"{MODULE}.get_report_doc", new=lambda name: None)
 class TestGetTodaySalesDataNormalization(FrappeTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")
@@ -93,6 +94,7 @@ class TestGetTodaySalesDataNormalization(FrappeTestCase):
 		self.assertEqual(result["query_date"], str(frappe.utils.today()))
 
 
+@patch(f"{MODULE}.get_report_doc", new=lambda name: None)
 class TestGetCancelledInvoicesPagination(FrappeTestCase):
 	def setUp(self):
 		frappe.set_user("Administrator")

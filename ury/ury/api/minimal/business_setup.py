@@ -2,6 +2,7 @@ import frappe
 from frappe import _
 
 from ury.ury.controllers.setup_redirect import is_ury_setup_complete, repair_interrupted_setup
+from ury.ury.utils.branch_access import get_permitted_branches
 
 @frappe.whitelist()
 def get_business_setup():
@@ -33,6 +34,9 @@ def get_branches(company=None):
     tax_id = frappe.db.get_value("Company", comp, "tax_id") if comp else None
 
     filters = {"company": company} if company else {}
+    permitted = get_permitted_branches()
+    if permitted is not None:
+        filters["name"] = ["in", permitted or [""]]
     branches = frappe.get_all(
         "Branch",
         filters=filters,

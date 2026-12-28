@@ -32,6 +32,7 @@ from ury.ury.printing.state_machine import (
     is_terminal,
     map_cups_state,
 )
+from ury.ury.api.realtime import publish_to_invoice_branch
 
 MAX_RETRIES = 10
 
@@ -49,7 +50,8 @@ def _format_reasons(reasons):
 
 def _publish_status_update(metadata):
     """Publish the realtime event required by POS subscribers."""
-    frappe.publish_realtime(
+    publish_to_invoice_branch(
+        metadata.get("invoice"),
         "print_job_status_updated",
         {
             "print_job_id": metadata.get("print_job_id"),

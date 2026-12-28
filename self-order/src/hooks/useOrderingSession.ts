@@ -22,21 +22,12 @@ import { getAvailabilityMessage, getItemAvailability } from '../lib/availability
 const SESSION_KEY = 'ury_order_session'
 const CONTEXT_KEY = 'ury_order_context'
 
-// `comment`/`variant`/`addons` extend the original `{item, qty}` shape so a
-// cart line can carry the per-item note the backend already accepts
-// (`add_customer_items`'s `items[].comment`, see api.ts's `addItems`) plus
-// the variant/add-on selections a Phase 1 product-detail screen will let
-// customers pick. Only `comment` has a server-side field today — `variant`/
-// `addons` are carried for display/UI purposes in this cart model and are
-// NOT sent to `add_customer_items` (which has no such params); see
-// self_ordering.py's `add_customer_items` docstring for the exact payload
-// shape it accepts.
+// `comment` is the per-item note the backend accepts (`add_customer_items`'s
+// `items[].comment`, see api.ts's `addItems`).
 export interface CartEntry {
   item: MenuItem
   qty: number
   comment?: string
-  variant?: string
-  addons?: string[]
 }
 
 type Cart = Record<string, CartEntry>
@@ -168,7 +159,7 @@ export function useOrderingSession(initialContext?: OrderingContext) {
 
   function addToCart(
     item: MenuItem,
-    options?: { comment?: string; variant?: string; addons?: string[] },
+    options?: { comment?: string },
   ) {
     setCart((prev) => {
       const existing = prev[item.item]
@@ -178,8 +169,6 @@ export function useOrderingSession(initialContext?: OrderingContext) {
           item,
           qty: (existing?.qty ?? 0) + 1,
           comment: options?.comment ?? existing?.comment,
-          variant: options?.variant ?? existing?.variant,
-          addons: options?.addons ?? existing?.addons,
         },
       }
     })

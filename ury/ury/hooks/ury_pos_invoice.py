@@ -12,6 +12,7 @@ from ury.ury.doctype.ury_order.ury_order import (
     release_tables_without_open_order,
 )
 from ury.ury.doctype.staff_discount_policy.staff_discount_policy import get_applicable_policy
+from ury.ury.api.realtime import publish_to_branch
 
 
 def before_insert(doc, method):
@@ -478,7 +479,7 @@ def order_type_update(doc, method):
 
 # reload restaurant order page if submitted invoice is open there
 def ro_reload_submit(doc, method):
-    frappe.publish_realtime("reload_ro", {"name": doc.name})
+    publish_to_branch(doc.branch, "reload_ro", {"name": doc.name})
 
 
 def validate_price_list(doc, method):
@@ -644,7 +645,8 @@ def sync_merged_invoice(doc):
         else:
             target.save(ignore_permissions=True)
 
-        frappe.publish_realtime(
+        publish_to_branch(
+            target.branch,
             "pos_invoice_updated",
             {
                 "name": target.name,
@@ -672,7 +674,8 @@ def sync_merged_invoice(doc):
         # itself (e.g. the realtime transport being unavailable) can never
         # raise out of this except handler and mask the original error.
         try:
-            frappe.publish_realtime(
+            publish_to_branch(
+                doc.branch,
                 "pos_invoice_sync_failed",
                 {
                     "name": doc.name,

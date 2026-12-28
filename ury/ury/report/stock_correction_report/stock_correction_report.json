@@ -36,7 +36,7 @@
  "idx": 0,
  "is_standard": "Yes",
  "letter_head": null,
- "modified": "2026-10-01 17:34:26.272171",
+ "modified": "2026-12-23 18:38:56.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "Stock Correction Report",
@@ -46,7 +46,17 @@
  "ref_doctype": "Stock Correction",
  "report_name": "Stock Correction Report",
  "report_type": "Query Report",
- "roles": [],
+ "roles": [
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "URY Manager"
+  },
+  {
+   "role": "URY Admin"
+  }
+ ],
  "snapshot_report": 0,
  "timeout": 0
 }

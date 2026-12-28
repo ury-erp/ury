@@ -227,7 +227,7 @@
  "hide_toolbar": 1,
  "issingle": 1,
  "links": [],
- "modified": "2024-01-10 19:37:37.858495",
+ "modified": "2026-12-23 18:38:56.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Order",
@@ -263,6 +263,10 @@
    "read": 1,
    "role": "URY Captain",
    "write": 1
+  },
+  {
+   "read": 1,
+   "role": "URY Admin"
   }
  ],
  "quick_entry": 1,

@@ -25,7 +25,7 @@
  ],
  "idx": 0,
  "is_standard": "Yes",
- "modified": "2024-01-05 15:14:38.448441",
+ "modified": "2026-12-23 18:38:56.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "Time Wise Sales",
@@ -44,6 +44,12 @@
   },
   {
    "role": "URY Manager"
+  },
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "URY Admin"
   }
  ]
 }

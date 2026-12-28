@@ -55,10 +55,9 @@ def _week_dates(plan_date, weeks):
 class TestComparableWeekdayHistory(UnitTestCase):
 	def _allow_history_access(self):
 		patches = [
-			patch("ury.ury.api.ury_dashboard.frappe.has_permission", return_value=True),
+			patch("ury.ury.api.ury_dashboard.check_branch_access"),
 			patch("ury.ury.api.ury_dashboard.frappe.db.get_value", return_value="Company A"),
-			patch("ury.ury.api.ury_dashboard._has_dashboard_cross_branch_access", return_value=False),
-			patch("ury.ury.api.ury_dashboard.getBranch", return_value="Branch A"),
+			patch("ury.ury.api.ury_dashboard.check_branch_access"),
 		]
 		for active_patch in patches:
 			active_patch.start()
@@ -109,19 +108,19 @@ class TestComparableWeekdayHistory(UnitTestCase):
 
 	def test_permission_denial_fails_before_fetch(self):
 		with patch(
-			"ury.ury.api.ury_dashboard.frappe.has_permission", return_value=False
-		) as has_permission, patch(
+			"ury.ury.api.ury_dashboard.check_branch_access", side_effect=frappe.PermissionError
+		) as check, patch(
 			"ury.ury.api.ury_dashboard._fetch_item_day_rows"
 		) as fetch_rows:
 			with self.assertRaises(frappe.PermissionError):
 				get_comparable_weekday_history(PLAN_DATE, "Branch A", "Company A")
 
-		has_permission.assert_called_once_with("POS Invoice", "read")
+		check.assert_called_once_with("Branch A")
 		fetch_rows.assert_not_called()
 
 	def test_missing_company_fails_before_fetch(self):
 		with patch(
-			"ury.ury.api.ury_dashboard.frappe.has_permission", return_value=True
+			"ury.ury.api.ury_dashboard.check_branch_access"
 		), patch(
 			"ury.ury.api.ury_dashboard.frappe.db.get_value", return_value=None
 		) as get_value, patch(
@@ -135,25 +134,23 @@ class TestComparableWeekdayHistory(UnitTestCase):
 
 	def test_unassigned_branch_fails_before_fetch(self):
 		with patch(
-			"ury.ury.api.ury_dashboard.frappe.has_permission", return_value=True
+			"ury.ury.api.ury_dashboard.check_branch_access"
 		), patch(
 			"ury.ury.api.ury_dashboard.frappe.db.get_value", return_value="Company A"
 		), patch(
-			"ury.ury.api.ury_dashboard._has_dashboard_cross_branch_access", return_value=False
-		), patch(
-			"ury.ury.api.ury_dashboard.getBranch", return_value="Branch B"
-		) as get_branch, patch(
+			"ury.ury.api.ury_dashboard.check_branch_access", side_effect=frappe.PermissionError
+		) as check, patch(
 			"ury.ury.api.ury_dashboard._fetch_item_day_rows"
 		) as fetch_rows:
 			with self.assertRaises(frappe.PermissionError):
 				get_comparable_weekday_history(PLAN_DATE, "Branch A", "Company A")
 
-		get_branch.assert_called_once()
+		check.assert_called_once()
 		fetch_rows.assert_not_called()
 
 	def test_company_mismatch_fails_before_fetch(self):
 		with patch(
-			"ury.ury.api.ury_dashboard.frappe.has_permission", return_value=True
+			"ury.ury.api.ury_dashboard.check_branch_access"
 		), patch(
 			"ury.ury.api.ury_dashboard.frappe.db.get_value", return_value="Company B"
 		), patch(

@@ -292,7 +292,7 @@ class TestGetRecentTransactions(FrappeTestCase):
             }
         ]
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_get_all.return_value = mock_invoices
 
@@ -305,7 +305,7 @@ class TestGetRecentTransactions(FrappeTestCase):
     def test_transactions_applies_default_limit(self):
         """Transactions endpoint applies default limit=10."""
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_get_all.return_value = []
 
@@ -318,7 +318,7 @@ class TestGetRecentTransactions(FrappeTestCase):
     def test_transactions_respects_custom_limit(self):
         """Transactions endpoint respects custom limit parameter."""
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_get_all.return_value = []
 
@@ -330,7 +330,7 @@ class TestGetRecentTransactions(FrappeTestCase):
     def test_transactions_converts_limit_to_int(self):
         """Transactions endpoint converts limit to integer."""
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_get_all.return_value = []
 
@@ -352,7 +352,7 @@ class TestGetRecentTransactions(FrappeTestCase):
             }
         ]
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_get_all.return_value = mock_invoices
 
@@ -371,7 +371,7 @@ class TestGetRecentTransactions(FrappeTestCase):
             }
         ]
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_get_all.return_value = mock_invoices
 
@@ -389,7 +389,7 @@ class TestGetRecentTransactions(FrappeTestCase):
             }
         ]
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_get_all.return_value = mock_invoices
 
@@ -409,7 +409,7 @@ class TestGetRecentTransactions(FrappeTestCase):
     def test_transactions_handles_exception_gracefully(self):
         """Transactions catches exceptions and returns empty list."""
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all, \
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all, \
              patch(f"{MODULE}.frappe.log_error") as mock_log_error:
             mock_exists.return_value = True
             mock_get_all.side_effect = Exception("Database error")
@@ -422,7 +422,7 @@ class TestGetRecentTransactions(FrappeTestCase):
     def test_transactions_filters_by_docstatus(self):
         """Transactions filters for draft (0) and submitted (1) invoices."""
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_get_all.return_value = []
 
@@ -436,7 +436,7 @@ class TestGetRecentTransactions(FrappeTestCase):
     def test_transactions_orders_by_creation_desc(self):
         """Transactions orders results by creation descending."""
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_get_all.return_value = []
 
@@ -448,14 +448,14 @@ class TestGetRecentTransactions(FrappeTestCase):
     def test_transactions_with_branch_parameter_accepted(self):
         """Transactions filters POS Invoice by branch when provided."""
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_get_all.return_value = []
 
             result = get_recent_transactions(branch="Main Branch")
             self.assertIsInstance(result, list)
             called_filters = mock_get_all.call_args.kwargs.get("filters") or {}
-            self.assertEqual(called_filters.get("branch"), "Main Branch")
+            self.assertEqual(called_filters.get("branch"), ["in", ["Main Branch"]])
 
 
 class TestGetModuleRecords(FrappeTestCase):
@@ -468,7 +468,7 @@ class TestGetModuleRecords(FrappeTestCase):
             {"name": "ITEM-002", "item_name": "Coffee"},
         ]
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_get_all.return_value = mock_records
 
@@ -490,7 +490,7 @@ class TestGetModuleRecords(FrappeTestCase):
     def test_module_records_handles_exception_gracefully(self):
         """Module records catches exceptions and returns empty list."""
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_get_all.side_effect = Exception("Database error")
 
@@ -502,7 +502,7 @@ class TestGetModuleRecords(FrappeTestCase):
         """Module records filters by 'branch' field when available."""
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
              patch(f"{MODULE}.frappe.get_meta") as mock_get_meta, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_meta = MagicMock()
             mock_meta.has_field.side_effect = lambda field: field == "branch"
@@ -513,13 +513,13 @@ class TestGetModuleRecords(FrappeTestCase):
 
             called_kwargs = mock_get_all.call_args.kwargs
             called_filters = called_kwargs.get("filters")
-            self.assertEqual(called_filters.get("branch"), "Main Branch")
+            self.assertEqual(called_filters.get("branch"), ["in", ["Main Branch"]])
 
     def test_module_records_filters_by_custom_branch_field(self):
         """Module records falls back to 'custom_branch' field when 'branch' unavailable."""
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
              patch(f"{MODULE}.frappe.get_meta") as mock_get_meta, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_meta = MagicMock()
             # has_branch returns False, has_custom_branch returns True
@@ -531,13 +531,13 @@ class TestGetModuleRecords(FrappeTestCase):
 
             called_kwargs = mock_get_all.call_args.kwargs
             called_filters = called_kwargs.get("filters")
-            self.assertEqual(called_filters.get("custom_branch"), "Main Branch")
+            self.assertEqual(called_filters.get("custom_branch"), ["in", ["Main Branch"]])
 
     def test_module_records_no_filter_when_branch_field_missing(self):
         """Module records doesn't filter branch when field doesn't exist on DocType."""
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
              patch(f"{MODULE}.frappe.get_meta") as mock_get_meta, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_meta = MagicMock()
             mock_meta.has_field.return_value = False  # No branch or custom_branch
@@ -555,7 +555,7 @@ class TestGetModuleRecords(FrappeTestCase):
         """Module records doesn't filter when branch='all' (passes through)."""
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
              patch(f"{MODULE}.frappe.get_meta") as mock_get_meta, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_meta = MagicMock()
             mock_meta.has_field.return_value = False
@@ -574,7 +574,7 @@ class TestGetModuleRecords(FrappeTestCase):
     def test_module_records_requests_all_fields(self):
         """Module records fetches all fields ('*')."""
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_get_all.return_value = []
 
@@ -586,7 +586,7 @@ class TestGetModuleRecords(FrappeTestCase):
     def test_module_records_with_no_branch_parameter(self):
         """Module records works without branch parameter."""
         with patch(f"{MODULE}.frappe.db.exists") as mock_exists, \
-             patch(f"{MODULE}.frappe.get_all") as mock_get_all:
+             patch(f"{MODULE}.frappe.get_list") as mock_get_all:
             mock_exists.return_value = True
             mock_get_all.return_value = []
 
