@@ -135,3 +135,136 @@ class TestSetPackedItemWarehouses(FrappeTestCase):
 		with patch(RESOLVER, side_effect=_resolve) as resolver:
 			set_packed_item_warehouses(doc)
 			resolver.assert_not_called()
+
+
+class TestStockSoldInBundles(FrappeTestCase):
+	"""5 in stock, and a bundle holding 2. Rows are inserted without validation."""
+
+	def setUp(self):
+		frappe.set_user("Administrator")
+		# Unique names, so rows from another test are never counted.
+		key = frappe.generate_hash(length=8)
+		self.item, self.bundle = f"ITEM-{key}", f"BUNDLE-{key}"
+		self.warehouse, self.branch = f"WH-{key}", f"BR-{key}"
+		self.insert("Item", name=self.item, item_code=self.item, is_stock_item=1)
+		self.insert("Item", name=self.bundle, item_code=self.bundle, is_stock_item=0)
+		self.insert("Product Bundle", name=self.bundle, new_item_code=self.bundle)
+		self.insert(
+			"Product Bundle Item",
+			parent=self.bundle,
+			parenttype="Product Bundle",
+			parentfield="items",
+			item_code=self.item,
+			qty=2,
+		)
+		self.insert("Bin", item_code=self.item, warehouse=self.warehouse, actual_qty=5)
+		self.allow_negative_stock(0)
+
+	def tearDown(self):
+		frappe.db.rollback()
+		frappe.clear_document_cache("Stock Settings", "Stock Settings")
+
+	def insert(self, doctype, **values):
+		doc = frappe.get_doc({"doctype": doctype, "name": frappe.generate_hash(length=12), **values})
+		doc.db_insert()
+		return doc.name
+
+	def allow_negative_stock(self, value):
+		frappe.db.set_single_value("Stock Settings", "allow_negative_stock", value)
+		frappe.clear_document_cache("Stock Settings", "Stock Settings")
+
+	def always_available(self, item):
+		self.insert(
+			"URY Item Production Configuration",
+			item=item,
+			branch=self.branch,
+			availability_mode="Always Available",
+			active=1,
+		)
+
+	def sell(self, item, qty, packed=False):
+		"""Store a bill submitted earlier in the shift."""
+		bill = self.insert("POS Invoice", branch=self.branch, docstatus=1)
+		row = {"parent": bill, "parenttype": "POS Invoice", "warehouse": self.warehouse, "docstatus": 1}
+		self.insert("POS Invoice Item", item_code=item, qty=qty, stock_qty=qty, **row)
+		if packed:
+			self.insert("Packed Item", item_code=self.item, qty=qty * 2, **row)
+
+	def submit(self, item, qty, **values):
+		"""Run the stock check of a bill being submitted."""
+		CustomPOSInvoice(
+			{
+				"doctype": "POS Invoice",
+				"docstatus": 1,
+				"branch": self.branch,
+				"items": [{"item_code": item, "warehouse": self.warehouse, "qty": qty, "stock_qty": qty, "idx": 1}],
+				**values,
+			}
+		).validate_stock_availablility()
+
+	def assert_refused(self, item, qty):
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			self.submit(item, qty)
+		self.assertIn(self.item, str(ctx.exception))
+
+	def check_bundles_sold_earlier(self):
+		self.submit(self.bundle, 2)
+		self.assert_refused(self.bundle, 3)
+
+		self.sell(self.bundle, 2)
+		self.assert_refused(self.bundle, 1)
+		self.assert_refused(self.item, 2)
+		self.submit(self.item, 1)
+
+	def test_bundles_sold_earlier_use_up_stock(self):
+		self.check_bundles_sold_earlier()
+
+	def test_bundles_sold_earlier_use_up_stock_without_batched_check(self):
+		with patch("ury.ury.class_overrides.pos_invoice.HAS_BATCHED_STOCK_CHECK", False):
+			self.check_bundles_sold_earlier()
+
+	def test_items_sold_earlier_use_up_stock(self):
+		self.sell(self.item, 4)
+		self.assert_refused(self.item, 2)
+		self.assert_refused(self.bundle, 1)
+		self.submit(self.item, 1)
+
+	def test_bundle_with_packed_items_is_counted_once(self):
+		self.sell(self.bundle, 1, packed=True)
+		self.submit(self.bundle, 1)
+		self.submit(self.item, 3)
+		self.assert_refused(self.item, 4)
+
+	def test_returned_bundle_is_available_again(self):
+		self.sell(self.bundle, 2)
+		self.sell(self.bundle, -1)
+		self.submit(self.item, 3)
+		self.assert_refused(self.item, 4)
+
+	def test_return_is_not_checked(self):
+		self.sell(self.bundle, 2)
+		self.submit(self.bundle, -2, is_return=1)
+
+	def test_negative_stock_allowed_is_not_checked(self):
+		self.sell(self.bundle, 2)
+		self.allow_negative_stock(1)
+		self.submit(self.bundle, 5)
+		self.submit(self.item, 5)
+
+	def test_negative_stock_allowed_on_item_is_not_checked(self):
+		frappe.db.set_value("Item", self.item, "allow_negative_stock", 1)
+		self.sell(self.bundle, 2)
+		self.submit(self.bundle, 5)
+		self.submit(self.item, 5)
+
+	def test_always_available_item_is_not_checked(self):
+		self.always_available(self.item)
+		self.sell(self.bundle, 2)
+		self.submit(self.bundle, 5)
+		self.submit(self.item, 5)
+
+	def test_always_available_bundle_is_not_checked_but_uses_up_stock(self):
+		self.always_available(self.bundle)
+		self.sell(self.bundle, 2)
+		self.submit(self.bundle, 5)
+		self.assert_refused(self.item, 2)

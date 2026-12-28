@@ -9,6 +9,7 @@ from erpnext.accounts.doctype.pos_invoice.pos_invoice import (
 from frappe import _
 from frappe.utils import flt
 
+from ury.ury.api.ury_stock_check import get_available_stock
 from ury.ury.class_overrides.pos_opening_check import (
 	outdated_opening_check_enabled,
 	validate_single_open_opening_entry,
@@ -161,6 +162,9 @@ class CustomPOSInvoice(POSInvoice):
 				for key in required_qty
 				if is_stock_check_needed(items.get(key[0]), key in reserved_stock_keys)
 			}
+			# ERPNext counts sold bundle contents from packed items, which POS bills lack.
+			for key in keys_to_check:
+				available_qty[key] = get_available_stock(*key)["available_qty"]
 
 			for d in rows:
 				if d.item_code in bundle_items:
@@ -197,6 +201,7 @@ class CustomPOSInvoice(POSInvoice):
 			if isinstance(availability, list):
 				error_msgs = []
 				for item in availability:
+					item["available"] = get_available_stock(item["item_code"], d.warehouse)["available_qty"]
 					if flt(item["available"]) < flt(item["required"]):
 						error_msgs.append(
 							_("<li>Packed Item {0}: Required {1}, Available {2}</li>").format(
@@ -221,6 +226,8 @@ class CustomPOSInvoice(POSInvoice):
 					)
 
 			else:
+				if is_stock_item:
+					availability = get_available_stock(d.item_code, d.warehouse)["available_qty"]
 				item_code, warehouse = frappe.bold(d.item_code), frappe.bold(d.warehouse)
 				if is_stock_item and flt(availability) <= 0:
 					frappe.throw(
