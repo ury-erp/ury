@@ -36,6 +36,12 @@ describe("CheckoutScreen", () => {
     onRequestBill: vi.fn(),
   }
 
+  it("shows why the order could not be placed", () => {
+    render(<CheckoutScreen {...baseProps} error="Test Item: Sold out" />)
+
+    expect(screen.getByText("Test Item: Sold out")).toBeInTheDocument()
+  })
+
   it("renders order summary with cart items", () => {
     render(<CheckoutScreen {...baseProps} />)
 

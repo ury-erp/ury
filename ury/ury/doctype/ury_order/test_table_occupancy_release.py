@@ -151,11 +151,13 @@ class TestHasOpenInvoicesForCluster(unittest.TestCase):
 		self.assertEqual(mock_get_all.call_args.kwargs["filters"]["invoice_printed"], 0)
 
 
-def _transfer_docs(open_invoice="A"):
+def _transfer_docs(open_invoice="A", invoice_table="T4"):
 	docs = {
 		("URY Table", "T4"): frappe._dict(name="T4", branch="B1", occupied=1),
 		("URY Table", "T5"): frappe._dict(name="T5", branch="B1", occupied=0, restaurant_room="R1"),
-		("POS Invoice", open_invoice): frappe._dict(name=open_invoice, pos_profile="P1", creation="2026-01-01"),
+		("POS Invoice", open_invoice): frappe._dict(
+			name=open_invoice, pos_profile="P1", creation="2026-01-01", restaurant_table=invoice_table
+		),
 		("POS Profile", "P1"): frappe._dict(role_allowed_for_table_transfer=[]),
 	}
 	return lambda doctype, name: docs[(doctype, name)]
@@ -178,6 +180,21 @@ class TestTableTransferRelease(unittest.TestCase):
 		)
 		freed = [c for c in mock_set_value.call_args_list if c.args[:2] == ("URY Table", "T4")]
 		self.assertEqual(freed, [], "T4 was set free without checking for another open order")
+
+
+@patch("ury.ury.api.table_reservation.check_table_reservation", return_value=None)
+@patch(f"{ORDER}._get_merge_cluster", return_value=(["T4"], {}))
+@patch(f"{ORDER}._has_role", return_value=True)
+@patch(f"{ORDER}.frappe.has_permission", return_value=True)
+@patch(f"{ORDER}.frappe.get_doc", side_effect=_transfer_docs(invoice_table="T9"))
+class TestTableTransferSourceTable(unittest.TestCase):
+	@patch(f"{ORDER}.frappe.db.set_value")
+	def test_order_that_is_not_on_the_source_table_is_rejected(self, mock_set_value, *_):
+		# "A" sits on T9; the request says it is moving from T4 to the free T5.
+		with self.assertRaisesRegex(frappe.ValidationError, "is not on table"):
+			table_transfer("T4", "T5", "A")
+
+		mock_set_value.assert_not_called()
 
 
 @patch(f"{ORDER}.cancel_kot", side_effect=_Stop)

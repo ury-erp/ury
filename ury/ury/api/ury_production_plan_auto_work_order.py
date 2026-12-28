@@ -136,6 +136,7 @@ from frappe.utils import flt
 
 from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry as _wo_make_stock_entry
 
+from ury.ury.api.ury_batch_service import get_produced_batches, validate_batch_config
 from ury.ury.api.ury_work_order_hooks import (
 	apply_ury_required_items,
 	apply_ury_warehouse_policy,
@@ -183,6 +184,12 @@ def execute_department_targets(production_plan, targets):
 	produced_item_codes = set()
 	results = []
 
+	# Fail before any Work Order exists if a batch-tracked target cannot get
+	# its ERPNext Batch at Manufacture submit (track sa-batch-production-release-1).
+	for target in targets:
+		if not target.get("skip_work_order"):
+			validate_batch_config(target["item_code"])
+
 	for target in targets:
 		_ensure_in_house(target)
 		_ensure_dependencies_satisfied(production_plan_doc.name, target, produced_item_codes)
@@ -224,6 +231,11 @@ def execute_department_targets(production_plan, targets):
 				"manufacture_stock_entry": stock_entry_name,
 				"produced_qty": flt(produced_qty),
 				"remaining_qty": flt(qty) - flt(produced_qty),
+				"batches": (
+					[dict(b) for b in get_produced_batches(stock_entry_name, target["item_code"])]
+					if stock_entry_name
+					else []
+				),
 			}
 		)
 		produced_item_codes.add(target["item_code"])

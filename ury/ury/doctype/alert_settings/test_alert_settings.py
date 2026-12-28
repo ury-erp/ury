@@ -127,3 +127,58 @@ class TestAlertControllersConstructBare(FrappeTestCase):
 
 		doc = AlertSettings({"doctype": "Alert Settings", "payment_delay_time": 10})
 		self.assertEqual(doc.payment_delay_time, 10)
+
+
+class TestNotifyRolesPersisted(FrappeTestCase):
+	"""notify_roles is Small Text (one role per line) so Frappe saves it on the child row."""
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		frappe.reload_doc("URY", "doctype", "alert_rule")
+		frappe.reload_doc("URY", "doctype", "alert_settings")
+
+	def _save_rule(self, alert_type, roles_text):
+		settings = frappe.get_single("Alert Settings")
+		settings.set("custom_alerts", [])
+		settings.append(
+			"custom_alerts", {"alert_type": alert_type, "enabled": 1, "notify_roles": roles_text}
+		)
+		settings.save(ignore_permissions=True)
+
+	def test_roles_persist_and_are_returned_as_role_rows(self):
+		self._save_rule("Cancel Delay", "Purchase Manager\nStock Manager")
+		rule = get_alert_rule("Cancel Delay")
+		self.assertEqual(rule["notify_roles"], [{"role": "Purchase Manager"}, {"role": "Stock Manager"}])
+
+	def test_unknown_role_is_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			self._save_rule("Cancel Delay", "Purchase Manager\nZZ No Such Role")
+
+	def test_duplicates_are_removed(self):
+		self._save_rule("Cancel Delay", "Purchase Manager\n\nPurchase Manager\n")
+		rule = get_alert_rule("Cancel Delay")
+		self.assertEqual(rule["notify_roles"], [{"role": "Purchase Manager"}])
+
+	def test_no_roles_gives_empty_list(self):
+		self._save_rule("Cancel Delay", "")
+		self.assertEqual(get_alert_rule("Cancel Delay")["notify_roles"], [])
+
+	def test_product_block_alert_reaches_configured_role_users(self):
+		from ury.ury.doctype.ury_menu.ury_menu import URYMenu
+
+		user = frappe.get_doc(
+			{
+				"doctype": "User",
+				"email": "zz-pre-alert-purchase@example.com",
+				"first_name": "ZZ Pre Alert",
+				"send_welcome_email": 0,
+				"roles": [{"role": "Purchase Manager"}],
+			}
+		).insert(ignore_permissions=True)
+		self._save_rule("Product Block", "Purchase Manager")
+		menu = frappe._dict(name="ZZ Menu", branch=None)
+		with patch("ury.ury.doctype.ury_menu.ury_menu.create_system_notification") as notify:
+			URYMenu._send_product_block_notification(menu, ["ZZ Item"])
+		notified = {call.args[1] for call in notify.call_args_list}
+		self.assertIn(user.name, notified)

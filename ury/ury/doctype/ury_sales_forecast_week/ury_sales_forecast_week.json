@@ -1,0 +1,44 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-14 12:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "weeks_ago",
+  "weight"
+ ],
+ "fields": [
+  {
+   "columns": 2,
+   "description": "Same weekday this many weeks before the plan date (1 = last week).",
+   "fieldname": "weeks_ago",
+   "fieldtype": "Int",
+   "in_list_view": 1,
+   "label": "Weeks Ago",
+   "reqd": 1
+  },
+  {
+   "columns": 2,
+   "description": "Share of the forecast taken from this week. All weights must total 100%.",
+   "fieldname": "weight",
+   "fieldtype": "Percent",
+   "in_list_view": 1,
+   "label": "Weight",
+   "reqd": 1
+  }
+ ],
+ "index_web_pages_for_search": 0,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-14 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "URY",
+ "name": "URY Sales Forecast Week",
+ "owner": "Administrator",
+ "permissions": [],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": []
+}

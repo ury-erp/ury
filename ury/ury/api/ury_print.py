@@ -8,6 +8,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
 from ury.ury.doctype.ury_order.ury_order import _get_table_group, release_tables_without_open_order
 from ury.ury.printing.bill_copies import get_bill_print_copies as _get_bill_print_copies
+from ury.ury.api.realtime import publish_to_branch
 
 no_cache = 1
 
@@ -225,7 +226,7 @@ def print_pos_page(doctype, name, print_format):
         "POS Invoice", name, ["restaurant_table", "branch", "name"]
     )
     print_channel = "{}_{}".format("print", branch)
-    frappe.publish_realtime(print_channel, {"data": data})
+    publish_to_branch(branch, print_channel, {"data": data})
 
     invoice_printed = frappe.db.get_value("POS Invoice", name, "invoice_printed")
 

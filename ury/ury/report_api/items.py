@@ -1,4 +1,5 @@
 import frappe
+from frappe.desk.query_report import get_report_doc
 
 from ury.ury.report_api.utils import (
 	date_list_cte,
@@ -21,7 +22,7 @@ def get_item_wise_sales(start_date, end_date, branch=None, item_group=None, sear
 	alphabetical-by-group ordering, since this is fundamentally a ranking
 	report per the research brief.
 	"""
-	require_manager()
+	get_report_doc("Item Wise Sales")
 	validate_date_range(start_date, end_date)
 
 	page = max(1, int(page))
@@ -115,7 +116,7 @@ def get_item_wise_sales(start_date, end_date, branch=None, item_group=None, sear
 @frappe.whitelist()
 def get_item_groups():
 	"""Item groups for the Item Wise Sales filter dropdown."""
-	require_manager()
+	get_report_doc("Item Wise Sales")
 	return frappe.get_all("Item Group", fields=["name"], order_by="name asc", limit_page_length=0)
 
 

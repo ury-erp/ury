@@ -1,10 +1,10 @@
 import frappe
+from frappe.desk.query_report import get_report_doc
 
 from ury.ury.report_api.utils import (
 	date_list_cte,
 	get_business_day_condition,
 	report_settings_join,
-	require_manager,
 	validate_date_range,
 )
 
@@ -13,7 +13,7 @@ from ury.ury.report_api.utils import (
 def search_employees(query, limit=10):
 	"""Autocomplete search backing Employee Item Wise Sales' employee picker
 	(analogous to customers.search_customers)."""
-	require_manager()
+	get_report_doc("Employee Item Wise Sales")
 
 	if not query or len(query) < 2:
 		return []
@@ -40,7 +40,7 @@ def get_employee_sales(start_date, end_date, branch=None, sort_by="sales_amount"
 	`waiter` is the field on POS Invoice identifying staff (joined to
 	tabUser for full_name), matching the original report exactly.
 	"""
-	require_manager()
+	get_report_doc("Employee Sales")
 	validate_date_range(start_date, end_date)
 	if sort_by not in ("sales_amount", "total_invoices"):
 		sort_by = "sales_amount"
@@ -124,7 +124,7 @@ def get_employee_item_wise_sales(employee, start_date, end_date, branch=None):
 	returned employee_id is what a leaderboard row in get_employee_sales
 	would link out to).
 	"""
-	require_manager()
+	get_report_doc("Employee Item Wise Sales")
 	validate_date_range(start_date, end_date)
 
 	if not employee:

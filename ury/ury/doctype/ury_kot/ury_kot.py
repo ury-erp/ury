@@ -6,6 +6,7 @@ import requests
 import json
 from frappe.model.document import Document
 from rq.timeouts import BaseTimeoutException
+from ury.ury.api.realtime import publish_to_branch
 
 
 class URYKOT(Document):
@@ -173,7 +174,8 @@ class URYKOT(Document):
         cache_key = "{}_{}_last_kot_time".format(currentBranch, production)
         time = frappe.cache().get_value(cache_key)
         kot_channel = "{}_{}_{}".format("kot_update", currentBranch, production)
-        frappe.publish_realtime(
+        publish_to_branch(
+            currentBranch,
             kot_channel,
             {"kot": kotjson, "audio_file": audio_file, "last_kot_time": time},
         )

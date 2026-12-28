@@ -12,6 +12,7 @@ from frappe.tests.utils import FrappeTestCase
 from ury.ury.printing.finalizer import finalize_print_job
 from ury.ury.printing.print_job_monitor import get_print_job, register_print_job
 from ury.ury.printing.state_machine import CANCELED, COMPLETED, FAILED, UNKNOWN
+from ury.ury.api.test_realtime import direct_publish
 
 
 class FakeCache:
@@ -68,6 +69,7 @@ class FakeCache:
         return True
 
 
+@patch("ury.ury.printing.finalizer.publish_to_invoice_branch", new=direct_publish)
 class TestPrintJobFinalizer(FrappeTestCase):
     def setUp(self):
         super().setUp()

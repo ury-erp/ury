@@ -717,6 +717,38 @@ describe("discount type", () => {
     expect(heading.parentElement).toContainElement(amountToggle);
   });
 
+  describe("limits", () => {
+    const applyDiscount = async (type: "percentage" | "amount", value: string) => {
+      mockServerTotals(500);
+      mockUsePOSStore.mockReturnValue({
+        paymentModes: ["Cash"],
+        fetchPaymentModes: vi.fn(),
+        posProfile: { enable_discount: 1, enable_payment_without_printing: 1, max_discount_percentage: 10 },
+      });
+      renderDialog();
+      await waitFor(() => expect(screen.getByPlaceholderText("payment.amount_placeholder")).not.toBeDisabled());
+      if (type === "amount") fireEvent.click(screen.getByRole("button", { name: "payment.discount_type_amount" }));
+      const placeholder = type === "amount" ? "payment.discount_amount_placeholder" : "payment.discount_placeholder";
+      fireEvent.change(screen.getByPlaceholderText(placeholder), { target: { value } });
+      fireEvent.click(screen.getByText("common.apply"));
+    };
+
+    it.each([
+      ["percentage", "15"],
+      ["amount", "60"],
+    ] as const)("refuses a %s of %s above the limit", async (type, value) => {
+      await applyDiscount(type, value);
+      expect(screen.getByText('errors.discount_above_limit: {"limit":"10%"}')).toBeInTheDocument();
+      expect(screen.queryByText(/^-Rs\./)).not.toBeInTheDocument();
+    });
+
+    it("applies a discount within the limit and shows it", async () => {
+      await applyDiscount("percentage", "8");
+      expect(screen.getByText('payment.discount_limit_hint: {"limit":"10%"}')).toBeInTheDocument();
+      expect(await screen.findByText("-Rs. 40.00")).toBeInTheDocument();
+    });
+  });
+
   it("opens in amount mode when reopened with a fixed discount amount", () => {
     renderDialog({ discountAmount: 50 });
 

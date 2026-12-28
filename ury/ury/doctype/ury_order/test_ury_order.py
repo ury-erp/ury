@@ -2017,6 +2017,7 @@ class TestTableTransfer(FrappeTestCase):
         pos_invoice = MagicMock()
         pos_invoice.pos_profile = "Test POS Profile"
         pos_invoice.name = "POS-INV-1"
+        pos_invoice.restaurant_table = "T1"
         pos_invoice.branch = "Test Branch"
 
         pos_profile = _make_pos_profile(role_allowed_for_table_transfer=["URY Manager"])
@@ -2303,6 +2304,9 @@ class _FakeInvoice:
         row = _FakeRow(**row) if isinstance(row, dict) else row
         getattr(self, table).append(row)
         return row
+
+    def precision(self, fieldname):
+        return 2
 
     def set_paid_amount(self):
         pass

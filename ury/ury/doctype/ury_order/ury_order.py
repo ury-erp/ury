@@ -41,10 +41,17 @@ from ury.ury.doctype.alert_settings.alert_settings import get_alert_rule
 from ury.ury.api.ury_kot_notification import create_system_notification, get_users_with_role
 
 from frappe import cache
+from ury.ury.api.realtime import publish_to_branch
+from ury.ury.utils.branch_access import check_permitted_branches
 
 
 class URYOrder(Document):
     pass
+
+def _check_table_access(tables):
+    frappe.has_permission("URY Table", "read", throw=True)
+    check_permitted_branches(frappe.db.get_value("URY Table", table, "branch") for table in tables)
+
 
 @frappe.whitelist()
 def merge_free_tables(table1, table2):
@@ -70,6 +77,8 @@ def merge_tables_batch(anchor_table, tables):
         frappe.throw(
             _("Select at least one table to merge.")
         )
+
+    _check_table_access([anchor_table, *targets])
 
     room = frappe.db.get_value(
         "URY Table",
@@ -488,6 +497,8 @@ def _has_open_pos_invoices_for_cluster(tables):
 
 @frappe.whitelist()
 def unmerge_tables(table):
+
+    _check_table_access([table])
 
     cluster = _get_cluster_table_names(
         table
@@ -1106,6 +1117,28 @@ def price_items_for_invoice(items, price_list, pos_profile, branch, menu):
         )
 
     return priced_items
+
+
+def _keep_quoted_prices(priced_items, previous_items, invoice_items):
+    """Price lines already on the order as they were saved, not as the price
+    list reads now.
+
+    `previous_items` is the aligned snapshot of `invoice_items`, row for row.
+    A line is matched by its line key, then by item, so a line whose key
+    changed (an edited instruction) keeps its price too.
+    """
+    saved = list(zip(previous_items, invoice_items))
+    unmatched = list(priced_items)
+    for fields in (("item_code", "reservation_line_key"), ("item_code",)):
+        for line in list(unmatched):
+            for index, (previous, row) in enumerate(saved):
+                if all(line.get(field) == previous.get(field) for field in fields):
+                    line["rate"] = row.rate
+                    line["price_list_rate"] = row.price_list_rate
+                    line["base_price_list_rate"] = row.base_price_list_rate
+                    del saved[index]
+                    unmatched.remove(line)
+                    break
 
 
 def _has_role(user_roles, role_permitted_rows):
@@ -2244,6 +2277,7 @@ def _sync_order(
         return {"status": "Failure"}
 
     order_type_change = _resolve_order_type_change(invoice, order_type, posprofile)
+    previous_order_type = previous_customer = None  # stays unset when the order type changes
     if order_type_change:
         # Load by name without the table lookup: the price list then comes from
         # the new order type's menu, and a requested Dine In table (not the
@@ -2252,6 +2286,7 @@ def _sync_order(
         table = _apply_order_type_change(invoice, order_type_change, table)
     else:
         invoice = get_order_invoice(table, invoice,order_type)
+        previous_order_type, previous_customer = invoice.order_type, invoice.customer
 
     if invoice.name and not frappe.has_permission("POS Invoice", "write", doc=invoice):
         frappe.throw(_("Not permitted to modify this order"), frappe.PermissionError)
@@ -2549,6 +2584,11 @@ def _sync_order(
     menu = _resolve_menu_for_sync(invoice.branch, table=table or invoice.restaurant_table, room=opening_room or room, order_type=effective_order_type) or frappe.db.get_value("URY Menu", {"branch": invoice.branch}, "name")
 
     priced_items = price_items_for_invoice(items, price_list, pos_profile, invoice.branch, menu)
+    # A new order type, or another aggregator, means another price list.
+    if invoice.order_type == previous_order_type and (
+        invoice.order_type != "Aggregators" or invoice.customer == previous_customer
+    ):
+        _keep_quoted_prices(priced_items, past_item, invoice.items)
 
     _sync_order_company = invoice.company or getattr(posprofile, "company", None) or frappe.db.get_value("Branch", invoice.branch, "company")
     if get_branch_stock_policy(branch=invoice.branch, company=_sync_order_company).reservation_control_enabled:
@@ -2731,6 +2771,13 @@ def table_transfer(table, newTable, invoice):
         frappe.throw(
             _("You are not permitted to transfer tables."),
             frappe.PermissionError,
+        )
+
+    # A stale screen can still show an order on a table it has already left;
+    # moving it "from" there would leave its real table stuck as occupied.
+    if pos_invoice.restaurant_table != table:
+        frappe.throw(
+            _("Order {0} is not on table {1}. Refresh and try again.").format(pos_invoice.name, table)
         )
 
     merge_members, _table_map = _get_merge_cluster(table)
@@ -3191,15 +3238,76 @@ def _check_discount_allowed(pos_prof):
         frappe.throw(_("Not permitted to apply discounts"), frappe.PermissionError)
 
 
+def _check_discount_limit(pos_prof, discount_percentage):
+    """POS Profile Max Discount %; 0 means no limit."""
+    max_percentage = flt(pos_prof.get("custom_max_discount_percentage"))
+    if max_percentage and flt(discount_percentage, 2) > max_percentage:
+        frappe.throw(_("Discount is above the limit of {0}%").format(max_percentage))
+
+
 def _payable_total(invoice):
     """The amount the guest owes. `rounded_total` is 0 when rounding is disabled."""
     return flt(invoice.rounded_total) or flt(invoice.grand_total)
+
+
+def _set_merged_percentage_discount(invoice, target, percentage):
+    """Put a percentage of both merged bills on the printed bill as one amount.
+
+    The POS shows the percentage of the combined total. ERPNext applies a
+    percentage to a single document, so the other bill would stay undiscounted.
+    """
+    invoice.additional_discount_percentage = 0
+    invoice.discount_amount = 0
+    invoice.apply_discount_on = "Grand Total"
+    invoice.calculate_taxes_and_totals()
+
+    bill_total = flt(invoice.grand_total)
+    combined_total = _payable_total(invoice) + _payable_total(target)
+    discount = flt(combined_total * percentage / 100, invoice.precision("discount_amount"))
+    if discount > bill_total:
+        frappe.throw(
+            _("Discount {0} is more than the total {1} of bill {2}. Unmerge the bills and discount each one.").format(
+                discount, bill_total, invoice.name
+            ),
+            title=_("Discount Exceeds Bill Total"),
+        )
+    invoice.discount_amount = discount
+
+
+def _split_merged_payments(invoice, target, payments):
+    """Pay the other bill exactly and leave the rest on the printed bill.
+
+    The printed bill then carries the change or the shortfall, like an unmerged
+    bill. Non-cash payments go to the other bill first, because change is given
+    from the cash on the printed bill.
+    """
+    rows = [(d["mode_of_payment"], flt(d["amount"])) for d in payments]
+    rows.sort(key=lambda row: frappe.get_cached_value("Mode of Payment", row[0], "type") == "Cash")
+
+    target_due = _payable_total(target)
+    target.set("payments", [])
+    remaining = {}
+    for mode, amount in rows:
+        given = flt(min(amount, target_due), target.precision("grand_total"))
+        if given > 0:
+            target.append("payments", dict(mode_of_payment=mode, amount=given))
+            target_due -= given
+        remaining[mode] = flt(remaining.get(mode, 0) + amount - given, invoice.precision("grand_total"))
+
+    for mode in dict.fromkeys(d["mode_of_payment"] for d in payments):
+        if remaining[mode] > 0:
+            invoice.append("payments", dict(mode_of_payment=mode, amount=remaining[mode]))
+
+    if not invoice.payments and payments:
+        # ERPNext needs a payment row even when nothing is left for this bill.
+        invoice.append("payments", dict(mode_of_payment=payments[0]["mode_of_payment"], amount=0))
 
 
 def _prepare_invoice_for_payment(pos_profile, additionalDiscount=None, table=None, invoice=None, discountType=None):
     """Load the bill and calculate it with the discount, without saving it.
 
     Used to show the total and to save the payment, so both are always the same.
+    Returns the bill and the bill it is merged with, if any.
     """
     discount_type = (discountType or "percentage").strip().lower()
     additionalDiscount = _validate_additional_discount(additionalDiscount, pos_profile, discount_type)
@@ -3212,7 +3320,18 @@ def _prepare_invoice_for_payment(pos_profile, additionalDiscount=None, table=Non
     pos_prof = frappe.get_cached_doc("POS Profile", pos_profile)
     invoice.company = pos_prof.company
     invoice.currency = pos_prof.currency
-    
+
+    target = None
+    if invoice.custom_merged_pos_invoice:
+        target = frappe.get_doc("POS Invoice", invoice.custom_merged_pos_invoice)
+        target.calculate_taxes_and_totals()
+
+    # A discount already on the bill is not checked again: it may come from a Pricing Rule
+    saved_discount = invoice.get(
+        "discount_amount" if discount_type == "amount" else "additional_discount_percentage"
+    )
+    is_new_discount = additionalDiscount and flt(additionalDiscount) != flt(saved_discount)
+
     if additionalDiscount and discount_type == "amount":
         _check_discount_allowed(pos_prof)
         # Fixed-amount invoice discount: a standard ERPNext discount_amount,
@@ -3231,34 +3350,38 @@ def _prepare_invoice_for_payment(pos_profile, additionalDiscount=None, table=Non
                 )
             )
         invoice.discount_amount = flt(additionalDiscount)
+        discount_percentage = flt(additionalDiscount) * 100 / discount_base
     elif additionalDiscount:
         discount_val = frappe.utils.flt(additionalDiscount)
         if discount_val < 0 or discount_val > 100:
             frappe.throw(_("Discount percentage must be between 0 and 100"))
         _check_discount_allowed(pos_prof)
-        invoice.additional_discount_percentage = discount_val
-        if discountType:
-            # New POS clients: a percentage replaces any earlier amount discount.
-            invoice.discount_amount = 0
+        if target:
+            _set_merged_percentage_discount(invoice, target, discount_val)
+        else:
+            invoice.additional_discount_percentage = discount_val
+            if discountType:
+                # New POS clients: a percentage replaces any earlier amount discount.
+                invoice.discount_amount = 0
+        discount_percentage = discount_val
     else:
         invoice.additional_discount_percentage = 0
         if discountType:
             # New POS clients send discountType; no discount clears an earlier amount.
             invoice.discount_amount = 0
 
+    if is_new_discount:
+        _check_discount_limit(pos_prof, discount_percentage)
+
     invoice.calculate_taxes_and_totals()
-    return invoice
+    return invoice, target
 
 
 @frappe.whitelist(methods=["GET"])
 def get_payment_totals(pos_profile, invoice, additionalDiscount=None, table=None, discountType=None):
     """Totals `make_invoice` will save for this bill and discount, for the payment screen."""
-    bill = _prepare_invoice_for_payment(pos_profile, additionalDiscount, table, invoice, discountType)
-    bills = [bill]
-    if bill.custom_merged_pos_invoice:
-        other_bill = frappe.get_doc("POS Invoice", bill.custom_merged_pos_invoice)
-        other_bill.calculate_taxes_and_totals()
-        bills.append(other_bill)
+    bill, other_bill = _prepare_invoice_for_payment(pos_profile, additionalDiscount, table, invoice, discountType)
+    bills = [bill, other_bill] if other_bill else [bill]
 
     discount = flt(bill.discount_amount)
     grand_total = sum(flt(row.grand_total) for row in bills)
@@ -3274,37 +3397,16 @@ def get_payment_totals(pos_profile, invoice, additionalDiscount=None, table=None
 @frappe.whitelist()
 def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1, discountType=None):
     submit_invoice = frappe.utils.cint(submit_invoice) if submit_invoice is not None else 1
-    invoice = _prepare_invoice_for_payment(pos_profile, additionalDiscount, table, invoice, discountType)
+    invoice, target = _prepare_invoice_for_payment(pos_profile, additionalDiscount, table, invoice, discountType)
     invoice.customer = customer
     closing_user = _get_closing_user(frappe.get_cached_doc("POS Profile", pos_profile))
 
     invoice.set("payments", [])
 
-    if invoice.custom_merged_pos_invoice:
-        target = frappe.get_doc("POS Invoice", invoice.custom_merged_pos_invoice)
-        target.calculate_taxes_and_totals()
-        
-        doc_req = invoice.rounded_total
-        target_req = target.rounded_total
-        
-        target.set("payments", [])
-        
-        for d in payments:
-            amt = float(d["amount"])
-            mode = d["mode_of_payment"]
-            
-            if doc_req > 0:
-                give = min(amt, doc_req)
-                invoice.append("payments", dict(mode_of_payment=mode, amount=give))
-                amt -= give
-                doc_req -= give
-                
-            if target_req > 0 and amt > 0:
-                give = min(amt, target_req)
-                target.append("payments", dict(mode_of_payment=mode, amount=give))
-                amt -= give
-                target_req -= give
-                
+    if target:
+        _split_merged_payments(invoice, target, payments)
+        # The other bill shows this bill's total, which a discount may have changed.
+        target.custom_merged_total = _payable_total(invoice)
         target.flags.ignore_payment_sync = True
         
         _set_closing_owner(target, closing_user)
@@ -3453,4 +3555,4 @@ def change_table_in_kot(invoice, new_table, branch):
         frappe.db.set_value("URY KOT", kot.name, "restaurant_table", new_table)
         production = frappe.db.get_value("URY KOT", kot.name, "production")
         kot_channel = "{}_{}_{}".format("kot_update", branch, production)
-        frappe.publish_realtime(kot_channel)
+        publish_to_branch(branch, kot_channel)

@@ -68,6 +68,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
   const [totals, setTotals] = useState<PaymentTotals | null>(null);
   const [isLoadingTotals, setIsLoadingTotals] = useState(true);
   const [paymentInputs, setPaymentInputs] = useState<{ [mode: string]: string }>({});
+  const maxDiscountPercentage = Number(storePosProfile?.max_discount_percentage) || 0;
 
   useEffect(() => {
     fetchPaymentModes();
@@ -119,6 +120,12 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
     }
     if (discountType === 'amount' && totals && value > totals.subtotal) {
       setError(t('errors.discount_amount_exceeds_total'));
+      return;
+    }
+    // Before the totals load an amount cannot be compared; the server checks the limit as well
+    const percentage = discountType === 'percentage' ? value : (value * 100) / (totals?.subtotal || Infinity);
+    if (maxDiscountPercentage && percentage > maxDiscountPercentage + 0.005) {
+      setError(t('errors.discount_above_limit', { limit: `${maxDiscountPercentage}%` }));
       return;
     }
     setAppliedDiscountValue(value);
@@ -332,6 +339,11 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                   {t('common.apply')}
                 </Button>
               </div>
+              {maxDiscountPercentage > 0 && (
+                <p className="text-sm text-muted-foreground">
+                  {t('payment.discount_limit_hint', { limit: `${maxDiscountPercentage}%` })}
+                </p>
+              )}
             </div>
           )}
 

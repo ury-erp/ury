@@ -29,6 +29,8 @@ export interface CheckoutScreenProps {
   billRequested: boolean
   /** Result of a created payment request, if any (paymentRequest). */
   paymentRequest: PaymentRequestResult | null
+  /** Why the last order attempt failed, if it did. */
+  error?: string | null
   /** Places the order — mirrors useOrderingSession's submitCart. */
   onSubmitCart: () => void
   /** Starts online payment — mirrors useOrderingSession's payOnline. */
@@ -56,6 +58,7 @@ function CheckoutScreen({
   payingOnline,
   billRequested,
   paymentRequest,
+  error,
   onSubmitCart,
   onPayOnline,
   onRequestBill,
@@ -143,6 +146,10 @@ function CheckoutScreen({
             </p>
           )}
         </section>
+      )}
+
+      {error && (
+        <div className="mt-4 rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>
       )}
 
       <div className="mt-4">
