@@ -301,9 +301,10 @@ def _submit_stock_entry(*, company, stock_entry_type, items, config_name, idempo
 	return doc.name, False
 
 
-def _load_and_validate_config(config_name, expected_sourcing_mode, actor):
-	actor = actor or frappe.session.user
-	_authorize_batch_action(actor, config_name)
+def _load_and_validate_config(config_name, expected_sourcing_mode):
+	# Always the signed-in user: both callers are whitelisted, so a user name
+	# passed in by the request cannot be trusted for the permission check.
+	_authorize_batch_action(frappe.session.user, config_name)
 
 	config_row = _lock_config(config_name)
 
@@ -330,11 +331,11 @@ def _load_and_validate_config(config_name, expected_sourcing_mode, actor):
 			),
 		)
 
-	return config_row, actor
+	return config_row
 
 
 @frappe.whitelist()
-def start_batch(production_configuration, qty, idempotency_key=None, actor=None):
+def start_batch(production_configuration, qty, idempotency_key=None):
 	"""IN_HOUSE path: post a real BOM-based Manufacture Stock Entry, backed by
 	a real, submitted ERPNext Work Order.
 
@@ -362,7 +363,7 @@ def start_batch(production_configuration, qty, idempotency_key=None, actor=None)
 	if qty <= 0:
 		raise BatchManufactureError("INVALID_QTY", _("Quantity must be greater than zero"))
 
-	config_row, actor = _load_and_validate_config(production_configuration, IN_HOUSE, actor)
+	config_row = _load_and_validate_config(production_configuration, IN_HOUSE)
 
 	item_code = config_row["item"]
 	# Batch-tracked items get their ERPNext Batch from the Manufacture entry's
@@ -426,7 +427,7 @@ def start_batch(production_configuration, qty, idempotency_key=None, actor=None)
 
 
 @frappe.whitelist()
-def receive_batch(production_configuration, qty, idempotency_key=None, actor=None):
+def receive_batch(production_configuration, qty, idempotency_key=None):
 	"""EXTERNAL_RECEIPT path: post a plain Material Receipt Stock Entry.
 
 	No BOM, no component consumption -- the finished item is received
@@ -438,7 +439,7 @@ def receive_batch(production_configuration, qty, idempotency_key=None, actor=Non
 	if qty <= 0:
 		raise BatchManufactureError("INVALID_QTY", _("Quantity must be greater than zero"))
 
-	config_row, actor = _load_and_validate_config(production_configuration, EXTERNAL_RECEIPT, actor)
+	config_row = _load_and_validate_config(production_configuration, EXTERNAL_RECEIPT)
 
 	item_code = config_row["item"]
 	validate_batch_config(item_code)

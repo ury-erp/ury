@@ -124,27 +124,27 @@ class TestLoadAndValidateConfig(FrappeTestCase):
 		row = _config_row(active=0)
 		with patch(f"{MODULE}.frappe.db.sql", side_effect=_sql_lock(row)):
 			with self.assertRaises(BatchManufactureError) as ctx:
-				_load_and_validate_config("UIPC-1", "IN_HOUSE", "chef@example.com")
+				_load_and_validate_config("UIPC-1", "IN_HOUSE")
 		self.assertEqual(ctx.exception.reason_code, "CONFIGURATION_INACTIVE")
 
 	def test_rejects_non_pre_produced_policy(self):
 		row = _config_row(production_policy="MADE_TO_ORDER")
 		with patch(f"{MODULE}.frappe.db.sql", side_effect=_sql_lock(row)):
 			with self.assertRaises(BatchManufactureError) as ctx:
-				_load_and_validate_config("UIPC-1", "IN_HOUSE", "chef@example.com")
+				_load_and_validate_config("UIPC-1", "IN_HOUSE")
 		self.assertEqual(ctx.exception.reason_code, "NOT_PRE_PRODUCED")
 
 	def test_rejects_sourcing_mode_mismatch(self):
 		row = _config_row(sourcing_mode="EXTERNAL_RECEIPT")
 		with patch(f"{MODULE}.frappe.db.sql", side_effect=_sql_lock(row)):
 			with self.assertRaises(BatchManufactureError) as ctx:
-				_load_and_validate_config("UIPC-1", "IN_HOUSE", "chef@example.com")
+				_load_and_validate_config("UIPC-1", "IN_HOUSE")
 		self.assertEqual(ctx.exception.reason_code, "SOURCING_MODE_MISMATCH")
 
 	def test_raises_when_configuration_missing(self):
 		with patch(f"{MODULE}.frappe.db.sql", return_value=[]):
 			with self.assertRaises(BatchManufactureError) as ctx:
-				_load_and_validate_config("UIPC-MISSING", "IN_HOUSE", "chef@example.com")
+				_load_and_validate_config("UIPC-MISSING", "IN_HOUSE")
 		self.assertEqual(ctx.exception.reason_code, "CONFIGURATION_NOT_FOUND")
 
 
@@ -210,7 +210,7 @@ class TestStartBatch(FrappeTestCase):
 
 	def test_rejects_zero_or_negative_qty(self):
 		with self.assertRaises(BatchManufactureError) as ctx:
-			start_batch("UIPC-1", 0, actor="chef@example.com")
+			start_batch("UIPC-1", 0)
 		self.assertEqual(ctx.exception.reason_code, "INVALID_QTY")
 
 	def test_start_batch_creates_submitted_work_order_and_linked_stock_entry(self):
@@ -262,7 +262,7 @@ class TestStartBatch(FrappeTestCase):
 		) as mock_mutation:
 			mock_mutation.return_value.__enter__ = MagicMock()
 			mock_mutation.return_value.__exit__ = MagicMock(return_value=False)
-			result = start_batch("UIPC-1", 2, idempotency_key="KEY-1", actor="chef@example.com")
+			result = start_batch("UIPC-1", 2, idempotency_key="KEY-1")
 
 		# A real Work Order was created for the resolved BOM/item/qty and submitted.
 		wo_payload = captured["work_order_payload"]
@@ -316,7 +316,7 @@ class TestStartBatch(FrappeTestCase):
 		), patch(f"{MODULE}._resolve_active_bom", return_value="BOM-BIRYANI-001"), patch(
 			f"{MODULE}.frappe.get_doc"
 		) as get_doc, patch(f"{MODULE}._wo_make_stock_entry") as mock_make_se:
-			result = start_batch("UIPC-1", 2, idempotency_key="KEY-1", actor="chef@example.com")
+			result = start_batch("UIPC-1", 2, idempotency_key="KEY-1")
 
 		get_doc.assert_not_called()
 		mock_make_se.assert_not_called()
@@ -327,8 +327,19 @@ class TestStartBatch(FrappeTestCase):
 		row = _config_row(sourcing_mode="EXTERNAL_RECEIPT")
 		with patch(f"{MODULE}.frappe.db.sql", side_effect=_sql_lock(row)):
 			with self.assertRaises(BatchManufactureError) as ctx:
-				start_batch("UIPC-1", 1, actor="chef@example.com")
+				start_batch("UIPC-1", 1)
 		self.assertEqual(ctx.exception.reason_code, "SOURCING_MODE_MISMATCH")
+
+
+class TestCallerCannotChooseTheActor(FrappeTestCase):
+	"""The permission check uses the signed-in user, whatever the request says."""
+
+	def test_actor_sent_with_the_request_is_ignored(self):
+		for method in (start_batch, receive_batch):
+			with self.subTest(method=method.__name__), patch(
+				f"{MODULE}.frappe.get_roles", side_effect=lambda user: []
+			), self.set_user("Guest"), self.assertRaises(frappe.PermissionError):
+				frappe.call(method, production_configuration="UIPC-1", qty=1, actor="Administrator")
 
 
 class TestReceiveBatch(FrappeTestCase):
@@ -344,7 +355,7 @@ class TestReceiveBatch(FrappeTestCase):
 		row = _config_row(sourcing_mode="IN_HOUSE")
 		with patch(f"{MODULE}.frappe.db.sql", side_effect=_sql_lock(row)):
 			with self.assertRaises(BatchManufactureError) as ctx:
-				receive_batch("UIPC-1", 1, actor="chef@example.com")
+				receive_batch("UIPC-1", 1)
 		self.assertEqual(ctx.exception.reason_code, "SOURCING_MODE_MISMATCH")
 
 	def test_rejects_missing_external_receiving_warehouse(self):
@@ -353,7 +364,7 @@ class TestReceiveBatch(FrappeTestCase):
 			f"{MODULE}.frappe.db.get_value", return_value="Company A"
 		):
 			with self.assertRaises(BatchManufactureError) as ctx:
-				receive_batch("UIPC-1", 1, actor="chef@example.com")
+				receive_batch("UIPC-1", 1)
 		self.assertEqual(ctx.exception.reason_code, "EXTERNAL_RECEIVING_WAREHOUSE_NOT_CONFIGURED")
 
 	def test_receive_batch_posts_material_receipt_with_no_components(self):
@@ -371,7 +382,7 @@ class TestReceiveBatch(FrappeTestCase):
 		) as mock_mutation:
 			mock_mutation.return_value.__enter__ = MagicMock()
 			mock_mutation.return_value.__exit__ = MagicMock(return_value=False)
-			result = receive_batch("UIPC-1", 10, idempotency_key="KEY-3", actor="chef@example.com")
+			result = receive_batch("UIPC-1", 10, idempotency_key="KEY-3")
 
 		self.assertEqual(captured["doc"]["stock_entry_type"], "Material Receipt")
 		self.assertEqual(captured["doc"]["items"], [{"item_code": "BIRYANI-1", "qty": 10, "t_warehouse": "External WH"}])

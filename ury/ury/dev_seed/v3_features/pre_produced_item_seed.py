@@ -241,7 +241,6 @@ def _ensure_batch_manufactured():
         production_configuration=CONFIG_NAME,
         qty=BATCH_QTY,
         idempotency_key="SEED-PRE-PRODUCED-BATCH-1",
-        actor="Administrator",
     )
     print(f"  + start_batch posted {result.get('stock_entry')}: {BATCH_QTY} {FG_ITEM} into {result.get('target_warehouse')}.")
 
