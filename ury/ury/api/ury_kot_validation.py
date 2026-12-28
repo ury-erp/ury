@@ -5,6 +5,7 @@ from frappe import _
 from frappe.utils import get_datetime, datetime
 from ury.ury_pos.api import getBranch
 from ury.ury.api.realtime import publish_to_branch
+from ury.ury.api.ury_kot_routing import resolve_production_units
 
 
 SUPERVISOR_ROLES = {"URY Manager", "System Manager"}
@@ -20,7 +21,14 @@ def kotValidationThread():
 
     # Process each invoice
     for invoice in invoice_list:
-        process_invoice(invoice)
+        try:
+            process_invoice(invoice)
+        except Exception:
+            # One bad bill must not leave the others without a KOT.
+            frappe.log_error(
+                title="KOT Validation Failed: {0}".format(invoice.name),
+                message=frappe.get_traceback(),
+            )
 
 
 # Function to fetch unprocessed invoices within a time range
@@ -39,66 +47,52 @@ def get_unprocessed_invoices(start_time, end_time):
 
 # Function to process an invoice
 def process_invoice(invoice):
-    posInvoice = frappe.get_doc("POS Invoice", invoice)
-    waiter = posInvoice.waiter
+    posInvoice = frappe.get_doc("POS Invoice", invoice.name)
+    if not needs_fallback_kot(posInvoice):
+        return
+
     pos_profile = frappe.get_doc("POS Profile", posInvoice.pos_profile)
+    kot_naming_series = pos_profile.custom_kot_naming_series
+    if not kot_naming_series:
+        # A profile without a KOT series does not use kitchen tickets.
+        return
 
-    # Determine the owner based on the restaurant table
-    owner = waiter if not invoice.restaurant_table else waiter
-
-    kot_naming_series = pos_profile.kot_naming_series
-    kot_list = frappe.get_list(
-        "URY KOT",
-        filters={"creation": (">", posInvoice.creation), "invoice": posInvoice.name},
-    )
-
-    # If no KOT exists for the invoice, process it
-    if not kot_list:
-        production_items = []
-        productionDoc = None
-
-        # Fetch production units for the branch
-        productions = get_productions_for_branch(posInvoice.branch)
-
-        for p in productions:
-            productionDoc = frappe.get_doc("URY Production Unit", p.name)
-            productionItemGroups = [
-                item_group.item_group for item_group in productionDoc.item_groups
-            ]
-            p_flag = 0
-
-            # Check if items in the invoice belong to production groups
-            for i in posInvoice.items:
-                item = frappe.get_doc("Item", i.item_code)
-                if item.item_group in productionItemGroups:
-                    p_flag = 1
-                    production_items.append(i)
-
-            if p_flag == 1:
-                try:
-                    create_kot(
-                        invoice,
-                        pos_profile,
-                        kot_naming_series,
-                        production_items,
-                        owner,
-                        p.name,
-                    )
-                except Exception:
-                    # Guard each production unit independently so one
-                    # raising invoice/production doesn't abort the rest of
-                    # this scheduler tick's invoice list.
-                    frappe.log_error(
-                        title="KOT Validation Create KOT Failed",
-                        message=frappe.get_traceback(),
-                    )
+    owner = posInvoice.waiter or posInvoice.owner
+    for production, items in get_items_by_production(posInvoice, pos_profile).items():
+        savepoint = "ury_kot_validation_production"
+        frappe.db.savepoint(savepoint)
+        try:
+            create_kot(invoice.name, pos_profile, kot_naming_series, items, owner, production)
+        except Exception:
+            # One failing production unit must not stop the others. Undo it
+            # fully: a half-made KOT would count as "has a KOT" on the next run.
+            message = frappe.get_traceback()
+            frappe.db.rollback(save_point=savepoint)
+            frappe.log_error(title="KOT Validation Create KOT Failed", message=message)
 
 
-# Function to fetch production units for a branch
-def get_productions_for_branch(branch):
-    return frappe.get_all(
-        "URY Production Unit", filters={"branch": branch}, fields=["name", "item_groups"]
-    )
+def needs_fallback_kot(posInvoice):
+    """True for a new bill that never reached the kitchen.
+
+    Split and amended bills have no KOT of their own because their food was
+    sent under the bill they came from; a return has no food to cook.
+    """
+    if not posInvoice.pos_profile or posInvoice.is_return:
+        return False
+    if posInvoice.custom_split_from or posInvoice.amended_from:
+        return False
+    return not frappe.db.exists("URY KOT", {"invoice": posInvoice.name})
+
+
+def get_items_by_production(posInvoice, pos_profile):
+    """Each production unit's own items, routed like a normal order's KOTs."""
+    items_by_production = {}
+    for item in posInvoice.items:
+        for production in resolve_production_units(
+            item_code=item.item_code, branch=pos_profile.branch, company=posInvoice.company
+        ):
+            items_by_production.setdefault(production, []).append(item)
+    return items_by_production
 
 
 # Function to create a KOT

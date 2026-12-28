@@ -39,3 +39,20 @@ class TestCancelKotWithoutKot(FrappeTestCase):
 		cancel_kot("POS-INV-WITH-KOT")
 
 		mock_process.assert_called_once()
+
+	@patch(f"{ORDER}.process_items_for_cancel_kot")
+	@patch(f"{ORDER}.frappe.get_doc")
+	@patch(f"{ORDER}.frappe.db.get_list")
+	@patch(f"{ORDER}.frappe.db.exists", return_value="KOT-0001")
+	def test_the_schedulers_fallback_kot_is_cancelled_too(self, mock_exists, mock_get_list, mock_get_doc, _process):
+		doc = MagicMock()
+		doc.items = []
+		doc.custom_kot_naming_series = "KOT-"
+		mock_get_doc.return_value = doc
+		mock_get_list.return_value = [MagicMock()]
+
+		cancel_kot("POS-INV-WITH-KOT")
+
+		self.assertIn("Duplicate", mock_exists.call_args.args[1]["type"][1])
+		self.assertIn("Duplicate", mock_get_list.call_args.kwargs["filters"]["type"][1])
+		self.assertEqual(doc.docstatus, 2)
