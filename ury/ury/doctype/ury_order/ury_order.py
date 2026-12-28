@@ -1225,6 +1225,33 @@ def _reduces_sent_items(previous_items, items):
     return any(requested_qty[item] < qty for item, qty in previous_qty.items())
 
 
+def _changes_order_details(invoice, customer, no_of_pax, comments):
+    """Whether saving would replace the customer, guest count or note of an order that has items.
+
+    `None` means the client did not send the value, so nothing is replaced by it.
+    """
+    if not (invoice.name and invoice.items):
+        return False
+    return bool(
+        (customer and customer != invoice.customer)
+        or (no_of_pax is not None and cint(no_of_pax) != cint(invoice.no_of_pax))
+        or (comments is not None and comments != (invoice.custom_comments or ""))
+    )
+
+
+def _drops_saved_notes(previous_items, items):
+    """Whether a note saved on an item of the order is missing from `items`."""
+    sent_notes = {(row.get("item"), _client_comment(row)) for row in items}
+    return any(
+        _saved_comment(row) and (row["item_code"], _saved_comment(row)) not in sent_notes
+        for row in previous_items
+    )
+
+
+def _throw_order_needs_reload(message):
+    frappe.throw(message, title=_("Order Needs Reload"))
+
+
 def _can_remove_sent_items(pos_profile, invoice=None, pos_profile_name=None):
     """Whether the acting user may reduce or remove an already-sent line.
 
@@ -2465,6 +2492,11 @@ def _sync_order(
             )
             return {"status": "Failure"}
 
+        if _changes_order_details(invoice, customer, no_of_pax, comments):
+            _throw_order_needs_reload(
+                _("The customer, guest count or note of this order would be replaced, but it may have changed on another screen. Please reload the page and open the order again.")
+            )
+
     # New order with no customer from the client (older cached client, offline
     # replay, legacy POS, kiosk): fall back to the POS Profile's configured
     # default for this order type. Never overrides a customer the client sent,
@@ -2602,10 +2634,14 @@ def _sync_order(
         # Without the time the client last saw the order, a missing item may be
         # one that another screen added since, not one this user removed.
         if not version_checked:
-            frappe.throw(
-                _("Items on this order would be removed, but it may have changed on another screen. Please reload the page and open the order again."),
-                title=_("Order Needs Reload"),
+            _throw_order_needs_reload(
+                _("Items on this order would be removed, but it may have changed on another screen. Please reload the page and open the order again.")
             )
+
+    if not version_checked and _drops_saved_notes(past_item, items):
+        _throw_order_needs_reload(
+            _("An item note on this order would be removed, but it may have changed on another screen. Please reload the page and open the order again.")
+        )
 
     # Reject newly-added lines that are disabled or off the active menu
     # before pricing runs; historic lines already on the invoice are exempt
