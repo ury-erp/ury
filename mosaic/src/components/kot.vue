@@ -63,20 +63,12 @@
               style="background: var(--panel)"
             >
               <button
-                @click="
-                  kot.type === 'Cancelled' || kot.type === 'Partially cancelled'
-                    ? confirmOrder(kot)
-                    : serveOrder(kot)
-                "
+                @click="serveOrder(kot)"
                 :class="[{ hidden: !kot.isRotated }]"
                 class="py-2 px-6 rounded-md transition duration-300 ease-in-out"
                 style="background: var(--ac); color: #fff; font-family: var(--s); font-size: 12.5px; font-weight: 550"
               >
-                {{
-                  kot.type === "Cancelled" || kot.type === "Partially cancelled"
-                    ? __("Confirm")
-                    : __("Serve")
-                }}
+                {{ __("Serve") }}
               </button>
             </div>
 
@@ -199,21 +191,56 @@
                       class="ms-2 mt-1 flex gap-2"
                       @click.stop
                     >
-                      <span class="text-sm font-medium" style="color: var(--t2)">{{ __("Disposition:") }}</span>
-                      <button
-                        @click="resolveDisposition(kot, kotitem, 'return_to_stock')"
-                        class="px-2 py-1 rounded text-xs font-semibold"
-                        style="background: var(--gr); color: #fff"
+                      <span
+                        v-if="!can_clear_cancelled"
+                        data-testid="manager-note"
+                        class="text-sm font-medium"
+                        style="color: var(--t2)"
+                        >{{ __("A manager must clear this") }}</span
                       >
-                        {{ __("Return to Stock") }}
-                      </button>
-                      <button
-                        @click="resolveDisposition(kot, kotitem, 'waste')"
-                        class="px-2 py-1 rounded text-xs font-semibold"
-                        style="background: var(--rd); color: #fff"
-                      >
-                        {{ __("Mark as Wasted") }}
-                      </button>
+                      <template v-else-if="kotitem.askDisposition">
+                        <span
+                          data-testid="disposition-question"
+                          class="text-sm font-medium"
+                          style="color: var(--t1)"
+                          >{{ dispositionQuestion(kotitem) }}</span
+                        >
+                        <button
+                          data-testid="disposition-yes"
+                          :disabled="kotitem.savingDisposition"
+                          @click="resolveDisposition(kot, kotitem)"
+                          class="px-3 py-1 rounded text-xs font-semibold"
+                          style="background: var(--ac); color: #fff"
+                        >
+                          {{ __("Yes") }}
+                        </button>
+                        <button
+                          data-testid="disposition-no"
+                          :disabled="kotitem.savingDisposition"
+                          @click="askDisposition(kotitem, null)"
+                          class="px-3 py-1 rounded border text-xs font-semibold"
+                          style="border-color: var(--hair2); color: var(--t1)"
+                        >
+                          {{ __("No") }}
+                        </button>
+                      </template>
+                      <template v-else>
+                        <span class="text-sm font-medium" style="color: var(--t2)">{{ __("Disposition:") }}</span>
+                        <button
+                          @click="askDisposition(kotitem, 'return_to_stock')"
+                          class="px-2 py-1 rounded text-xs font-semibold"
+                          style="background: var(--gr); color: #fff"
+                        >
+                          {{ __("Return to Stock") }}
+                        </button>
+                        <button
+                          @click="askDisposition(kotitem, 'waste')"
+                          class="px-2 py-1 rounded text-xs font-semibold"
+                          style="background: var(--rd); color: #fff"
+                        >
+                          {{ __("Mark as Wasted") }}
+                        </button>
+                      </template>
                     </div>
                     <div
                       v-else-if="kotitem.disposition && kotitem.disposition !== 'Pending'"
@@ -370,6 +397,7 @@ export default {
       isOnline: navigator.onLine,
       statusMessage: "",
       daily_order_number:0,
+      can_clear_cancelled: false,
       loadingKots: true,
       kotErrorAlert: null,
       showKotErrorAlert: false
@@ -408,6 +436,7 @@ export default {
               this.kot_alert_time = result.message.kot_alert_time;
               this.audio_alert = result.message.audio_alert;
               this.daily_order_number = result.message.daily_order_number;
+              this.can_clear_cancelled = Boolean(result.message.can_clear_cancelled);
               this.kot_channel = `kot_update_${this.branch}_${this.production}`;
               this.kot_error_channel = `kot_error_${this.branch}_${this.production}`;
               this.kot = result.message.KOT;
@@ -435,26 +464,14 @@ export default {
       const s = ITEM_STATUS[state || "QUEUED"] || ITEM_STATUS.QUEUED;
       return { background: s.bg, color: s.fg, border: `1px solid ${s.bd}` };
     },
+    isCancelTicket(kot) {
+      return kot.type === "Cancelled" || kot.type === "Partially cancelled";
+    },
     rotateCard(kot) {
+      // A cancel ticket cannot be served; its item buttons clear it.
+      if (this.isCancelTicket(kot)) return;
       this.masonryLoading();
       kot.isRotated = !kot.isRotated;
-    },
-    confirmOrder(kot) {
-      const now = new Date();
-      this.currentTime = now.toLocaleTimeString();
-      this.call
-        .post("ury.ury.api.ury_kot_display.confirm_cancel_kot", {
-          name: kot.name,
-        })
-        .then((result) => {
-          // kot.isHidden = !kot.isHidden;
-          kot.showDiv = !kot.showDiv;
-          // this.showDiv = false;
-
-          this.removeAllItemsFromLocalStorage(kot);
-          this.masonryLoading();
-        })
-        .catch((error) => console.error(error));
     },
     async serveOrder(kot) {
       const now = new Date();
@@ -535,7 +552,30 @@ export default {
         });
     },
 
-    resolveDisposition(kot, kotitem, disposition) {
+    askDisposition(kotitem, disposition) {
+      kotitem.askDisposition = disposition;
+      this.masonryLoading();
+    },
+    dispositionQuestion(kotitem) {
+      const question =
+        kotitem.askDisposition === "return_to_stock"
+          ? "Return {0} x {1} to stock?"
+          : "Mark {0} x {1} as wasted?";
+      return t(question, kotitem.cancelled_qty, kotitem.item_name);
+    },
+    // The SDK's own message is generic; Frappe sends the reason separately.
+    serverMessage(error) {
+      try {
+        const [first] = JSON.parse(error._server_messages);
+        const html = JSON.parse(first).message;
+        return new DOMParser().parseFromString(html, "text/html").body.textContent;
+      } catch {
+        return error?.message;
+      }
+    },
+    resolveDisposition(kot, kotitem) {
+      const disposition = kotitem.askDisposition;
+      kotitem.savingDisposition = true;
       this.call
         .post("ury.ury.api.ury_kot_cancellation_service.resolve_cancellation_disposition", {
           kot: kot.name,
@@ -545,11 +585,18 @@ export default {
         })
         .then((result) => {
           kotitem.disposition = disposition === "return_to_stock" ? "Returned to Stock" : "Wasted";
-          this.masonryLoading();
+          if (result.message?.kot_closed) {
+            kot.showDiv = true;
+            this.removeAllItemsFromLocalStorage(kot);
+          }
         })
         .catch((error) => {
           console.error(error);
-          alert(error?.message || t("Failed to resolve item disposition."));
+          alert(this.serverMessage(error) || t("Failed to resolve item disposition."));
+        })
+        .finally(() => {
+          kotitem.savingDisposition = false;
+          this.askDisposition(kotitem, null);
         });
     },
     async orderDelayNotify(kot) {
@@ -817,7 +864,8 @@ export default {
             this.updateQtyColorTable();
             this.updateTimeRemaining();
             setTimeout(()=>{
-              if (doc.kot.type === "Cancelled"){
+              // Reload so the original ticket shows the reduced quantity.
+              if (this.isCancelTicket(doc.kot)) {
                 this.fetchKOT().then(() => {
                   this.masonryLoading();
                 });

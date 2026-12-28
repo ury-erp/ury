@@ -5,7 +5,8 @@ from datetime import datetime
 from ury.ury.api.ury_kot_display import (
     confirm_cancel_kot,
     serve_kot,
-    _get_cancel_confirmed_original_kots,
+    _apply_cancellations,
+    _ensure_ready_before_serve,
 )
 
 
@@ -59,31 +60,80 @@ class TestServeKotBlocksCancelled(FrappeTestCase):
         mock_set_value.assert_any_call("URY KOT", "KOT-001", "order_status", "Served")
 
 
-class TestGetCancelConfirmedOriginalKots(FrappeTestCase):
+class TestApplyCancellations(FrappeTestCase):
 
-    @patch("ury.ury.api.ury_kot_display.frappe.get_all")
-    def test_collects_and_splits_original_kot_names(self, mock_get_all):
-        mock_get_all.return_value = [
-            {"original_kot": "KOT-001,KOT-002"},
-            {"original_kot": "KOT-003"},
-            {"original_kot": None},
-        ]
+    def _apply(self, kots, reduced):
+        with patch(
+            "ury.ury.api.ury_kot_display.get_reduced_quantities", return_value=reduced
+        ):
+            return _apply_cancellations(kots)
 
-        result = _get_cancel_confirmed_original_kots("Branch A")
+    def _order(self):
+        return {
+            "name": "KOT-1",
+            "invoice": "INV-1",
+            "type": "New Order",
+            "kot_items": [
+                {"name": "ROW-1", "item": "Chicken Biryani", "quantity": 3},
+                {"name": "ROW-2", "item": "Mutton Biryani", "quantity": 2},
+            ],
+        }
 
-        self.assertEqual(result, {"KOT-001", "KOT-002", "KOT-003"})
-        filters = mock_get_all.call_args.kwargs["filters"]
-        self.assertEqual(filters["branch"], "Branch A")
-        self.assertEqual(filters["verified"], 1)
-        self.assertEqual(filters["type"], ["in", ["Cancelled", "Partially cancelled"]])
+    def test_partial_cancel_keeps_ticket_with_remaining_quantity(self):
+        result = self._apply([self._order()], {"ROW-1": 2})
 
-    @patch("ury.ury.api.ury_kot_display.frappe.get_all")
-    def test_no_cancel_confirmed_kots_returns_empty_set(self, mock_get_all):
-        mock_get_all.return_value = []
+        self.assertEqual([i["quantity"] for i in result[0]["kot_items"]], [2, 2])
 
-        result = _get_cancel_confirmed_original_kots("Branch A")
+    def test_removed_item_is_dropped_and_the_rest_stays(self):
+        result = self._apply([self._order()], {"ROW-1": 0})
 
-        self.assertEqual(result, set())
+        self.assertEqual([i["name"] for i in result[0]["kot_items"]], ["ROW-2"])
+
+    def test_ticket_is_hidden_only_when_nothing_is_left(self):
+        self.assertEqual(self._apply([self._order()], {"ROW-1": 0, "ROW-2": 0}), [])
+
+    def test_cancel_ticket_is_left_unchanged(self):
+        cancel = {
+            "name": "CNCL-1",
+            "invoice": "INV-1",
+            "type": "Partially cancelled",
+            "kot_items": [{"name": "C-ROW", "quantity": 3, "cancelled_qty": 1}],
+        }
+        result = self._apply([cancel], {"ROW-1": 0})
+
+        self.assertEqual(result, [cancel])
+
+    def _cancel(self, *dispositions):
+        return {
+            "name": "CNCL-1",
+            "invoice": "INV-1",
+            "type": "Partially cancelled",
+            "kot_items": [
+                {"name": f"C-{i}", "cancelled_qty": 1, "disposition": d}
+                for i, d in enumerate(dispositions)
+            ],
+        }
+
+    def test_cancel_ticket_resolved_before_the_release_is_hidden(self):
+        self.assertEqual(self._apply([self._cancel("Wasted", "Returned to Stock")], {}), [])
+
+    def test_cancel_ticket_with_a_pending_row_stays(self):
+        cancel = self._cancel("Wasted", "Pending")
+
+        self.assertEqual(self._apply([cancel], {}), [cancel])
+
+
+class TestServeSkipsRemovedItems(FrappeTestCase):
+
+    def test_an_item_removed_from_the_order_is_not_marked_ready(self):
+        with patch("ury.ury.api.ury_kot_display.frappe.get_all", return_value=["ROW-1", "ROW-2", "ROW-3"]), patch(
+            "ury.ury.api.ury_kot_display.frappe.db.get_value", return_value="INV-1"
+        ), patch(
+            "ury.ury.api.ury_kot_display.get_reduced_quantities", return_value={"ROW-1": 2, "ROW-2": 0}
+        ), patch("ury.ury.api.ury_kot_item_execution_service.mark_item_ready") as mark_ready:
+            _ensure_ready_before_serve("KOT-1")
+
+        self.assertEqual([c.args[0] for c in mark_ready.call_args_list], ["ROW-1", "ROW-3"])
 
 
 class TestURYKOTDisplaySEC06(FrappeTestCase):

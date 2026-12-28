@@ -52,6 +52,7 @@ from ury.ury.api.ury_reservation_service import (
 	group_reserved_top_level_qty,
 )
 from ury.ury.api.ury_kot_execution_service import READY, SERVED
+from ury.ury.api.ury_kot_remaining_quantity import get_quantity_left
 from ury.ury.api.ury_bom_compiler import publish_component_stock_change
 from ury.ury.api.ury_feature_flags import is_pos_stock_authority_flag_enabled, ITEM_EXECUTION_DOCTYPE
 
@@ -160,7 +161,9 @@ def _normalise_policy(policy):
 def _kot_item_doc(kot_item):
 	doc = frappe.get_doc(KOT_ITEM_DOCTYPE, kot_item)
 	item_code = doc.get("item") or doc.get("item_code")
-	qty = flt(doc.get("quantity") or doc.get("qty"))
+	# Not the row's own quantity: a reduced order leaves the KOT unchanged, while
+	# its reservation is already resized to what is left.
+	qty = get_quantity_left(doc.get("parent"), kot_item, flt(doc.get("quantity") or doc.get("qty")))
 	if not item_code or qty <= 0:
 		raise FulfilmentPostingError(
 			"MISSING_KOT_ITEM_SCOPE",

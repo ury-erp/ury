@@ -70,6 +70,8 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from ury.ury.api.ury_kot_remaining_quantity import get_quantity_left
+
 # Retired storage location, kept for the T2 migration patch (which reads the
 # old Single to seed `URY Branch Stock Policy` rows) and for reference. No
 # runtime read path in this module uses them any more.
@@ -391,7 +393,12 @@ def _verify_item_execution_intent(row, kot_name, doc, process_posting_intent, st
 			frappe.ValidationError,
 		)
 
-	if flt(intent.get("accepted_qty")) != flt(invoiced_qty):
+	# After a reduction the posting covers either the ticket's quantity (made
+	# before the reduction) or what was left of it. Without one, both are equal.
+	accepted_qty = flt(intent.get("accepted_qty"))
+	if accepted_qty != flt(invoiced_qty) and not (
+		get_quantity_left(kot_name, row.get("kot_item"), flt(invoiced_qty)) <= accepted_qty <= flt(invoiced_qty)
+	):
 		frappe.throw(
 			_(
 				"Production posting for item {0} on KOT {1} covers {2}, but {3} is "
