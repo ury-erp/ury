@@ -299,6 +299,18 @@ class TestMergeTables(FrappeTestCase):
         mock_reconcile.assert_called_once_with(["T1", "T2"])
 
 
+class TestTableMergePermission(FrappeTestCase):
+    """Merging and unmerging need read access to URY Table."""
+
+    @patch(f"{MODULE}.frappe.db.set_value")
+    @patch(f"{MODULE}.frappe.has_permission", side_effect=frappe.PermissionError)
+    def test_refused_without_table_read_access(self, has_permission, set_value):
+        self.assertRaises(frappe.PermissionError, merge_tables_batch, "T1", ["T2"])
+        self.assertRaises(frappe.PermissionError, unmerge_tables, "T1")
+        has_permission.assert_called_with("URY Table", "read", throw=True)
+        set_value.assert_not_called()
+
+
 class TestUnmergeTables(FrappeTestCase):
     """`unmerge_tables`: the two guards plus the clearing write."""
 

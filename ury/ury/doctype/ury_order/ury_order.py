@@ -56,6 +56,8 @@ def merge_free_tables(table1, table2):
 @frappe.whitelist()
 def merge_tables_batch(anchor_table, tables):
 
+    frappe.has_permission("URY Table", "read", throw=True)
+
     if isinstance(tables, str):
         tables = json.loads(tables)
 
@@ -489,6 +491,8 @@ def _has_open_pos_invoices_for_cluster(tables):
 
 @frappe.whitelist()
 def unmerge_tables(table):
+
+    frappe.has_permission("URY Table", "read", throw=True)
 
     cluster = _get_cluster_table_names(
         table
