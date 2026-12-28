@@ -135,3 +135,18 @@ describe("cancel tickets on the kitchen screen", () => {
     expect(button(wrapper, "Serve").classes()).not.toContain("hidden");
   });
 });
+
+describe("live updates on the kitchen screen", () => {
+  it("asks for the open unit and listens on the branch returned for it", async () => {
+    api.listeners = {};
+    const wrapper = await mountKot([]);
+
+    expect(api.get).toHaveBeenCalledWith("ury.ury.api.ury_kot_display.kot_list", {
+      production: "Kitchen",
+    });
+    expect(Object.keys(api.listeners)).toEqual(
+      expect.arrayContaining(["kot_update_URY_Kitchen", "kot_error_URY_Kitchen"])
+    );
+    wrapper.unmount();
+  });
+});

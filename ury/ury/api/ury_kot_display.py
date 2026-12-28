@@ -291,7 +291,9 @@ def production_unit_counts(units=None):
 
 
 @frappe.whitelist()
-def kot_list():
+def kot_list(production: str | None = None):
+    """Active KOTs for the kitchen screen. `production` is the unit on screen;
+    it does not filter the KOTs."""
     today = frappe.utils.now()
     user = frappe.session.user
     roles = frappe.get_roles(user)
@@ -302,9 +304,15 @@ def kot_list():
     else:
         branch = getBranch()
 
+    # Admins see every branch, so `branch` is empty for them. The open unit's
+    # branch names the realtime channel and picks the alert settings.
+    display_branch = branch
+    if is_admin and production:
+        display_branch = frappe.db.get_value("URY Production Unit", production, "branch")
+
     pos_profile_filters = {}
-    if branch:
-        pos_profile_filters["branch"] = branch
+    if display_branch:
+        pos_profile_filters["branch"] = display_branch
 
     kot_alert_time = frappe.db.get_value(
         "POS Profile", pos_profile_filters, "custom_kot_warning_time"
@@ -353,7 +361,7 @@ def kot_list():
         "KOT": KOT,
         "Dashboard": dashboard,
         "can_clear_cancelled": is_cancel_kot_manager(),
-        "Branch": branch,
+        "Branch": display_branch,
         "kot_alert_time": kot_alert_time,
         "audio_alert": audio_alert,
         "daily_order_number":daily_order_number

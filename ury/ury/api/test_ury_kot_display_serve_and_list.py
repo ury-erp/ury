@@ -23,6 +23,7 @@ from ury.ury.api.ury_kot_display import (
 	_attach_item_states,
 	build_dashboard_summary,
 	get_site_name,
+	kot_list,
 	serve_kot,
 )
 
@@ -184,3 +185,46 @@ class TestAttachItemStates(FrappeTestCase):
 		with patch(f"{MODULE}.frappe.get_all") as mock_get_all:
 			self.assertEqual(_attach_item_states([]), [])
 		mock_get_all.assert_not_called()
+
+
+class TestKotListBranch(FrappeTestCase):
+	"""The kitchen screen builds its realtime channel from the returned Branch."""
+
+	def _kot_list(self, user, roles, **kwargs):
+		real_get_value = frappe.db.get_value
+
+		def get_value(doctype, filters=None, fieldname="name", *args, **kw):
+			if doctype == "URY Production Unit":
+				return {"Bar B": "Branch B"}.get(filters)
+			if doctype == "POS Profile":
+				return (filters.get("branch"), fieldname)
+			return real_get_value(doctype, filters, fieldname, *args, **kw)
+
+		with (
+			patch.object(frappe.local, "session", frappe._dict(user=user)),
+			patch.object(frappe.db, "get_value", side_effect=get_value),
+			patch(f"{MODULE}.frappe.get_roles", return_value=roles),
+			patch(f"{MODULE}.frappe.get_list", return_value=[]) as get_list,
+			patch(f"{MODULE}.getBranch", return_value="Branch A"),
+			patch(f"{MODULE}.is_cancel_kot_manager", return_value=False),
+		):
+			result = kot_list(**kwargs)
+		return result, get_list.call_args.kwargs["filters"]
+
+	def test_admins_get_the_open_units_branch_and_settings(self):
+		for user, roles in (("Administrator", []), ("admin@example.com", ["URY Admin"])):
+			with self.subTest(user=user):
+				result, filters = self._kot_list(user, roles, production="Bar B")
+				self.assertEqual(result["Branch"], "Branch B")
+				self.assertEqual(result["audio_alert"], ("Branch B", "custom_kot_alert"))
+				self.assertNotIn("branch", filters)
+
+	def test_admin_without_a_unit_is_unchanged(self):
+		result, filters = self._kot_list("Administrator", [])
+		self.assertIsNone(result["Branch"])
+		self.assertNotIn("branch", filters)
+
+	def test_other_users_keep_their_own_branch(self):
+		result, filters = self._kot_list("chef@example.com", ["URY Chef"], production="Bar B")
+		self.assertEqual(result["Branch"], "Branch A")
+		self.assertEqual(filters["branch"], "Branch A")
