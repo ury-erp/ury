@@ -264,6 +264,13 @@ class TestUnitAndPrice(TestCase):
 		]
 		self.assertEqual(self.cost(mock_frappe, prices)['cost'], 500)
 
+	def test_an_offer_that_ended_does_not_hide_the_standing_price(self, mock_frappe, *_):
+		prices = [
+			price(300, valid_from='2026-05-01', valid_upto='2026-05-31'),
+			price(500, valid_from='2026-01-01'),
+		]
+		self.assertEqual(self.cost(mock_frappe, prices)['cost'], 500)
+
 	def test_latest_expired_price_is_the_fallback(self, mock_frappe, *_):
 		prices = [
 			price(300, valid_from='2026-01-01', valid_upto='2026-02-28'),
