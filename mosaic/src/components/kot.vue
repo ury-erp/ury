@@ -429,7 +429,7 @@ export default {
       return new Promise((resolve, reject) => {
         try {
           this.call
-            .get("ury.ury.api.ury_kot_display.kot_list", {})
+            .get("ury.ury.api.ury_kot_display.kot_list", { production: this.production })
             .then((result) => {
               console.log(result,"..............result")
               this.branch = result.message.Branch;
