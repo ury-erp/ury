@@ -335,7 +335,44 @@ describe("ProductDetail", () => {
     const addButton = screen.getByText("Add to cart")
     await userEvent.click(addButton)
 
-    expect(onAddToCart).toHaveBeenCalledWith(baseItem, {})
+    expect(onAddToCart.mock.calls).toEqual([[baseItem]])
+  })
+
+  it("adds the chosen variant and add-ons to the cart as their own lines", async () => {
+    const onAddToCart = vi.fn()
+    getCustomerProductMock.mockResolvedValueOnce({
+      item_code: "TEST-001",
+      item_name: "Test Pizza",
+      description: null,
+      image: null,
+      variants: [{ item_code: "VAR-L", item_name: "Large Pizza", image: null, rate: 400 }],
+      addons: [
+        { item_code: "ADD-1", item_name: "Extra Cheese", image: null, rate: 50 },
+        { item_code: "ADD-2", item_name: "Olives", image: null, rate: 20 },
+      ],
+    })
+
+    render(
+      <ProductDetail
+        session="test-session"
+        itemCode="TEST-001"
+        menuItem={baseItem}
+        onAddToCart={onAddToCart}
+        onBack={vi.fn()}
+      />
+    )
+
+    await userEvent.click(await screen.findByText("Large Pizza"))
+    await userEvent.click(screen.getByText("Extra Cheese"))
+    await userEvent.click(screen.getByLabelText("Increase quantity"))
+    await userEvent.click(screen.getByText("Add to cart"))
+
+    expect(onAddToCart.mock.calls.map(([item]) => [item.item, item.item_name, item.rate])).toEqual([
+      ["VAR-L", "Large Pizza", 400],
+      ["ADD-1", "Extra Cheese", 50],
+      ["VAR-L", "Large Pizza", 400],
+      ["ADD-1", "Extra Cheese", 50],
+    ])
   })
 
   it("calls onBack after adding to cart", async () => {

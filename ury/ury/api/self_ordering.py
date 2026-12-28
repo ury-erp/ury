@@ -455,8 +455,8 @@ def get_customer_product(session, item_code):
         # itself a priced Item) — see ury/ury/doctype/{pos_item_variants,
         # item_add_on}/*.json. Resolve each linked item's own price rather
         # than trusting any client-supplied amount.
-        variants = _linked_item_options("POS Item Variants", item_code, invoice_price_list=price_list)
-        addons = _linked_item_options("Item Add On", item_code, invoice_price_list=price_list)
+        variants = _linked_item_options("POS Item Variants", item_code, price_list, menu_item_codes)
+        addons = _linked_item_options("Item Add On", item_code, price_list, menu_item_codes)
 
     return {
         "item_code": item.item_code,
@@ -468,13 +468,18 @@ def get_customer_product(session, item_code):
     }
 
 
-def _linked_item_options(child_doctype, parent_item_code, invoice_price_list):
+def _linked_item_options(child_doctype, parent_item_code, invoice_price_list, menu_item_codes):
     if not frappe.db.exists("DocType", child_doctype):
         return []
 
     rows = frappe.get_all(
         child_doctype,
-        filters={"parenttype": "Item", "parent": parent_item_code},
+        filters={
+            "parenttype": "Item",
+            "parent": parent_item_code,
+            # add_customer_items() refuses an order with an item that is not on the menu.
+            "item": ["in", list(menu_item_codes)],
+        },
         fields=["item"],
     )
 
