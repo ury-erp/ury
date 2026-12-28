@@ -836,7 +836,6 @@ def _create_and_submit_transfer_material_request(company, store_warehouse, depar
 # --- 2. Store -> Department stock transfer execution --------------------------
 
 
-@frappe.whitelist(methods=["POST"])
 def _pending_store_shortages(transfer_mrs, store_warehouse, department):
 	"""Shortage blockers for Transfer quantity still to move that Store does not hold."""
 	pending = {}
@@ -859,6 +858,7 @@ def _pending_store_shortages(transfer_mrs, store_warehouse, department):
 	return blockers
 
 
+@frappe.whitelist(methods=["POST"])
 def execute_store_to_department_transfer(production_plan):
 	"""Move Store stock into ``production_plan``'s Department Warehouse by
 	mapping its already-submitted Transfer Material Request(s) to Material
