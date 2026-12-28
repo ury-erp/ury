@@ -4,7 +4,14 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ury.ury.api import dashboard, ury_dashboard
-from ury.ury.utils.branch_access import check_branch_access, get_branch_scope, get_permitted_branches
+from ury.ury.doctype.ury_order.ury_order import merge_tables_batch, unmerge_tables
+from ury.ury.printing.api import retry_print_job
+from ury.ury.utils.branch_access import (
+	check_branch_access,
+	check_permitted_branches,
+	get_branch_scope,
+	get_permitted_branches,
+)
 
 MODULE = "ury.ury.utils.branch_access"
 
@@ -91,3 +98,22 @@ class TestBranchAccess(FrappeTestCase):
 			get_list.reset_mock()
 			self.assertEqual(dashboard.get_module_records("URY Table", branch="B"), [])
 			get_list.assert_not_called()
+
+	def test_every_branch_must_be_permitted(self):
+		self.as_user(listed=["A", "B"])
+		check_permitted_branches(["A", "B"])
+		self.assertRaises(frappe.PermissionError, check_permitted_branches, ["A", "C"])
+
+	def test_tables_and_prints_of_another_branch_are_refused(self):
+		self.as_user(listed=["A"])
+		job = {"reference_doctype": "POS Invoice", "reference_name": "INV-1"}
+		order = "ury.ury.doctype.ury_order.ury_order"
+		with (
+			patch(f"{order}.frappe.db.get_value", return_value="B"),
+			patch(f"{order}.frappe.db.set_value") as set_value,
+			patch("ury.ury.printing.api.get_job", return_value=job),
+		):
+			self.assertRaises(frappe.PermissionError, merge_tables_batch, "T1", ["T2"])
+			self.assertRaises(frappe.PermissionError, unmerge_tables, "T1")
+			self.assertRaises(frappe.PermissionError, retry_print_job, "PJ-1")
+			set_value.assert_not_called()
