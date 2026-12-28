@@ -3306,21 +3306,21 @@ def _split_merged_payments(invoice, target, payments):
         invoice.append("payments", dict(mode_of_payment=payments[0]["mode_of_payment"], amount=0))
 
 
-# Method for URY POS
-@frappe.whitelist()
-def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1, discountType=None):
-    submit_invoice = frappe.utils.cint(submit_invoice) if submit_invoice is not None else 1
+def _prepare_invoice_for_payment(pos_profile, additionalDiscount=None, table=None, invoice=None, discountType=None):
+    """Load the bill and calculate it with the discount, without saving it.
+
+    Used to show the total and to save the payment, so both are always the same.
+    Returns the bill and the bill it is merged with, if any.
+    """
     discount_type = (discountType or "percentage").strip().lower()
     additionalDiscount = _validate_additional_discount(additionalDiscount, pos_profile, discount_type)
 
     order_type =  invoice_name = frappe.get_value("POS Invoice",invoice , "order_type")
     invoice = get_order_invoice(table, invoice, order_type, "Payments")
 
-    invoice.customer = customer
     invoice.pos_profile = pos_profile
     
     pos_prof = frappe.get_cached_doc("POS Profile", pos_profile)
-    closing_user = _get_closing_user(pos_prof)
     invoice.company = pos_prof.company
     invoice.currency = pos_prof.currency
 
@@ -3379,6 +3379,32 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
         _check_discount_limit(pos_prof, discount_percentage)
 
     invoice.calculate_taxes_and_totals()
+    return invoice, target
+
+
+@frappe.whitelist(methods=["GET"])
+def get_payment_totals(pos_profile, invoice, additionalDiscount=None, table=None, discountType=None):
+    """Totals `make_invoice` will save for this bill and discount, for the payment screen."""
+    bill, other_bill = _prepare_invoice_for_payment(pos_profile, additionalDiscount, table, invoice, discountType)
+    bills = [bill, other_bill] if other_bill else [bill]
+
+    discount = flt(bill.discount_amount)
+    grand_total = sum(flt(row.grand_total) for row in bills)
+    precision = bill.precision("grand_total")
+    return {
+        "subtotal": flt(grand_total + discount, precision),
+        "discount": discount,
+        "payable": flt(sum(_payable_total(row) for row in bills), precision),
+    }
+
+
+# Method for URY POS
+@frappe.whitelist()
+def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1, discountType=None):
+    submit_invoice = frappe.utils.cint(submit_invoice) if submit_invoice is not None else 1
+    invoice, target = _prepare_invoice_for_payment(pos_profile, additionalDiscount, table, invoice, discountType)
+    invoice.customer = customer
+    closing_user = _get_closing_user(frappe.get_cached_doc("POS Profile", pos_profile))
 
     invoice.set("payments", [])
 
