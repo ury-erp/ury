@@ -48,7 +48,7 @@ export type AvailabilityReasonCode =
 
 export interface ItemAvailability {
   sellable: boolean
-  available_qty: number
+  available_qty: number | null
   reason_code: AvailabilityReasonCode
 }
 
