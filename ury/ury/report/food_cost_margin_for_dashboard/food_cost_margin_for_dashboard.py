@@ -2,7 +2,10 @@
 # For license information, please see license.txt
 
 import frappe
+from frappe.utils import flt
 from operator import itemgetter
+
+from ury.ury.services.bom_cost_resolver import get_rate_per_stock_unit, resolve_product_bundle_cost
 
 def execute(filters=None):
 	# frappe.msgprint(title='Message',indicator='red',msg=("Complete Order Taker Checklist"))
@@ -20,17 +23,9 @@ def execute(filters=None):
 	non_pb_items = frappe.db.sql('''
 		SELECT
 			a.item_name AS "Item Name",
-			c.price_list_rate AS "Selling Price",
-			b.price_list_rate AS "Food Cost",
-			ROUND((b.price_list_rate/c.price_list_rate)*100,2) AS "Food Cost Percentage",
-			ROUND((c.price_list_rate - b.price_list_rate),2) AS "Gross Profit",
-			ROUND(((c.price_list_rate-b.price_list_rate)/c.price_list_rate)*100,2) AS "Gross Profit Percentage"
+			a.item_code AS "Item Code",
+			c.price_list_rate AS "Selling Price"
 		FROM `tabItem` a
-		LEFT JOIN `tabItem Price` b ON (
-			b.item_code = a.item_code
-			AND b.`price_list` = %(buying_price_list)s
-			AND b.buying = 1
-		)
 		LEFT JOIN `tabItem Price` c ON (
 			c.item_code = a.item_code
 			AND c.`price_list` = %(price_list)s
@@ -38,8 +33,13 @@ def execute(filters=None):
 		)
 		LEFT JOIN `tabProduct Bundle` d ON d.new_item_code = a.item_code
 		WHERE
-			b.item_code IS NOT NULL
-			AND c.item_code IS NOT NULL
+			c.item_code IS NOT NULL
+			AND EXISTS (
+				SELECT 1 FROM `tabItem Price` b
+				WHERE b.item_code = a.item_code
+				AND b.`price_list` = %(buying_price_list)s
+				AND b.buying = 1
+			)
 			AND d.new_item_code IS NULL
 		GROUP BY 
 			a.item_name
@@ -48,16 +48,10 @@ def execute(filters=None):
 	''', {"price_list": price_list, "buying_price_list": buying_price_list}, as_dict=True)
 	data = []
 	for item in non_pb_items:
-		item_data = [
-			item["Item Name"],
-			item["Selling Price"],
-			item["Food Cost"],
-			item["Food Cost Percentage"],
-			item["Gross Profit"],
-			item["Gross Profit Percentage"]
-		]
-		unsorted_data.append(item)
-	
+		food_cost = get_rate_per_stock_unit(item["Item Code"], buying_price_list)
+		if food_cost is not None:
+			unsorted_data.append(get_item_data(item, food_cost))
+
 	pb_items = frappe.db.sql('''
 		SELECT
 			a.item_name AS "Item Name",
@@ -80,44 +74,12 @@ def execute(filters=None):
 	''', {"price_list": price_list}, as_dict=True)
 
 	for item in pb_items:
-		pb_items = frappe.db.get_all("Product Bundle",fields = ("*"),filters = {'new_item_code':item['Item Code']})
-		pb = frappe.get_doc("Product Bundle",pb_items[0].name)
-		food_cost = 0
-		food_cost_complete = True
-		for pb_item in pb.items:
-			if food_cost_complete == True:
-				item_qty = pb_item.qty
-				boms = frappe.db.get_all("BOM",fields = ("*"),filters = {'item':pb_item.item_code,'is_active':1,'is_default':1,'docstatus':1})
-				if len(boms) > 0:
-					bom_buying_price = 0
-					bom = frappe.get_doc("BOM",boms[0].name)
-					for bom_item in bom.items:
-						bom_item_qty = pb_item.qty
-						bom_items_price = frappe.db.get_all("Item Price",fields = ['name','price_list_rate'],filters = {'price_list':buying_price_list,'item_code':bom_item.item_code})
-						if len(bom_items_price) == 0:
-							food_cost_complete =  False
-						else:
-							bom_buying_price += float(bom_items_price[0].price_list_rate)*bom_item_qty
-					bom_buying_price = bom_buying_price/bom.quantity
-					food_cost += float(bom_buying_price)*item_qty
-				else:
-					sub_item = frappe.get_doc("Item",pb_item.item_code)
-					items_price = frappe.db.get_all("Item Price",fields = ['name','price_list_rate'],filters = {'price_list':buying_price_list,'item_code':pb_item.item_code})
-					if len(items_price) == 0:
-						food_cost_complete =  False
-					else:
-						food_cost += float(items_price[0].price_list_rate)*item_qty
-		
-		if food_cost_complete == True:
-			item_data ={
-				"Item Name":item["Item Name"],
-				"Selling Price":item["Selling Price"],
-				"Food Cost":round(food_cost,2),
-				"Food Cost Percentage":round((food_cost/item["Selling Price"])*100,2),
-				"Gross Profit":round((item["Selling Price"] - food_cost),2),
-				"Gross Profit Percentage":round(((item["Selling Price"]-food_cost)/item["Selling Price"])*100,2)
-			}
+		bundle = resolve_product_bundle_cost(item["Item Code"], buying_price_list)
+		if bundle["complete"]:
+			item_data = get_item_data(item, bundle["cost"])
+			item_data["Food Cost"] = round_half_up(bundle["cost"])
 			unsorted_data.append(item_data)
+
 	if unsorted_data != []:
 		sorted_data = sorted(unsorted_data, key=itemgetter('Food Cost Percentage'),reverse=True)
 		num_items_to_display = 3
@@ -148,3 +110,20 @@ def execute(filters=None):
 			data.append(row)
 	columns = ["Item Name","Selling Price","Food Cost","Food Cost Percentage","Gross Profit","Gross Profit Percentage"]
 	return columns, data
+
+
+def get_item_data(item, food_cost):
+	selling_price = item["Selling Price"]
+	gross_profit = selling_price - food_cost
+	return {
+		"Item Name": item["Item Name"],
+		"Selling Price": selling_price,
+		"Food Cost": food_cost,
+		"Food Cost Percentage": round_half_up(food_cost / selling_price * 100) if selling_price else 0,
+		"Gross Profit": round_half_up(gross_profit),
+		"Gross Profit Percentage": round_half_up(gross_profit / selling_price * 100) if selling_price else 0,
+	}
+
+
+def round_half_up(value):
+	return flt(value, 2, rounding_method="Commercial Rounding")

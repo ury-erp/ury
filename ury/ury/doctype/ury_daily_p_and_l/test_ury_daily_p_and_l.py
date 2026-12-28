@@ -17,7 +17,9 @@ execute the query against.
 import unittest
 from unittest.mock import patch, MagicMock
 
-from ury.ury.doctype.ury_daily_p_and_l.ury_daily_p_and_l import URYDailyPandL
+import frappe
+
+from ury.ury.doctype.ury_daily_p_and_l.ury_daily_p_and_l import URYDailyPandL, inner_bom_process
 
 
 def _make_doc(branch="Test Branch", date="2026-01-01"):
@@ -78,6 +80,7 @@ class TestCogsSoldDisposables(unittest.TestCase):
 
 		with patch("ury.ury.doctype.ury_daily_p_and_l.ury_daily_p_and_l.frappe.get_doc", return_value=report_settings), \
 			patch("ury.ury.doctype.ury_daily_p_and_l.ury_daily_p_and_l.frappe.db.sql", side_effect=fake_sql), \
+			patch("ury.ury.doctype.ury_daily_p_and_l.ury_daily_p_and_l.frappe.db.get_value", return_value="Nos"), \
 			patch("ury.ury.doctype.ury_daily_p_and_l.ury_daily_p_and_l.frappe.db.get_all", side_effect=fake_get_all):
 			doc.cogs_sold()
 
@@ -110,7 +113,7 @@ class TestCogsSoldDisposables(unittest.TestCase):
 
 		def item_price(filters):
 			if filters.get("item_code") == "BOX-01":
-				return [MagicMock(price_list_rate=2.0)]
+				return [frappe._dict(price_list_rate=2.0)]
 			return []
 
 		doc, _ = self._run(
@@ -136,7 +139,7 @@ class TestCogsSoldDisposables(unittest.TestCase):
 		]
 
 		def item_price(filters):
-			return [MagicMock(price_list_rate=4.0)]
+			return [frappe._dict(price_list_rate=4.0)]
 
 		doc, _ = self._run(
 			sql_rows_by_call=[[], [], [], disposable_rows],
@@ -224,6 +227,33 @@ class TestRemarksParserDisposableBucket(unittest.TestCase):
 		self.assertIn("Disposable Items", labels)
 		disposable_section = next(s for s in sections if s["label"] == "Disposable Items")
 		self.assertEqual(disposable_section["items"], ["Napkin"])
+
+
+class TestIngredientCost(unittest.TestCase):
+	"""Butter is stocked in Kg."""
+
+	def cost(self, price_date, prices):
+		row = frappe._dict(item_code="BUTTER", qty=50, uom="Gram", stock_qty=0.05)
+		bom = MagicMock(items=[row], quantity=1)
+		with patch.object(
+			frappe.db, "get_all", side_effect=lambda doctype, **kwargs: prices if doctype == "Item Price" else []
+		), patch.object(frappe.db, "get_value", return_value="Kg"):
+			return inner_bom_process("BUY-LIST", bom, price_date)["bom_buying_price"]
+
+	def test_recipe_in_grams_uses_the_stock_quantity(self):
+		self.assertAlmostEqual(self.cost("2026-02-15", [frappe._dict(price_list_rate=500)]), 25)
+
+	def test_price_is_the_one_valid_on_the_day(self):
+		prices = [
+			frappe._dict(price_list_rate=300, valid_from="2026-01-01", valid_upto="2026-01-31"),
+			frappe._dict(price_list_rate=500, valid_from="2026-02-01"),
+		]
+		self.assertAlmostEqual(self.cost("2026-01-15", prices), 15)
+		self.assertAlmostEqual(self.cost("2026-02-15", prices), 25)
+
+	def test_price_added_after_the_day_is_the_fallback(self):
+		prices = [frappe._dict(price_list_rate=500, valid_from="2026-02-01")]
+		self.assertAlmostEqual(self.cost("2026-01-15", prices), 25)
 
 
 if __name__ == "__main__":
