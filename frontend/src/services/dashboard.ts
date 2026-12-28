@@ -244,7 +244,6 @@ export interface CloseDayChecklist {
   service_date: string;
   items: CloseDayChecklistItem[];
   has_pos_profile: boolean;
-  unposted_production_is_company_wide: boolean;
 }
 
 export const uryDashboardService = {
