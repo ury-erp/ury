@@ -121,6 +121,7 @@ class TestPrepareProductionPreflight(FrappeTestCase):
 		with patch(f"{MOD}.frappe.has_permission", return_value=True), \
 			 patch(f"{MOD}.frappe.db.get_value", return_value=locked_row) as mock_get_value, \
 			 patch(f"{MOD}.frappe.get_doc", side_effect=_get_doc_side_effect(plan_doc, sales_plan_doc)), \
+			 patch(f"{MOD}.is_block_plan", return_value=False), \
 			 patch(f"{MOD}.compile_production_targets", return_value=(compile_departments, compile_blockers)), \
 			 patch(f"{MOD}.compute_readiness", return_value=readiness_result), \
 			 patch(f"{MOD}.get_store_warehouse", return_value="Store WH - U"), \
@@ -219,6 +220,8 @@ class TestRunPrepareProductionJob(FrappeTestCase):
 
 		with patch(f"{MOD}.frappe.get_doc", side_effect=_get_doc_side_effect(plan_doc, sales_plan_doc)), \
 			 patch(f"{MOD}.execute_store_to_department_transfer", return_value=transfer_result) as mock_transfer, \
+			 patch(f"{MOD}.is_block_plan", return_value=False), \
+			 patch(f"{MOD}._notify_plan"), \
 			 patch(f"{MOD}.compile_production_targets", return_value=(compile_departments, compile_blockers)), \
 			 patch(f"{MOD}.execute_department_targets", side_effect=_execute_targets) as mock_targets, \
 			 patch(f"{MOD}.frappe.db.set_value") as mock_set_value, \

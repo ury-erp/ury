@@ -478,6 +478,9 @@ class TestExecuteDepartmentTargets(FrappeTestCase):
 		_wire_fake_frappe(self.store)
 		patch(f"{MODULE}._wo_make_stock_entry", side_effect=_make_stock_entry_side_effect()).start()
 		self.addCleanup(patch.stopall)
+		# Batch config/lookup hit the DB; covered by test_ury_batch_production_paths.
+		patch(f"{MODULE}.validate_batch_config").start()
+		patch(f"{MODULE}.get_produced_batches", return_value=[]).start()
 
 	def test_each_target_gets_one_work_order_and_one_manufacture_entry(self):
 		targets = [_target(item_code="RICE-BASE", bom_no="BOM-RICE-BASE", required_qty=10.0)]

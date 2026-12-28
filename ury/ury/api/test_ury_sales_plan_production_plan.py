@@ -83,6 +83,18 @@ class TestCreateOrGetDepartmentProductionPlans(FrappeTestCase):
 	/ ``test_ury_production_transfer.py``, and against real records in
 	``test_ury_production_plan_integration.py``."""
 
+	def setUp(self):
+		# Stock measurement and block lookups hit the database; these tests
+		# are about plan creation only, with no blocks configured.
+		for target, value in (
+			(f"{MOD}.measure_offsets", {}),
+			(f"{MOD}.frozen_offsets", {}),
+			(f"{MOD}.get_department_blocks", []),
+		):
+			patcher = patch(target, return_value=value)
+			patcher.start()
+			self.addCleanup(patcher.stop)
+
 	@patch(f"{MOD}._generate_material_requests", return_value={"purchases": [], "transfers": [], "errors": []})
 	@patch(f"{MOD}.frappe.get_doc")
 	@patch(f"{MOD}.compile_production_targets", return_value=(DEPARTMENTS_TWO, []))

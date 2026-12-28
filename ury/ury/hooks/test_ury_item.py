@@ -13,7 +13,9 @@ from unittest.mock import patch, MagicMock
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
-from ury.ury.hooks.ury_item import validate_yield_tracking
+from types import SimpleNamespace
+
+from ury.ury.hooks.ury_item import validate_yield_standard_permission, validate_yield_tracking
 
 
 MODULE = "ury.ury.hooks.ury_item"
@@ -165,6 +167,87 @@ class TestValidateYieldTracking(FrappeTestCase):
 		validate_yield_tracking(doc, "validate")
 
 		mock_throw.assert_called_once()
+
+
+class _FakeItem:
+	"""Minimal stand-in for an Item document: values, pre-save snapshot and field defaults."""
+
+	def __init__(self, values, before=None, defaults=None):
+		self._values = values
+		self._before = before
+		self.meta = SimpleNamespace(
+			get_field=lambda fn: SimpleNamespace(default=(defaults or {}).get(fn)),
+			get_label=lambda fn: fn,
+		)
+
+	def get(self, key, default=None):
+		return self._values.get(key, default)
+
+	def get_doc_before_save(self):
+		return self._before
+
+
+YIELD_DEFAULTS = {
+	"custom_yield_percent": None,
+	"custom_yield_tracked": "0",
+	"custom_yield_check_cadence": "None",
+	"custom_yield_check_interval_days": None,
+}
+
+
+def _default_yield_values():
+	"""Yield field values as they look on a new Item after Frappe applies the defaults."""
+	return {
+		"custom_yield_percent": 0,
+		"custom_yield_tracked": 0,
+		"custom_yield_check_cadence": "None",
+		"custom_yield_check_interval_days": 0,
+	}
+
+
+class TestValidateYieldStandardPermission(FrappeTestCase):
+	"""PF-1: a non-manager may insert an Item with default yield fields, but not set non-default ones."""
+
+	def _run(self, doc, is_manager):
+		with patch(f"{MODULE}._is_yield_standard_manager", return_value=is_manager):
+			validate_yield_standard_permission(doc, "validate")
+
+	def test_item_manager_insert_with_default_yield_fields_passes(self):
+		doc = _FakeItem(_default_yield_values(), before=None, defaults=YIELD_DEFAULTS)
+		self._run(doc, is_manager=False)
+
+	def test_item_manager_insert_with_non_default_cadence_is_refused(self):
+		values = _default_yield_values()
+		values["custom_yield_check_cadence"] = "Interval"
+		doc = _FakeItem(values, before=None, defaults=YIELD_DEFAULTS)
+		with self.assertRaises(frappe.PermissionError):
+			self._run(doc, is_manager=False)
+
+	def test_item_manager_insert_with_non_default_percent_is_refused(self):
+		values = _default_yield_values()
+		values["custom_yield_percent"] = 85
+		doc = _FakeItem(values, before=None, defaults=YIELD_DEFAULTS)
+		with self.assertRaises(frappe.PermissionError):
+			self._run(doc, is_manager=False)
+
+	def test_manager_insert_with_non_default_cadence_passes(self):
+		values = _default_yield_values()
+		values["custom_yield_check_cadence"] = "Interval"
+		doc = _FakeItem(values, before=None, defaults=YIELD_DEFAULTS)
+		self._run(doc, is_manager=True)
+
+	def test_update_without_yield_change_passes_for_non_manager(self):
+		before = _FakeItem(_default_yield_values(), defaults=YIELD_DEFAULTS)
+		doc = _FakeItem(_default_yield_values(), before=before, defaults=YIELD_DEFAULTS)
+		self._run(doc, is_manager=False)
+
+	def test_update_changing_cadence_is_refused_for_non_manager(self):
+		before = _FakeItem(_default_yield_values(), defaults=YIELD_DEFAULTS)
+		values = _default_yield_values()
+		values["custom_yield_check_cadence"] = "Every Issue"
+		doc = _FakeItem(values, before=before, defaults=YIELD_DEFAULTS)
+		with self.assertRaises(frappe.PermissionError):
+			self._run(doc, is_manager=False)
 
 
 if __name__ == "__main__":

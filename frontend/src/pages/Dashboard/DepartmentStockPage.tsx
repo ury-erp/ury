@@ -39,15 +39,18 @@ import { __ } from '../../i18n';
  * Manager` is included per this task's ask; see the final report for a note
  * that the backend does not currently grant it any permission on these
  * doctypes. */
-export const DEPARTMENT_STOCK_ALLOWED_ROLES = ['Production Manager', 'Stock Manager', 'System Manager'];
+export const DEPARTMENT_STOCK_ALLOWED_ROLES = ['Production Manager', 'Stock Manager', 'System Manager', 'URY Manager'];
 
-/** Roles permitted to capture a wastage record and request a new issue
- * authorization. Mirrors `ury.ury.api.ury_wastage.CAPTURE_ROLES`. */
-const CAPTURE_ROLES = ['Production Manager', 'System Manager'];
+/** Roles permitted to request a new issue authorization and log usable output. */
+const ISSUE_ROLES = ['Production Manager', 'System Manager'];
+
+/** Roles permitted to capture a wastage record. Mirrors
+ * `ury.ury.api.ury_wastage.CAPTURE_ROLES`. */
+const CAPTURE_ROLES = ['Production Manager', 'System Manager', 'URY Manager'];
 
 /** Roles permitted to approve/reject a captured wastage record. Mirrors
  * `ury.ury.api.ury_wastage.APPROVE_ROLES`. */
-const APPROVE_ROLES = ['Stock Manager', 'System Manager'];
+const APPROVE_ROLES = ['Stock Manager', 'System Manager', 'URY Manager'];
 
 const getDefaultFromDate = () => {
   const d = new Date();
@@ -161,7 +164,7 @@ export const DepartmentStockRoleGate: React.FC<DepartmentStockRoleGateProps> = (
       <Card className="w-full max-w-md p-6 text-center" data-testid="department-stock-access-denied">
         <h2 className="mb-2 text-lg font-semibold text-foreground">{__('Access Denied')}</h2>
         <p className="text-muted-foreground">
-          {__('You need the Production Manager, Stock Manager, or System Manager role to view this section.')}
+          {__('You need the Production Manager, Stock Manager, URY Manager, or System Manager role to view this section.')}
         </p>
       </Card>
     );
@@ -560,6 +563,7 @@ const DepartmentStockContent: React.FC = () => {
   const [selectedMovement, setSelectedMovement] = useState<StockMovementRow | null>(null);
 
   const canCapture = userRoles.some((role) => CAPTURE_ROLES.includes(role));
+  const canIssue = userRoles.some((role) => ISSUE_ROLES.includes(role));
   const canApprove = userRoles.some((role) => APPROVE_ROLES.includes(role));
 
   useEffect(() => {
@@ -888,7 +892,7 @@ const DepartmentStockContent: React.FC = () => {
           <section>
             <div className="mb-2 flex items-center justify-between">
               <h2 className="text-sm font-semibold tracking-wide text-muted-foreground">{__('Issue Authorizations')}</h2>
-              {canCapture && !showRequestForm && (
+              {canIssue && !showRequestForm && (
                 <Button type="button" variant="outline" onClick={() => setShowRequestForm(true)}>
                   {__('Request Authorization')}
                 </Button>
@@ -971,7 +975,7 @@ const DepartmentStockContent: React.FC = () => {
                   {__('Capture Wastage')}
                 </Button>
               )}
-              {!selectedAuthorization.has_wastage && (
+              {canIssue && !selectedAuthorization.has_wastage && (
                 <Button type="button" variant="outline" onClick={() => setShowLogYieldForm(true)}>
                   {__('Log Usable Output')}
                 </Button>
