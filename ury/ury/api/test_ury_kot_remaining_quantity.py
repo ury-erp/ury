@@ -54,6 +54,12 @@ class TestAllocateCancellations(FrappeTestCase):
 
 		self.assertEqual(allocate_cancellations(kots, rows), {"A": 2})
 
+	def test_reduces_a_fallback_ticket(self):
+		kots = [_kot("K1", 0, type="Duplicate"), _cancel("C1", 5)]
+		rows = [_row("A", "K1", 3), _row("X", "C1", 3, 1)]
+
+		self.assertEqual(allocate_cancellations(kots, rows), {"A": 2})
+
 	def test_cancelling_everything_leaves_zero(self):
 		kots = [_kot("K1", 0), _cancel("C1", 5)]
 		rows = [_row("A", "K1", 3), _row("X", "C1", 3, 3)]

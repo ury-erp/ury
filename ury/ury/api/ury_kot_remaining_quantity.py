@@ -11,7 +11,8 @@ from datetime import timedelta
 import frappe
 from frappe.utils import flt, get_datetime
 
-ORDER_KOT_TYPES = ("New Order", "Order Modified")
+# "Duplicate" is the scheduler's fallback KOT for a bill that never reached the kitchen.
+ORDER_KOT_TYPES = ("New Order", "Order Modified", "Duplicate")
 CANCEL_KOT_TYPES = ("Cancelled", "Partially cancelled")
 
 
