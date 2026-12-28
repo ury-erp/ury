@@ -188,6 +188,7 @@ def create_kot_log(kotdoc, invoice):
             "branch": posInvoice.branch,
             "production": kotdoc.production,
         },
+        after_commit=True,
     )
 
 
