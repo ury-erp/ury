@@ -254,7 +254,7 @@ export default function Orders() {
       // Fill POS store
       posStore.resetOrderState();
       posStore.setSelectedOrderType(order.order_type);
-      posStore.setOrderForUpdate(order.name);
+      posStore.setOrderForUpdate(order.name, order.modified);
       if (order.restaurant_table) {
         posStore.setSelectedTable(order.restaurant_table, order.custom_restaurant_room || null,true);
       }

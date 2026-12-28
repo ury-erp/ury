@@ -363,6 +363,7 @@ describe("Orders Page", () => {
         json: async () => ({
           message: {
             name: "ACC-PSINV-0002",
+            modified: "2026-12-28 10:00:00.000001",
             order_type: "Dine In",
             customer: "CUST-1",
             customer_name: "Walk-in",
@@ -381,6 +382,10 @@ describe("Orders Page", () => {
           expect(navigateMock).toHaveBeenCalledWith("/register");
         });
         expect(mockPosStore.loadOrderItems).toHaveBeenCalledWith(rows);
+        expect(mockPosStore.setOrderForUpdate).toHaveBeenCalledWith(
+          "ACC-PSINV-0002",
+          "2026-12-28 10:00:00.000001"
+        );
         expect(fetchSpy).toHaveBeenCalledWith(
           expect.stringContaining("name=ACC-PSINV-0002")
         );

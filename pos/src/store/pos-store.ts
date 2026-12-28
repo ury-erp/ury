@@ -220,7 +220,7 @@ interface POSStore extends POSState {
   isMenuInteractionDisabled: () => boolean;
   isOrderInteractionDisabled: () => boolean;
   initializeApp: () => Promise<void>;
-  setOrderForUpdate: (orderId: string | null) => void;
+  setOrderForUpdate: (orderId: string | null, modified?: string | null) => void;
   resetOrderState: () => void;
   setSelectedAggregator: (aggregator: Aggregator | null) => void;
   setOrderComment: (comment: string) => void;
@@ -939,10 +939,12 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     });
   },
 
-  setOrderForUpdate: (orderId: string | null) => {
+  setOrderForUpdate: (orderId: string | null, modified: string | null = null) => {
     set({ 
       isUpdatingOrder: orderId !== null,
       orderId,
+      // Sent back on save so the server can refuse an edit of an outdated copy.
+      lastModifiedTime: orderId !== null ? modified : null,
       originalOrderType: orderId !== null ? get().selectedOrderType : null,
     });
   },

@@ -169,3 +169,19 @@ describe('pos-store loadOrderItems', () => {
     expect(orders[0].reservationLineKey).toBe('LATTE|||15||0');
   });
 });
+
+describe('pos-store setOrderForUpdate', () => {
+  it('keeps the time the order was last seen, also after its table is selected', () => {
+    usePOSStore.getState().setOrderForUpdate('INV-1', '2026-12-28 10:00:00.000001');
+    usePOSStore.getState().setSelectedTable('T5', null, true);
+
+    expect(usePOSStore.getState().lastModifiedTime).toBe('2026-12-28 10:00:00.000001');
+  });
+
+  it('drops the time of the previous order', () => {
+    usePOSStore.getState().setOrderForUpdate('INV-1', '2026-12-28 10:00:00.000001');
+    usePOSStore.getState().setOrderForUpdate(null);
+
+    expect(usePOSStore.getState().lastModifiedTime).toBeNull();
+  });
+});
