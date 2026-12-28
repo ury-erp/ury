@@ -858,8 +858,8 @@ describe("bill total", () => {
     expect(payButton()).toBeDisabled();
 
     answer({ message: { subtotal: 1000, discount: 100, payable: 900 } });
-    await waitFor(() => expect(payButton()).not.toBeDisabled());
-    expect(cashInput().value).toBe("900");
+    await waitFor(() => expect(cashInput().value).toBe("900"));
+    expect(payButton()).not.toBeDisabled();
   });
 
   it("goes back to the full bill when the server refuses the discount", async () => {
