@@ -13,8 +13,8 @@ export interface ProductDetailProps {
    * narrower `ProductDetail` shape `get_customer_product` returns.
    */
   menuItem: MenuItem
-  /** Called with the same options shape `useOrderingSession`'s `addToCart` accepts. */
-  onAddToCart: (item: MenuItem, options: { comment?: string; variant?: string; addons?: string[] }) => void
+  /** Called once per unit for the item (or its chosen variant) and for each chosen add-on. */
+  onAddToCart: (item: MenuItem) => void
   onBack: () => void
 }
 
@@ -66,12 +66,13 @@ function ProductDetail({ session, itemCode, menuItem, onAddToCart, onBack }: Pro
     )
   }
 
+  // Variants and add-ons are Items of their own, so each is ordered as its own line.
   function handleAddToCart() {
+    const variant = detail?.variants.find((option) => option.item_code === selectedVariant)
+    const addons = detail?.addons.filter((option) => selectedAddons.includes(option.item_code)) ?? []
+    const items = [variant ? toMenuItem(variant) : menuItem, ...addons.map(toMenuItem)]
     for (let i = 0; i < qty; i += 1) {
-      onAddToCart(menuItem, {
-        variant: selectedVariant ?? undefined,
-        addons: selectedAddons.length > 0 ? selectedAddons : undefined,
-      })
+      items.forEach((item) => onAddToCart(item))
     }
     onBack()
   }
@@ -179,6 +180,19 @@ function ProductDetail({ session, itemCode, menuItem, onAddToCart, onBack }: Pro
       </div>
     </div>
   )
+}
+
+function toMenuItem(option: ProductOption): MenuItem {
+  return {
+    item: option.item_code,
+    item_name: option.item_name,
+    rate: option.rate ?? 0,
+    item_image: option.image,
+    special_dish: 0,
+    disabled: 0,
+    course: null,
+    course_label: null,
+  }
 }
 
 interface OptionRowProps {

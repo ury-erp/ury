@@ -166,23 +166,20 @@ describe('useOrderingSession', () => {
         item,
         qty: 1,
         comment: undefined,
-        variant: undefined,
-        addons: undefined,
       })
       expect(view.result.current.cartCount).toBe(1)
     })
 
-    it('increments qty and keeps prior comment/variant/addons when re-adding without options', async () => {
+    it('increments qty and keeps the prior comment when re-adding without options', async () => {
       const view = await renderReady()
       const item = buildMenuItem()
 
-      act(() => view.result.current.addToCart(item, { comment: 'no sugar', variant: 'Large' }))
+      act(() => view.result.current.addToCart(item, { comment: 'no sugar' }))
       act(() => view.result.current.addToCart(item))
 
       expect(view.result.current.cart[item.item]).toMatchObject({
         qty: 2,
         comment: 'no sugar',
-        variant: 'Large',
       })
     })
 

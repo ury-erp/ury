@@ -18,6 +18,7 @@ import frappe
 
 from ury.ury.api.ury_stock_policy import StockPolicy
 from ury.ury.api.self_ordering import (
+    _linked_item_options,
     _verify_qr_token,
     _sign,
     add_customer_items,
@@ -1411,6 +1412,21 @@ class TestQRPickup(unittest.TestCase):
 
         result = get_customer_order("session-token")
         self.assertIsNone(result["pickup_code"])
+
+
+class TestLinkedItemOptions(unittest.TestCase):
+    def test_only_options_on_the_menu_are_offered(self):
+        item = frappe.get_all("Item", pluck="name", limit=3)
+        for code in item[1:]:
+            frappe.get_doc({
+                "doctype": "Item Add On", "parenttype": "Item", "parent": item[0],
+                "parentfield": "custom_pos_add_on_items", "item": code,
+            }).db_insert()
+        self.addCleanup(frappe.db.rollback)
+
+        options = _linked_item_options("Item Add On", item[0], None, {item[0], item[1]})
+
+        self.assertEqual([option["item_code"] for option in options], [item[1]])
 
 
 class TestGetPaymentStatus(unittest.TestCase):
