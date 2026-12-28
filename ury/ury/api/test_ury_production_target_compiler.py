@@ -150,7 +150,7 @@ class _Fixture:
             ]
         return []
 
-    def _fake_get_value(self, doctype, name, fieldname):
+    def _fake_get_value(self, doctype, name, fieldname=None, *args, **kwargs):
         if doctype == DEPARTMENT_DOCTYPE:
             return self.department_warehouses.get(name)
         return None

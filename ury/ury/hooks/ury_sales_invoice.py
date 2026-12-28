@@ -1,6 +1,5 @@
 import frappe
 from ury.ury.utils.branch_settings import get_branch_series_prefix
-from frappe.utils import flt
 
 
 def _employee_for_user(user):
@@ -79,106 +78,10 @@ def aggregator_unpaid(doc,method):
         doc.is_pos = 0
         
         
-def round_off_journal_entry(doc, method=None):
-    """Auto-create a Journal Entry for the rounding/cash-discount difference
-    between rounded_total and paid_amount, posted against the POS Profile's
-    configured cash discount account. Best-effort: never blocks submission.
-    Any write_off_amount is already posted by ERPNext, so it is excluded here,
-    and change_amount (cash handed back) is not counted as paid."""
-    try:
-        if not doc.is_pos or not flt(doc.rounded_total) or not flt(doc.paid_amount):
-            return
-
-        diff = (
-            flt(doc.rounded_total)
-            - (flt(doc.paid_amount) - flt(doc.change_amount))
-            - flt(doc.write_off_amount)
-        )
-        if abs(diff) < 0.005:
-            return
-
-        # Safety ceiling, not a business rule: a genuine rounding/cash-discount
-        # difference should be a small fraction of the invoice. If it's larger
-        # than this, something is misconfigured (e.g. rounding disabled or an
-        # unpaid consolidated invoice) — skip rather than write off the invoice.
-        if abs(diff) > flt(doc.grand_total) * 0.1:
-            return
-
-        cash_discount_account = frappe.db.get_value(
-            "POS Profile", doc.pos_profile, "cash_discount_account"
-        )
-        if not cash_discount_account:
-            return
-
-        debtors_account = doc.debit_to
-        if not debtors_account:
-            return
-
-        if diff > 0:
-            accounts = [
-                {
-                    "account": debtors_account,
-                    "party_type": "Customer",
-                    "party": doc.customer,
-                    "credit_in_account_currency": diff,
-                    "cost_center": doc.cost_center,
-                    "reference_type": "Sales Invoice",
-                    "reference_name": doc.name,
-                },
-                {
-                    "account": cash_discount_account,
-                    "debit_in_account_currency": diff,
-                    "cost_center": doc.cost_center,
-                },
-            ]
-        else:
-            diff = abs(diff)
-            accounts = [
-                {
-                    "account": debtors_account,
-                    "party_type": "Customer",
-                    "party": doc.customer,
-                    "debit_in_account_currency": diff,
-                    "cost_center": doc.cost_center,
-                    "reference_type": "Sales Invoice",
-                    "reference_name": doc.name,
-                },
-                {
-                    "account": cash_discount_account,
-                    "credit_in_account_currency": diff,
-                    "cost_center": doc.cost_center,
-                },
-            ]
-
-        frappe.db.savepoint("round_off_je")
-        try:
-            journal_entry = frappe.get_doc(
-                {
-                    "doctype": "Journal Entry",
-                    "voucher_type": "Journal Entry",
-                    "company": doc.company,
-                    "posting_date": doc.posting_date,
-                    "user_remark": f"Cash discount/round-off adjustment for Sales Invoice {doc.name}",
-                    "accounts": accounts,
-                }
-            )
-            journal_entry.insert(ignore_permissions=True)
-            journal_entry.submit()
-
-            doc.db_set("cash_discount_journal_entry", journal_entry.name)
-        except Exception:
-            frappe.db.rollback(save_point="round_off_je")
-            raise
-    except Exception:
-        frappe.log_error(
-            frappe.get_traceback(),
-            "Cash Discount Journal Entry Creation Failed",
-        )
-
-
 def journal_entry_cancel(doc, method=None):
     """Cancel the linked cash-discount Journal Entry (if any) when the
-    Sales Invoice is cancelled. Best-effort: never blocks cancellation."""
+    Sales Invoice is cancelled. Older versions posted one for a short payment;
+    ERPNext now writes it off. Best-effort: never blocks cancellation."""
     try:
         je_name = doc.get("cash_discount_journal_entry")
         if not je_name:

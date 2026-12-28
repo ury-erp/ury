@@ -102,7 +102,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Wastage Source",
-   "options": "Physical Audit\nKOT Cancellation"
+   "options": "Physical Audit\nKOT Cancellation\nBatch Expiry"
   },
   {
    "fieldname": "reason_category",
@@ -296,6 +296,10 @@
    "role": "Stock User"
   },
   {
+   "cancel": 1,
+   "create": 1,
+   "email": 1,
+   "print": 1,
    "read": 1,
    "report": 1,
    "role": "URY Manager",

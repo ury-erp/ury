@@ -42,10 +42,16 @@ from ury.ury.api.ury_kot_notification import create_system_notification, get_use
 
 from frappe import cache
 from ury.ury.api.realtime import publish_to_branch
+from ury.ury.utils.branch_access import check_permitted_branches
 
 
 class URYOrder(Document):
     pass
+
+def _check_table_access(tables):
+    frappe.has_permission("URY Table", "read", throw=True)
+    check_permitted_branches(frappe.db.get_value("URY Table", table, "branch") for table in tables)
+
 
 @frappe.whitelist()
 def merge_free_tables(table1, table2):
@@ -71,6 +77,8 @@ def merge_tables_batch(anchor_table, tables):
         frappe.throw(
             _("Select at least one table to merge.")
         )
+
+    _check_table_access([anchor_table, *targets])
 
     room = frappe.db.get_value(
         "URY Table",
@@ -489,6 +497,8 @@ def _has_open_pos_invoices_for_cluster(tables):
 
 @frappe.whitelist()
 def unmerge_tables(table):
+
+    _check_table_access([table])
 
     cluster = _get_cluster_table_names(
         table
@@ -3228,6 +3238,13 @@ def _check_discount_allowed(pos_prof):
         frappe.throw(_("Not permitted to apply discounts"), frappe.PermissionError)
 
 
+def _check_discount_limit(pos_prof, discount_percentage):
+    """POS Profile Max Discount %; 0 means no limit."""
+    max_percentage = flt(pos_prof.get("custom_max_discount_percentage"))
+    if max_percentage and flt(discount_percentage, 2) > max_percentage:
+        frappe.throw(_("Discount is above the limit of {0}%").format(max_percentage))
+
+
 # Method for URY POS
 @frappe.whitelist()
 def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1, discountType=None):
@@ -3246,6 +3263,12 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
     invoice.company = pos_prof.company
     invoice.currency = pos_prof.currency
     
+    # A discount already on the bill is not checked again: it may come from a Pricing Rule
+    saved_discount = invoice.get(
+        "discount_amount" if discount_type == "amount" else "additional_discount_percentage"
+    )
+    is_new_discount = additionalDiscount and flt(additionalDiscount) != flt(saved_discount)
+
     if additionalDiscount and discount_type == "amount":
         _check_discount_allowed(pos_prof)
         # Fixed-amount invoice discount: a standard ERPNext discount_amount,
@@ -3264,12 +3287,13 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
                 )
             )
         invoice.discount_amount = flt(additionalDiscount)
+        discount_percentage = flt(additionalDiscount) * 100 / discount_base
     elif additionalDiscount:
         discount_val = frappe.utils.flt(additionalDiscount)
         if discount_val < 0 or discount_val > 100:
             frappe.throw(_("Discount percentage must be between 0 and 100"))
         _check_discount_allowed(pos_prof)
-        invoice.additional_discount_percentage = discount_val
+        invoice.additional_discount_percentage = discount_percentage = discount_val
         if discountType:
             # New POS clients: a percentage replaces any earlier amount discount.
             invoice.discount_amount = 0
@@ -3278,6 +3302,9 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
         if discountType:
             # New POS clients send discountType; no discount clears an earlier amount.
             invoice.discount_amount = 0
+
+    if is_new_discount:
+        _check_discount_limit(pos_prof, discount_percentage)
 
     invoice.calculate_taxes_and_totals()
 

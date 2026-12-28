@@ -21,6 +21,12 @@ def get_permitted_branches():
 	return [branch for branch in listed if not permitted or branch in permitted]
 
 
+def check_permitted_branches(branches):
+	permitted = get_permitted_branches()
+	if permitted is not None and not set(branches) <= set(permitted):
+		frappe.throw(_("You don't have access to this branch"), frappe.PermissionError)
+
+
 def get_branch_scope(branch=None):
 	"""Return the branches to report on: the given one, or all the user may see (None = no limit)."""
 	frappe.has_permission("POS Invoice", "read", throw=True)

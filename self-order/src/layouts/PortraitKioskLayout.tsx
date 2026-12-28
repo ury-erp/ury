@@ -249,6 +249,7 @@ function PortraitKioskLayout({ initialContext }: LayoutProps) {
             payingOnline={payingOnline}
             billRequested={billRequested}
             paymentRequest={null}
+            error={error}
             onSubmitCart={() => {
               submitCart().then((success) => {
                 if (success) goToStatus()

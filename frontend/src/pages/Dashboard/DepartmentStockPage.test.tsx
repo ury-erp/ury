@@ -228,4 +228,17 @@ describe('DepartmentStockPage', () => {
       ),
     );
   });
+
+  it('lets a URY Manager capture wastage but not request authorization or log yield', async () => {
+    grantAccess(['URY Manager']);
+    render(<DepartmentStockPage />);
+
+    await screen.findByRole('option', { name: 'Indian' });
+    await userEvent.selectOptions(screen.getByLabelText('Department'), 'Indian');
+    await userEvent.click(await screen.findByText('PLAN-0001'));
+
+    expect(await screen.findByRole('button', { name: 'Capture Wastage' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Request Authorization' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Log Usable Output' })).not.toBeInTheDocument();
+  });
 });
