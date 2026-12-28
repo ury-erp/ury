@@ -3108,6 +3108,9 @@ def _detach_merged_bill(invoice):
         partner.custom_merged_pos_invoice = None
         partner.custom_merged_total = 0
         partner.set("custom_merged_pos_invoice_details", [])
+        if not partner.additional_discount_percentage:
+            # An unpaid merged bill holds the discount of both bills as one amount.
+            partner.discount_amount = 0
         partner.flags.ignore_version = True
         partner.save(ignore_permissions=True)
 
@@ -3245,6 +3248,64 @@ def _check_discount_limit(pos_prof, discount_percentage):
         frappe.throw(_("Discount is above the limit of {0}%").format(max_percentage))
 
 
+def _payable_total(invoice):
+    """The amount the guest owes. `rounded_total` is 0 when rounding is disabled."""
+    return flt(invoice.rounded_total) or flt(invoice.grand_total)
+
+
+def _set_merged_percentage_discount(invoice, target, percentage):
+    """Put a percentage of both merged bills on the printed bill as one amount.
+
+    The POS shows the percentage of the combined total. ERPNext applies a
+    percentage to a single document, so the other bill would stay undiscounted.
+    """
+    invoice.additional_discount_percentage = 0
+    invoice.discount_amount = 0
+    invoice.apply_discount_on = "Grand Total"
+    invoice.calculate_taxes_and_totals()
+
+    bill_total = flt(invoice.grand_total)
+    combined_total = _payable_total(invoice) + _payable_total(target)
+    discount = flt(combined_total * percentage / 100, invoice.precision("discount_amount"))
+    if discount > bill_total:
+        frappe.throw(
+            _("Discount {0} is more than the total {1} of bill {2}. Unmerge the bills and discount each one.").format(
+                discount, bill_total, invoice.name
+            ),
+            title=_("Discount Exceeds Bill Total"),
+        )
+    invoice.discount_amount = discount
+
+
+def _split_merged_payments(invoice, target, payments):
+    """Pay the other bill exactly and leave the rest on the printed bill.
+
+    The printed bill then carries the change or the shortfall, like an unmerged
+    bill. Non-cash payments go to the other bill first, because change is given
+    from the cash on the printed bill.
+    """
+    rows = [(d["mode_of_payment"], flt(d["amount"])) for d in payments]
+    rows.sort(key=lambda row: frappe.get_cached_value("Mode of Payment", row[0], "type") == "Cash")
+
+    target_due = _payable_total(target)
+    target.set("payments", [])
+    remaining = {}
+    for mode, amount in rows:
+        given = flt(min(amount, target_due), target.precision("grand_total"))
+        if given > 0:
+            target.append("payments", dict(mode_of_payment=mode, amount=given))
+            target_due -= given
+        remaining[mode] = flt(remaining.get(mode, 0) + amount - given, invoice.precision("grand_total"))
+
+    for mode in dict.fromkeys(d["mode_of_payment"] for d in payments):
+        if remaining[mode] > 0:
+            invoice.append("payments", dict(mode_of_payment=mode, amount=remaining[mode]))
+
+    if not invoice.payments and payments:
+        # ERPNext needs a payment row even when nothing is left for this bill.
+        invoice.append("payments", dict(mode_of_payment=payments[0]["mode_of_payment"], amount=0))
+
+
 # Method for URY POS
 @frappe.whitelist()
 def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1, discountType=None):
@@ -3262,7 +3323,12 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
     closing_user = _get_closing_user(pos_prof)
     invoice.company = pos_prof.company
     invoice.currency = pos_prof.currency
-    
+
+    target = None
+    if invoice.custom_merged_pos_invoice:
+        target = frappe.get_doc("POS Invoice", invoice.custom_merged_pos_invoice)
+        target.calculate_taxes_and_totals()
+
     # A discount already on the bill is not checked again: it may come from a Pricing Rule
     saved_discount = invoice.get(
         "discount_amount" if discount_type == "amount" else "additional_discount_percentage"
@@ -3275,7 +3341,9 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
         # applied on the POS Profile's "Apply Discount On".
         invoice.additional_discount_percentage = 0
         invoice.discount_amount = 0
-        invoice.apply_discount_on = pos_prof.get("apply_discount_on") or "Grand Total"
+        if not (target and not is_new_discount):
+            # A reopened merged bill keeps the base its discount was calculated on.
+            invoice.apply_discount_on = pos_prof.get("apply_discount_on") or "Grand Total"
         invoice.calculate_taxes_and_totals()
         discount_base = flt(
             invoice.net_total if invoice.apply_discount_on == "Net Total" else invoice.grand_total
@@ -3293,10 +3361,14 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
         if discount_val < 0 or discount_val > 100:
             frappe.throw(_("Discount percentage must be between 0 and 100"))
         _check_discount_allowed(pos_prof)
-        invoice.additional_discount_percentage = discount_percentage = discount_val
-        if discountType:
-            # New POS clients: a percentage replaces any earlier amount discount.
-            invoice.discount_amount = 0
+        if target:
+            _set_merged_percentage_discount(invoice, target, discount_val)
+        else:
+            invoice.additional_discount_percentage = discount_val
+            if discountType:
+                # New POS clients: a percentage replaces any earlier amount discount.
+                invoice.discount_amount = 0
+        discount_percentage = discount_val
     else:
         invoice.additional_discount_percentage = 0
         if discountType:
@@ -3310,31 +3382,10 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
 
     invoice.set("payments", [])
 
-    if invoice.custom_merged_pos_invoice:
-        target = frappe.get_doc("POS Invoice", invoice.custom_merged_pos_invoice)
-        target.calculate_taxes_and_totals()
-        
-        doc_req = invoice.rounded_total
-        target_req = target.rounded_total
-        
-        target.set("payments", [])
-        
-        for d in payments:
-            amt = float(d["amount"])
-            mode = d["mode_of_payment"]
-            
-            if doc_req > 0:
-                give = min(amt, doc_req)
-                invoice.append("payments", dict(mode_of_payment=mode, amount=give))
-                amt -= give
-                doc_req -= give
-                
-            if target_req > 0 and amt > 0:
-                give = min(amt, target_req)
-                target.append("payments", dict(mode_of_payment=mode, amount=give))
-                amt -= give
-                target_req -= give
-                
+    if target:
+        _split_merged_payments(invoice, target, payments)
+        # The other bill shows this bill's total, which a discount may have changed.
+        target.custom_merged_total = _payable_total(invoice)
         target.flags.ignore_payment_sync = True
         
         _set_closing_owner(target, closing_user)
