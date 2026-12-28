@@ -17,6 +17,9 @@ from ury.ury.api.ury_production_context import resolve_production_context
 PRODUCTION_UNIT_DOCTYPE = "URY Production Unit"
 PRODUCTION_ITEM_GROUPS_DOCTYPE = "URY Production Item Groups"
 
+# Bought-in goods (bottled drinks and the like) are sold without a kitchen ticket.
+POLICY_DIRECT_RETAIL = "DIRECT_RETAIL"
+
 # Stable reason code. Treat this string as a contract for callers.
 ROUTING_NOT_CONFIGURED = "ROUTING_NOT_CONFIGURED"
 
@@ -73,6 +76,13 @@ def _configured_unit(item_code, branch, company=None):
     context = resolve_production_context(item_code, branch, company=company)
     unit = context.get("production_unit") if context else None
     return [unit] if unit else []
+
+
+def expects_kitchen_ticket(item_code, branch, company=None):
+    """False for an item configured as DIRECT_RETAIL in the branch; an item
+    without a configuration is expected in the kitchen."""
+    context = resolve_production_context(item_code, branch, company=company)
+    return not context or context.get("production_policy") != POLICY_DIRECT_RETAIL
 
 
 def production_owner_unit(item_code, branch):

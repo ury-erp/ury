@@ -247,6 +247,14 @@ class TestSyncOrderSerialised(unittest.TestCase):
 
         self.assertEqual(send.call_count, 2)
 
+    def test_replay_repeats_the_not_sent_to_kitchen_warning(self):
+        saved = frappe._dict(name="INV-1", items_not_sent_to_kitchen=["Paneer"])
+        with patch.object(ury_order, "_sync_order", return_value=saved):
+            RAW_SYNC_ORDER(**SEND_ARGS, table="T1", order_type="Dine In", request_id="req-1")
+            replay = RAW_SYNC_ORDER(**SEND_ARGS, table="T1", order_type="Dine In", request_id="req-1")
+
+        self.assertEqual(replay["items_not_sent_to_kitchen"], ["Paneer"])
+
     def test_replay_is_skipped_when_the_recorded_invoice_is_gone(self):
         with patch.object(
             ury_order, "_sync_order", return_value=frappe._dict(name="INV-1")
