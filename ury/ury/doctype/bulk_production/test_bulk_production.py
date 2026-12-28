@@ -258,3 +258,107 @@ class TestCancel(FrappeTestCase):
 		entry.cancel.side_effect = frappe.ValidationError
 		with self.assertRaises(frappe.ValidationError):
 			self._cancel({"STE-1": entry})
+
+
+class TestFinishedItemCost(FrappeTestCase):
+	"""Real Stock Entries: the finished item carries the cost of what was issued."""
+
+	def setUp(self):
+		self.company = frappe.db.get_value(
+			"Company", {"enable_perpetual_inventory": 1, "stock_adjustment_account": ["is", "set"]}
+		)
+		self.warehouse = frappe.db.get_value("Warehouse", {"company": self.company, "is_group": 0, "disabled": 0})
+		self.branch = frappe.db.get_value("Branch", {})
+		suffix = frappe.generate_hash(length=6)
+		self.tomato = self.make_item(f"PROD03 Tomato {suffix}")
+		self.sauce = self.make_item(f"PROD03 Sauce {suffix}")
+
+		self.receive(rate=40)
+		self.bom = frappe.get_doc(
+			{
+				"doctype": "BOM",
+				"item": self.sauce,
+				"quantity": 10,
+				"company": self.company,
+				"currency": frappe.get_cached_value("Company", self.company, "default_currency"),
+				"items": [{"item_code": self.tomato, "qty": 10}],
+			}
+		)
+		self.bom.insert()
+		self.bom.submit()
+
+	def make_item(self, item_code):
+		return (
+			frappe.get_doc(
+				{
+					"doctype": "Item",
+					"item_code": item_code,
+					"item_group": frappe.db.get_value("Item Group", {"is_group": 0}),
+					"stock_uom": "Kg",
+					"valuation_method": "Moving Average",
+				}
+			)
+			.insert()
+			.name
+		)
+
+	def receive(self, rate):
+		receipt = frappe.get_doc(
+			{
+				"doctype": "Stock Entry",
+				"stock_entry_type": "Material Receipt",
+				"company": self.company,
+				"branch": self.branch,
+				"items": [
+					{"item_code": self.tomato, "qty": 20, "basic_rate": rate, "t_warehouse": self.warehouse}
+				],
+			}
+		)
+		receipt.insert()
+		receipt.submit()
+
+	def produce(self, qty=10):
+		doc = frappe.get_doc(
+			{
+				"doctype": "Bulk Production",
+				"posting_date": frappe.utils.nowdate(),
+				"company": self.company,
+				"branch": self.branch,
+				"warehouse": self.warehouse,
+				"bulk_production_items": [{"bom": self.bom.name, "qty": qty}],
+			}
+		)
+		doc.insert()
+		doc.submit()
+		self.assertEqual(doc.status, "Submitted")
+		return doc
+
+	def stock_value(self, doc, item_code):
+		return frappe.db.get_value(
+			"Stock Ledger Entry",
+			{"voucher_no": doc.production_items[0].stock_entry, "item_code": item_code},
+			"stock_value_difference",
+		)
+
+	def test_finished_item_takes_the_current_ingredient_cost(self):
+		self.receive(rate=80)  # the average is now 60, the BOM still says 40
+		doc = self.produce()
+
+		self.assertEqual(self.stock_value(doc, self.tomato), -600)
+		self.assertEqual(self.stock_value(doc, self.sauce), 600)
+		self.assertFalse(frappe.db.exists("GL Entry", {"voucher_no": doc.production_items[0].stock_entry}))
+
+	def test_form_shows_the_posted_cost(self):
+		self.receive(rate=80)
+		doc = self.produce(qty=5)
+		doc.reload()
+
+		self.assertEqual(doc.bulk_production_items[0].cost, 60)
+		self.assertEqual(doc.bulk_production_items[0].tt_cost, 300)
+		self.assertEqual(doc.total_cost, 300)
+
+	def test_operating_cost_is_added(self):
+		self.bom.db_set("base_operating_cost", 50)
+		doc = self.produce(qty=5)
+
+		self.assertEqual(self.stock_value(doc, self.sauce), 225)
