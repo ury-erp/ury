@@ -1,10 +1,11 @@
 import { call } from '@ury/core'
+import { getStoredSession } from './api'
 
-const M = 'ury.ury.api.ury_availability'
+const M = 'ury.ury.api.self_ordering'
 
 /**
- * Thin, read-only adapter over V3-44's `get_item_availability` whitelisted
- * endpoint (`ury/ury/api/ury_availability.py`). Mirrors this app's existing
+ * Thin, read-only adapter over the customer stock check
+ * `get_customer_availability` (`ury/ury/api/self_ordering.py`). Mirrors this app's existing
  * `M.<method>` dotted-path convention (see `api.ts`).
  *
  * This module never re-derives availability math client-side — every field
@@ -24,8 +25,8 @@ const M = 'ury.ury.api.ury_availability'
  *
  * `OrderingContext` (see `api.ts`) exposes `branch` and `company`, sourced server-side from the ordering profile's
  * branch -> company lookup (see self_ordering.py's
- * `_ordering_context_response`). `get_item_availability` requires `company`
- * and fails closed (throws) without it — callers here should still treat a
+ * `_ordering_context_response`). The server resolves the company itself
+ * from the session — callers here should still treat a
  * thrown/failed lookup as "unknown availability" (soft-fail, do not block
  * the whole menu) rather than as CONFIGURATION_ERROR, e.g. for sessions
  * whose branch has no company mapped in `Branch`.
@@ -46,22 +47,9 @@ export type AvailabilityReasonCode =
   | 'CONFIGURATION_ERROR'
 
 export interface ItemAvailability {
-  item_code: string
   sellable: boolean
   available_qty: number
-  production_policy: string | null
-  company: string
-  branch: string
-  department: string | null
-  production_unit: string | null
-  warehouse: string | null
-  plan_qty: number | null
-  plan_remaining: number | null
-  fg_available: number | null
-  max_producible: number | null
-  blocking_component: string | null
-  reason_code: AvailabilityReasonCode | string
-  as_of: string
+  reason_code: AvailabilityReasonCode
 }
 
 export interface GetItemAvailabilityParams {
@@ -140,11 +128,10 @@ export async function getItemAvailability(
     }
   }
 
-  const response = await call.get<FrappeResponse<ItemAvailability>>(`${M}.get_item_availability`, {
+  // Customers are not signed in: the server takes the branch from their session.
+  const response = await call.get<FrappeResponse<ItemAvailability>>(`${M}.get_customer_availability`, {
+    session: getStoredSession(),
     item_code: params.item_code,
-    branch: params.branch,
-    company: params.company,
-    department: params.department,
   })
   const value = response.message
   cache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS })

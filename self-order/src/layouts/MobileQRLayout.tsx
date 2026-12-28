@@ -267,6 +267,7 @@ function MobileQRLayout({ initialContext }: LayoutProps) {
             payingOnline={payingOnline}
             billRequested={billRequested}
             paymentRequest={paymentRequest}
+            error={error}
             onSubmitCart={() => {
               submitCart().then((success) => {
                 if (success) goToStatus()

@@ -19,6 +19,7 @@ import frappe
 from ury.ury.api.ury_stock_policy import StockPolicy
 from ury.ury.api.self_ordering import (
     _linked_item_options,
+    get_customer_availability,
     _verify_qr_token,
     _sign,
     add_customer_items,
@@ -1427,6 +1428,40 @@ class TestLinkedItemOptions(unittest.TestCase):
         options = _linked_item_options("Item Add On", item[0], None, {item[0], item[1]})
 
         self.assertEqual([option["item_code"] for option in options], [item[1]])
+
+
+class TestGetCustomerAvailability(unittest.TestCase):
+    """A guest may check stock only through their session, only for menu items."""
+
+    def setUp(self):
+        row = frappe.db.get_value("URY Menu Item", {"parenttype": "URY Menu"}, ["parent", "item"], as_dict=True)
+        self.item = row.item
+        branch = frappe.db.get_value("URY Menu", row.parent, "branch")
+        self.profile = frappe._dict(branch=branch, company=frappe.db.get_value("Branch", branch, "company"))
+
+    def check(self, item_code):
+        availability = {"sellable": True, "available_qty": 4, "reason_code": "AVAILABLE", "warehouse": "Stores"}
+        get_value = frappe.db.get_value
+
+        def fake_get_value(doctype, *args, **kwargs):
+            if doctype == "URY Self Ordering Profile":
+                return self.profile.branch
+            return get_value(doctype, *args, **kwargs)
+
+        with patch(f"{MOD}._resolve_session") as resolve, patch(
+            f"{MOD}.get_item_availability", return_value=availability
+        ) as stock, patch(f"{MOD}.frappe.db.get_value", side_effect=fake_get_value):
+            result = get_customer_availability("token", item_code)
+        resolve.assert_called_once_with("token", touch=False)
+        stock.assert_called_once_with(item_code, self.profile.branch, self.profile.company)
+        return result
+
+    def test_returns_only_what_the_menu_needs(self):
+        self.assertEqual(self.check(self.item), {"sellable": True, "available_qty": 4, "reason_code": "AVAILABLE"})
+
+    def test_refuses_an_item_that_is_not_on_a_menu(self):
+        with self.assertRaises(frappe.DoesNotExistError):
+            self.check("NOT-ON-ANY-MENU")
 
 
 class TestGetPaymentStatus(unittest.TestCase):

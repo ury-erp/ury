@@ -37,6 +37,7 @@ from ury.ury.doctype.ury_order.ury_order import (
     _ensure_invoice_reservation_ref,
     price_items_for_invoice,
 )
+from ury.ury.api.ury_availability import get_item_availability
 from ury.ury.api.ury_kot_generate import kot_execute
 from ury.ury.api.ury_order_reservation_service import reconcile_order_reservations
 from ury.ury.api.ury_stock_policy import get_branch_stock_policy
@@ -256,7 +257,7 @@ def _open_session(profile, source, table, device=None):
     return raw_session_token, session
 
 
-def _resolve_session(session_token):
+def _resolve_session(session_token, touch=True):
     if not session_token:
         frappe.throw(_("Missing ordering session"), frappe.PermissionError)
 
@@ -275,6 +276,9 @@ def _resolve_session(session_token):
             session.status = "Expired"
             session.save(ignore_permissions=True)
             frappe.throw(_("Ordering session expired. Please rescan the QR code."), frappe.PermissionError)
+
+        if not touch:
+            return session
 
         session.last_activity = now_datetime()
         session.expires_at = add_to_date(
@@ -411,6 +415,23 @@ def get_customer_menu(session):
     # resolve_restaurant_menu() already returns a sanitized item list
     # (item/item_name/rate/course/image) — no raw Item doc fields leak here.
     return menu
+
+
+@frappe.whitelist(allow_guest=True)
+def get_customer_availability(session, item_code):
+    """Whether a menu item can be ordered now, without internal stock details."""
+    # touch=False: the menu checks every item at once and keeps polling, which
+    # must neither write the session in parallel nor keep it alive.
+    session = _resolve_session(session, touch=False)
+    branch = frappe.db.get_value("URY Self Ordering Profile", session.ordering_profile, "branch")
+    menus = frappe.get_all("URY Menu", filters={"branch": branch}, pluck="name")
+    if not frappe.db.exists("URY Menu Item", {"parent": ["in", menus], "item": item_code}):
+        frappe.throw(_("Item not found"), frappe.DoesNotExistError)
+
+    company = frappe.db.get_value("Branch", branch, "company")
+    with _elevated():
+        availability = get_item_availability(item_code, branch, company)
+    return {key: availability[key] for key in ("sellable", "available_qty", "reason_code")}
 
 
 @frappe.whitelist(allow_guest=True)
