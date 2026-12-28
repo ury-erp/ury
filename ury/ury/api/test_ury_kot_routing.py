@@ -7,6 +7,7 @@ from ury.ury.api.ury_kot_routing import (
     ROUTING_NOT_CONFIGURED,
     RoutingError,
     is_production_owner,
+    items_missing_production_unit,
     production_owner_unit,
     resolve_production_units,
 )
@@ -146,3 +147,28 @@ class TestResolveProductionUnits(FrappeTestCase):
             self.assertTrue(is_production_owner("_Test Routing Hot Kitchen", ITEM, BRANCH))
         self.assertTrue(is_production_owner(None, ITEM, BRANCH))
         self.assertTrue(is_production_owner("_Test Routing Hot Kitchen", ITEM, None))
+
+    def _configuration(self, **values):
+        return patch("ury.ury.api.ury_kot_routing.resolve_production_context", return_value=frappe._dict(values))
+
+    def test_missing_unit_lists_only_items_the_kitchen_would_not_get(self):
+        self._unit("_Test Routing Bar", BRANCH, [OTHER_GROUP])
+
+        with self._configuration(production_policy="PRE_PRODUCED"):
+            self.assertEqual(items_missing_production_unit([ITEM, ITEM], BRANCH), [ITEM])
+        with self._configuration(production_policy="PRE_PRODUCED", production_unit="_Test Routing Bar"):
+            self.assertEqual(items_missing_production_unit([ITEM], BRANCH), [])
+
+        self._unit("_Test Routing Hot Kitchen", BRANCH, [ITEM_GROUP])
+        with self._configuration(production_policy="PRE_PRODUCED"):
+            self.assertEqual(items_missing_production_unit([ITEM], BRANCH), [])
+
+    def test_missing_unit_ignores_items_that_need_no_warning(self):
+        with self._configuration(production_policy="PRE_PRODUCED"):
+            self.assertEqual(items_missing_production_unit([ITEM], BRANCH), [], "branch without units")
+
+        self._unit("_Test Routing Bar", BRANCH, [OTHER_GROUP])
+        with self._configuration(production_policy="DIRECT_RETAIL"):
+            self.assertEqual(items_missing_production_unit([ITEM], BRANCH), [], "bought-in item")
+        with self._context(None):
+            self.assertEqual(items_missing_production_unit([ITEM], BRANCH), [], "item that cannot be sold")

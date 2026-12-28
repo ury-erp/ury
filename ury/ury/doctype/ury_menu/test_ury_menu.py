@@ -105,3 +105,23 @@ class TestURYMenu(FrappeTestCase):
 		self.assertFalse(
 			frappe.db.exists("Item Price", {"price_list": price_list_name, "item_code": item.item_code})
 		)
+
+	def _saved_menu_messages(self, suffix, missing):
+		item = make_item(standard_rate=10)
+		frappe.clear_messages()
+		with mock.patch(
+			"ury.ury.doctype.ury_menu.ury_menu.items_missing_production_unit",
+			side_effect=lambda items, branch: items if missing else [],
+		):
+			self._make_menu(suffix, [{"item": item.item_code, "item_name": item.item_name}])
+		return item, " ".join(m.get("message", "") for m in frappe.get_message_log())
+
+	def test_saving_lists_items_that_reach_no_kitchen(self):
+		item, messages = self._saved_menu_messages("NOKITCHEN", missing=True)
+		self.assertIn("not sent to any kitchen", messages)
+		self.assertIn(item.item_name, messages)
+		self.assertIn(item.item_group, messages)
+
+	def test_saving_is_quiet_when_every_item_reaches_a_kitchen(self):
+		_item, messages = self._saved_menu_messages("KITCHEN", missing=False)
+		self.assertNotIn("not sent to any kitchen", messages)

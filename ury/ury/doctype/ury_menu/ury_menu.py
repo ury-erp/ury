@@ -2,9 +2,11 @@
 # For license information, please see license.txt
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 
 from ury.ury.api.ury_kot_notification import create_system_notification, get_users_with_role
+from ury.ury.api.ury_kot_routing import items_missing_production_unit
 from ury.ury.doctype.alert_settings.alert_settings import get_alert_rule
 
 
@@ -76,6 +78,38 @@ class URYMenu(Document):
     def on_update(self):
         """Sync Price List"""
         self.make_price_list()
+        self.warn_items_missing_production_unit()
+
+    def warn_items_missing_production_unit(self):
+        """Tell the user which active dishes would be billed but never reach a kitchen."""
+        active_items = [d.item for d in self.items if not d.disabled]
+        missing = items_missing_production_unit(active_items, self.branch)
+        if not missing:
+            return
+
+        items_by_group = {}
+        for item in frappe.get_all(
+            "Item",
+            filters={"name": ["in", missing]},
+            fields=["item_name", "item_group"],
+            order_by="item_group, item_name",
+        ):
+            items_by_group.setdefault(item.item_group, []).append(item.item_name)
+
+        intro = _(
+            "These items will be billed but not sent to any kitchen in branch {0}. "
+            "Add their Item Group to a URY Production Unit."
+        ).format(frappe.bold(frappe.utils.escape_html(self.branch)))
+        rows = [
+            f"{frappe.bold(frappe.utils.escape_html(group))}: "
+            f"{frappe.utils.escape_html(', '.join(names))}"
+            for group, names in items_by_group.items()
+        ]
+        frappe.msgprint(
+            f"{intro}<br><br>{'<br>'.join(rows)}",
+            title=_("Items Without a Kitchen"),
+            indicator="orange",
+        )
 
     def on_trash(self):
         """clear prices"""

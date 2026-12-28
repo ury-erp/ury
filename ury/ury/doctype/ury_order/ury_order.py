@@ -2161,6 +2161,28 @@ def _record_invoice(key, result, ttl):
     name = result.get("name") if isinstance(result, dict) else None
     if name:
         frappe.cache.set_value(key, name, expires_in_sec=ttl)
+        not_sent = result.get("items_not_sent_to_kitchen")
+        if not_sent:
+            frappe.cache.set_value(_not_sent_key(key), not_sent, expires_in_sec=ttl)
+
+
+def _not_sent_key(key):
+    return f"{key}:not_sent_to_kitchen"
+
+
+def _order_reply(invoice, not_sent):
+    """The saved order, with the dishes of this send that no kitchen unit received."""
+    order = invoice.as_dict()
+    order["items_not_sent_to_kitchen"] = list(not_sent or [])
+    return order
+
+
+def _replayed_order(key, open_only):
+    """The reply of an earlier send recorded under `key`, warning included, or None."""
+    invoice = _recorded_invoice(key, open_only)
+    if not invoice:
+        return None
+    return _order_reply(invoice, frappe.cache.get_value(_not_sent_key(key)))
 
 
 @frappe.whitelist()
@@ -2200,18 +2222,18 @@ def sync_order(
     with _serialized_order_sync(lock_name):
         replay_key = _request_replay_key(request_id) if request_id else None
         if replay_key:
-            earlier = _recorded_invoice(replay_key, open_only=False)
+            earlier = _replayed_order(replay_key, open_only=False)
             if earlier:
-                return earlier.as_dict()
+                return earlier
 
         # Older clients send no request id; for them, an identical new table-less
         # order inside a few seconds is the same tap, not a second customer.
         window_key = None
         if not request_id and not table and not invoice:
             window_key = _duplicate_window_key(items, customer, order_type)
-            earlier = _recorded_invoice(window_key, open_only=True)
+            earlier = _replayed_order(window_key, open_only=True)
             if earlier:
-                return earlier.as_dict()
+                return earlier
 
         result = _sync_order(
             items,
@@ -2660,7 +2682,7 @@ def _sync_order(
 
     publish_table_occupancy_updates(occupancy_changed_tables)
 
-    return invoice.as_dict()
+    return _order_reply(invoice, invoice.flags.items_not_sent_to_kitchen)
 
 
 @frappe.whitelist()

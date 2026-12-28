@@ -13,7 +13,7 @@ import {
   cn,
   showToast,
 } from '@ury/ui'
-import { createSendGuard, formatCurrency } from '@ury/core'
+import { createSendGuard, formatCurrency, itemsNotSentToKitchen } from '@ury/core'
 import { useServeStore } from '../store/serve-store'
 import { useRootStore, type RootState } from '../store/root-store'
 import {
@@ -430,7 +430,15 @@ export default function OrderPage() {
       // Success only when backend returned invoice.as_dict() with name
       sendGuard.settle()
       clearTableOrder()
-      showToast.success(isUpdatingOrder ? 'Order updated.' : 'Order sent to kitchen.')
+      const notSent = itemsNotSentToKitchen(result.message)
+      if (notSent.length) {
+        showToast.warning(
+          `Order saved. Not sent to the kitchen: ${notSent.join(', ')}. Tell the kitchen now.`,
+          { autoClose: false }
+        )
+      } else {
+        showToast.success(isUpdatingOrder ? 'Order updated.' : 'Order sent to kitchen.')
+      }
       navigate('/')
     } catch (error) {
       console.error(error)

@@ -196,6 +196,7 @@
     "order_cancelled": "Commande annulée avec succès",
     "order_created": "Commande créée avec succès",
     "order_updated": "Commande mise à jour avec succès",
+    "not_sent_to_kitchen": "Commande enregistrée. Non envoyé en cuisine : {{items}}. Prévenez la cuisine maintenant.",
     "printed": "Imprimé avec succès",
     "payment_successful": "Paiement réussi",
     "order_moved_to_draft": "Commande déplacée en brouillon après impression.",

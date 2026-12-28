@@ -509,7 +509,7 @@ class TestProcessItemsForKot(FrappeTestCase):
         return frappe_dict({"name": "POS-1", "branch": branch, "company": company})
 
     def _make_pos_invoice(self, company="URY Co"):
-        return frappe_dict({"name": "INV-001", "company": company})
+        return frappe_dict({"name": "INV-001", "company": company, "flags": frappe_dict()})
 
     def _make_order_items(self, item_codes_and_names):
         """Create order items from [(item_code, item_name), ...]"""
@@ -643,6 +643,33 @@ class TestProcessItemsForKot(FrappeTestCase):
         )
         self.assertEqual(mock_create_kot.call_count, 0)
         self.assertEqual(result, [])
+
+    @patch(f"{MODULE}.create_kot_doc", return_value="KOT-1")
+    @patch(f"{MODULE}.expects_kitchen_ticket", side_effect=lambda item, branch, company=None: item != "WATER")
+    @patch(
+        f"{MODULE}.resolve_production_units",
+        side_effect=lambda item_code, **kwargs: ["Unit A"] if item_code == "RICE" else [],
+    )
+    @patch(f"{MODULE}.frappe.db.get_all", return_value=[{"name": "Unit A"}])
+    def test_unrouted_dishes_are_reported_on_the_invoice(self, *_mocks):
+        """Routed dishes and bought-in goods are left out; a dish on two lines is named once."""
+        pos_invoice = self._make_pos_invoice()
+        process_items_for_kot(
+            invoice_id="INV-001",
+            customer="John Doe",
+            restaurant_table=None,
+            items=self._make_order_items(
+                [("RICE", "Rice"), ("PANEER", "Paneer"), ("PANEER", "Paneer"), ("WATER", "Water")]
+            ),
+            comments="",
+            pos_profile_id="POS-1",
+            kot_naming_series="KOT-",
+            kot_type="New Order",
+            pos_invoice=pos_invoice,
+            pos_profile=self._make_pos_profile(),
+        )
+
+        self.assertEqual(pos_invoice.flags.items_not_sent_to_kitchen, ["Paneer"])
 
     @patch(f"{MODULE}.create_kot_doc")
     @patch(f"{MODULE}.resolve_production_units")

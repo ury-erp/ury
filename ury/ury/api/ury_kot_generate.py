@@ -5,7 +5,7 @@ import frappe
 from frappe.utils import flt
 
 from ury.ury.utils.branch_settings import get_branch_menu, get_branch_room_menu
-from ury.ury.api.ury_kot_routing import resolve_production_units
+from ury.ury.api.ury_kot_routing import expects_kitchen_ticket, resolve_production_units
 from ury.ury.api.ury_production_context import request_doc
 # Reuse the reservation service's stable per-line key derivation instead of
 # inventing a second concept. `_line_ref` prefers an explicit client-supplied
@@ -324,12 +324,21 @@ def process_items_for_kot(
     for items_list in production_items_map.values():
         for item in items_list:
             all_routed_items.add(item["item_code"])
+    not_sent = []
     for item in kot_items:
         if item["item_code"] not in all_routed_items:
+            if expects_kitchen_ticket(
+                item["item_code"], pos_profile.branch, company=pos_invoice.company
+            ):
+                not_sent.append(item["item_name"] or item["item_code"])
             item_group = frappe.db.get_value("Item", item["item_code"], "item_group")
             frappe.msgprint(
                 f"Item group '{item_group}' for item '{item['item_code']}' is not in any production."
             )
+
+    # sync_order returns these so the order screens can tell the staff.
+    if not_sent:
+        pos_invoice.flags.items_not_sent_to_kitchen = list(dict.fromkeys(not_sent))
 
     # Create one KOT per production unit
     if production_items_map:

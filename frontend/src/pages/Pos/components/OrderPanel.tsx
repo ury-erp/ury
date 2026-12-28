@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Trash2, Edit, FrownIcon, Loader2, MessageSquare } from 'lucide-react';
 import { usePOSStore } from '../store/pos-store';
 import { cn } from '@ury/ui';
-import { createSendGuard, formatCurrency, isServerAnswer } from '@ury/core';
+import { createSendGuard, formatCurrency, isServerAnswer, itemsNotSentToKitchen } from '@ury/core';
 import { CustomerSelect } from './CustomerSelect';
 import ProductDialog from './ProductDialog';
 import OrderTypeSelect from './OrderTypeSelect';
@@ -155,7 +155,12 @@ const OrderPanel = () => {
 
       // Reset all states after successful order submission
       resetOrderState();
-      showToast.success(isUpdatingOrder ? t('success.order_updated') : t('success.order_created'));
+      const notSent = itemsNotSentToKitchen(result?.message);
+      if (notSent.length) {
+        showToast.warning(t('success.not_sent_to_kitchen', { items: notSent.join(', ') }), { autoClose: false });
+      } else {
+        showToast.success(isUpdatingOrder ? t('success.order_updated') : t('success.order_created'));
+      }
     } catch (error) {
       if (isServerAnswer(error)) sendGuard.settle();
       console.error('Failed to sync order:', error);

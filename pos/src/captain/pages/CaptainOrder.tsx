@@ -3,7 +3,7 @@ import { t } from '../../i18n';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ChevronLeft, ClipboardList, Loader2, UtensilsCrossed } from 'lucide-react';
 import { Button, Spinner, cn, showToast } from '@ury/ui';
-import { createSendGuard, formatCurrency, isServerAnswer } from '@ury/core';
+import { createSendGuard, formatCurrency, isServerAnswer, itemsNotSentToKitchen } from '@ury/core';
 import { usePOSStore } from '../../store/pos-store';
 import { useRootStore, RootState } from '../../store/root-store';
 import {
@@ -270,7 +270,12 @@ export default function CaptainOrder() {
       }
 
       clearTableOrder();
-      showToast.success(isUpdatingOrder ? 'Order updated.' : 'Order sent to kitchen.');
+      const notSent = itemsNotSentToKitchen(result?.message);
+      if (notSent.length) {
+        showToast.warning(t('success.not_sent_to_kitchen', { items: notSent.join(', ') }), { autoClose: false });
+      } else {
+        showToast.success(isUpdatingOrder ? 'Order updated.' : 'Order sent to kitchen.');
+      }
       navigate('/order');
     } catch (error) {
       if (isServerAnswer(error)) sendGuard.settle();

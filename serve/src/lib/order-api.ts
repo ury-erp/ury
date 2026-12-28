@@ -48,6 +48,8 @@ export interface POSInvoice {
   no_of_pax?: number;
   custom_comments?: string | null;
   modified?: string;
+  /** Dishes of this send that are on the bill but reached no kitchen unit. */
+  items_not_sent_to_kitchen?: string[];
 }
 
 export interface TableOrder {

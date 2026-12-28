@@ -16,6 +16,7 @@ const {
   cancelOrder,
   showToastError,
   showToastSuccess,
+  showToastWarning,
   serveMenuCalls,
   store,
   contextState,
@@ -38,6 +39,7 @@ const {
   const cancelOrder = vi.fn()
   const showToastError = vi.fn()
   const showToastSuccess = vi.fn()
+  const showToastWarning = vi.fn()
   const serveMenuCalls: ServeMenuProps[] = []
   const splitDialogState = { open: false, items: [] as unknown[] }
 
@@ -178,6 +180,7 @@ const {
     cancelOrder,
     showToastError,
     showToastSuccess,
+    showToastWarning,
     serveMenuCalls,
     store,
     contextState,
@@ -199,6 +202,7 @@ vi.mock('@ury/ui', async () => {
     showToast: {
       success: showToastSuccess,
       error: showToastError,
+      warning: showToastWarning,
     },
     Spinner: ({ message }: { message?: string }) => <div>{message ?? 'Loading'}</div>,
     TablePickerDialog: (props: {
@@ -366,7 +370,8 @@ vi.mock('../components/SplitOrderDialog', () => ({
   },
 }))
 
-vi.mock('../lib/order-api', () => ({
+vi.mock('../lib/order-api', async () => ({
+  ...(await vi.importActual<typeof import('../lib/order-api')>('../lib/order-api')),
   syncOrder: (...args: unknown[]) => syncOrder(...args),
   captainTransfer: (...args: unknown[]) => captainTransfer(...args),
   reprintKot: vi.fn(),
@@ -690,6 +695,28 @@ describe('Order page flow', () => {
     expect(showToastError).not.toHaveBeenCalledWith('Enter number of guests.')
     expect(syncOrder).toHaveBeenCalled()
     expect(syncOrder.mock.calls[0][0].no_of_pax).toBe(2)
+  })
+
+  it('warns until dismissed when a dish reached no kitchen unit', async () => {
+    const user = userEvent.setup()
+    resetFixtures({
+      existingOrder: true,
+      withCart: true,
+      customer: { id: 'CUST-1', name: 'Ada', phone: '999' },
+    })
+    showToastWarning.mockClear()
+    showToastSuccess.mockClear()
+    syncOrder.mockResolvedValue({
+      message: { name: 'INV-1', status: 'Draft', items_not_sent_to_kitchen: ['Paneer'] },
+    })
+    render(<OrderPage />)
+
+    await user.click(screen.getByRole('button', { name: 'Update Order' }))
+
+    expect(showToastWarning).toHaveBeenCalledWith(expect.stringContaining('Not sent to the kitchen: Paneer'), {
+      autoClose: false,
+    })
+    expect(showToastSuccess).not.toHaveBeenCalled()
   })
 
   it('passes table quantity role flags into ServeMenu', () => {

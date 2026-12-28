@@ -17,6 +17,9 @@ from ury.ury.api.ury_production_context import resolve_production_context
 PRODUCTION_UNIT_DOCTYPE = "URY Production Unit"
 PRODUCTION_ITEM_GROUPS_DOCTYPE = "URY Production Item Groups"
 
+# Bought-in goods (bottled drinks and the like) are sold without a kitchen ticket.
+POLICY_DIRECT_RETAIL = "DIRECT_RETAIL"
+
 # Stable reason code. Treat this string as a contract for callers.
 ROUTING_NOT_CONFIGURED = "ROUTING_NOT_CONFIGURED"
 
@@ -73,6 +76,50 @@ def _configured_unit(item_code, branch, company=None):
     context = resolve_production_context(item_code, branch, company=company)
     unit = context.get("production_unit") if context else None
     return [unit] if unit else []
+
+
+def expects_kitchen_ticket(item_code, branch, company=None):
+    """False for an item configured as DIRECT_RETAIL in the branch; an item
+    without a configuration is expected in the kitchen."""
+    context = resolve_production_context(item_code, branch, company=company)
+    return not context or context.get("production_policy") != POLICY_DIRECT_RETAIL
+
+
+def items_missing_production_unit(item_codes, branch):
+    """The given items that can be sold and expect a kitchen ticket but reach
+    no Production Unit of the branch, in the given order.
+
+    Leaves out items without a production configuration (the order screens show
+    them as unavailable). Returns an empty list for a branch without Production
+    Units, where orders are refused.
+    """
+    units = frappe.get_all(PRODUCTION_UNIT_DOCTYPE, filters={"branch": branch}, pluck="name")
+    if not item_codes or not units:
+        return []
+
+    routed_groups = set(
+        frappe.get_all(
+            PRODUCTION_ITEM_GROUPS_DOCTYPE,
+            filters={"parent": ["in", units], "parenttype": PRODUCTION_UNIT_DOCTYPE},
+            pluck="item_group",
+        )
+    )
+    group_by_item = dict(
+        frappe.get_all(
+            "Item",
+            filters={"name": ["in", list(set(item_codes))]},
+            fields=["name", "item_group"],
+            as_list=True,
+        )
+    )
+    return [
+        item_code
+        for item_code in dict.fromkeys(item_codes)
+        if group_by_item.get(item_code) not in routed_groups
+        and resolve_production_context(item_code, branch)
+        and not _configured_unit(item_code, branch)
+        and expects_kitchen_ticket(item_code, branch)
+    ]
 
 
 def production_owner_unit(item_code, branch):

@@ -60,10 +60,10 @@ export const showToast = {
       toastId: getToastId(message),
     });
   },
-  warning: (message: string) => {
+  warning: (message: string, options?: { autoClose?: number | false }) => {
     toast.warning(toastContent(message), {
       position: 'top-right',
-      autoClose: 2000,
+      autoClose: options?.autoClose ?? 2000,
       hideProgressBar: false,
       closeOnClick: true,
       pauseOnHover: true,
