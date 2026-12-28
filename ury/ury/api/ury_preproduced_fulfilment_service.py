@@ -76,6 +76,7 @@ import json
 import frappe
 from frappe import _
 
+from ury.ury.api.ury_actor import resolve_actor
 from ury.ury.api.ury_kot_execution_service import READY, SERVED
 from ury.ury.api.ury_kot_execution_service import EXECUTION_DOCTYPE as KOT_EXECUTION_DOCTYPE
 from ury.ury.api.ury_reservation_service import fulfil_reservation
@@ -282,7 +283,7 @@ def fulfil_preproduced_order(kot, item_code, qty, reservation_ref, actor=None):
 	`URY Fulfilment Record` row (existing, on an idempotent replay; newly
 	inserted otherwise).
 	"""
-	actor = actor or frappe.session.user
+	actor = resolve_actor(actor)
 
 	_require_fulfilment_doctype()
 	_require_kot(kot)

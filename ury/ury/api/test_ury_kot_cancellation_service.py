@@ -212,7 +212,7 @@ class TestCancelAfterStartNoMaterialRestore(FrappeTestCase):
 			mock_session.user = "manager1@example.com"
 
 			result = cancel_after_start(
-				"KOT-1", actor="chef1@example.com", reason="burnt",
+				"KOT-1", actor="manager1@example.com", reason="burnt",
 				manager_confirmed_by="manager1@example.com",
 			)
 
@@ -235,7 +235,7 @@ class TestCancelAfterStartNoMaterialRestore(FrappeTestCase):
 			mock_session.user = "waiter1@example.com"
 			with self.assertRaises(CancellationError) as ctx:
 				cancel_after_start(
-					"KOT-1", actor="chef1@example.com",
+					"KOT-1", actor="waiter1@example.com",
 					manager_confirmed_by="waiter1@example.com",
 				)
 

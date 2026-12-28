@@ -25,6 +25,7 @@ import json
 import frappe
 from frappe import _
 
+from ury.ury.api.ury_actor import resolve_actor
 from ury.ury.report_api.utils import user_has_branch_access
 
 
@@ -51,7 +52,7 @@ def create_issue_authorization(
     request that would push authorized+returned-wasted above the component's
     frozen required_qty (exact-demand enforcement).
     """
-    actor = actor or frappe.session.user
+    actor = resolve_actor(actor)
     if not frappe.has_permission(ISSUE_AUTH_DOCTYPE, "create"):
         frappe.throw(_("Not permitted to create Issue Authorization"), frappe.PermissionError)
 

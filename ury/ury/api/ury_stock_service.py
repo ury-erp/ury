@@ -44,6 +44,8 @@ import json
 import frappe
 from frappe import _
 
+from ury.ury.api.ury_actor import resolve_actor
+
 
 STOCK_MOVEMENT_DOCTYPE = "URY Stock Movement"
 ISSUE_AUTH_DOCTYPE = "URY Issue Authorization"
@@ -63,7 +65,7 @@ def transfer_to_department(issue_authorization, qty, branch=None, company=None, 
     branch/company do not match the authorization's scope, or if `qty` would
     push cumulative transfers (net of returns) beyond `authorized_qty`.
     """
-    actor = actor or frappe.session.user
+    actor = resolve_actor(actor)
     _require_create_permission()
     _require_positive_qty(qty)
 
@@ -102,7 +104,7 @@ def receive_at_department(transfer_movement, qty, branch=None, company=None, act
     record, if branch/company do not match, or if `qty` would push cumulative
     receipts against that transfer beyond the transfer's own `qty`.
     """
-    actor = actor or frappe.session.user
+    actor = resolve_actor(actor)
     _require_create_permission()
     _require_positive_qty(qty)
 
@@ -155,7 +157,7 @@ def return_to_central_store(issue_authorization, qty, branch=None, company=None,
     Fails closed if `qty` would push cumulative returns beyond the
     department's effective holding: `received_qty - returned_qty`.
     """
-    actor = actor or frappe.session.user
+    actor = resolve_actor(actor)
     _require_create_permission()
     _require_positive_qty(qty)
 

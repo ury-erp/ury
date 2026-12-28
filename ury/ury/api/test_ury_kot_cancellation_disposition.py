@@ -599,7 +599,7 @@ class TestCancelKotClosesWhenResolved(FrappeTestCase):
 		) as set_value, patch(f"{MODULE}.frappe.session") as mock_session:
 			mock_session.user = "manager@example.com"
 			result = resolve_cancellation_disposition(
-				"KOT-1", "ROW-1", "return_to_stock", qty=1, actor="someone.else@example.com"
+				"KOT-1", "ROW-1", "return_to_stock", qty=1
 			)
 		return result, set_value
 
