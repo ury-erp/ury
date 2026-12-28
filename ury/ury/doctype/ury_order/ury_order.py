@@ -3344,6 +3344,21 @@ def _split_merged_payments(invoice, target, payments):
         invoice.append("payments", dict(mode_of_payment=payments[0]["mode_of_payment"], amount=0))
 
 
+def _check_payment_profile(pos_profile, invoice):
+    """The profile decides the payment rules and which shift gets the money,
+    so it must belong to the bill's branch.
+    """
+    # The loaded bill can carry the session user's branch, so read the saved one.
+    bill_branch = (
+        frappe.db.get_value("POS Invoice", invoice.name, "branch") if invoice.name else invoice.branch
+    )
+    if bill_branch and frappe.db.get_value("POS Profile", pos_profile, "branch") != bill_branch:
+        frappe.throw(
+            _("POS Profile {0} does not belong to branch {1}.").format(pos_profile, bill_branch),
+            frappe.PermissionError,
+        )
+
+
 def _prepare_invoice_for_payment(pos_profile, additionalDiscount=None, table=None, invoice=None, discountType=None):
     """Load the bill and calculate it with the discount, without saving it.
 
@@ -3355,6 +3370,7 @@ def _prepare_invoice_for_payment(pos_profile, additionalDiscount=None, table=Non
 
     order_type =  invoice_name = frappe.get_value("POS Invoice",invoice , "order_type")
     invoice = get_order_invoice(table, invoice, order_type, "Payments")
+    _check_payment_profile(pos_profile, invoice)
 
     invoice.pos_profile = pos_profile
     
@@ -3441,7 +3457,8 @@ def get_payment_totals(pos_profile, invoice, additionalDiscount=None, table=None
 def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1, discountType=None):
     submit_invoice = frappe.utils.cint(submit_invoice) if submit_invoice is not None else 1
     invoice, target = _prepare_invoice_for_payment(pos_profile, additionalDiscount, table, invoice, discountType)
-    invoice.customer = customer
+    # The bill's own customer: a part payment leaves the debt on this account.
+    invoice.customer = invoice.customer or customer
     closing_user = _get_closing_user(frappe.get_cached_doc("POS Profile", pos_profile))
 
     invoice.set("payments", [])
