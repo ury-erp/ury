@@ -42,6 +42,7 @@ from ury.ury.api.ury_kot_generate import kot_execute
 from ury.ury.api.ury_order_reservation_service import reconcile_order_reservations
 from ury.ury.api.ury_stock_policy import get_branch_stock_policy
 from ury.ury.api.table_occupancy import publish_table_occupancy_update
+from ury.ury.utils.menu_price import get_menu_rates
 
 SESSION_TOKEN_BYTES_HASH_LEN = 64  # frappe.generate_hash(length=..)
 MAX_ITEMS_PER_REQUEST = 50
@@ -399,17 +400,22 @@ def assign_device_table(device_id, device_credential, staff_pin, table):
 # Menu / product (customer-safe DTOs)
 # ---------------------------------------------------------------------------
 
+def _resolve_session_menu(session, branch):
+    """Menu that `_resolve_or_create_pos_invoice()` prices this session's order
+    from: the table's room menu, or the Take Away menu for a pickup."""
+    if session.table:
+        room = frappe.db.get_value("URY Table", session.table, "restaurant_room")
+        return resolve_restaurant_menu(branch=branch, room=room)
+    return resolve_restaurant_menu(branch=branch, order_type="Take Away", cashier=True)
+
+
 @frappe.whitelist(allow_guest=True)
 def get_customer_menu(session):
     session = _resolve_session(session)
-    order_type = "Dine In" if session.table else "Take Away"
 
     with _elevated():
-        menu = resolve_restaurant_menu(
-            branch=frappe.db.get_value("URY Self Ordering Profile", session.ordering_profile, "branch"),
-            room=None,
-            order_type=order_type,
-            cashier=False,
+        menu = _resolve_session_menu(
+            session, frappe.db.get_value("URY Self Ordering Profile", session.ordering_profile, "branch")
         )
 
     # resolve_restaurant_menu() already returns a sanitized item list
@@ -442,15 +448,14 @@ def get_customer_product(session, item_code):
     with _elevated():
         # Resolve the same price list add_customer_items()/price_items_for_invoice()
         # would end up using for this session, so variant/add-on rates aren't
-        # null: resolve_restaurant_menu() picks the active menu the same way
+        # null: _resolve_session_menu() picks the menu the same way
         # get_customer_menu() does, then "Price List" is looked up the same
         # way ury_order.py resolves invoice.selling_price_list (a Price List
         # doc linked to that menu via restaurant_menu). No client input
         # involved — same server-side resolution path, just done ahead of an
         # invoice existing yet.
-        order_type = "Dine In" if session.table else "Take Away"
         branch = frappe.db.get_value("URY Self Ordering Profile", session.ordering_profile, "branch")
-        menu = resolve_restaurant_menu(branch=branch, room=None, order_type=order_type, cashier=False)
+        menu = _resolve_session_menu(session, branch)
 
         # U12: a guest session must only be able to fetch metadata for an
         # Item that's actually on its active menu -- not any arbitrary Item
@@ -503,14 +508,15 @@ def _linked_item_options(child_doctype, parent_item_code, invoice_price_list, me
         },
         fields=["item"],
     )
+    menu_rates = get_menu_rates([row.item for row in rows], invoice_price_list)
 
     options = []
     for row in rows:
         linked = frappe.db.get_value("Item", row.item, ["item_code", "item_name", "image"], as_dict=True)
         if not linked:
             continue
-        price = None
-        if invoice_price_list:
+        price = menu_rates.get(linked.item_code)
+        if price is None and invoice_price_list:
             price = frappe.db.get_value(
                 "Item Price", {"item_code": linked.item_code, "price_list": invoice_price_list}, "price_list_rate"
             )
@@ -607,15 +613,8 @@ def add_customer_items(session, items):
         frappe.throw(_("Too many items in a single request"), frappe.ValidationError)
 
     with _elevated():
-        menu_names = {
-            m.get("item")
-            for m in resolve_restaurant_menu(
-                branch=profile.branch,
-                room=None,
-                order_type="Dine In" if session.table else "Take Away",
-                cashier=False,
-            )["items"]
-        }
+        menu = _resolve_session_menu(session, profile.branch)
+        menu_names = {m.get("item") for m in menu["items"]}
 
     clean_items = []
     for raw in items:
@@ -731,9 +730,8 @@ def add_customer_items(session, items):
                 actor=frappe.session.user,
             )
 
-        menu = frappe.db.get_value("URY Menu", {"branch": invoice.branch}, "name")
         priced_items = price_items_for_invoice(
-            clean_items, invoice.selling_price_list, profile.pos_profile, invoice.branch, menu,
+            clean_items, invoice.selling_price_list, profile.pos_profile, invoice.branch, menu.get("name"),
         )
         for item_dict in priced_items:
             invoice.append("items", item_dict)

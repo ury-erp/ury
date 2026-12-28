@@ -30,3 +30,25 @@ export const getPaymentModes = async (): Promise<string[]> => {
     throw error;
   }
 }; 
+
+export type DiscountType = 'percentage' | 'amount';
+
+export interface PaymentTotals {
+  /** Bill total before the discount */
+  subtotal: number;
+  discount: number;
+  /** Amount to collect, rounded by the server */
+  payable: number;
+}
+
+/** The totals the server will save for this bill and discount. */
+export async function getPaymentTotals(params: {
+  invoice: string;
+  pos_profile: string;
+  table: string | null;
+  additionalDiscount: number | null;
+  discountType: DiscountType;
+}): Promise<PaymentTotals> {
+  const res = await call.get('ury.ury.doctype.ury_order.ury_order.get_payment_totals', params);
+  return res.message;
+}

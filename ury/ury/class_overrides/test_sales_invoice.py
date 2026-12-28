@@ -1,3 +1,4 @@
+import inspect
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -47,6 +48,7 @@ def run_pos_discount_gl(invoice, shares):
 		patch.object(
 			CustomSalesInvoice,
 			"get_item_income_account",
+			create=True,
 			side_effect=lambda item, *a, **k: item.income_account,
 		),
 		patch(f"{MODULE}.get_account_currency", return_value="INR"),
@@ -147,6 +149,37 @@ class TestCustomSalesInvoicePosDiscount(FrappeTestCase):
 
 		parent_method.assert_called_once_with([], None)
 		pos_method.assert_called_once_with([], None)
+
+	def test_make_discount_gl_entries_accepts_the_older_erpnext_call(self):
+		invoice = make_invoice([])
+		with (
+			patch.object(SalesInvoice, "make_discount_gl_entries") as parent_method,
+			patch.object(CustomSalesInvoice, "make_pos_discount_gl_entries") as pos_method,
+		):
+			invoice.make_discount_gl_entries([])
+
+		parent_method.assert_called_once_with([])
+		pos_method.assert_called_once_with([])
+
+	def test_make_discount_gl_entries_runs_with_the_installed_erpnext(self):
+		# Mocking the parent hid that its signature differs between releases.
+		invoice = make_invoice([])
+		signature = inspect.signature(SalesInvoice.make_discount_gl_entries)
+		extra = [None] * (len(signature.parameters) - 2)
+		gl_entries = []
+		with patch("frappe.get_single_value", return_value=0):
+			invoice.make_discount_gl_entries(gl_entries, *extra)
+		self.assertEqual(gl_entries, [])
+
+	def test_income_account_without_the_erpnext_helper(self):
+		invoice = make_invoice([])
+		item = FakeRow(
+			income_account="Sales - X", enable_deferred_revenue=1, deferred_revenue_account="Deferred - X"
+		)
+		with patch(f"{MODULE}.hasattr", return_value=False, create=True):
+			self.assertEqual(invoice.get_pos_discount_income_account(item), "Deferred - X")
+			invoice.is_return = 1
+			self.assertEqual(invoice.get_pos_discount_income_account(item), "Sales - X")
 
 	def test_get_pos_discount_shares_empty_returns_empty_without_query(self):
 		with patch(f"{MODULE}.frappe") as frappe_mock:

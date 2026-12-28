@@ -1,5 +1,6 @@
 import frappe
 from ury.ury.utils.branch_settings import (
+    get_branch_order_type_menu,
     get_branch_room_menu,
     get_branch_series_prefix,
     get_branch_settings,
@@ -9,6 +10,7 @@ from frappe.utils import now_datetime, get_time, now, flt, getdate, get_first_da
 from ury.ury.doctype.ury_order.ury_order import (
     TABLE_OCCUPANCY_RELEASE_FIELDS,
     _get_table_group,
+    _payable_total,
     release_tables_without_open_order,
 )
 from ury.ury.doctype.staff_discount_policy.staff_discount_policy import get_applicable_policy
@@ -492,18 +494,6 @@ def validate_price_list(doc, method):
     if not settings.get("custom_invoice_series_prefix"):
         return
 
-    if doc.restaurant_table:
-        room = frappe.db.get_value("URY Table", doc.restaurant_table, "restaurant_room")
-        menu_name = (
-            get_branch_room_menu(branch, room)
-            if settings.custom_room_wise_menu
-            else settings.custom_active_menu
-        )
-
-        doc.selling_price_list = frappe.db.get_value(
-            "Price List", dict(restaurant_menu=menu_name, enabled=1)
-        )
-
     if doc.order_type == "Aggregators":
         price_list = frappe.db.get_value("Aggregator Settings",
             {"customer": doc.customer, "parent": branch, "parenttype": "Branch"},
@@ -516,10 +506,16 @@ def validate_price_list(doc, method):
         doc.selling_price_list = price_list
 
     else:
-        menu_name = settings.custom_active_menu
+        menu_name = None
+        if doc.restaurant_table:
+            if settings.custom_room_wise_menu:
+                room = frappe.db.get_value("URY Table", doc.restaurant_table, "restaurant_room")
+                menu_name = get_branch_room_menu(branch, room)
+        elif settings.custom_order_type_wise_menu:
+            menu_name = get_branch_order_type_menu(branch, doc.order_type)
 
         doc.selling_price_list = frappe.db.get_value(
-            "Price List", dict(restaurant_menu=menu_name, enabled=1)
+            "Price List", dict(restaurant_menu=menu_name or settings.custom_active_menu, enabled=1)
         )
 
 
@@ -599,6 +595,45 @@ def validate_table_reservation_lock(doc, method):
                 )
             )
 
+def _payment_split(invoice):
+    return [(p.mode_of_payment, flt(p.amount)) for p in invoice.payments]
+
+
+def _keeps_saved_payments(doc, target):
+    """True when the other bill is already paid and this save did not change the payments.
+
+    The POS splits the payment over both bills when it saves the draft. Submitting
+    that draft from Desk must not replace the split.
+    """
+    previous = doc.get_doc_before_save()
+    if not previous or _payment_split(previous) != _payment_split(doc):
+        return False
+    paid = sum(amount for _mode, amount in _payment_split(target))
+    return flt(paid - _payable_total(target), target.precision("grand_total")) == 0
+
+
+def _mirror_payments(doc, target):
+    """Pay the other bill exactly, in the same proportions as this bill's payments."""
+    rows = [p for p in doc.payments if flt(p.amount) > 0]
+    paid = sum(flt(p.amount) for p in rows)
+    due = _payable_total(target)
+    remaining = due
+
+    target.set("payments", [])
+    for p in rows:
+        # The last row takes what is left, so rounding cannot change the total.
+        share = remaining if p is rows[-1] else flt(due * flt(p.amount) / paid, target.precision("grand_total"))
+        remaining = flt(remaining - share, target.precision("grand_total"))
+        target.append("payments", {
+            "mode_of_payment": p.mode_of_payment,
+            "amount": share,
+            "base_amount": share,
+            "account": getattr(p, "account", None)
+        })
+
+    target.paid_amount = due
+
+
 def sync_merged_invoice(doc):
     if getattr(frappe.flags, "in_bill_merge_sync", False):
         return
@@ -619,19 +654,13 @@ def sync_merged_invoice(doc):
         target.invoice_printed = doc.invoice_printed
 
         # sync payment
-        if doc.paid_amount > 0 and not getattr(doc.flags, "ignore_payment_sync", False):
-
-            target.set("payments", [])
-
-            for p in doc.payments:
-                target.append("payments", {
-                    "mode_of_payment": p.mode_of_payment,
-                    "amount": target.rounded_total,
-                    "base_amount": target.rounded_total,
-                    "account": getattr(p, "account", None)
-                })
-
-            target.paid_amount = target.rounded_total
+        if (
+            target.docstatus == 0
+            and doc.paid_amount > 0
+            and not getattr(doc.flags, "ignore_payment_sync", False)
+            and not _keeps_saved_payments(doc, target)
+        ):
+            _mirror_payments(doc, target)
 
         # sync submit/payment status
         if doc.docstatus == 1 and target.docstatus == 0:
