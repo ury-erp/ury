@@ -97,11 +97,26 @@ class TestSelfOrderingMenu(FrappeTestCase):
             patch(f"{MOD}._ensure_admin_branch_mapping"),
             patch(f"{MOD}._resolve_or_create_pos_invoice", return_value=(invoice, "INV")),
             patch(f"{MOD}.get_branch_stock_policy", return_value=MagicMock(reservation_control_enabled=False)),
+            patch(f"{MOD}.get_item_availability", return_value={"sellable": True, "available_qty": 1, "reason_code": "AVAILABLE"}),
             patch(f"{MOD}.price_items_for_invoice", side_effect=_Priced) as price_items,
             self.assertRaises(_Priced),
         ):
             self_ordering.add_customer_items("token", [{"item": item, "qty": 1}])
         return price_items.call_args.args[4]
+
+    def test_disabled_item_is_missing_from_the_guest_menu(self):
+        frappe.db.set_value("Item", self.ac_only, "disabled", 1)
+        self.assertEqual(self._shown(self.table)[1], {self.pizza: 300})
+
+    def test_disabled_item_is_refused_before_any_invoice_is_created(self):
+        frappe.db.set_value("Item", self.ac_only, "disabled", 1)
+        self._session(self.table)
+        with (
+            patch(f"{MOD}._resolve_or_create_pos_invoice") as resolve_invoice,
+            self.assertRaises(frappe.ValidationError),
+        ):
+            self_ordering.add_customer_items("token", [{"item": self.ac_only, "qty": 1}])
+        resolve_invoice.assert_not_called()
 
     def test_table_guest_sees_the_menu_of_the_room(self):
         name, rates = self._shown(self.table)
