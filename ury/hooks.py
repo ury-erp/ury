@@ -319,7 +319,7 @@ doc_events = {
         # checklist gate must also be wired to before_submit -- otherwise
         # the cashier can open the shift before the Order Taker submitted.
         "before_submit": "ury.ury.hooks.pos_opening.update_daily_checklists",
-        "before_insert":"ury.ury.api.ury_kot_order_number.set_last_invoice_in_pos_open",
+        "on_submit": "ury.ury.api.ury_kot_order_number.create_order_series",
         },
     "POS Closing Entry": {
         "before_save": "ury.ury.hooks.ury_pos_closing_entry.before_save",
