@@ -3108,6 +3108,9 @@ def _detach_merged_bill(invoice):
         partner.custom_merged_pos_invoice = None
         partner.custom_merged_total = 0
         partner.set("custom_merged_pos_invoice_details", [])
+        if not partner.additional_discount_percentage:
+            # An unpaid merged bill holds the discount of both bills as one amount.
+            partner.discount_amount = 0
         partner.flags.ignore_version = True
         partner.save(ignore_permissions=True)
 
@@ -3338,7 +3341,9 @@ def _prepare_invoice_for_payment(pos_profile, additionalDiscount=None, table=Non
         # applied on the POS Profile's "Apply Discount On".
         invoice.additional_discount_percentage = 0
         invoice.discount_amount = 0
-        invoice.apply_discount_on = pos_prof.get("apply_discount_on") or "Grand Total"
+        if not (target and not is_new_discount):
+            # A reopened merged bill keeps the base its discount was calculated on.
+            invoice.apply_discount_on = pos_prof.get("apply_discount_on") or "Grand Total"
         invoice.calculate_taxes_and_totals()
         discount_base = flt(
             invoice.net_total if invoice.apply_discount_on == "Net Total" else invoice.grand_total
