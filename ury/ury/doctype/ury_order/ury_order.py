@@ -5,6 +5,7 @@ import json
 
 import functools
 import hashlib
+from collections import defaultdict
 from contextlib import contextmanager
 
 import frappe
@@ -1207,6 +1208,23 @@ def _order_ownership_flags(invoice, pos_profile_name=None):
     }
 
 
+def _reduces_sent_items(previous_items, items):
+    """Whether `items` holds less of any item than the order already has.
+
+    Compared per item, not per line: one item can sit on several lines, and a
+    line-by-line check would miss a reduction spread over them.
+    """
+    requested_qty = defaultdict(float)
+    for row in items:
+        requested_qty[row.get("item")] += flt(row.get("qty"))
+
+    previous_qty = defaultdict(float)
+    for row in previous_items:
+        previous_qty[row["item_code"]] += flt(row["qty"])
+
+    return any(requested_qty[item] < qty for item, qty in previous_qty.items())
+
+
 def _can_remove_sent_items(pos_profile, invoice=None, pos_profile_name=None):
     """Whether the acting user may reduce or remove an already-sent line.
 
@@ -2276,6 +2294,10 @@ def _sync_order(
         )
         return {"status": "Failure"}
 
+    # The table lookup below can find an open order the client did not know about.
+    # The desk form names the order it edits in `last_invoice` only.
+    is_new_cart = not invoice and not last_invoice
+
     order_type_change = _resolve_order_type_change(invoice, order_type, posprofile)
     previous_order_type = previous_customer = None  # stays unset when the order type changes
     if order_type_change:
@@ -2374,7 +2396,8 @@ def _sync_order(
                     frappe.PermissionError,
                 )
 
-    if last_invoice and last_modified_time:
+    version_checked = bool(last_invoice and last_modified_time)
+    if version_checked:
         lastModifiedTime = invoice.modified
         from datetime import datetime
 
@@ -2406,7 +2429,11 @@ def _sync_order(
             )
             return {"status": "Failure"}
     else:
-        if invoice.name and invoice.invoice_printed == 0 and not billing_user:
+        # Saving a new cart would replace the items of the order already open on
+        # the table, so billing users are stopped too. They may still reuse an
+        # order whose items were all removed: the POS shows that table as empty.
+        overwrites_open_order = is_new_cart and bool(invoice.items)
+        if invoice.name and invoice.invoice_printed == 0 and (not billing_user or overwrites_open_order):
             frappe.msgprint(
                 title="Table occupied ",
                 indicator="red",
@@ -2544,30 +2571,19 @@ def _sync_order(
     # (elevated roles) and non-billing users (captains) may still correct a sent
     # order even when the profile withholds this from billing users (cashiers)
     # — see _can_remove_sent_items().
-    if past_item and not _can_remove_sent_items(posprofile, invoice=invoice, pos_profile_name=pos_profile):
-        requested_qty_by_item = {}
-        for d in items:
-            requested_qty_by_item[d.get("item")] = requested_qty_by_item.get(
-                d.get("item"), 0
-            ) + flt(d.get("qty"))
-
-        # Aggregate previous qty per item too: a restaurant order can carry
-        # the same item_code across multiple lines (different comments/
-        # courses), so comparing the requested aggregate against each
-        # previous LINE individually would let a real reduction slip through
-        # as long as no single previous line's qty dropped on its own.
-        previous_qty_by_item = {}
-        for prev in past_item:
-            previous_qty_by_item[prev["item_code"]] = previous_qty_by_item.get(
-                prev["item_code"], 0
-            ) + flt(prev["qty"])
-
-        for item_code, prev_qty in previous_qty_by_item.items():
-            if requested_qty_by_item.get(item_code, 0) < prev_qty:
-                frappe.throw(
-                    _("You are not permitted to reduce or remove items from this order."),
-                    frappe.PermissionError,
-                )
+    if _reduces_sent_items(past_item, items):
+        if not _can_remove_sent_items(posprofile, invoice=invoice, pos_profile_name=pos_profile):
+            frappe.throw(
+                _("You are not permitted to reduce or remove items from this order."),
+                frappe.PermissionError,
+            )
+        # Without the time the client last saw the order, a missing item may be
+        # one that another screen added since, not one this user removed.
+        if not version_checked:
+            frappe.throw(
+                _("Items on this order would be removed, but it may have changed on another screen. Please reload the page and open the order again."),
+                title=_("Order Needs Reload"),
+            )
 
     # Reject newly-added lines that are disabled or off the active menu
     # before pricing runs; historic lines already on the invoice are exempt
