@@ -45,6 +45,7 @@ class TestFoodCostAndMarginReport(FrappeTestCase):
 			},
 			{"price_list": buying, "price_list_rate": 500, "valid_from": add_days(nowdate(), -29)},
 			{"price_list": selling, "price_list_rate": 1000},
+			{"price_list": selling, "price_list_rate": 2000, "valid_from": add_days(nowdate(), 5)},
 		):
 			frappe.get_doc({"doctype": "Item Price", "item_code": item, "uom": "Kg", **price}).insert()
 
@@ -54,5 +55,7 @@ class TestFoodCostAndMarginReport(FrappeTestCase):
 		):
 			columns, rows = execute({"branch": "BRANCH"})
 
-		food_cost = [column["fieldname"] for column in columns].index("Food Cost")
+		fieldnames = [column["fieldname"] for column in columns]
+		food_cost = fieldnames.index("Food Cost")
+		self.assertEqual([row[fieldnames.index("Selling Price")] for row in rows], [1000])
 		self.assertEqual([row[food_cost] for row in rows], [500])

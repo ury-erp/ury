@@ -1,22 +1,42 @@
 # Copyright (c) 2023, Tridz Technologies Pvt. Ltd. and contributors
 # For license information, please see license.txt
 
+from collections import Counter
+
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import flt
 
 from ury.ury.api.ury_kot_notification import create_system_notification, get_users_with_role
 from ury.ury.api.ury_kot_routing import items_missing_production_unit
 from ury.ury.doctype.alert_settings.alert_settings import get_alert_rule
+from ury.ury.utils.menu_price import GENERAL_PRICE_FIELDS, get_stock_uoms, is_general_price
 
 
 class URYMenu(Document):
     def validate(self):
+        self.validate_unique_items()
+
         for d in self.items:
             if not d.rate:
                 d.rate = frappe.db.get_value("Item", d.item, "standard_rate")
 
         self.notify_newly_blocked_items()
+
+    def validate_unique_items(self):
+        """An item may appear once per menu: its menu price is one Item Price."""
+        counts = Counter(d.item for d in self.items if d.item)
+        duplicates = sorted(item for item, count in counts.items() if count > 1)
+        if not duplicates:
+            return
+
+        frappe.throw(
+            _("Each item can be on a menu only once. Remove the extra rows for: {0}").format(
+                ", ".join(frappe.bold(item) for item in duplicates)
+            ),
+            title=_("Duplicate Items"),
+        )
 
     def notify_newly_blocked_items(self):
         """Ported from grillax's `product_block_notification.js`.
@@ -122,22 +142,67 @@ class URYMenu(Document):
         frappe.db.sql("delete from `tabItem Price` where price_list = %s", price_list)
 
     def make_price_list(self):
-        # create price list for menu
+        """Sync the menu's Item Prices with the menu rows instead of rebuilding them."""
         price_list = self.get_price_list()
         self.db_set("price_list", price_list.name)
 
-        # delete old items
-        self.clear_item_price(price_list.name)
-
+        removed_items = self.get_removed_items()
+        own_prices = self.get_own_item_prices(
+            price_list.name, {d.item for d in self.items} | removed_items
+        )
         for d in self.items:
-            frappe.get_doc(
-                dict(
-                    doctype="Item Price",
-                    price_list=price_list.name,
-                    item_code=d.item,
-                    price_list_rate=d.rate,
-                )
-            ).insert()
+            own_price = own_prices.get(d.item)
+            if not own_price:
+                frappe.get_doc(
+                    dict(
+                        doctype="Item Price",
+                        price_list=price_list.name,
+                        item_code=d.item,
+                        price_list_rate=d.rate,
+                    )
+                ).insert()
+            elif flt(own_price.price_list_rate) != flt(d.rate):
+                item_price = frappe.get_doc("Item Price", own_price.name)
+                item_price.price_list_rate = d.rate
+                item_price.save()
+
+        for item in removed_items:
+            own_price = own_prices.get(item)
+            if own_price:
+                frappe.delete_doc("Item Price", own_price.name, ignore_permissions=True)
+
+    def get_removed_items(self):
+        """Items on the menu before this save that are not on it any more."""
+        before_save = self.get_doc_before_save()
+        if not before_save:
+            return set()
+
+        before_items = {d.item for d in before_save.items}
+        return before_items - {d.item for d in self.items}
+
+    def get_own_item_prices(self, price_list, items):
+        """Return ``{item_code: Item Price row}`` for the menu's own price of each item.
+
+        Own means a general price (`is_general_price`) without an end date. The
+        latest valid_from wins, rows without one last.
+        """
+        if not items:
+            return {}
+
+        rows = frappe.get_all(
+            "Item Price",
+            filters={"price_list": price_list},
+            fields=["name", "item_code", "price_list_rate", *GENERAL_PRICE_FIELDS],
+        )
+        stock_uoms = get_stock_uoms(items)
+
+        own_prices = {}
+        for row in sorted(rows, key=_valid_from_rank, reverse=True):
+            if row.item_code not in items or row.valid_upto:
+                continue
+            if is_general_price(row, stock_uoms.get(row.item_code)):
+                own_prices.setdefault(row.item_code, row)
+        return own_prices
 
     def get_price_list(self):
         """Create price list for menu if missing"""
@@ -156,3 +221,8 @@ class URYMenu(Document):
         price_list.save()
 
         return price_list
+
+
+def _valid_from_rank(row):
+    """Sort key: rows with a valid_from first, later dates before earlier ones."""
+    return (row.valid_from is not None, str(row.valid_from or ""))

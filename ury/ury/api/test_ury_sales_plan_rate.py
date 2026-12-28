@@ -3,8 +3,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import frappe
+from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_days, nowdate
 
 from ury.ury.api import ury_sales_plan_rate as rate_mod
+from ury.ury.tests.factories import make_branch, make_item
 
 
 class _Row(frappe._dict):
@@ -17,19 +20,12 @@ class _Doc(frappe._dict):
 		return 2
 
 
-def _fake_get_all_factory(menu_price_lists, item_prices):
-	"""menu_price_lists: [price_list,...]; item_prices: {price_list: {item: rate}}."""
+def _fake_get_all_factory(menu_price_lists):
+	"""menu_price_lists: [price_list,...]."""
 
 	def fake_get_all(doctype, filters=None, **kwargs):
 		if doctype == "URY Menu":
 			return list(menu_price_lists)
-		if doctype == "Item Price":
-			prices = item_prices.get(filters["price_list"], {})
-			return [
-				{"item_code": c, "price_list_rate": prices[c]}
-				for c in filters["item_code"][1]
-				if c in prices
-			]
 		return []
 
 	return fake_get_all
@@ -44,9 +40,12 @@ class TestResolveItemRates(unittest.TestCase):
 				return default_pl
 			return None
 
-		with patch.object(frappe, "get_all", _fake_get_all_factory(menu_pls, prices)), patch.object(
+		def fake_selling_rates(item_codes, price_list):
+			return {code: rate for code, rate in prices.get(price_list, {}).items() if code in item_codes}
+
+		with patch.object(frappe, "get_all", _fake_get_all_factory(menu_pls)), patch.object(
 			frappe, "db", SimpleNamespace(get_value=fake_get_value)
-		):
+		), patch.object(rate_mod, "get_selling_rates", side_effect=fake_selling_rates):
 			return rate_mod.resolve_item_rates(items, "Branch-1")
 
 	def test_default_menu_price_list_wins(self):
@@ -96,3 +95,52 @@ class TestCalculateTotals(unittest.TestCase):
 		doc["items"].pop()
 		rate_mod.calculate_totals(doc)
 		self.assertEqual(doc.expected_sales_amount, 10)
+
+
+class TestResolveItemRatesFromMenu(FrappeTestCase):
+	def _make_menu_with_item(self, branch, item_code, rate):
+		return frappe.get_doc(
+			{
+				"doctype": "URY Menu",
+				"name": "TEST-MENU-SALESPLAN",
+				"branch": branch,
+				"enabled": 1,
+				"items": [{"item": item_code, "item_name": item_code, "rate": rate}],
+			}
+		).insert(ignore_permissions=True)
+
+	def tearDown(self):
+		frappe.db.rollback()
+
+	def test_menu_rate_beats_hand_added_box_price(self):
+		branch = make_branch().name
+		item = make_item(standard_rate=100, uoms=[{"uom": "Box", "conversion_factor": 10}])
+		menu = self._make_menu_with_item(branch, item.item_code, 100)
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"price_list": menu.price_list,
+				"item_code": item.item_code,
+				"uom": "Box",
+				"price_list_rate": 60,
+				"valid_from": add_days(nowdate(), 1),
+			}
+		).insert(ignore_permissions=True)
+
+		self.assertEqual(rate_mod.resolve_item_rates([item.item_code], branch), {item.item_code: 100.0})
+
+	def test_item_not_on_menu_falls_back_to_item_price(self):
+		branch = make_branch().name
+		menu_item = make_item(standard_rate=10)
+		other = make_item(standard_rate=10)
+		menu = self._make_menu_with_item(branch, menu_item.item_code, 10)
+		frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"price_list": menu.price_list,
+				"item_code": other.item_code,
+				"price_list_rate": 45,
+			}
+		).insert(ignore_permissions=True)
+
+		self.assertEqual(rate_mod.resolve_item_rates([other.item_code], branch), {other.item_code: 45.0})

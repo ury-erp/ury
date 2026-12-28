@@ -970,9 +970,9 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
 
     @patch("ury.ury.doctype.ury_order.ury_order._department_warehouse_for_item", return_value=None)
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_list")
+    @patch("ury.ury.doctype.ury_order.ury_order.get_selling_rates")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
-    def test_price_items_for_invoice_shape(self, mock_get_value, mock_get_list, mock_get_all, _mock_wh):
+    def test_price_items_for_invoice_shape(self, mock_get_value, mock_rates, mock_get_all, _mock_wh):
         def get_value_side_effect(doctype, filters, fieldname=None, **kwargs):
             if doctype == "POS Profile":
                 return "Cost Center A"
@@ -980,7 +980,7 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
 
         mock_get_value.side_effect = get_value_side_effect
         mock_get_all.return_value = [frappe._dict(item="Biryani", course="Starters")]
-        mock_get_list.return_value = [frappe._dict(item_code="Biryani", price_list_rate=150)]
+        mock_rates.return_value = {"Biryani": 150}
 
         items = [{"item": "Biryani", "item_name": "Biryani", "qty": 2, "comment": "less spicy", "reservation_line_key": "ref:Biryani:POS-1"}]
         result = price_items_for_invoice(items, "Standard Selling", "Test Profile", "Branch A", "Menu A")
@@ -999,19 +999,15 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
 
     @patch("ury.ury.doctype.ury_order.ury_order._department_warehouse_for_item", return_value=None)
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_list")
+    @patch("ury.ury.doctype.ury_order.ury_order.get_selling_rates")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
-    def test_price_items_for_invoice_reads_all_lines_at_once(self, mock_get_value, mock_get_list, mock_get_all, _mock_wh):
+    def test_price_items_for_invoice_reads_all_lines_at_once(self, mock_get_value, mock_rates, mock_get_all, _mock_wh):
         mock_get_value.return_value = "Cost Center A"
         mock_get_all.return_value = [
             frappe._dict(item="Biryani", course="Mains"),
             frappe._dict(item="Biryani", course="Ignored second row"),
         ]
-        mock_get_list.return_value = [
-            frappe._dict(item_code="Tea", price_list_rate=20),
-            frappe._dict(item_code="Biryani", price_list_rate=150),
-            frappe._dict(item_code="Biryani", price_list_rate=999),
-        ]
+        mock_rates.return_value = {"Tea": 20, "Biryani": 150}
 
         items = [
             {"item": "Biryani", "item_name": "Biryani", "qty": 1},
@@ -1024,17 +1020,17 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
         self.assertEqual(result[0]["custom_course"], "Mains")
         self.assertNotIn("custom_course", result[1])
         self.assertEqual(mock_get_all.call_count, 1)
-        self.assertEqual(mock_get_list.call_count, 1)
-        self.assertEqual(mock_get_list.call_args.kwargs["filters"]["item_code"], ["in", ["Biryani", "Tea"]])
+        self.assertEqual(mock_rates.call_count, 1)
+        self.assertEqual(mock_rates.call_args.args, (["Biryani", "Tea"], "Standard Selling"))
         cost_center_reads = [c for c in mock_get_value.call_args_list if c.args[0] == "POS Profile"]
         self.assertEqual(len(cost_center_reads), 1)
 
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all", return_value=[])
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_list")
+    @patch("ury.ury.doctype.ury_order.ury_order.get_selling_rates")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
-    def test_price_items_for_invoice_throws_on_missing_price(self, mock_get_value, mock_get_list, _mock_get_all):
+    def test_price_items_for_invoice_throws_on_missing_price(self, mock_get_value, mock_rates, _mock_get_all):
         mock_get_value.return_value = None
-        mock_get_list.return_value = []
+        mock_rates.return_value = {}
 
         with self.assertRaises(frappe.ValidationError):
             price_items_for_invoice(

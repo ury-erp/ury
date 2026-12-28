@@ -4,6 +4,7 @@ from ury.ury.services.bom_cost_resolver import (
 	resolve_item_cost,
 	resolve_product_bundle_cost,
 )
+from ury.ury.utils.menu_price import get_selling_rates
 
 
 def _resolve_disposable_cost(item_code, buying_price_list):
@@ -73,11 +74,10 @@ def execute(filters=None):
 
 	# Query non-product-bundle items with both buying and selling prices
 	non_pb_items = frappe.db.sql('''
-		SELECT
+		SELECT DISTINCT
 			a.item_code AS "item_code",
 			a.item_name AS "Item Name",
-			a.item_group AS "Item Group",
-			c.price_list_rate AS "Selling Price"
+			a.item_group AS "Item Group"
 		FROM `tabItem` a
 		LEFT JOIN `tabItem Price` c ON (
 			c.item_code = a.item_code
@@ -99,7 +99,7 @@ def execute(filters=None):
 	''', {"buying_price_list": buying_price_list, "selling_price_list": selling_price_list}, as_dict=True)
 
 	# Process non-product-bundle items
-	for item in non_pb_items:
+	for item in _with_selling_price(non_pb_items, selling_price_list):
 		selling_price = float(item["Selling Price"]) if item["Selling Price"] else 0
 		base_food_cost = get_rate_per_stock_unit(item["item_code"], buying_price_list)
 		if base_food_cost is None:
@@ -126,11 +126,10 @@ def execute(filters=None):
 
 	# Query product-bundle items
 	pb_items = frappe.db.sql('''
-		SELECT
+		SELECT DISTINCT
 			a.item_code AS "item_code",
 			a.item_name AS "Item Name",
-			a.item_group AS "Item Group",
-			b.price_list_rate AS "Selling Price"
+			a.item_group AS "Item Group"
 		FROM `tabItem` a
 		LEFT JOIN `tabItem Price` b ON (
 			b.item_code = a.item_code
@@ -146,7 +145,7 @@ def execute(filters=None):
 	''', {"selling_price_list": selling_price_list}, as_dict=True)
 
 	# Process product-bundle items using shared bom_cost_resolver utility
-	for item in pb_items:
+	for item in _with_selling_price(pb_items, selling_price_list):
 		selling_price = float(item["Selling Price"]) if item["Selling Price"] else 0
 
 		if selling_price <= 0:
@@ -261,3 +260,9 @@ def _color_group_items(group_items):
 		colored_rows.append(row)
 
 	return colored_rows
+
+
+def _with_selling_price(items, price_list):
+	"""Items sold at a general price, with that price set as "Selling Price"."""
+	rates = get_selling_rates([item["item_code"] for item in items], price_list)
+	return [{**item, "Selling Price": rates[item["item_code"]]} for item in items if item["item_code"] in rates]

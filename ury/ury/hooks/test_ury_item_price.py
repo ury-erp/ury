@@ -1,5 +1,6 @@
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_days, nowdate
 
 from ury.ury.doctype.ury_order.ury_order import price_items_for_invoice
 from ury.ury.tests.factories import make_branch, make_item
@@ -86,6 +87,21 @@ class TestMenuPriceSingleSource(FrappeTestCase):
 		other = make_item(standard_rate=0).item_code
 		self._add_item_price(self.price_list, 35, other)
 		self.assertEqual(self._billed(item=other), 35)
+
+	def test_item_not_on_the_menu_is_not_billed_at_a_box_or_future_price(self):
+		other = make_item(standard_rate=0, uoms=[{"uom": "Box", "conversion_factor": 10}]).item_code
+		self._add_item_price(self.price_list, 90, other, uom="Box")
+		self._add_item_price(self.price_list, 80, other, valid_from=add_days(nowdate(), 5))
+		with self.assertRaisesRegex(frappe.ValidationError, "No item price found"):
+			self._billed(item=other)
+
+	def test_price_list_without_a_menu_prefers_the_general_price(self):
+		other = make_item(standard_rate=0, uoms=[{"uom": "Box", "conversion_factor": 10}]).item_code
+		aggregator = self._other_price_list()
+		self._add_item_price(aggregator, 90, other, uom="Box")
+		self.assertEqual(self._billed(aggregator, other), 90)
+		self._add_item_price(aggregator, 12, other, valid_from=add_days(nowdate(), -1))
+		self.assertEqual(self._billed(aggregator, other), 12)
 
 	def test_editing_the_price_of_a_menu_item_is_refused(self):
 		item_price = self._item_price()

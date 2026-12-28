@@ -5,15 +5,14 @@ from unittest import mock
 
 import frappe
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_days, nowdate
 
-from ury.ury.tests.factories import make_branch, make_item
+from ury.ury.tests.factories import make_branch, make_customer, make_item
 
 
 class TestURYMenu(FrappeTestCase):
 	def tearDown(self):
-		for menu in frappe.get_all("URY Menu", filters={"name": ["like", "TEST-MENU-%"]}, pluck="name"):
-			frappe.delete_doc("URY Menu", menu, force=1, ignore_permissions=True)
-		frappe.db.commit()
+		frappe.db.rollback()
 
 	def _make_menu(self, name_suffix, items):
 		branch = make_branch()
@@ -125,3 +124,135 @@ class TestURYMenu(FrappeTestCase):
 	def test_saving_is_quiet_when_every_item_reaches_a_kitchen(self):
 		_item, messages = self._saved_menu_messages("KITCHEN", missing=False)
 		self.assertNotIn("not sent to any kitchen", messages)
+
+	def _item_prices(self, menu, item_code):
+		return frappe.get_all(
+			"Item Price",
+			filters={"price_list": menu.price_list, "item_code": item_code},
+			fields=["name", "uom", "price_list_rate"],
+			order_by="creation asc",
+		)
+
+	def _add_item_price(self, menu, item_code, **fields):
+		return frappe.get_doc(
+			{
+				"doctype": "Item Price",
+				"price_list": menu.price_list,
+				"item_code": item_code,
+				"price_list_rate": fields.pop("price_list_rate", 500),
+				**fields,
+			}
+		).insert(ignore_permissions=True).name
+
+	def _box_item(self, standard_rate=10):
+		return make_item(standard_rate=standard_rate, uoms=[{"uom": "Box", "conversion_factor": 10}])
+
+	def test_save_without_changes_keeps_item_price_names(self):
+		first, second = make_item(standard_rate=10), make_item(standard_rate=20)
+		menu = self._make_menu(
+			"KEEP",
+			[
+				{"item": first.item_code, "item_name": first.item_name, "rate": 10},
+				{"item": second.item_code, "item_name": second.item_name, "rate": 20},
+			],
+		)
+		names = {code: self._item_prices(menu, code)[0].name for code in (first.item_code, second.item_code)}
+
+		menu.save(ignore_permissions=True)
+
+		for code, name in names.items():
+			self.assertEqual([p.name for p in self._item_prices(menu, code)], [name])
+
+	def test_changing_one_rate_updates_only_that_row(self):
+		"""The changed rate passes ury_item_price.validate: the menu row is saved before on_update."""
+		first, second = make_item(standard_rate=10), make_item(standard_rate=20)
+		menu = self._make_menu(
+			"RATECHANGE",
+			[
+				{"item": first.item_code, "item_name": first.item_name, "rate": 10},
+				{"item": second.item_code, "item_name": second.item_name, "rate": 20},
+			],
+		)
+		first_name = self._item_prices(menu, first.item_code)[0].name
+		second_name = self._item_prices(menu, second.item_code)[0].name
+
+		menu.items[0].rate = 99
+		menu.save(ignore_permissions=True)
+
+		first_price = self._item_prices(menu, first.item_code)
+		self.assertEqual([(p.name, p.price_list_rate) for p in first_price], [(first_name, 99)])
+		second_price = self._item_prices(menu, second.item_code)
+		self.assertEqual([(p.name, p.price_list_rate) for p in second_price], [(second_name, 20)])
+
+	def test_hand_added_prices_survive_save(self):
+		item = self._box_item()
+		other = make_item(standard_rate=10)
+		customer = make_customer()
+		menu = self._make_menu(
+			"HANDADDED",
+			[{"item": item.item_code, "item_name": item.item_name, "rate": 10}],
+		)
+		menu_name = self._item_prices(menu, item.item_code)[0].name
+		box_name = self._add_item_price(menu, item.item_code, uom="Box", price_list_rate=90)
+		customer_name = self._add_item_price(menu, item.item_code, customer=customer.name)
+		dated_name = self._add_item_price(
+			menu,
+			item.item_code,
+			valid_from=add_days(nowdate(), -10),
+			valid_upto=add_days(nowdate(), 30),
+		)
+		off_menu_name = self._add_item_price(menu, other.item_code, price_list_rate=7)
+
+		menu.items[0].rate = 11
+		menu.save(ignore_permissions=True)
+
+		self.assertTrue(frappe.db.exists("Item Price", box_name))
+		self.assertTrue(frappe.db.exists("Item Price", customer_name))
+		self.assertTrue(frappe.db.exists("Item Price", dated_name))
+		self.assertTrue(frappe.db.exists("Item Price", off_menu_name))
+		self.assertEqual(frappe.db.get_value("Item Price", menu_name, "price_list_rate"), 11)
+
+	def test_removed_item_loses_own_price_but_keeps_hand_added_price(self):
+		item = self._box_item()
+		other = make_item(standard_rate=10)
+		menu = self._make_menu(
+			"REMOVE",
+			[
+				{"item": item.item_code, "item_name": item.item_name, "rate": 10},
+				{"item": other.item_code, "item_name": other.item_name, "rate": 10},
+			],
+		)
+		box_name = self._add_item_price(menu, item.item_code, uom="Box", price_list_rate=90)
+
+		menu.items = [d for d in menu.items if d.item != item.item_code]
+		menu.save(ignore_permissions=True)
+
+		self.assertEqual([p.name for p in self._item_prices(menu, item.item_code)], [box_name])
+		self.assertEqual(len(self._item_prices(menu, other.item_code)), 1)
+
+	def test_new_item_gets_a_price(self):
+		item = make_item(standard_rate=10)
+		added = make_item(standard_rate=10)
+		menu = self._make_menu(
+			"NEWITEM",
+			[{"item": item.item_code, "item_name": item.item_name, "rate": 10}],
+		)
+
+		menu.append("items", {"item": added.item_code, "item_name": added.item_name, "rate": 33})
+		menu.save(ignore_permissions=True)
+
+		prices = self._item_prices(menu, added.item_code)
+		self.assertEqual([p.price_list_rate for p in prices], [33])
+
+	def test_same_item_twice_is_refused_naming_the_item(self):
+		item = make_item(standard_rate=10)
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			self._make_menu(
+				"DUPLICATE",
+				[
+					{"item": item.item_code, "item_name": item.item_name, "rate": 10},
+					{"item": item.item_code, "item_name": item.item_name, "rate": 12},
+				],
+			)
+		self.assertIn(item.item_code, str(ctx.exception))
+		self.assertIn("only once", str(ctx.exception))
