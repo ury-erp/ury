@@ -123,7 +123,28 @@ class TestBatchRequestKey(ProductionPathCase):
 		_item, _wh, other = self.receiving_config("RBOTHER")
 		self.assert_refused("IDEMPOTENCY_KEY_REUSED", receive_batch, other.name, 5, idempotency_key="zz-key-1")
 
+	def test_receive_books_the_rate_paid(self):
+		item, recv_wh, config = self.receiving_config("RBRATE")
+		fx.receive(item.name, 10, recv_wh)
+		known = receive_batch(config.name, 1, idempotency_key="zz-rate-0")["rate"]
+
+		paid = known + 3
+		result = receive_batch(config.name, 5, idempotency_key="zz-rate-1", rate=str(paid))
+		self.assertEqual(result["rate"], paid)
+		ledger = {"voucher_no": result["stock_entry"], "item_code": item.name}
+		self.assertEqual(frappe.db.get_value("Stock Ledger Entry", ledger, "incoming_rate"), paid)
+
+		self.assertTrue(receive_batch(config.name, 5, idempotency_key="zz-rate-1", rate=paid)["idempotent_replay"])
+		self.assert_refused(
+			"IDEMPOTENCY_KEY_REUSED", receive_batch, config.name, 5, idempotency_key="zz-rate-1", rate=paid + 1
+		)
+		for bad in (0, -1, "abc", "0.0000000001"):
+			self.assert_refused("INVALID_RATE", receive_batch, config.name, 5, idempotency_key="zz-rate-2", rate=bad)
+
 	def test_start_refuses_a_reused_key_before_making_a_work_order(self):
+		# the Work Order needs a source warehouse for each ingredient
+		self.raw.append("item_defaults", {"company": fx.company(), "default_warehouse": self.unit_wh})
+		self.raw.save(ignore_permissions=True)
 		item, bom = self.fg("SBKEY")
 		config = fx.make_config(item.name, "PRE_PRODUCED", bom.name, self.dept, self.unit)
 		self.assert_refused("IDEMPOTENCY_KEY_REQUIRED", start_batch, config.name, 3)

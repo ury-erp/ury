@@ -217,20 +217,23 @@ def _batch_remarks(stock_entry_type, config_name):
 	return "URY Batch {0}: {1}".format(stock_entry_type, config_name)
 
 
-def _check_replay_matches(stock_entry, *, stock_entry_type, config_name, item_code, qty):
+def _received_rows(stock_entry, item_code):
+	return frappe.get_all(
+		"Stock Entry Detail",
+		filters={"parent": stock_entry, "item_code": item_code, "t_warehouse": ["is", "set"]},
+		fields=["qty", "basic_rate"],
+	)
+
+
+def _check_replay_matches(stock_entry, *, stock_entry_type, config_name, item_code, qty, rate=None):
 	"""Refuse a key that was used for another request, instead of answering
 	as if this one had been posted."""
 	remarks = frappe.db.get_value("Stock Entry", stock_entry, "remarks") or ""
-	posted_qty = sum(
-		flt(row.qty)
-		for row in frappe.get_all(
-			"Stock Entry Detail",
-			filters={"parent": stock_entry, "item_code": item_code, "t_warehouse": ["is", "set"]},
-			fields=["qty"],
-		)
-	)
+	rows = _received_rows(stock_entry, item_code)
+	posted_qty = sum(flt(row.qty) for row in rows)
+	same_rate = rate is None or all(flt(row.basic_rate, 6) == flt(rate, 6) for row in rows)
 	same_batch = remarks.split(" (BOM ")[0] == _batch_remarks(stock_entry_type, config_name)
-	if not same_batch or flt(posted_qty, 6) != flt(qty, 6):
+	if not same_batch or not same_rate or flt(posted_qty, 6) != flt(qty, 6):
 		raise BatchManufactureError(
 			"IDEMPOTENCY_KEY_REUSED",
 			_("This idempotency_key was already used for Stock Entry {0}, a different batch").format(stock_entry),
@@ -326,6 +329,7 @@ def _submit_stock_entry(*, company, stock_entry_type, items, config_name, idempo
 			config_name=config_name,
 			item_code=items[0]["item_code"],
 			qty=items[0]["qty"],
+			rate=items[0].get("basic_rate"),
 		)
 		return existing, True
 
@@ -484,18 +488,28 @@ def start_batch(production_configuration, qty, idempotency_key=None):
 
 
 @frappe.whitelist()
-def receive_batch(production_configuration, qty, idempotency_key=None):
+def receive_batch(production_configuration, qty, idempotency_key=None, rate=None):
 	"""EXTERNAL_RECEIPT path: post a plain Material Receipt Stock Entry.
 
 	No BOM, no component consumption -- the finished item is received
 	directly into the config's `external_receiving_warehouse`. Fails closed
 	if `sourcing_mode` is not EXTERNAL_RECEIPT, if the configuration is
 	inactive, or if no `external_receiving_warehouse` is configured.
+
+	`rate` is the price paid per stock unit, in company currency. Without it
+	ERPNext values the receipt at the item's last known cost. The reply carries
+	the rate that was booked.
 	"""
 	qty = flt(qty)
 	if qty <= 0:
 		raise BatchManufactureError("INVALID_QTY", _("Quantity must be greater than zero"))
 	_require_idempotency_key(idempotency_key)
+	if rate in (None, ""):
+		rate = None
+	else:
+		rate = flt(rate)
+		if flt(rate, 6) <= 0:  # would be booked as free
+			raise BatchManufactureError("INVALID_RATE", _("Rate must be greater than zero"))
 
 	config_row = _load_and_validate_config(production_configuration, EXTERNAL_RECEIPT)
 
@@ -518,6 +532,8 @@ def receive_batch(production_configuration, qty, idempotency_key=None):
 			"t_warehouse": target_warehouse,
 		}
 	]
+	if rate:
+		items[0].update(basic_rate=rate, set_basic_rate_manually=1)
 
 	stock_entry, idempotent = _submit_stock_entry(
 		company=company,
@@ -533,4 +549,7 @@ def receive_batch(production_configuration, qty, idempotency_key=None):
 		"qty": qty,
 		"target_warehouse": target_warehouse,
 		"batches": get_produced_batches(stock_entry, item_code),
+		"rate": frappe.db.get_value(
+			"Stock Entry Detail", {"parent": stock_entry, "item_code": item_code}, "basic_rate"
+		),
 	}
