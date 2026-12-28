@@ -52,17 +52,16 @@ Authorization and locking conventions are copied from
   clicks for the *same config row* (e.g. a double-tap on a kitchen tablet)
   serialize instead of racing -- the second call observes the first
   request's effects (if any) once it acquires the lock.
-- Callers may additionally pass a client-supplied `idempotency_key` (e.g. a
-  UUID generated once per tap and resent on retry). When given,
+- Every call carries a client-supplied `idempotency_key` (for example a UUID
+  generated once per tap and resent on retry). The row lock only queues calls
+  that overlap; the key is what recognises a later repeat.
   `_find_existing_stock_entry` performs the same indexed, `FOR UPDATE`
-  exact-match dedupe lookup `ury_fulfilment_posting_service.py` uses (via
-  the new `custom_ury_batch_request` field, same rationale as that module's
-  `custom_ury_posting_intent`: an indexed equality lookup, never a
-  leading-wildcard LIKE scan) and replays the existing Stock Entry instead
-  of posting a second one. Without an `idempotency_key`, no cross-request
-  dedupe is possible (there is nothing to key it on) -- the row lock above
-  is still the only protection against a true double-tap race, so UI
-  callers are expected to always pass one.
+  exact-match dedupe lookup `ury_fulfilment_posting_service.py` uses (the
+  `custom_ury_batch_request` field: an indexed equality lookup, never a
+  leading-wildcard LIKE scan) and replays the existing Stock Entry instead of
+  posting a second one. A key sent again for another configuration or quantity
+  is refused. A cancelled Stock Entry does not count, so its key can be used
+  again.
 """
 
 from __future__ import annotations
@@ -205,6 +204,42 @@ def _find_existing_stock_entry(idempotency_key):
 	return rows[0].get("name") if rows else None
 
 
+def _require_idempotency_key(idempotency_key):
+	max_length = 140  # `custom_ury_batch_request` is a Data field
+	if not isinstance(idempotency_key, str) or not 0 < len(idempotency_key.strip()) <= max_length:
+		raise BatchManufactureError(
+			"IDEMPOTENCY_KEY_REQUIRED",
+			_("Send idempotency_key, a text of up to {0} characters that is new for each batch").format(max_length),
+		)
+
+
+def _batch_remarks(stock_entry_type, config_name):
+	return "URY Batch {0}: {1}".format(stock_entry_type, config_name)
+
+
+def _received_rows(stock_entry, item_code):
+	return frappe.get_all(
+		"Stock Entry Detail",
+		filters={"parent": stock_entry, "item_code": item_code, "t_warehouse": ["is", "set"]},
+		fields=["qty", "basic_rate"],
+	)
+
+
+def _check_replay_matches(stock_entry, *, stock_entry_type, config_name, item_code, qty, rate=None):
+	"""Refuse a key that was used for another request, instead of answering
+	as if this one had been posted."""
+	remarks = frappe.db.get_value("Stock Entry", stock_entry, "remarks") or ""
+	rows = _received_rows(stock_entry, item_code)
+	posted_qty = sum(flt(row.qty) for row in rows)
+	same_rate = rate is None or all(flt(row.basic_rate, 6) == flt(rate, 6) for row in rows)
+	same_batch = remarks.split(" (BOM ")[0] == _batch_remarks(stock_entry_type, config_name)
+	if not same_batch or not same_rate or flt(posted_qty, 6) != flt(qty, 6):
+		raise BatchManufactureError(
+			"IDEMPOTENCY_KEY_REUSED",
+			_("This idempotency_key was already used for Stock Entry {0}, a different batch").format(stock_entry),
+		)
+
+
 def _create_and_submit_work_order(*, item_code, bom_no, qty, company, source_warehouse, target_warehouse):
 	"""Create and submit a real ERPNext Work Order for the resolved BOM/item/
 	qty, so `start_batch`'s Manufacture Stock Entry can be generated through
@@ -261,9 +296,19 @@ def _work_order_stock_entry_doc(*, work_order_name, qty, source_warehouse, targe
 def _submit_work_order_stock_entry(*, doc, config_name, idempotency_key, extra_remarks=None):
 	existing = _find_existing_stock_entry(idempotency_key)
 	if existing:
+		# Reached only when another request took the key after `start_batch`
+		# looked for it; raising also undoes this request's Work Order.
+		finished = next(row for row in doc.items if row.get("is_finished_item"))
+		_check_replay_matches(
+			existing,
+			stock_entry_type="Manufacture",
+			config_name=config_name,
+			item_code=finished.item_code,
+			qty=finished.qty,
+		)
 		return existing, True
 
-	remarks = "URY Batch Manufacture: {0}".format(config_name)
+	remarks = _batch_remarks("Manufacture", config_name)
 	if extra_remarks:
 		remarks = "{0} ({1})".format(remarks, extra_remarks)
 	doc.remarks = remarks
@@ -278,9 +323,17 @@ def _submit_work_order_stock_entry(*, doc, config_name, idempotency_key, extra_r
 def _submit_stock_entry(*, company, stock_entry_type, items, config_name, idempotency_key, extra_remarks=None):
 	existing = _find_existing_stock_entry(idempotency_key)
 	if existing:
+		_check_replay_matches(
+			existing,
+			stock_entry_type=stock_entry_type,
+			config_name=config_name,
+			item_code=items[0]["item_code"],
+			qty=items[0]["qty"],
+			rate=items[0].get("basic_rate"),
+		)
 		return existing, True
 
-	remarks = "URY Batch {0}: {1}".format(stock_entry_type, config_name)
+	remarks = _batch_remarks(stock_entry_type, config_name)
 	if extra_remarks:
 		remarks = "{0} ({1})".format(remarks, extra_remarks)
 
@@ -362,6 +415,7 @@ def start_batch(production_configuration, qty, idempotency_key=None):
 	qty = flt(qty)
 	if qty <= 0:
 		raise BatchManufactureError("INVALID_QTY", _("Quantity must be greater than zero"))
+	_require_idempotency_key(idempotency_key)
 
 	config_row = _load_and_validate_config(production_configuration, IN_HOUSE)
 
@@ -380,6 +434,13 @@ def start_batch(production_configuration, qty, idempotency_key=None):
 
 	existing = _find_existing_stock_entry(idempotency_key)
 	if existing:
+		_check_replay_matches(
+			existing,
+			stock_entry_type="Manufacture",
+			config_name=production_configuration,
+			item_code=item_code,
+			qty=qty,
+		)
 		return {
 			"stock_entry": existing,
 			"idempotent_replay": True,
@@ -427,17 +488,28 @@ def start_batch(production_configuration, qty, idempotency_key=None):
 
 
 @frappe.whitelist()
-def receive_batch(production_configuration, qty, idempotency_key=None):
+def receive_batch(production_configuration, qty, idempotency_key=None, rate=None):
 	"""EXTERNAL_RECEIPT path: post a plain Material Receipt Stock Entry.
 
 	No BOM, no component consumption -- the finished item is received
 	directly into the config's `external_receiving_warehouse`. Fails closed
 	if `sourcing_mode` is not EXTERNAL_RECEIPT, if the configuration is
 	inactive, or if no `external_receiving_warehouse` is configured.
+
+	`rate` is the price paid per stock unit, in company currency. Without it
+	ERPNext values the receipt at the item's last known cost. The reply carries
+	the rate that was booked.
 	"""
 	qty = flt(qty)
 	if qty <= 0:
 		raise BatchManufactureError("INVALID_QTY", _("Quantity must be greater than zero"))
+	_require_idempotency_key(idempotency_key)
+	if rate in (None, ""):
+		rate = None
+	else:
+		rate = flt(rate)
+		if flt(rate, 6) <= 0:  # would be booked as free
+			raise BatchManufactureError("INVALID_RATE", _("Rate must be greater than zero"))
 
 	config_row = _load_and_validate_config(production_configuration, EXTERNAL_RECEIPT)
 
@@ -460,6 +532,8 @@ def receive_batch(production_configuration, qty, idempotency_key=None):
 			"t_warehouse": target_warehouse,
 		}
 	]
+	if rate:
+		items[0].update(basic_rate=rate, set_basic_rate_manually=1)
 
 	stock_entry, idempotent = _submit_stock_entry(
 		company=company,
@@ -475,4 +549,7 @@ def receive_batch(production_configuration, qty, idempotency_key=None):
 		"qty": qty,
 		"target_warehouse": target_warehouse,
 		"batches": get_produced_batches(stock_entry, item_code),
+		"rate": frappe.db.get_value(
+			"Stock Entry Detail", {"parent": stock_entry, "item_code": item_code}, "basic_rate"
+		),
 	}

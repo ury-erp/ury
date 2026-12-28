@@ -154,7 +154,9 @@ class TestSubmitStockEntryIdempotency(FrappeTestCase):
 	migration)."""
 
 	def test_replays_existing_stock_entry_for_same_idempotency_key(self):
-		with patch(f"{MODULE}._find_existing_stock_entry", return_value="SE-EXISTING"), patch(
+		with patch(f"{MODULE}._check_replay_matches"), patch(
+			f"{MODULE}._find_existing_stock_entry", return_value="SE-EXISTING"
+		), patch(
 			f"{MODULE}.frappe.get_doc"
 		) as get_doc:
 			stock_entry, idempotent = _submit_stock_entry(
@@ -311,7 +313,7 @@ class TestStartBatch(FrappeTestCase):
 				return [{"name": "SE-EXISTING"}]
 			return []
 
-		with patch(f"{MODULE}.frappe.db.sql", side_effect=_sql_with_existing), patch(
+		with patch(f"{MODULE}._check_replay_matches"), patch(f"{MODULE}.frappe.db.sql", side_effect=_sql_with_existing), patch(
 			f"{MODULE}.frappe.db.get_value", side_effect=get_value
 		), patch(f"{MODULE}._resolve_active_bom", return_value="BOM-BIRYANI-001"), patch(
 			f"{MODULE}.frappe.get_doc"
@@ -327,7 +329,7 @@ class TestStartBatch(FrappeTestCase):
 		row = _config_row(sourcing_mode="EXTERNAL_RECEIPT")
 		with patch(f"{MODULE}.frappe.db.sql", side_effect=_sql_lock(row)):
 			with self.assertRaises(BatchManufactureError) as ctx:
-				start_batch("UIPC-1", 1)
+				start_batch("UIPC-1", 1, idempotency_key="KEY-R")
 		self.assertEqual(ctx.exception.reason_code, "SOURCING_MODE_MISMATCH")
 
 
@@ -339,7 +341,7 @@ class TestCallerCannotChooseTheActor(FrappeTestCase):
 			with self.subTest(method=method.__name__), patch(
 				f"{MODULE}.frappe.get_roles", side_effect=lambda user: []
 			), self.set_user("Guest"), self.assertRaises(frappe.PermissionError):
-				frappe.call(method, production_configuration="UIPC-1", qty=1, actor="Administrator")
+				frappe.call(method, production_configuration="UIPC-1", qty=1, idempotency_key="KEY-A", actor="Administrator")
 
 
 class TestReceiveBatch(FrappeTestCase):
@@ -355,7 +357,7 @@ class TestReceiveBatch(FrappeTestCase):
 		row = _config_row(sourcing_mode="IN_HOUSE")
 		with patch(f"{MODULE}.frappe.db.sql", side_effect=_sql_lock(row)):
 			with self.assertRaises(BatchManufactureError) as ctx:
-				receive_batch("UIPC-1", 1)
+				receive_batch("UIPC-1", 1, idempotency_key="KEY-R")
 		self.assertEqual(ctx.exception.reason_code, "SOURCING_MODE_MISMATCH")
 
 	def test_rejects_missing_external_receiving_warehouse(self):
@@ -364,7 +366,7 @@ class TestReceiveBatch(FrappeTestCase):
 			f"{MODULE}.frappe.db.get_value", return_value="Company A"
 		):
 			with self.assertRaises(BatchManufactureError) as ctx:
-				receive_batch("UIPC-1", 1)
+				receive_batch("UIPC-1", 1, idempotency_key="KEY-R")
 		self.assertEqual(ctx.exception.reason_code, "EXTERNAL_RECEIVING_WAREHOUSE_NOT_CONFIGURED")
 
 	def test_receive_batch_posts_material_receipt_with_no_components(self):

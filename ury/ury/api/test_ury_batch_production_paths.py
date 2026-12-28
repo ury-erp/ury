@@ -11,7 +11,7 @@ from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
 
 from ury.ury.api import ury_batch_service as svc
 from ury.ury.api.test_ury_batch_service import BatchTestCase
-from ury.ury.api.ury_batch_manufacture_service import receive_batch, start_batch
+from ury.ury.api.ury_batch_manufacture_service import BatchManufactureError, receive_batch, start_batch
 from ury.ury.api.ury_production_plan_auto_work_order import create_manufacture_entry
 from ury.ury.tests import batch_fixtures as fx
 
@@ -62,19 +62,19 @@ class TestStartBatch(ProductionPathCase):
 		config = fx.make_config(item.name, "PRE_PRODUCED", bom.name, self.dept, self.unit)
 		before = frappe.db.count("Work Order", {"production_item": item.name})
 		with self.assertRaises(frappe.ValidationError):
-			start_batch(config.name, 4)
+			start_batch(config.name, 4, idempotency_key="zz-batch-noauto")
 		self.assertEqual(frappe.db.count("Work Order", {"production_item": item.name}), before)
 
 	def test_batch_without_expiry_tracking_has_no_expiry(self):
 		item, bom = self.fg("SBNOEXP", batch=True)
 		config = fx.make_config(item.name, "PRE_PRODUCED", bom.name, self.dept, self.unit)
-		result = start_batch(config.name, 3)
+		result = start_batch(config.name, 3, idempotency_key="zz-batch-noexp")
 		self.assertIsNone(frappe.db.get_value("Batch", result["batches"][0].batch_no, "expiry_date"))
 
 	def test_non_batch_item_unchanged(self):
 		item, bom = self.fg("SBPLAIN")
 		config = fx.make_config(item.name, "PRE_PRODUCED", bom.name, self.dept, self.unit)
-		result = start_batch(config.name, 3)
+		result = start_batch(config.name, 3, idempotency_key="zz-batch-plain")
 		self.assertEqual(result["batches"], [])
 		self.assertEqual(frappe.db.get_value("Bin", {"item_code": item.name, "warehouse": self.dept_wh}, "actual_qty"), 3)
 
@@ -87,10 +87,70 @@ class TestReceiveBatch(ProductionPathCase):
 			item.name, "PRE_PRODUCED", None, self.dept, self.unit,
 			sourcing_mode="EXTERNAL_RECEIPT", external_receiving_warehouse=recv_wh,
 		)
-		result = receive_batch(config.name, 5)
+		result = receive_batch(config.name, 5, idempotency_key="zz-batch-r1")
 		self.assertEqual(len(result["batches"]), 1)
 		self.assertEqual(result["batches"][0].qty, 5)
 		self.assertEqual(getdate(result["batches"][0].expiry_date), getdate(add_days(today(), 1)))
+
+
+class TestBatchRequestKey(ProductionPathCase):
+	def receiving_config(self, code):
+		item = fx.make_item(code)
+		recv_wh = fx.warehouse("ZZ Batch Receiving")
+		config = fx.make_config(
+			item.name, "PRE_PRODUCED", None, self.dept, self.unit,
+			sourcing_mode="EXTERNAL_RECEIPT", external_receiving_warehouse=recv_wh,
+		)
+		return item, recv_wh, config
+
+	def assert_refused(self, reason_code, method, *args, **kwargs):
+		with self.assertRaises(BatchManufactureError) as ctx:
+			method(*args, **kwargs)
+		self.assertEqual(ctx.exception.reason_code, reason_code)
+
+	def test_receive_books_stock_once_per_key(self):
+		item, recv_wh, config = self.receiving_config("RBKEY")
+		for missing in (None, "", "   ", "x" * 141):
+			self.assert_refused("IDEMPOTENCY_KEY_REQUIRED", receive_batch, config.name, 5, idempotency_key=missing)
+
+		first = receive_batch(config.name, 5, idempotency_key="zz-key-1")
+		replay = receive_batch(config.name, 5, idempotency_key="zz-key-1")
+		self.assertTrue(replay["idempotent_replay"])
+		self.assertEqual(replay["stock_entry"], first["stock_entry"])
+		self.assertEqual(frappe.db.get_value("Bin", {"item_code": item.name, "warehouse": recv_wh}, "actual_qty"), 5)
+
+		self.assert_refused("IDEMPOTENCY_KEY_REUSED", receive_batch, config.name, 50, idempotency_key="zz-key-1")
+		_item, _wh, other = self.receiving_config("RBOTHER")
+		self.assert_refused("IDEMPOTENCY_KEY_REUSED", receive_batch, other.name, 5, idempotency_key="zz-key-1")
+
+	def test_receive_books_the_rate_paid(self):
+		item, recv_wh, config = self.receiving_config("RBRATE")
+		fx.receive(item.name, 10, recv_wh)
+		known = receive_batch(config.name, 1, idempotency_key="zz-rate-0")["rate"]
+
+		paid = known + 3
+		result = receive_batch(config.name, 5, idempotency_key="zz-rate-1", rate=str(paid))
+		self.assertEqual(result["rate"], paid)
+		ledger = {"voucher_no": result["stock_entry"], "item_code": item.name}
+		self.assertEqual(frappe.db.get_value("Stock Ledger Entry", ledger, "incoming_rate"), paid)
+
+		self.assertTrue(receive_batch(config.name, 5, idempotency_key="zz-rate-1", rate=paid)["idempotent_replay"])
+		self.assert_refused(
+			"IDEMPOTENCY_KEY_REUSED", receive_batch, config.name, 5, idempotency_key="zz-rate-1", rate=paid + 1
+		)
+		for bad in (0, -1, "abc", "0.0000000001"):
+			self.assert_refused("INVALID_RATE", receive_batch, config.name, 5, idempotency_key="zz-rate-2", rate=bad)
+
+	def test_start_refuses_a_reused_key_before_making_a_work_order(self):
+		# the Work Order needs a source warehouse for each ingredient
+		self.raw.append("item_defaults", {"company": fx.company(), "default_warehouse": self.unit_wh})
+		self.raw.save(ignore_permissions=True)
+		item, bom = self.fg("SBKEY")
+		config = fx.make_config(item.name, "PRE_PRODUCED", bom.name, self.dept, self.unit)
+		self.assert_refused("IDEMPOTENCY_KEY_REQUIRED", start_batch, config.name, 3)
+		start_batch(config.name, 3, idempotency_key="zz-key-2")
+		self.assert_refused("IDEMPOTENCY_KEY_REUSED", start_batch, config.name, 30, idempotency_key="zz-key-2")
+		self.assertEqual(frappe.db.count("Work Order", {"production_item": item.name}), 1)
 
 
 class TestProductionPlanPartialProduction(ProductionPathCase):
