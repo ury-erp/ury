@@ -68,6 +68,8 @@ const mockPosStore: {
   setOrderForUpdate: ReturnType<typeof vi.fn>;
   setSelectedTable: ReturnType<typeof vi.fn>;
   setSelectedCustomer: ReturnType<typeof vi.fn>;
+  setNoOfPax: ReturnType<typeof vi.fn>;
+  setOrderComment: ReturnType<typeof vi.fn>;
   loadOrderItems: ReturnType<typeof vi.fn>;
 } = {
   posProfile: { name: "POS-001" },
@@ -76,6 +78,8 @@ const mockPosStore: {
   setOrderForUpdate: vi.fn(),
   setSelectedTable: vi.fn(),
   setSelectedCustomer: vi.fn(),
+  setNoOfPax: vi.fn(),
+  setOrderComment: vi.fn(),
   loadOrderItems: vi.fn(),
 };
 
@@ -369,6 +373,8 @@ describe("Orders Page", () => {
             customer_name: "Walk-in",
             mobile_number: "",
             restaurant_table: null,
+            no_of_pax: 4,
+            custom_comments: "Birthday",
             items: rows,
           },
         }),
@@ -386,6 +392,8 @@ describe("Orders Page", () => {
           "ACC-PSINV-0002",
           "2026-12-28 10:00:00.000001"
         );
+        expect(mockPosStore.setNoOfPax).toHaveBeenCalledWith(4);
+        expect(mockPosStore.setOrderComment).toHaveBeenCalledWith("Birthday");
         expect(fetchSpy).toHaveBeenCalledWith(
           expect.stringContaining("name=ACC-PSINV-0002")
         );
