@@ -39,7 +39,7 @@ from ury.ury.api.ury_production_context import (
 from ury.ury.api.ury_stock_policy import get_branch_stock_policy
 from ury.ury.api.table_occupancy import publish_table_occupancy_updates
 from ury.ury.doctype.alert_settings.alert_settings import get_alert_rule
-from ury.ury.utils.menu_price import get_menu_rates
+from ury.ury.utils.menu_price import get_selling_rates
 from ury.ury.api.ury_kot_notification import create_system_notification, get_users_with_role
 
 from frappe import cache
@@ -1082,7 +1082,7 @@ def price_items_for_invoice(items, price_list, pos_profile, branch, menu):
     # (tracks/sa-sync-order-performance). The first row per item wins, as
     # the per-line `get_value` / `get_list(...)[0]` did.
     courses = {}
-    prices = {}
+    prices = get_selling_rates(item_codes, price_list)
     if item_codes:
         for row in frappe.get_all(
             "URY Menu Item",
@@ -1090,14 +1090,6 @@ def price_items_for_invoice(items, price_list, pos_profile, branch, menu):
             fields=["item", "course"],
         ):
             courses.setdefault(row.item, row.course)
-        for row in frappe.db.get_list(
-            "Item Price",
-            filters={"item_code": ["in", item_codes], "price_list": price_list},
-            fields=["item_code", "price_list_rate"],
-        ):
-            prices.setdefault(row.item_code, row.price_list_rate)
-        # The POS shows the menu's own rate, so that is the rate to bill.
-        prices.update(get_menu_rates(item_codes, price_list))
         prefetch_production_contexts(item_codes, branch)
     cost_center = frappe.db.get_value("POS Profile", pos_profile, "cost_center")
 

@@ -1,15 +1,19 @@
 """Item rate resolution and amount totals for URY Sales Plan.
 
-Rates come from ``Item Price`` through the Price List attached to a URY Menu
-(``URY Menu.price_list``). Resolution order, per item:
+Rates come from the Price List attached to a URY Menu (``URY Menu.price_list``).
+Resolution order, per item:
 
 1. The branch's default menu (``Branch.custom_active_menu``).
 2. The price lists of the branch's other URY Menus (ordered by menu name).
 3. Not found: rate 0 (never an error).
+
+Within each price list ``get_selling_rates`` puts the menu's own rate first.
 """
 
 import frappe
 from frappe.utils import flt
+
+from ury.ury.utils.menu_price import get_selling_rates
 
 
 def get_branch_price_lists(branch):
@@ -48,15 +52,9 @@ def resolve_item_rates(item_codes, branch):
 	for price_list in get_branch_price_lists(branch):
 		if not remaining:
 			break
-		for row in frappe.get_all(
-			"Item Price",
-			filters={"price_list": price_list, "selling": 1, "item_code": ["in", list(remaining)]},
-			fields=["item_code", "price_list_rate"],
-			order_by="valid_from desc, modified desc",
-		):
-			if row["item_code"] in remaining:
-				rates[row["item_code"]] = flt(row["price_list_rate"])
-				remaining.discard(row["item_code"])
+		for item_code, rate in get_selling_rates(sorted(remaining), price_list).items():
+			rates[item_code] = flt(rate)
+			remaining.discard(item_code)
 
 	return rates
 

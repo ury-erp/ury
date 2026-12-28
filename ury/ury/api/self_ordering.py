@@ -42,7 +42,7 @@ from ury.ury.api.ury_kot_generate import kot_execute
 from ury.ury.api.ury_order_reservation_service import reconcile_order_reservations
 from ury.ury.api.ury_stock_policy import get_branch_stock_policy
 from ury.ury.api.table_occupancy import publish_table_occupancy_update
-from ury.ury.utils.menu_price import get_menu_rates
+from ury.ury.utils.menu_price import get_selling_rates
 
 SESSION_TOKEN_BYTES_HASH_LEN = 64  # frappe.generate_hash(length=..)
 MAX_ITEMS_PER_REQUEST = 50
@@ -508,23 +508,18 @@ def _linked_item_options(child_doctype, parent_item_code, invoice_price_list, me
         },
         fields=["item"],
     )
-    menu_rates = get_menu_rates([row.item for row in rows], invoice_price_list)
+    rates = get_selling_rates([row.item for row in rows], invoice_price_list)
 
     options = []
     for row in rows:
         linked = frappe.db.get_value("Item", row.item, ["item_code", "item_name", "image"], as_dict=True)
         if not linked:
             continue
-        price = menu_rates.get(linked.item_code)
-        if price is None and invoice_price_list:
-            price = frappe.db.get_value(
-                "Item Price", {"item_code": linked.item_code, "price_list": invoice_price_list}, "price_list_rate"
-            )
         options.append({
             "item_code": linked.item_code,
             "item_name": linked.item_name,
             "image": linked.image,
-            "rate": price,
+            "rate": rates.get(linked.item_code),
         })
     return options
 

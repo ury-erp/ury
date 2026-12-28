@@ -6,6 +6,7 @@ from frappe import _
 from frappe.utils import getdate
 from typing import Dict, List
 from ury.ury.services.bom_cost_resolver import resolve_item_cost, resolve_product_bundle_cost
+from ury.ury.utils.menu_price import get_selling_rates
 
 Columns = List[Dict[str, str]]
 
@@ -105,6 +106,8 @@ def execute(filters=None):
 		GROUP BY a.item_code, a.item_name, a.item_group
 	""", (start_date, end_date, branch), as_dict=True)
 
+	selling_rates = get_selling_rates([item["item_code"] for item in non_pb_items + pb_items], selling_price_list)
+
 	# Process regular items
 	categorized_items = []
 
@@ -115,15 +118,7 @@ def execute(filters=None):
 		total_qty = item["total_qty"]
 
 		# Get selling price
-		selling_price = frappe.db.get_value(
-			"Item Price",
-			{
-				"item_code": item_code,
-				"price_list": selling_price_list,
-				"selling": 1,
-			},
-			"price_list_rate",
-		) or 0
+		selling_price = selling_rates.get(item_code) or 0
 
 		# Get food cost using bom_cost_resolver
 		cost_result = resolve_item_cost(
@@ -159,15 +154,7 @@ def execute(filters=None):
 		total_qty = item["total_qty"]
 
 		# Get selling price
-		selling_price = frappe.db.get_value(
-			"Item Price",
-			{
-				"item_code": item_code,
-				"price_list": selling_price_list,
-				"selling": 1,
-			},
-			"price_list_rate",
-		) or 0
+		selling_price = selling_rates.get(item_code) or 0
 
 		# Get bundle cost using bom_cost_resolver
 		cost_result = resolve_product_bundle_cost(
