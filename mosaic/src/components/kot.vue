@@ -848,6 +848,11 @@ export default {
             this.showAudioAlertMessage = true;
           }
           socket.on(this.kot_channel, (doc) => {
+            // Events without a ticket (e.g. table change) only need a reload
+            if (!doc.kot) {
+              this.fetchKOT().then(() => this.masonryLoading());
+              return;
+            }
             if (this.audio_alert === 1) {
               this.playAlertSound(doc.audio_file);
             }
