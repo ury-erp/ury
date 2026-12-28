@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ChevronLeft, ClipboardList, Loader2, UtensilsCrossed } from 'lucide-react';
 import { Badge, Button, Spinner, cn, showToast } from '@ury/ui';
-import { createSendGuard, formatCurrency, isServerAnswer } from '@ury/core';
+import { createSendGuard, formatCurrency, isServerAnswer, itemsNotSentToKitchen } from '@ury/core';
+import { t } from '../../i18n';
 import { usePOSStore } from '../../store/pos-store';
 import { useRootStore, RootState } from '../../store/root-store';
 import {
@@ -285,7 +286,12 @@ export default function CaptainOrder() {
       }
 
       clearTableOrder();
-      showToast.success(isUpdatingOrder ? 'Order updated.' : 'Order sent to kitchen.');
+      const notSent = itemsNotSentToKitchen(result?.message);
+      if (notSent.length) {
+        showToast.warning(t('success.not_sent_to_kitchen', { items: notSent.join(', ') }), { autoClose: false });
+      } else {
+        showToast.success(isUpdatingOrder ? 'Order updated.' : 'Order sent to kitchen.');
+      }
       navigate('/pos/order');
     } catch (error) {
       if (isServerAnswer(error)) sendGuard.settle();

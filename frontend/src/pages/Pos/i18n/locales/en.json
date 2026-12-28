@@ -188,6 +188,7 @@
     "order_cancelled": "Order cancelled successfully",
     "order_created": "Order created successfully",
     "order_updated": "Order updated successfully",
+    "not_sent_to_kitchen": "Order saved. Not sent to the kitchen: {{items}}. Tell the kitchen now.",
     "printed": "Printed successfully",
     "payment_successful": "Payment successful",
     "order_moved_to_draft": "Order moved to Draft after printing.",

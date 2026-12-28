@@ -186,6 +186,7 @@
     "order_cancelled": "Pedido cancelado correctamente",
     "order_created": "Pedido creado correctamente",
     "order_updated": "Pedido actualizado correctamente",
+    "not_sent_to_kitchen": "Pedido guardado. No se envió a la cocina: {{items}}. Avise a la cocina ahora.",
     "printed": "Impreso correctamente",
     "payment_successful": "Pago exitoso",
     "order_moved_to_draft": "El pedido pasó a Borrador después de imprimir.",
