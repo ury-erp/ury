@@ -1,182 +1,194 @@
 """Tests for ury_kot_order_number.
 
-Tests for the KOT order numbering module that assigns sequential order numbers
-to POS Invoices based on the POS Opening Entry last invoice tracking.
+Order numbers come from one locked Series counter per POS Opening Entry, plus
+one for its aggregator orders. The tests insert real rows with random names;
+FrappeTestCase rolls them back.
 
 Covers:
-1. Order number calculation when last invoice exists (difference or fallback)
-2. Order number initialization when no last invoice exists
-3. Aggregators order type handling (with "AGR - " prefix)
-4. Regular order type handling
-5. Numbering rollover cases
-6. POS Opening Entry initialization with last invoice references
+1. Numbers run 1, 2, 3 per shift whatever the bill names are
+2. Separate counters per POS profile and per aggregator orders
+3. Returns take no number; a rolled-back order leaves no gap
+4. New shifts start at 1; a cancelled newer shift does not reset an older one
+5. create_order_series is idempotent
+6. The seeding patch continues open shifts and ignores closed ones
+7. The number reaches the in-memory invoice and the KOT that is built from it
 """
 
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
+import frappe
+from frappe.query_builder import DocType
+from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_to_date, now_datetime, random_string
+
+from ury.patches.v3_64 import seed_shift_order_numbers
 from ury.ury.api.ury_kot_order_number import (
-	set_last_invoice_in_pos_open,
+	_order_series,
+	create_order_series,
+	ensure_series,
 	set_order_number,
 )
 
 
-MODULE = "ury.ury.api.ury_kot_order_number"
+def _shift(profile, status="Open", docstatus=1, creation=None):
+	entry = frappe.get_doc(
+		{
+			"doctype": "POS Opening Entry",
+			"name": "POS-OPEN-" + random_string(10),
+			"pos_profile": profile,
+			"status": status,
+			"docstatus": docstatus,
+			"creation": creation or now_datetime(),
+		}
+	)
+	entry.db_insert()
+	return entry
 
 
-class TestSetOrderNumber(unittest.TestCase):
-	"""Test set_order_number function for POS Invoice order numbering."""
-
-	def test_calculates_order_number_from_last_invoice_difference(self):
-		"""When last_invoice exists in POS Opening Entry, order number is
-		calculated as the difference between current and last invoice numbers.
-		"""
-		doc = MagicMock()
-		doc.name = "POS-INV-00105"
-		doc.pos_profile = "Main POS"
-		doc.order_type = "Dine In"
-
-		with patch(f"{MODULE}.frappe.get_value") as mock_get_value:
-			mock_get_value.return_value = "POS-INV-00100"
-			
-			import frappe
-			original_db = frappe.db
-			try:
-				mock_db = MagicMock()
-				frappe.db = mock_db
-				set_order_number(doc, "before_submit")
-				calls = mock_db.set_value.call_args_list
-				last_call = calls[-1]
-				self.assertEqual(last_call[0][3], 5)
-			finally:
-				frappe.db = original_db
-
-	def test_handles_order_number_rollover(self):
-		"""When current invoice number is less than last invoice number,
-		use current invoice number as the order number instead.
-		"""
-		doc = MagicMock()
-		doc.name = "POS-INV-00003"
-		doc.pos_profile = "Main POS"
-		doc.order_type = "Dine In"
-
-		with patch(f"{MODULE}.frappe.get_value") as mock_get_value:
-			mock_get_value.return_value = "POS-INV-00100"
-			
-			import frappe
-			original_db = frappe.db
-			try:
-				mock_db = MagicMock()
-				frappe.db = mock_db
-				set_order_number(doc, "before_submit")
-				calls = mock_db.set_value.call_args_list
-				last_call = calls[-1]
-				self.assertEqual(last_call[0][3], 3)
-			finally:
-				frappe.db = original_db
-
-	def test_aggregators_order_type_with_last_invoice(self):
-		"""Aggregators orders get "AGR - " prefix when last invoice exists."""
-		doc = MagicMock()
-		doc.name = "POS-INV-00110"
-		doc.pos_profile = "Main POS"
-		doc.order_type = "Aggregators"
-
-		with patch(f"{MODULE}.frappe.get_value") as mock_get_value:
-			mock_get_value.return_value = "POS-INV-00105"
-			
-			import frappe
-			original_db = frappe.db
-			try:
-				mock_db = MagicMock()
-				frappe.db = mock_db
-				set_order_number(doc, "before_submit")
-				calls = mock_db.set_value.call_args_list
-				last_call = calls[-1]
-				self.assertEqual(last_call[0][3], "AGR - 5")
-			finally:
-				frappe.db = original_db
-
-	def test_initializes_last_invoice_when_none_exists(self):
-		"""When no last_invoice in POS Opening Entry, initialize it from
-		the last doc in the system and set order number to default.
-		"""
-		doc = MagicMock()
-		doc.name = "POS-INV-00050"
-		doc.pos_profile = "Main POS"
-		doc.order_type = "Dine In"
-
-		with patch(f"{MODULE}.frappe.get_value") as mock_get_value, \
-			 patch(f"{MODULE}.frappe.get_last_doc") as mock_get_last_doc:
-			
-			mock_get_value.side_effect = [None, "POS-OPEN-001"]
-			
-			last_doc = MagicMock()
-			last_doc.name = "POS-INV-00049"
-			mock_get_last_doc.return_value = last_doc
-			
-			import frappe
-			original_db = frappe.db
-			try:
-				mock_db = MagicMock()
-				frappe.db = mock_db
-				set_order_number(doc, "before_submit")
-				set_value_calls = mock_db.set_value.call_args_list
-				self.assertEqual(set_value_calls[0][0][3], 48)
-				self.assertEqual(set_value_calls[1][0][3], "1")
-			finally:
-				frappe.db = original_db
-
-	def test_initializes_aggregators_with_default_agr_1(self):
-		"""When initializing Aggregators order with no last invoice,
-		set default to "AGR - 1".
-		"""
-		doc = MagicMock()
-		doc.name = "POS-INV-00050"
-		doc.pos_profile = "Main POS"
-		doc.order_type = "Aggregators"
-
-		with patch(f"{MODULE}.frappe.get_value") as mock_get_value, \
-			 patch(f"{MODULE}.frappe.get_last_doc") as mock_get_last_doc:
-			
-			mock_get_value.side_effect = [None, "POS-OPEN-001"]
-			last_doc = MagicMock()
-			last_doc.name = "POS-INV-00049"
-			mock_get_last_doc.return_value = last_doc
-			
-			import frappe
-			original_db = frappe.db
-			try:
-				mock_db = MagicMock()
-				frappe.db = mock_db
-				set_order_number(doc, "before_submit")
-				set_value_calls = mock_db.set_value.call_args_list
-				self.assertEqual(set_value_calls[-1][0][3], "AGR - 1")
-			finally:
-				frappe.db = original_db
-
-	def test_pos_profile_determines_sequence(self):
-		"""Order numbers are per POS profile - profiles have independent sequences."""
-		doc = MagicMock()
-		doc.name = "POS-INV-00050"
-		doc.pos_profile = "Secondary POS"
-		doc.order_type = "Dine In"
-
-		with patch(f"{MODULE}.frappe.get_value") as mock_get_value:
-			mock_get_value.return_value = "POS-INV-00045"
-			
-			import frappe
-			original_db = frappe.db
-			try:
-				mock_db = MagicMock()
-				frappe.db = mock_db
-				set_order_number(doc, "before_submit")
-				self.assertTrue(mock_get_value.called)
-			finally:
-				frappe.db = original_db
+def _invoice(profile, order_type="Dine In", is_return=0, number=None, creation=None):
+	invoice = frappe.get_doc(
+		{
+			"doctype": "POS Invoice",
+			"name": "POS-INV-" + random_string(10),
+			"pos_profile": profile,
+			"order_type": order_type,
+			"is_return": is_return,
+			"custom_ury_order_number": number,
+			"creation": creation or now_datetime(),
+		}
+	)
+	invoice.db_insert()
+	return invoice
 
 
-class TestSetOrderNumberUpdatesInMemoryDoc(unittest.TestCase):
+def _series_rows(prefix):
+	series = DocType("Series")
+	return frappe.qb.from_(series).where(series.name.like(prefix + "%")).select(series.name).run()
+
+
+def _series_current(key):
+	series = DocType("Series")
+	rows = frappe.qb.from_(series).where(series.name == key).select(series.current).run()
+	return rows[0][0] if rows else None
+
+
+def _number(profile, order_type="Dine In"):
+	"""Save a new invoice and return the number set on it."""
+	invoice = _invoice(profile, order_type)
+	set_order_number(invoice, "after_insert")
+	return invoice.custom_ury_order_number
+
+
+class TestOrderNumbering(FrappeTestCase):
+	def setUp(self):
+		self.profile = "POS-" + random_string(8)
+
+	def test_numbers_run_from_one_whatever_the_bill_names(self):
+		_shift(self.profile)
+		numbers = [_number(self.profile) for _ in range(3)]
+		self.assertEqual(numbers, ["1", "2", "3"])
+
+	def test_profiles_count_separately(self):
+		other = "POS-" + random_string(8)
+		_shift(self.profile)
+		_shift(other)
+		self.assertEqual(_number(self.profile), "1")
+		self.assertEqual(_number(other), "1")
+		self.assertEqual(_number(self.profile), "2")
+
+	def test_aggregator_orders_count_separately(self):
+		_shift(self.profile)
+		self.assertEqual(_number(self.profile), "1")
+		self.assertEqual(_number(self.profile, "Aggregators"), "AGR - 1")
+		self.assertEqual(_number(self.profile, "Aggregators"), "AGR - 2")
+		self.assertEqual(_number(self.profile), "2")
+
+	def test_return_takes_no_number(self):
+		_shift(self.profile)
+		return_invoice = _invoice(self.profile, is_return=1)
+		set_order_number(return_invoice, "after_insert")
+		self.assertIsNone(return_invoice.custom_ury_order_number)
+		self.assertEqual(_number(self.profile), "1")
+
+	def test_rolled_back_order_leaves_no_gap(self):
+		_shift(self.profile)
+		self.assertEqual(_number(self.profile), "1")
+		frappe.db.savepoint("order_gap")
+		self.assertEqual(_number(self.profile), "2")
+		frappe.db.rollback(save_point="order_gap")
+		self.assertEqual(_number(self.profile), "2")
+
+	def test_new_shift_starts_at_one(self):
+		first = _shift(self.profile)
+		_number(self.profile)
+		_number(self.profile)
+		frappe.db.set_value("POS Opening Entry", first.name, "status", "Closed")
+		_shift(self.profile)
+		self.assertEqual(_number(self.profile), "1")
+
+	def test_cancelled_newer_shift_lets_older_shift_continue(self):
+		older = _shift(self.profile)
+		self.assertEqual(_number(self.profile), "1")
+		self.assertEqual(_number(self.profile), "2")
+		newer = _shift(self.profile)
+		frappe.db.set_value("POS Opening Entry", newer.name, "docstatus", 2)
+		self.assertEqual(_number(self.profile), "3")
+		self.assertIsNotNone(_series_current(_order_series(older.name)))
+
+	def test_no_open_shift_keeps_default_numbers(self):
+		self.assertEqual(_number(self.profile), "1")
+		self.assertEqual(_number(self.profile, "Aggregators"), "AGR - 1")
+
+
+class TestCreateOrderSeries(FrappeTestCase):
+	def test_is_safe_to_call_twice(self):
+		"""Two first orders may arrive together, so the rows must be created once."""
+		profile = "POS-" + random_string(8)
+		shift = _shift(profile)
+		create_order_series(shift)
+		create_order_series(shift)
+		self.assertEqual(len(_series_rows(f"URY-ORDER-NO-{shift.name}")), 2)
+
+		self.assertEqual(_number(profile), "1")
+
+	def test_ensure_series_keeps_an_existing_counter(self):
+		key = "URY-ORDER-NO-" + random_string(10)
+		ensure_series(key, 5)
+		ensure_series(key, 0)
+		self.assertEqual(_series_current(key), 5)
+
+
+class TestSeedShiftOrderNumbersPatch(FrappeTestCase):
+	def setUp(self):
+		self.profile = "POS-" + random_string(8)
+		self.closed_profile = "POS-" + random_string(8)
+		start = add_to_date(now_datetime(), hours=-2)
+		self.shift = _shift(self.profile, creation=start)
+		_invoice(self.profile, creation=add_to_date(start, hours=-1), number="50")
+		for number in ("4", "AGR - 2", "x", "7", "AGR - y", "9"):
+			is_return = int(number == "9")
+			order_type = "Aggregators" if number.startswith("AGR") else "Dine In"
+			_invoice(self.profile, order_type, is_return=is_return, number=number)
+
+		self.closed = _shift(self.closed_profile, status="Closed", creation=start)
+		_invoice(self.closed_profile, number="30")
+
+	def test_continues_open_shift_and_ignores_closed_ones(self):
+		seed_shift_order_numbers.execute()
+		seed_shift_order_numbers.execute()
+
+		self.assertEqual(_number(self.profile), "8")
+		self.assertEqual(_number(self.profile, "Aggregators"), "AGR - 3")
+		self.assertIsNone(_series_current(_order_series(self.closed.name)))
+
+	def test_never_lowers_an_existing_counter(self):
+		ensure_series(_order_series(self.shift.name), 10)
+		seed_shift_order_numbers.execute()
+		self.assertEqual(_number(self.profile), "11")
+
+
+class TestInMemoryInvoiceNumber(FrappeTestCase):
 	"""The number must reach the in-memory invoice, not only the database.
 
 	`sync_order` hands the just-inserted invoice to `kot_execute` through
@@ -185,58 +197,32 @@ class TestSetOrderNumberUpdatesInMemoryDoc(unittest.TestCase):
 	KOT of every new order without an order number.
 	"""
 
-	def _run(self, doc, get_value, last_doc=None):
-		import frappe
-
-		original_db = frappe.db
-		try:
-			frappe.db = MagicMock()
-			with patch(f"{MODULE}.frappe.get_value") as mock_get_value, patch(
-				f"{MODULE}.frappe.get_last_doc"
-			) as mock_get_last_doc:
-				mock_get_value.side_effect = get_value
-				mock_get_last_doc.return_value = last_doc
-				set_order_number(doc, "after_insert")
-			return frappe.db
-		finally:
-			frappe.db = original_db
-
-	def _doc(self, name, order_type="Dine In"):
-		import frappe
-
-		return frappe._dict(name=name, pos_profile="Main POS", order_type=order_type)
-
-	def test_difference_branch_sets_doc_value(self):
-		doc = self._doc("POS-INV-00105")
-		self._run(doc, ["POS-INV-00100"])
-		self.assertEqual(doc.custom_ury_order_number, 5)
-
-	def test_rollover_branch_sets_doc_value(self):
-		doc = self._doc("POS-INV-00003")
-		self._run(doc, ["POS-INV-00100"])
-		self.assertEqual(doc.custom_ury_order_number, 3)
-
-	def test_aggregator_branch_sets_doc_value(self):
-		doc = self._doc("POS-INV-00110", "Aggregators")
-		self._run(doc, ["POS-INV-00105"])
-		self.assertEqual(doc.custom_ury_order_number, "AGR - 5")
+	def setUp(self):
+		self.profile = "POS-" + random_string(8)
 
 	def test_first_invoice_of_shift_sets_doc_value(self):
-		import frappe
+		_shift(self.profile)
+		invoice = _invoice(self.profile)
+		set_order_number(invoice, "after_insert")
+		self.assertEqual(invoice.custom_ury_order_number, "1")
+		self.assertEqual(
+			frappe.db.get_value("POS Invoice", invoice.name, "custom_ury_order_number"), "1"
+		)
 
-		doc = self._doc("POS-INV-00050")
-		self._run(doc, [None, "POS-OPEN-001"], last_doc=frappe._dict(name="POS-INV-00049"))
-		self.assertEqual(doc.custom_ury_order_number, "1")
+	def test_aggregator_sets_doc_value_with_prefix(self):
+		_shift(self.profile)
+		invoice = _invoice(self.profile, "Aggregators")
+		set_order_number(invoice, "after_insert")
+		self.assertEqual(invoice.custom_ury_order_number, "AGR - 1")
 
 	def test_does_not_use_db_set(self):
 		"""`db_set` would run the invoice's change hooks again on every order."""
-		doc = MagicMock()
-		doc.name = "POS-INV-00105"
-		doc.pos_profile = "Main POS"
-		doc.order_type = "Dine In"
-		self._run(doc, ["POS-INV-00100"])
-		doc.db_set.assert_not_called()
-		self.assertEqual(doc.custom_ury_order_number, 5)
+		_shift(self.profile)
+		invoice = _invoice(self.profile)
+		invoice.db_set = MagicMock()
+		set_order_number(invoice, "after_insert")
+		invoice.db_set.assert_not_called()
+		self.assertEqual(invoice.custom_ury_order_number, "1")
 
 	def test_remembered_invoice_carries_number_to_kot_execute(self):
 		"""The path `sync_order` -> `remember_doc` -> `request_doc` in `kot_execute`."""
@@ -246,86 +232,14 @@ class TestSetOrderNumberUpdatesInMemoryDoc(unittest.TestCase):
 			request_doc,
 		)
 
-		doc = self._doc("POS-INV-00105")
-		doc.doctype = "POS Invoice"
+		_shift(self.profile)
+		invoice = _invoice(self.profile)
 		with production_context_memo():
-			self._run(doc, ["POS-INV-00100"])
-			remember_doc(doc)
-			loaded = request_doc("POS Invoice", "POS-INV-00105")
-		self.assertIs(loaded, doc)
-		self.assertEqual(loaded.custom_ury_order_number, 5)
-
-
-class TestSetLastInvoiceInPosOpen(unittest.TestCase):
-	"""Test set_last_invoice_in_pos_open function for POS Opening Entry."""
-
-	def test_sets_last_regular_invoice(self):
-		"""When creating POS Opening Entry, set custom_ury_last_invoice to
-		the last non-Aggregator POS Invoice for that profile.
-		"""
-		doc = MagicMock()
-		doc.pos_profile = "Main POS"
-
-		with patch(f"{MODULE}.frappe.get_last_doc") as mock_get_last_doc:
-			last_invoice = MagicMock()
-			last_invoice.name = "POS-INV-00100"
-			mock_get_last_doc.return_value = last_invoice
-			set_last_invoice_in_pos_open(doc, "before_insert")
-			self.assertEqual(doc.custom_ury_last_invoice, "POS-INV-00100")
-
-	def test_sets_last_aggregator_invoice(self):
-		"""When creating POS Opening Entry, also set custom_ury_last_aggregator_invoice."""
-		doc = MagicMock()
-		doc.pos_profile = "Main POS"
-
-		with patch(f"{MODULE}.frappe.get_last_doc") as mock_get_last_doc:
-			agg_invoice = MagicMock()
-			agg_invoice.name = "POS-INV-00095"
-			
-			def get_last_doc_side_effect(doctype, filters=None):
-				if filters and filters.get("order_type") == "Aggregators":
-					return agg_invoice
-				regular_inv = MagicMock()
-				regular_inv.name = "POS-INV-00100"
-				return regular_inv
-			
-			mock_get_last_doc.side_effect = get_last_doc_side_effect
-			set_last_invoice_in_pos_open(doc, "before_insert")
-			self.assertEqual(doc.custom_ury_last_aggregator_invoice, "POS-INV-00095")
-
-	def test_handles_no_previous_invoices_gracefully(self):
-		"""When no previous invoices exist, function should not fail."""
-		doc = MagicMock()
-		doc.pos_profile = "New POS"
-
-		with patch(f"{MODULE}.frappe.get_last_doc") as mock_get_last_doc:
-			mock_get_last_doc.side_effect = Exception("No document found")
-			try:
-				set_last_invoice_in_pos_open(doc, "before_insert")
-			except Exception as e:
-				self.fail(f"set_last_invoice_in_pos_open raised {e}")
-
-	def test_sets_both_invoice_types(self):
-		"""Both regular and aggregator invoices are set when they exist."""
-		doc = MagicMock()
-		doc.pos_profile = "Main POS"
-
-		with patch(f"{MODULE}.frappe.get_last_doc") as mock_get_last_doc:
-			regular_inv = MagicMock()
-			regular_inv.name = "POS-INV-00100"
-			agg_inv = MagicMock()
-			agg_inv.name = "POS-INV-00090"
-			
-			def side_effect(doctype, filters=None):
-				if filters and filters.get("order_type") == "Aggregators":
-					return agg_inv
-				return regular_inv
-			
-			mock_get_last_doc.side_effect = side_effect
-			set_last_invoice_in_pos_open(doc, "before_insert")
-			
-			self.assertEqual(doc.custom_ury_last_invoice, "POS-INV-00100")
-			self.assertEqual(doc.custom_ury_last_aggregator_invoice, "POS-INV-00090")
+			set_order_number(invoice, "after_insert")
+			remember_doc(invoice)
+			loaded = request_doc("POS Invoice", invoice.name)
+		self.assertIs(loaded, invoice)
+		self.assertEqual(loaded.custom_ury_order_number, "1")
 
 
 if __name__ == "__main__":
