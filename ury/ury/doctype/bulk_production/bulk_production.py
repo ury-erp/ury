@@ -8,6 +8,8 @@ from frappe import _
 from erpnext.stock.utils import get_incoming_rate
 from datetime import datetime
 
+from ury.ury.api.ury_batch_service import validate_batch_config
+
 
 class BulkProduction(Document):
 	def validate(self):
@@ -41,6 +43,13 @@ class BulkProduction(Document):
 					)
 				)
 
+			fg_item = frappe.db.get_value("BOM", item.bom, "item") if item.bom else None
+			if fg_item:
+				try:
+					validate_batch_config(fg_item)
+				except frappe.ValidationError as exc:
+					items_with_issues.setdefault(item.idx, []).append(str(exc))
+
 			if item.item_name in seen_items:
 				items_with_issues.setdefault(item.idx, []).append(
 					_("Item '{}' already in the list").format(
@@ -62,7 +71,8 @@ class BulkProduction(Document):
 		self.enqueue_save_stockentry()
 
 	def on_cancel(self):
-		self.cancel_stock_entry_queue()
+		self.cancel_stock_entries()
+		self.db_set("status", "Cancelled")
 
 	@frappe.whitelist()
 	def retry(self):
@@ -77,16 +87,18 @@ class BulkProduction(Document):
 		else:
 			self.save_stockentry()
 
-	def cancel_stock_entry_queue(self):
-		boms = self.production_items
-		if len(boms) >= 10:
-			frappe.enqueue(self.cancel_stock_entry, queue="long", job_name=f'cancel_stockentry_{self.name}')
-		else:
-			self.cancel_stock_entry()
-
 	def save_stockentry(self):
 		try:
+			# A retry after a partial failure must not produce a BOM row twice
+			# (each production also creates a new ERPNext Batch for batch items).
+			already_posted = {
+				row.bom
+				for row in self.production_items
+				if row.stock_entry and frappe.db.get_value("Stock Entry", row.stock_entry, "docstatus") == 1
+			}
 			for bulk_item in self.bulk_production_items:
+				if bulk_item.bom in already_posted:
+					continue
 				stock_entry = self.create_stock_entry(
 					bulk_item.bom, bulk_item.qty, bulk_item.tt_cost
 				)
@@ -112,20 +124,15 @@ class BulkProduction(Document):
 			frappe.db.set_value("Bulk Production", self.name, "error", error_msg, update_modified=False)
 			frappe.db.commit()
 
-	def cancel_stock_entry(self):
-		try:
-			stock_entries = self.production_items
-			for entry in stock_entries:
-				stock_entry_name = entry.get('stock_entry')
-				if stock_entry_name:
-					docstatus = frappe.db.get_value("Stock Entry", stock_entry_name, "docstatus")
-					if docstatus == 1:
-						frappe.db.set_value("Stock Entry", stock_entry_name, "docstatus", 2)
-		except Exception as e:
-			frappe.log_error(
-				message=f"Error occurred while cancelling stock entry({self.name}): {str(e)}",
-				title="Bulk Production Cancel Error"
-			)
+	def cancel_stock_entries(self):
+		"""Cancel through the document so ERPNext reverses the stock and GL entries.
+		Runs inside this cancel, so a failure rolls the whole cancel back."""
+		for row in reversed(self.production_items):
+			if not row.stock_entry:
+				continue
+			stock_entry = frappe.get_doc("Stock Entry", row.stock_entry)
+			if stock_entry.docstatus == 1:
+				stock_entry.cancel()
 
 	def create_stock_entry(self, bom, qty, tt_cost):
 		try:

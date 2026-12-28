@@ -5,6 +5,7 @@ import frappe
 from frappe.model.document import Document
 
 from ury.ury.printing.file_store import delete_job, get_job, list_all_jobs, save_job
+from ury.ury.api.realtime import publish_to_invoice_branch
 
 
 class URYPrintJob(Document):
@@ -60,7 +61,13 @@ class URYPrintJob(Document):
         # CUPS poller publishes, so POS clients stay in sync without polling.
         new_status = existing.get("status")
         if new_status != old_status:
-            frappe.publish_realtime(
+            publish_to_invoice_branch(
+                existing.get("invoice")
+                or (
+                    existing.get("reference_name")
+                    if existing.get("reference_doctype") == "POS Invoice"
+                    else None
+                ),
                 "print_job_status_updated",
                 {
                     "print_job_id": self.name,

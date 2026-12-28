@@ -18,7 +18,7 @@
  ],
  "idx": 0,
  "is_standard": "Yes",
- "modified": "2024-01-07 18:53:11.244041",
+ "modified": "2026-12-23 18:38:56.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "Today's Sales",
@@ -37,6 +37,12 @@
   },
   {
    "role": "URY Manager"
+  },
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "URY Admin"
   }
  ]
 }

@@ -8,6 +8,7 @@ import { DeskLink } from '../../components/DeskLink';
 import { startOfMonth, endOfDay } from 'date-fns';
 import { toApiDate } from '../../lib/reportDate';
 import { __ } from '../../i18n';
+import { getErrorMessage } from '../../lib/errorMessage';
 
 interface InvoiceRow {
   date: string;
@@ -78,7 +79,7 @@ export function DaywiseInvoices() {
       });
       setData(res.message ?? (res as unknown as DaywiseInvoicesData));
     } catch (err) {
-      setError(err instanceof Error ? err.message : __('Failed to load report data.'));
+      setError(getErrorMessage(err, __('Failed to load report data.')));
     } finally {
       setIsLoading(false);
     }

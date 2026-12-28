@@ -1,7 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import ItemProductionConfigPage from './ItemProductionConfigPage';
 import { dashboardService } from '../../services/dashboard';
+import { call } from '@ury/core';
 
 vi.mock('../../context/BranchContext', () => ({
   useBranchContext: () => ({ activeBranchId: 'branch1' }),
@@ -65,6 +67,7 @@ describe('ItemProductionConfigPage', () => {
   beforeEach(() => {
     cleanup();
     vi.clearAllMocks();
+    vi.mocked(call).mockImplementation((() => Promise.resolve({ message: [] })) as unknown as typeof call);
   });
 
   it('renders Item Production Config page', async () => {
@@ -123,6 +126,85 @@ describe('ItemProductionConfigPage', () => {
       expect(options).toContain('MADE_TO_ORDER');
       expect(options).toContain('DIRECT_RETAIL');
       expect(options).toContain('BUNDLE');
+    });
+  });
+
+  it('shows batch fields and production blocks for PRE_PRODUCED and saves them', async () => {
+    const user = userEvent.setup();
+    vi.mocked(call).mockImplementation(((method: string, args: { doctype?: string }) => {
+      if (method === 'frappe.client.get_list' && args?.doctype === 'URY Production Block') {
+        return Promise.resolve([{ name: 'Kitchen-Lunch', block_name: 'Lunch', due_time: '12:00:00' }]);
+      }
+      return Promise.resolve({ message: [] });
+    }) as unknown as typeof call);
+
+    render(<ItemProductionConfigPage />);
+    const addBtn = await screen.findByRole('button', { name: /Add Item Production Configuration/i });
+    await user.click(addBtn);
+
+    fireEvent.change(screen.getByPlaceholderText('Search Item'), { target: { value: 'ITEM-002' } });
+    fireEvent.change(screen.getByPlaceholderText('Search Department (optional)'), {
+      target: { value: 'Kitchen' },
+    });
+    await user.selectOptions(document.getElementById('production_policy') as HTMLSelectElement, 'PRE_PRODUCED');
+
+    expect(screen.getByLabelText('Batch Size')).toBeInTheDocument();
+    expect(screen.getByLabelText('Production Cut')).toBeInTheDocument();
+    expect(screen.getByLabelText('Minimum Production')).toBeInTheDocument();
+    expect(screen.getByText('Never produce less than this')).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('Batch Size'), '10');
+    await user.type(screen.getByLabelText('Production Cut'), '2');
+    await user.type(screen.getByLabelText('Minimum Production'), '5');
+
+    await user.click(screen.getByText('Select blocks (optional)'));
+    await user.click(await screen.findByText('Lunch · 12:00'));
+
+    await user.click(screen.getByRole('button', { name: 'Save Configuration' }));
+
+    await waitFor(() => {
+      expect(call).toHaveBeenCalledWith(
+        'frappe.client.insert',
+        expect.objectContaining({
+          doc: expect.objectContaining({
+            doctype: 'URY Item Production Configuration',
+            item: 'ITEM-002',
+            production_policy: 'PRE_PRODUCED',
+            batch_size: 10,
+            production_cut: 2,
+            minimum_production_qty: 5,
+            production_blocks: [{ production_block: 'Kitchen-Lunch' }],
+          }),
+        })
+      );
+    });
+  });
+
+  it('clears batch fields and production blocks when the policy is not PRE_PRODUCED', async () => {
+    const user = userEvent.setup();
+    render(<ItemProductionConfigPage />);
+    const addBtn = await screen.findByRole('button', { name: /Add Item Production Configuration/i });
+    await user.click(addBtn);
+
+    fireEvent.change(screen.getByPlaceholderText('Search Item'), { target: { value: 'ITEM-003' } });
+    await user.selectOptions(document.getElementById('production_policy') as HTMLSelectElement, 'BUNDLE');
+    expect(screen.queryByLabelText('Batch Size')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Save Configuration' }));
+
+    await waitFor(() => {
+      expect(call).toHaveBeenCalledWith(
+        'frappe.client.insert',
+        expect.objectContaining({
+          doc: expect.objectContaining({
+            production_policy: 'BUNDLE',
+            batch_size: null,
+            production_cut: null,
+            minimum_production_qty: null,
+            production_blocks: [],
+          }),
+        })
+      );
     });
   });
 });

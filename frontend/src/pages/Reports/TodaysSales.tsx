@@ -6,6 +6,7 @@ import { toApiDate } from '../../lib/reportDate';
 import { BarChartCard } from '../../components/reports/charts/BarChartCard';
 import { PieChartCard } from '../../components/reports/charts/PieChartCard';
 import { __ } from '../../i18n';
+import { getErrorMessage } from '../../lib/errorMessage';
 
 interface TodaySalesData {
   branch: string | null;
@@ -118,7 +119,7 @@ export function TodaysSales() {
       setServiceData(serviceRes.message ?? (serviceRes as unknown as ServiceWiseSalesData));
       setTopItemsData(topItemsRes.message ?? (topItemsRes as unknown as ItemWiseSalesData));
     } catch (err) {
-      setError(err instanceof Error ? err.message : __('Failed to load report data.'));
+      setError(getErrorMessage(err, __('Failed to load report data.')));
     } finally {
       setIsLoading(false);
     }

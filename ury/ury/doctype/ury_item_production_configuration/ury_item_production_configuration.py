@@ -5,13 +5,33 @@ import frappe
 from frappe.model.document import Document
 from frappe import _
 
+from ury.ury.api.ury_batch_calc import validate_batch_rules
+
 
 class URYItemProductionConfiguration(Document):
     def validate(self):
         self.validate_link_ownership()
         self._validate_made_to_order_bom()
         self._validate_bundle_config()
+        self._validate_production_blocks()
+        self._validate_batch_rules()
         # self.validate_no_cross_department_bom_components()
+
+    def _validate_batch_rules(self):
+        """Pre-Produced batch rules: cut below batch, whole numbers for whole-number UOMs.
+
+        Non-Pre-Produced rows keep their values; the batch fields are hidden for them.
+        """
+        if self.production_policy != "PRE_PRODUCED":
+            return
+        stock_uom = frappe.db.get_value("Item", self.item, "stock_uom")
+        whole_number = bool(stock_uom and frappe.db.get_value("UOM", stock_uom, "must_be_whole_number"))
+        validate_batch_rules(
+            self.batch_size,
+            self.production_cut,
+            self.minimum_production_qty,
+            whole_number=whole_number,
+        )
 
     def validate_link_ownership(self):
         branch_company = self._get_branch_company()
@@ -88,6 +108,51 @@ class URYItemProductionConfiguration(Document):
                 ),
                 frappe.ValidationError,
             )
+
+    def _validate_production_blocks(self):
+        """Blocks must be enabled and belong to this department. Duplicate rows are dropped."""
+        self._remove_duplicate_production_blocks()
+        if not self.production_blocks:
+            return
+
+        blocks = self._get_production_blocks()
+        for row in self.production_blocks:
+            block = blocks.get(row.production_block)
+            if not block:
+                frappe.throw(
+                    _("Production Block {0} does not exist").format(row.production_block),
+                    frappe.ValidationError,
+                )
+            if not block.enabled:
+                frappe.throw(
+                    _("Production Block {0} is disabled").format(row.production_block),
+                    frappe.ValidationError,
+                )
+            if block.department != self.department:
+                frappe.throw(
+                    _("Production Block {0} belongs to Department {1}, not {2}").format(
+                        row.production_block, block.department, self.department
+                    ),
+                    frappe.ValidationError,
+                )
+
+    def _remove_duplicate_production_blocks(self):
+        seen = set()
+        for row in list(self.production_blocks or []):
+            if row.production_block in seen:
+                self.remove(row)
+            seen.add(row.production_block)
+
+    def _get_production_blocks(self):
+        names = [row.production_block for row in self.production_blocks if row.production_block]
+        if not names:
+            return {}
+        rows = frappe.get_all(
+            "URY Production Block",
+            filters={"name": ("in", names)},
+            fields=["name", "department", "enabled"],
+        )
+        return {row.name: row for row in rows}
 
     def _get_branch_company(self):
         if not self.branch:

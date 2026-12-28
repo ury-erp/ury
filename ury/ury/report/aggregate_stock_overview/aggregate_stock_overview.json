@@ -36,7 +36,7 @@
  "idx": 219,
  "is_standard": "Yes",
  "letter_head": null,
- "modified": "2026-10-01 18:45:00.000000",
+ "modified": "2026-12-23 18:38:56.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "Aggregate Stock Overview",
@@ -75,6 +75,12 @@
   },
   {
    "role": "System Manager"
+  },
+  {
+   "role": "URY Manager"
+  },
+  {
+   "role": "URY Admin"
   }
  ],
  "timeout": 0

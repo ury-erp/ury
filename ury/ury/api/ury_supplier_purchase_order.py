@@ -8,7 +8,9 @@ Entry points
     enqueue_supplier_purchase_orders(sales_plan)       # after Purchase MR generation, never raises
     generate_supplier_purchase_orders(sales_plan)      # whitelisted manual endpoint
     run_supplier_purchase_order_job(sales_plan, ...)   # background job body
-    generate_supplier_purchase_orders_now(sales_plan)  # synchronous core
+    generate_supplier_purchase_orders_now(sales_plan)  # Sales Plan synchronous path
+    create_draft_purchase_orders_for_material_requests(mr_names, supplier_overrides, context)  # reusable core
+    enqueue_draft_purchase_orders_for_material_requests(mr_names, supplier_overrides, job_key)
 
 ## Scope
 
@@ -44,6 +46,8 @@ from erpnext.stock.doctype.material_request.material_request import (
 
 JOB_METHOD = "ury.ury.api.ury_supplier_purchase_order.run_supplier_purchase_order_job"
 JOB_ID_PREFIX = "ury_supplier_po::"
+MR_JOB_METHOD = "ury.ury.api.ury_supplier_purchase_order.run_material_request_purchase_order_job"
+MR_JOB_ID_PREFIX = "ury_supplier_po_mr::"
 SAVEPOINT_NAME = "ury_supplier_po"
 QTY_PRECISION = 6
 COMMENT_PREFIX = "URY Supplier Purchase Orders:"
@@ -92,7 +96,72 @@ def run_supplier_purchase_order_job(sales_plan, triggered_by=None):
 
 
 def generate_supplier_purchase_orders_now(sales_plan):
-	result = _empty_result(sales_plan)
+	"""Sales Plan path: select the plan's source Purchase MRs, then run the shared core."""
+	if not frappe.has_permission("Purchase Order", "create"):
+		return create_draft_purchase_orders_for_material_requests([], context={"sales_plan": sales_plan})
+
+	try:
+		material_request_names = _source_material_request_names(sales_plan)
+	except Exception as exc:
+		frappe.log_error(title="URY supplier Purchase Order source query failed", message=frappe.get_traceback())
+		result = _empty_result(sales_plan)
+		result["exceptions"].append({"type": type(exc).__name__, "message": str(exc)})
+		return result
+
+	return create_draft_purchase_orders_for_material_requests(
+		material_request_names, context={"sales_plan": sales_plan}
+	)
+
+
+def enqueue_draft_purchase_orders_for_material_requests(
+	mr_names, supplier_overrides=None, job_key=None, context=None
+):
+	"""Queue the PO core for explicit Material Requests. Deduplicated on ``job_id``. Never raises."""
+	mr_names = list(mr_names or [])
+	job_key = job_key or ",".join(sorted(mr_names))
+	try:
+		frappe.enqueue(
+			MR_JOB_METHOD,
+			queue="default",
+			job_id=f"{MR_JOB_ID_PREFIX}{job_key}",
+			deduplicate=True,
+			enqueue_after_commit=True,
+			mr_names=mr_names,
+			supplier_overrides=dict(supplier_overrides or {}),
+			context=context,
+			triggered_by=frappe.session.user,
+		)
+	except Exception:
+		frappe.log_error(
+			title="URY supplier Purchase Order enqueue failed", message=frappe.get_traceback()
+		)
+		return False
+	return True
+
+
+def run_material_request_purchase_order_job(
+	mr_names, supplier_overrides=None, context=None, triggered_by=None
+):
+	"""Background job body for ``enqueue_draft_purchase_orders_for_material_requests``."""
+	result = create_draft_purchase_orders_for_material_requests(mr_names, supplier_overrides, context)
+	_report(
+		(context or {}).get("sales_plan"),
+		result,
+		triggered_by,
+		material_request=(context or {}).get("material_request"),
+	)
+	return result
+
+
+def create_draft_purchase_orders_for_material_requests(mr_names, supplier_overrides=None, context=None):
+	"""Create draft POs for submitted Purchase Material Requests.
+
+	``supplier_overrides`` is ``{material_request_item_name: supplier}``; it replaces the default
+	supplier for that row and is checked with ``supplier_block_reason`` like any other supplier.
+	``context`` labels the result (``{"sales_plan": name}`` for the Sales Plan path).
+	"""
+	context = context or {}
+	result = _empty_result(context.get("sales_plan"))
 
 	if not frappe.has_permission("Purchase Order", "create"):
 		result["exceptions"].append(
@@ -106,15 +175,14 @@ def generate_supplier_purchase_orders_now(sales_plan):
 		)
 		return result
 
-	try:
-		material_request_names = _source_material_request_names(sales_plan)
-	except Exception as exc:
-		frappe.log_error(title="URY supplier Purchase Order source query failed", message=frappe.get_traceback())
-		result["exceptions"].append({"type": type(exc).__name__, "message": str(exc)})
-		return result
-
-	ctx = {"supplier": {}, "default_supplier": {}, "currency": {}, "today": getdate(nowdate())}
-	for mr_name in material_request_names:
+	ctx = {
+		"supplier": {},
+		"default_supplier": {},
+		"currency": {},
+		"today": getdate(nowdate()),
+		"overrides": dict(supplier_overrides or {}),
+	}
+	for mr_name in mr_names or []:
 		try:
 			outcome = _process_material_request(mr_name, ctx)
 		except Exception as exc:
@@ -279,7 +347,7 @@ def _resolve_suppliers(mr, pending, ctx):
 	resolved = []
 	blocked_items = []
 	for row, pending_qty in pending:
-		supplier = _default_supplier(row.item_code, mr.company, ctx)
+		supplier = ctx.get("overrides", {}).get(row.name) or _default_supplier(row.item_code, mr.company, ctx)
 		if not supplier:
 			blocked_items.append(
 				_item_entry(
@@ -411,11 +479,14 @@ def _item_entry(row, supplier, reason, message):
 	}
 
 
-def _report(sales_plan, result, triggered_by):
+def _report(sales_plan, result, triggered_by, material_request=None):
 	"""Notify the triggering user and comment on affected Material Requests. Never raises."""
 	try:
 		if triggered_by and _has_activity(result):
-			_notify_user(sales_plan, result, triggered_by)
+			if material_request:
+				_notify_user(sales_plan, result, triggered_by, material_request=material_request)
+			else:
+				_notify_user(sales_plan, result, triggered_by)
 	except Exception:
 		frappe.log_error(title="URY supplier Purchase Order notification failed", message=frappe.get_traceback())
 
@@ -432,23 +503,29 @@ def _has_activity(result):
 	)
 
 
-def _notify_user(sales_plan, result, triggered_by):
-	subject = _("Supplier Purchase Orders for {0}: {1} created, {2} Material Requests blocked").format(
-		sales_plan, len(result["purchase_orders"]), len(result["blocked"])
-	)
+def _notify_user(sales_plan, result, triggered_by, material_request=None):
+	if sales_plan:
+		subject = _("Supplier Purchase Orders for {0}: {1} created, {2} Material Requests blocked").format(
+			sales_plan, len(result["purchase_orders"]), len(result["blocked"])
+		)
+	else:
+		subject = _("Supplier Purchase Orders: {0} created, {1} Material Requests blocked").format(
+			len(result["purchase_orders"]), len(result["blocked"])
+		)
 	html = _notification_html(result)
 
-	frappe.get_doc(
-		{
-			"doctype": "Notification Log",
-			"subject": subject,
-			"for_user": triggered_by,
-			"type": "Alert",
-			"document_type": "URY Sales Plan",
-			"document_name": sales_plan,
-			"email_content": html,
-		}
-	).insert(ignore_permissions=True)
+	log = {
+		"doctype": "Notification Log",
+		"subject": subject,
+		"for_user": triggered_by,
+		"type": "Alert",
+		"email_content": html,
+	}
+	if sales_plan:
+		log.update(document_type="URY Sales Plan", document_name=sales_plan)
+	elif material_request:
+		log.update(document_type="Material Request", document_name=material_request)
+	frappe.get_doc(log).insert(ignore_permissions=True)
 
 	frappe.publish_realtime("msgprint", html, user=triggered_by)
 

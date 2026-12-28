@@ -4,6 +4,7 @@ import { KpiStrip, DataTable, type DataTableColumn, Select, PageHeader } from '@
 import { useBranchContext } from '../../context/BranchContext';
 import { BarChartCard } from '../../components/reports/charts/BarChartCard';
 import { __ } from '../../i18n';
+import { getErrorMessage } from '../../lib/errorMessage';
 
 interface MonthRow {
   year: number;
@@ -62,7 +63,7 @@ export function MonthWiseSales() {
       });
       setData(res.message ?? (res as unknown as MonthWiseSalesData));
     } catch (err) {
-      setError(err instanceof Error ? err.message : __('Failed to load report data.'));
+      setError(getErrorMessage(err, __('Failed to load report data.')));
     } finally {
       setIsLoading(false);
     }

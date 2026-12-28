@@ -7,8 +7,10 @@ from ury.ury.api.table_occupancy import (
 	publish_table_occupancy_update,
 	publish_table_occupancy_updates,
 )
+from ury.ury.api.test_realtime import direct_publish
 
 
+@patch("ury.ury.api.table_occupancy.publish_to_branch", new=direct_publish)
 class TestTableOccupancy(IntegrationTestCase):
 	@patch("ury.ury.api.table_occupancy.frappe.publish_realtime")
 	@patch("ury.ury.api.table_occupancy.frappe.db.get_value")

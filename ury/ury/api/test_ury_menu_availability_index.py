@@ -9,10 +9,12 @@ import frappe
 from frappe.tests.utils import FrappeTestCase
 
 from ury.ury.api import ury_bom_compiler as bc
+from ury.ury.api.test_realtime import direct_publish
 
 BC = "ury.ury.api.ury_bom_compiler"
 
 
+@patch("ury.ury.api.ury_bom_compiler.publish_to_branch", new=direct_publish)
 class TestDeferredMenuAvailabilityJob(FrappeTestCase):
 	def test_job_resolves_departments_once_and_dedupes_events(self):
 		index = {

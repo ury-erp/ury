@@ -12,18 +12,13 @@ frappe.query_reports["Daywise KOT Delay"] = {
 		"default": function () {
 		  var defaultBranch = null;
 		  frappe.call({
-			method: "ury.ury.hooks.user_access_utils.getBranch",
+			method: "ury.ury_pos.api.getBranch",
 			async: false,
+			silent: true,
 			callback: function (r) {
-			  if (r.message) {
-				defaultBranch = r.message;
-			  } else if (r.exc) {
-				console.error("Error fetching default branch:", r.exc);
-			  }
+			  if (r.message) { defaultBranch = r.message; }
 			},
-			error: function (err) {
-			  console.error("Error in Frappe call:", err);
-			}
+			error: function () { defaultBranch = null; }
 		  });
 		  return defaultBranch;
 		}

@@ -17,22 +17,9 @@ import {
 } from './availability'
 
 const buildAvailability = (overrides: Partial<ItemAvailability> = {}): ItemAvailability => ({
-  item_code: 'ITEM-001',
   sellable: true,
   available_qty: 5,
-  production_policy: 'MADE_TO_ORDER',
-  company: 'URY',
-  branch: 'Kozhikode',
-  department: 'Indian',
-  production_unit: 'Hot Kitchen',
-  warehouse: 'Kozhikode - URY',
-  plan_qty: 10,
-  plan_remaining: 5,
-  fg_available: null,
-  max_producible: 5,
-  blocking_component: null,
   reason_code: 'AVAILABLE',
-  as_of: '2026-08-28 10:00:00',
   ...overrides,
 })
 
@@ -40,19 +27,18 @@ describe('availability service (self-order)', () => {
   beforeEach(() => {
     callGetMock.mockReset()
     invalidateAvailabilityCache()
+    sessionStorage.setItem('ury_order_session', 'session-1')
   })
 
-  it('fetches availability and passes the server response through verbatim', async () => {
+  it('checks stock with the customer session and passes the server response through verbatim', async () => {
     const payload = buildAvailability()
     callGetMock.mockResolvedValueOnce({ message: payload })
 
     const result = await getItemAvailability({ item_code: 'ITEM-001', branch: 'Kozhikode', company: 'URY' })
 
-    expect(callGetMock).toHaveBeenCalledWith('ury.ury.api.ury_availability.get_item_availability', {
+    expect(callGetMock).toHaveBeenCalledWith('ury.ury.api.self_ordering.get_customer_availability', {
+      session: 'session-1',
       item_code: 'ITEM-001',
-      branch: 'Kozhikode',
-      company: 'URY',
-      department: undefined,
     })
     expect(result).toEqual(payload)
   })
@@ -66,9 +52,9 @@ describe('availability service (self-order)', () => {
   })
 
   it('caches per (item_code, branch, company) key and does not leak across keys', async () => {
-    const itemA = buildAvailability({ item_code: 'ITEM-A', branch: 'Kozhikode', available_qty: 3 })
-    const itemAOtherCompany = buildAvailability({ item_code: 'ITEM-A', branch: 'Kozhikode', company: 'URY-2', available_qty: 9 })
-    const itemB = buildAvailability({ item_code: 'ITEM-B', branch: 'Kozhikode', available_qty: 1 })
+    const itemA = buildAvailability({ available_qty: 3 })
+    const itemAOtherCompany = buildAvailability({ available_qty: 9 })
+    const itemB = buildAvailability({ available_qty: 1 })
 
     callGetMock
       .mockResolvedValueOnce({ message: itemA })

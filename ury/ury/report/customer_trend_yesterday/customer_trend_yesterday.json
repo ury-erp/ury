@@ -21,7 +21,7 @@
  "idx": 3,
  "is_standard": "Yes",
  "letter_head": null,
- "modified": "2026-10-01 18:04:41.104132",
+ "modified": "2026-12-23 18:38:56.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "Customer Trend Yesterday",
@@ -34,6 +34,15 @@
  "roles": [
   {
    "role": "Accounts Manager"
+  },
+  {
+   "role": "System Manager"
+  },
+  {
+   "role": "URY Manager"
+  },
+  {
+   "role": "URY Admin"
   }
  ],
  "snapshot_report": 0,

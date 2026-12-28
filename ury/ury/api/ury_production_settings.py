@@ -1,4 +1,10 @@
 import frappe
+from frappe.utils import cint, flt
+
+DEFAULT_FORECAST_WEEKS = ((1, 50.0), (2, 30.0), (3, 20.0))
+MAX_FORECAST_WEEKS_AGO = 12
+DEFAULT_DIP_DOWNLIFT_PERCENT = 20.0
+MAX_DIP_DOWNLIFT_PERCENT = 90.0
 
 
 def get_store_warehouse(company=None):
@@ -38,6 +44,75 @@ def require_active_menu_for_planning():
 	return True if value is None else bool(int(value))
 
 
+def get_sales_forecast_weeks():
+	"""Configured (weeks_ago, weight) pairs for the Sales Plan forecast, sorted by weeks_ago.
+
+	Read server-side with frappe.get_all so roles without access to the settings still get it.
+	Falls back to DEFAULT_FORECAST_WEEKS when the table is empty.
+
+	When ``sales_forecast_week_count`` (Number of Weeks) is set, only the first N pairs
+	(lowest weeks_ago) are kept. Weights are then scaled so they total 100.
+	A blank or 0 count uses all rows.
+	"""
+	rows = frappe.get_all(
+		"URY Sales Forecast Week",
+		filters={
+			"parent": "URY Production Settings",
+			"parenttype": "URY Production Settings",
+			"parentfield": "sales_forecast_weeks",
+		},
+		fields=["weeks_ago", "weight"],
+		order_by="weeks_ago asc",
+	)
+	weeks = []
+	for row in rows:
+		weeks_ago = cint(row.get("weeks_ago"))
+		weight = flt(row.get("weight"))
+		if weeks_ago < 1 or weight <= 0:
+			continue
+		weeks.append((weeks_ago, weight))
+	weeks.sort(key=lambda pair: pair[0])
+	weeks = weeks or list(DEFAULT_FORECAST_WEEKS)
+
+	count = cint(frappe.db.get_single_value("URY Production Settings", "sales_forecast_week_count"))
+	if count > 0:
+		weeks = weeks[:count]
+
+	total = sum(weight for _weeks_ago, weight in weeks)
+	return [(weeks_ago, weight * 100.0 / total) for weeks_ago, weight in weeks]
+
+
+def _stored_dip_downlift_percent():
+	"""Raw stored value, or None when the field was never saved (get_single_value would return 0.0)."""
+	value = frappe.db.get_singles_dict("URY Production Settings").get("dip_downlift_percent")
+	return None if value is None or value == "" else value
+
+
+def get_dip_downlift_percent():
+	"""Default percent cut for a plan date marked as a dip day (0 to 90)."""
+	value = _stored_dip_downlift_percent()
+	if value is None:
+		return DEFAULT_DIP_DOWNLIFT_PERCENT
+	return min(max(flt(value), 0.0), MAX_DIP_DOWNLIFT_PERCENT)
+
+
+def transfer_whole_day():
+	"""True when one Store transfer covers all blocks, raised with the first plan."""
+	value = frappe.db.get_single_value("URY Production Settings", "production_stock_transfer_rule")
+	return value == "Whole Day with First Plan"
+
+
+def transfer_in_purchase_uom():
+	"""Store transfers move whole units of the Item's purchase UOM."""
+	return bool(frappe.db.get_single_value("URY Production Settings", "transfer_in_purchase_uom"))
+
+
+def buffer_all_purchases():
+	"""Item Buffer Stock % is also added to hand-made purchases."""
+	value = frappe.db.get_single_value("URY Production Settings", "add_buffer_stock_on")
+	return value == "All Purchases"
+
+
 def production_job_stale_minutes():
 	"""Heartbeat staleness threshold (D17), not a total-runtime limit.
 
@@ -47,6 +122,16 @@ def production_job_stale_minutes():
 	"""
 	value = frappe.db.get_single_value("URY Production Settings", "production_job_stale_minutes")
 	return int(value) if value else 30
+
+
+def get_max_buffer_stock_percent():
+	"""Upper limit for Item Buffer Stock %; 100 when unset.
+
+	Frappe returns 0.0 (not None) for a Percent single that was never saved, so
+	a falsy value means "not configured", as for the other numeric settings here.
+	"""
+	value = frappe.db.get_single_value("URY Production Settings", "max_buffer_stock_percent")
+	return float(value) if value else 100.0
 
 
 def get_manufacture_trigger_time():

@@ -2,11 +2,31 @@
 # For license information, please see license.txt
 
 import frappe
+from frappe import _
 from frappe.model.document import Document
 
 
+def parse_roles(value):
+	"""Role names from a one-per-line text, order kept, blanks and duplicates dropped."""
+	roles = []
+	for line in (value or "").splitlines():
+		line = line.strip()
+		if line and line not in roles:
+			roles.append(line)
+	return roles
+
+
 class AlertSettings(Document):
-	pass
+	def validate(self):
+		# notify_roles is text because Frappe does not save a table inside a child table.
+		for rule in self.custom_alerts or []:
+			roles = parse_roles(rule.notify_roles)
+			unknown = [role for role in roles if not frappe.db.exists("Role", role)]
+			if unknown:
+				frappe.throw(
+					_("Row {0}: unknown Role {1} in Notify Roles").format(rule.idx, ", ".join(unknown))
+				)
+			rule.notify_roles = "\n".join(roles)
 
 
 @frappe.whitelist()
@@ -33,11 +53,18 @@ def get_alert_rule(alert_type, branch=None):
 	if branch:
 		for rule in settings.custom_alerts:
 			if rule.alert_type == alert_type and rule.branch == branch and rule.enabled:
-				return rule.as_dict()
+				return _rule_dict(rule)
 
 	# Fall back to global default (alert_type match, no branch)
 	for rule in settings.custom_alerts:
 		if rule.alert_type == alert_type and not rule.branch and rule.enabled:
-			return rule.as_dict()
+			return _rule_dict(rule)
 
 	return None
+
+
+def _rule_dict(rule):
+	"""Rule as a dict; notify_roles becomes [{"role": name}] so existing readers keep working."""
+	data = rule.as_dict()
+	data["notify_roles"] = [{"role": role} for role in parse_roles(rule.notify_roles)]
+	return data

@@ -10,10 +10,8 @@ class TestSearchBranchItems(FrappeTestCase):
 	def _allow_search_access(self):
 		"""Mock permissions and access checks for a valid in-branch user."""
 		patches = [
-			patch("ury.ury.api.ury_dashboard.frappe.has_permission", return_value=True),
 			patch("ury.ury.api.ury_dashboard.frappe.db.get_value", return_value="Company A"),
-			patch("ury.ury.api.ury_dashboard._has_dashboard_cross_branch_access", return_value=False),
-			patch("ury.ury.api.ury_dashboard.getBranch", return_value="Branch A"),
+			patch("ury.ury.api.ury_dashboard.check_branch_access"),
 		]
 		for active_patch in patches:
 			active_patch.start()
@@ -49,13 +47,11 @@ class TestSearchBranchItems(FrappeTestCase):
 	def test_out_of_branch_user_without_cross_branch_access_rejected(self):
 		"""Test that users from another branch are rejected unless they have cross-branch access."""
 		with patch(
-			"ury.ury.api.ury_dashboard.frappe.has_permission", return_value=True
+			"ury.ury.api.ury_dashboard.check_branch_access"
 		), patch(
 			"ury.ury.api.ury_dashboard.frappe.db.get_value", return_value="Company A"
 		), patch(
-			"ury.ury.api.ury_dashboard._has_dashboard_cross_branch_access", return_value=False
-		), patch(
-			"ury.ury.api.ury_dashboard.getBranch", return_value="Branch B"
+			"ury.ury.api.ury_dashboard.check_branch_access", side_effect=frappe.PermissionError
 		):
 			with self.assertRaises(frappe.PermissionError):
 				search_branch_items("Branch A", "Company A")
@@ -228,20 +224,20 @@ class TestSearchBranchItems(FrappeTestCase):
 	def test_permission_denial_fails_before_query(self):
 		"""Test that permission denial fails before querying items."""
 		with patch(
-			"ury.ury.api.ury_dashboard.frappe.has_permission", return_value=False
-		) as has_permission, patch(
+			"ury.ury.api.ury_dashboard.check_branch_access", side_effect=frappe.PermissionError
+		) as check, patch(
 			"ury.ury.api.ury_dashboard.frappe.db.get_all"
 		) as get_all:
 			with self.assertRaises(frappe.PermissionError):
 				search_branch_items("Branch A", "Company A")
 
-		has_permission.assert_called_once_with("POS Invoice", "read")
+		check.assert_called_once_with("Branch A")
 		get_all.assert_not_called()
 
 	def test_company_mismatch_fails_before_query(self):
 		"""Test that company mismatch fails before querying items."""
 		with patch(
-			"ury.ury.api.ury_dashboard.frappe.has_permission", return_value=True
+			"ury.ury.api.ury_dashboard.check_branch_access"
 		), patch(
 			"ury.ury.api.ury_dashboard.frappe.db.get_value", return_value="Company B"
 		), patch(
