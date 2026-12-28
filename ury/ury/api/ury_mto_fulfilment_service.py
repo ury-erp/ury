@@ -127,6 +127,7 @@ import json
 import frappe
 from frappe import _
 
+from ury.ury.api.ury_actor import resolve_actor
 from ury.ury.api.ury_kot_execution_service import READY, SERVED
 from ury.ury.api.ury_kot_execution_service import EXECUTION_DOCTYPE as KOT_EXECUTION_DOCTYPE
 from ury.ury.api.ury_reservation_service import fulfil_reservation
@@ -358,7 +359,7 @@ def fulfil_mto_order(kot, item_code, qty, reservation_group_ref, actor=None, bat
 	orders' MTO fulfilments into one micro-batch/production run. This
 	function fulfils exactly one (kot, item_code) pair per call.
 	"""
-	actor = actor or frappe.session.user
+	actor = resolve_actor(actor)
 
 	_require_fulfilment_doctype()
 	_require_kot(kot)

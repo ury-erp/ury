@@ -34,6 +34,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, flt, getdate
 
+from ury.ury.api.ury_actor import resolve_actor
 from ury.ury.api.ury_issue_authorization import ISSUE_AUTH_DOCTYPE
 from ury.ury.utils.department_scope import assert_managed_department, get_managed_departments, is_department_restricted
 
@@ -71,7 +72,7 @@ def capture_wastage(
     quantity that would exceed the authorization's currently-held amount
     (authorized_qty - already-approved-wasted - already-approved-returned).
     """
-    actor = _resolve_actor(actor)
+    actor = resolve_actor(actor)
     _require_role(actor, CAPTURE_ROLES, "capture wastage")
     if not frappe.has_permission(WASTAGE_DOCTYPE, "create", user=actor):
         frappe.throw(_("Not permitted to create Issue Wastage"), frappe.PermissionError)
@@ -140,7 +141,7 @@ def reject_wastage(wastage, actor=None):
 
 
 def _resolve_wastage(wastage, actor, approve):
-    actor = _resolve_actor(actor)
+    actor = resolve_actor(actor)
     _require_role(actor, APPROVE_ROLES, "approve/reject wastage")
     if not frappe.has_permission(WASTAGE_DOCTYPE, "write", user=actor):
         frappe.throw(_("Not permitted to approve/reject Issue Wastage"), frappe.PermissionError)
@@ -316,15 +317,6 @@ def _validate_authorization_scope(auth_doc, branch, company):
     branch_company = frappe.db.get_value("Branch", auth_branch, "company")
     if not branch_company or branch_company != auth_company:
         frappe.throw(_("Issue Authorization branch and company do not match"), frappe.ValidationError)
-
-
-def _resolve_actor(actor):
-    """The user whose roles are checked. These endpoints are callable from the
-    browser, so nobody but Administrator may name someone else."""
-    user = frappe.session.user
-    if actor and actor != user and user != "Administrator":
-        frappe.throw(_("You cannot act as another user."), frappe.PermissionError)
-    return actor or user
 
 
 def _actor_roles(actor):

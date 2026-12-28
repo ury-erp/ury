@@ -114,6 +114,7 @@ from ury.ury.api.ury_kot_execution_service import (
 	append_audit,
 )
 from ury.ury.api import ury_reservation_service
+from ury.ury.api.ury_actor import resolve_actor
 from ury.ury.api.ury_kot_display import require_cancel_kot_access, require_cancel_kot_manager
 from ury.ury.api.ury_kot_remaining_quantity import CANCEL_KOT_TYPES, is_cancellation_resolved
 
@@ -281,7 +282,7 @@ def cancel_before_start(kot, actor=None, reason=None, reservation_name=None):
 	"""
 	_require_execution_doctype()
 	_require_kot(kot)
-	actor = actor or frappe.session.user
+	actor = resolve_actor(actor)
 
 	branch, company, production_unit = _kot_scope(kot)
 
@@ -333,7 +334,7 @@ def cancel_after_start(kot, actor=None, reason=None, manager_confirmed_by=None):
 	"""
 	_require_execution_doctype()
 	_require_kot(kot)
-	actor = actor or frappe.session.user
+	actor = resolve_actor(actor)
 
 	confirmed_by = _verify_manager_confirmation(manager_confirmed_by)
 
@@ -407,7 +408,7 @@ def cancel_after_ready(kot, actor=None, reason=None, manager_confirmed_by=None):
 	"""
 	_require_execution_doctype()
 	_require_kot(kot)
-	actor = actor or frappe.session.user
+	actor = resolve_actor(actor)
 
 	confirmed_by = _verify_manager_confirmation(manager_confirmed_by)
 
@@ -596,7 +597,7 @@ def resolve_cancellation_disposition(kot, item_row_name, disposition, qty, actor
 	"""
 	require_cancel_kot_manager()
 	_require_kot(kot)
-	actor = actor or frappe.session.user
+	actor = resolve_actor(actor)
 
 	if disposition not in (_RETURN_TO_STOCK, _WASTE):
 		raise CancellationError(

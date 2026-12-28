@@ -162,6 +162,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
+from ury.ury.api.ury_actor import resolve_actor
 from ury.ury.api.ury_bom_compiler import compile_bom_vector, publish_component_stock_change
 from ury.ury.api.ury_production_context import resolve_production_context
 from ury.ury.api.ury_recipe_cache import get_bundle_children
@@ -988,7 +989,7 @@ def create_reservation(
 
 	Returns a dict: {"reservation_group": ..., "reservations": [docname, ...]}.
 	"""
-	actor = actor or frappe.session.user
+	actor = resolve_actor(actor)
 	_require_create_permission()
 	_require_positive_qty(qty)
 	_require_scope(branch, company, warehouse, item_code, order_ref)
