@@ -560,8 +560,7 @@ def create_cancel_kot_doc(
     return kot_cancel_doc.name
 
 
-# Whitelisted function to handle KOT entry
-@frappe.whitelist()
+# Server-side only: the items must come from a bill the server has just saved.
 def kot_execute(
     invoice_id,
     customer,
