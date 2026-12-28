@@ -3034,27 +3034,51 @@ def customer_favourite_item(customer_name):
     return result
 
 
+# Roles that may cancel a paid bill.
+PAID_CANCEL_ROLES = frozenset({"URY Manager", "URY Admin", "System Manager", "Administrator"})
+
+
+def _cancel_refusal(pos_invoice):
+    """Why the session user may not cancel this bill, or None."""
+    if not frappe.has_permission("POS Invoice", "cancel", doc=pos_invoice):
+        return _("You do not have permission to cancel this invoice.")
+
+    # The invoice must belong to the session user's branch.
+    if frappe.session.user != "Administrator" and pos_invoice.branch != getBranch():
+        return _("You are not allowed to cancel an invoice from another branch.")
+
+    if pos_invoice.docstatus == 1:
+        return _paid_cancel_refusal(pos_invoice)
+
+
+def _paid_cancel_refusal(pos_invoice):
+    if not PAID_CANCEL_ROLES.intersection(frappe.get_roles()):
+        return _("Only a manager can cancel a paid bill.")
+
+    # Consolidation can run in the background, so also look for the closing entry.
+    if pos_invoice.consolidated_invoice or frappe.db.exists(
+        "POS Invoice Reference",
+        {"pos_invoice": pos_invoice.name, "parenttype": "POS Closing Entry", "docstatus": 1},
+    ):
+        return _("The shift of this bill is closed. Make a return instead.")
+
+
+@frappe.whitelist()
+def can_cancel_order(invoice_id):
+    """Whether the screens should offer to cancel this bill."""
+    return not _cancel_refusal(frappe.get_doc("POS Invoice", invoice_id))
+
+
 @frappe.whitelist()
 def cancel_order(invoice_id, reason):
     pos_invoice = frappe.get_doc("POS Invoice", invoice_id)
 
-    # Authorization gate: the session user must hold cancel rights on this
-    # specific invoice before any mutation happens.
-    if not frappe.has_permission("POS Invoice", "cancel", doc=pos_invoice):
-        frappe.throw(
-            _("You do not have permission to cancel this invoice."),
-            frappe.PermissionError,
-        )
-
-    # Branch scoping: the invoice must belong to the session user's branch
-    # (mirrors the getBranch() pattern used across the URY APIs).
-    if frappe.session.user != "Administrator":
-        user_branch = getBranch()
-        if pos_invoice.branch != user_branch:
-            frappe.throw(
-                _("You are not allowed to cancel an invoice from another branch."),
-                frappe.PermissionError,
-            )
+    # Checked before any mutation.
+    refusal = _cancel_refusal(pos_invoice)
+    if refusal:
+        frappe.throw(refusal, frappe.PermissionError)
+    if not (reason or "").strip():
+        frappe.throw(_("Enter a reason for cancelling the bill."))
 
     # Release the full merge cluster, not only the primary table and CSV partners.
     # commit=False: the release must roll back with the rest of the cancellation
@@ -3595,6 +3619,8 @@ def cancel_kot(invoice_id):
     for item in kot_list:
         kot_doc = frappe.get_doc("URY KOT", item.name)
         kot_doc.docstatus = 2
+        # cancel_order() has authorised the bill; a manager has no cancel right on tickets.
+        kot_doc.flags.ignore_permissions = True
         kot_doc.save()
 
 

@@ -51,6 +51,11 @@
 
 		// Drafts have no standard Cancel button.
 		refresh(frm) {
+			// Only a manager may cancel a paid bill; cancel_order() enforces it.
+			const managers = ["URY Manager", "URY Admin", "System Manager"];
+			if (is_desk_form() && frm.doc.docstatus === 1 && !managers.some((r) => frappe.user_roles.includes(r))) {
+				frm.page.clear_secondary_action();
+			}
 			if (is_desk_form() && !frm.is_new() && frm.doc.docstatus === 0 && frm.perm[0].cancel) {
 				frm.add_custom_button(__("Cancel Order"), () => prompt_cancel(frm));
 			}

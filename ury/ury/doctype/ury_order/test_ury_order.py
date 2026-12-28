@@ -189,6 +189,7 @@ class TestURYOrder(FrappeTestCase):
         mock_invoice.branch = "Test Branch"
         mock_invoice.restaurant_table = None
         mock_invoice.docstatus = 1
+        mock_invoice.consolidated_invoice = None
         mock_get_doc.return_value = mock_invoice
         mock_has_permission.return_value = True
         mock_cancel_kot.side_effect = Exception("kot cancellation failed")
@@ -215,6 +216,7 @@ class TestURYOrder(FrappeTestCase):
         mock_invoice.branch = "Test Branch"
         mock_invoice.restaurant_table = None
         mock_invoice.docstatus = 1
+        mock_invoice.consolidated_invoice = None
         mock_get_doc.return_value = mock_invoice
         mock_has_permission.return_value = True
 

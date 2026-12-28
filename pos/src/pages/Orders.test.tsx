@@ -94,7 +94,7 @@ vi.mock("@ury/core", () => ({
   formatCurrency: (amount: number) => `Rs. ${amount}`,
   normalizeFrappeTime: (time: any) => time || "2026-11-03 12:00:00",
   call: {
-    get: vi.fn().mockResolvedValue({ message: { has_permission: true } }),
+    get: vi.fn().mockResolvedValue({ message: true }),
   },
 }));
 

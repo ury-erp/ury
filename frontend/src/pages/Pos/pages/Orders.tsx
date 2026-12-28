@@ -6,7 +6,7 @@ import { showToast } from '@ury/ui';
 import { cn } from '@ury/ui';
 import OrderStatusSidebar from '../components/OrderStatusSidebar';
 import { useRootStore } from '../store/root-store';
-import { formatCurrency, normalizeFrappeTime } from '@ury/core';
+import { call, formatCurrency, normalizeFrappeTime } from '@ury/core';
 import { Spinner } from '@ury/ui';
 import { Textarea } from '@ury/ui';
 import { usePOSStore } from '../store/pos-store';
@@ -139,6 +139,16 @@ export default function Orders() {
   const [cancelDialogOpen, setCancelDialogOpen] = React.useState(false);
   const [cancelReason, setCancelReason] = React.useState('');
   const [cancelLoading, setCancelLoading] = React.useState(false);
+  const [canCancelInvoice, setCanCancelInvoice] = React.useState(false);
+
+  React.useEffect(() => {
+    setCanCancelInvoice(false);
+    if (!selectedOrder?.name) return;
+    // The server applies the same rule when cancelling: a paid bill needs a manager.
+    call.get('ury.ury.doctype.ury_order.ury_order.can_cancel_order', { invoice_id: selectedOrder.name })
+      .then((res: any) => setCanCancelInvoice(res?.message === true))
+      .catch(() => setCanCancelInvoice(false));
+  }, [selectedOrder?.name, selectedOrder?.status]);
   const [editLoading, setEditLoading] = React.useState(false);
   const [showPaymentDialog, setShowPaymentDialog] = React.useState(false);
   const [showSplitDialog, setShowSplitDialog] = React.useState(false);
@@ -665,16 +675,18 @@ export default function Orders() {
                         <Pencil className="w-4 h-4" />
                         {editLoading && <span className="ms-2 text-xs">{t('common.loading')}</span>}
                       </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="icon"
-                        className="text-destructive focus:ring-destructive"
-                        aria-label="Cancel order"
-                        onClick={() => setCancelDialogOpen(true)}
-                      >
-                        <X className="w-4 h-4" />
-                      </Button>
+                      {canCancelInvoice && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="icon"
+                          className="text-destructive focus:ring-destructive"
+                          aria-label="Cancel order"
+                          onClick={() => setCancelDialogOpen(true)}
+                        >
+                          <X className="w-4 h-4" />
+                        </Button>
+                      )}
                     </>
                   )}
                   <Badge variant={getBadgeVariant(selectedOrder.status)}>
