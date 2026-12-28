@@ -152,7 +152,10 @@ function MenuGridCard({ item, cartQty, showImage, onClick, cardClassName, imageC
     return () => clearInterval(intervalId)
   }, [item.item, branch, company])
 
-  const isUnavailable = !!availability && (!availability.sellable || availability.available_qty <= 0)
+  // available_qty is null when there is no limit (Always Available items).
+  const isUnavailable =
+    !!availability &&
+    (!availability.sellable || (availability.available_qty != null && availability.available_qty <= 0))
   const unavailableMessage = isUnavailable ? getAvailabilityMessage(availability?.reason_code) : null
 
   return (
