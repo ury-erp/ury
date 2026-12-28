@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
+import { parseFrappeError } from '@ury/core'
 import {
   addItems,
   bootstrap,
@@ -271,7 +272,14 @@ export function useOrderingSession(initialContext?: OrderingContext) {
       setCart({})
       return true
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not place the order. Please try again.')
+      // The SDK rejects with a plain object, not an Error. Show only the messages
+      // the server wrote for users, never a raw exception.
+      const { _server_messages } = (err ?? {}) as { _server_messages?: string }
+      setError(
+        err instanceof Error
+          ? err.message
+          : parseFrappeError({ _server_messages }, 'Could not place the order. Please try again.'),
+      )
       return false
     } finally {
       setSubmitting(false)

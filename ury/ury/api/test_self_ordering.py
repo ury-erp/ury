@@ -12,6 +12,7 @@ import base64
 import hmac
 import hashlib
 import unittest
+from contextlib import ExitStack
 from unittest.mock import patch, MagicMock
 
 import frappe
@@ -124,6 +125,14 @@ class TestAddCustomerItemsAppendOnly(unittest.TestCase):
         # default the policy to enabled here; specific OFF/no-row tests
         # patch this again locally.
         patcher = patch(f"{MOD}.get_branch_stock_policy", return_value=StockPolicy(True, False, False))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        # Reservation control off branches run the sellable check instead;
+        # default it to sellable so the OFF tests below only exercise their own path.
+        patcher = patch(
+            f"{MOD}.get_item_availability",
+            return_value={"sellable": True, "available_qty": 4, "reason_code": "AVAILABLE"},
+        )
         patcher.start()
         self.addCleanup(patcher.stop)
 
@@ -1430,6 +1439,107 @@ class TestLinkedItemOptions(unittest.TestCase):
         self.assertEqual([option["item_code"] for option in options], [item[1]])
 
 
+class TestAddCustomerItemsAvailabilityGate(unittest.TestCase):
+    """Reservation control off: add_customer_items() runs the same sellable
+    check the guest app runs before sending. Reservation control on: the
+    reservation gate decides and the sellable check is not called."""
+
+    def _add(self, sellable, reservation_control_enabled, save_error=None, kot_error=None):
+        session = MagicMock(
+            table="Table 7", invoice="POS-INV-100", source="QR Table", device=None,
+            name="SESSION-1", ordering_profile="Profile A",
+        )
+        profile = MagicMock(
+            enabled=1, allow_add_to_running_table=1, branch="Branch A",
+            pos_profile="POS Profile A", default_customer="Walk-in Customer",
+        )
+        pos_profile_doc = MagicMock(payments=[MagicMock(mode_of_payment="Cash")])
+        docs = {"URY Self Ordering Profile": profile, "POS Profile": pos_profile_doc}
+        invoice = MagicMock(
+            customer="Walk-in Customer", items=[], invoice_created=1, invoice_printed=0,
+            restaurant_table="Table 7", branch="Branch A", selling_price_list="Standard Selling",
+            grand_total=120, name="POS-INV-100", company="Default Company",
+        )
+        mocks = {
+            "_resolve_session": MagicMock(return_value=session),
+            "frappe.get_doc": MagicMock(side_effect=lambda doctype, name=None: docs.get(doctype, MagicMock())),
+            "frappe.db.exists": MagicMock(return_value=True),
+            "frappe.db.get_value": MagicMock(
+                side_effect=lambda doctype, *args, **kwargs: "Branch Company" if doctype == "Branch" else "Menu A"
+            ),
+            "frappe.db.set_value": MagicMock(),
+            "frappe.set_user": MagicMock(),
+            "resolve_restaurant_menu": MagicMock(return_value={
+                "name": "Menu A", "items": [{"item": "Sandwich", "item_name": "Club Sandwich"}],
+            }),
+            "_resolve_or_create_pos_invoice": MagicMock(return_value=(invoice, None)),
+            "price_items_for_invoice": MagicMock(return_value=[
+                {"item_code": "Sandwich", "item_name": "Club Sandwich", "qty": 1, "comment": "", "rate": 120},
+            ]),
+            "get_branch_stock_policy": MagicMock(return_value=StockPolicy(reservation_control_enabled, False, False)),
+            "reconcile_order_reservations": MagicMock(),
+            "get_item_availability": MagicMock(return_value={
+                "sellable": sellable, "available_qty": 0,
+                "reason_code": "AVAILABLE" if sellable else "FG_OUT_OF_STOCK",
+            }),
+            "kot_execute": MagicMock(side_effect=kot_error),
+            "publish_table_occupancy_update": MagicMock(),
+            "frappe.log_error": MagicMock(),
+        }
+        invoice.save.side_effect = save_error
+        with ExitStack() as stack:
+            for name, mock in mocks.items():
+                stack.enter_context(patch(f"{MOD}.{name}", new=mock))
+            try:
+                add_customer_items("session-token", [{"item": "Sandwich", "qty": 1}])
+            except frappe.ValidationError as exc:
+                return mocks, exc
+        return mocks, None
+
+    def test_reservation_off_refuses_a_not_sellable_item_and_saves_nothing(self):
+        mocks, error = self._add(sellable=False, reservation_control_enabled=False)
+
+        self.assertIsNotNone(error)
+        self.assertIn("Club Sandwich is not available right now", str(error))
+        invoice = mocks["_resolve_or_create_pos_invoice"].return_value[0]
+        invoice.save.assert_not_called()
+        mocks["price_items_for_invoice"].assert_not_called()
+        mocks["kot_execute"].assert_not_called()
+
+    def test_reservation_off_accepts_a_sellable_item(self):
+        mocks, error = self._add(sellable=True, reservation_control_enabled=False)
+
+        self.assertIsNone(error)
+        mocks["get_item_availability"].assert_called_once_with("Sandwich", "Branch A", "Branch Company")
+        mocks["reconcile_order_reservations"].assert_not_called()
+        mocks["_resolve_or_create_pos_invoice"].return_value[0].save.assert_called_once_with(ignore_permissions=True)
+
+    def test_guest_sees_a_save_error_once(self):
+        def refuse(**kwargs):
+            frappe.throw("Table is closed")
+
+        frappe.clear_messages()
+        self._add(sellable=True, reservation_control_enabled=False, save_error=refuse)
+
+        messages = [m["message"] for m in frappe.get_message_log()]
+        self.assertEqual(messages, ["Error while placing order: Table is closed"])
+
+    def test_guest_does_not_see_why_the_kitchen_ticket_failed(self):
+        mocks, error = self._add(sellable=True, reservation_control_enabled=False, kot_error=KeyError("secret"))
+
+        self.assertIn("could not be sent to the kitchen", str(error))
+        self.assertNotIn("secret", str(error))
+        self.assertIn("secret", mocks["frappe.log_error"].call_args.args[0])
+
+    def test_reservation_on_leaves_the_decision_to_the_reservation_gate(self):
+        mocks, error = self._add(sellable=False, reservation_control_enabled=True)
+
+        self.assertIsNone(error)
+        mocks["get_item_availability"].assert_not_called()
+        mocks["reconcile_order_reservations"].assert_called_once()
+        self.assertEqual(mocks["reconcile_order_reservations"].call_args.kwargs["company"], "Branch Company")
+
+
 class TestGetCustomerAvailability(unittest.TestCase):
     """A guest may check stock only through their session, only for menu items."""
 
@@ -1462,6 +1572,24 @@ class TestGetCustomerAvailability(unittest.TestCase):
     def test_refuses_an_item_that_is_not_on_a_menu(self):
         with self.assertRaises(frappe.DoesNotExistError):
             self.check("NOT-ON-ANY-MENU")
+
+    def test_disabled_item_is_not_sellable_without_a_stock_check(self):
+        frappe.db.set_value("Item", self.item, "disabled", 1)
+        self.addCleanup(frappe.db.rollback)
+        get_value = frappe.db.get_value
+
+        def fake_get_value(doctype, *args, **kwargs):
+            if doctype == "URY Self Ordering Profile":
+                return self.profile.branch
+            return get_value(doctype, *args, **kwargs)
+
+        with patch(f"{MOD}._resolve_session"), patch(
+            f"{MOD}.get_item_availability"
+        ) as stock, patch(f"{MOD}.frappe.db.get_value", side_effect=fake_get_value):
+            result = get_customer_availability("token", self.item)
+
+        stock.assert_not_called()
+        self.assertEqual(result, {"sellable": False, "available_qty": 0, "reason_code": "FG_OUT_OF_STOCK"})
 
 
 class TestGetPaymentStatus(unittest.TestCase):

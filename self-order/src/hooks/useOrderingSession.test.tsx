@@ -343,6 +343,37 @@ describe('useOrderingSession', () => {
       // Failed submission must not silently clear what the customer picked.
       expect(Object.keys(view.result.current.cart)).toHaveLength(1)
     })
+
+    it('shows the server message from a plain-object rejection (SDK error shape)', async () => {
+      const view = await renderReady()
+      act(() => view.result.current.addToCart(buildMenuItem()))
+      getItemAvailabilityMock.mockResolvedValue({ sellable: true, reason_code: 'AVAILABLE' })
+      addItemsMock.mockRejectedValueOnce({
+        _server_messages: JSON.stringify([JSON.stringify({ message: 'Coffee is not available right now' })]),
+      })
+
+      let ok: boolean | undefined
+      await act(async () => {
+        ok = await view.result.current.submitCart()
+      })
+
+      expect(ok).toBe(false)
+      expect(view.result.current.error).toBe('Coffee is not available right now')
+      expect(Object.keys(view.result.current.cart)).toHaveLength(1)
+    })
+
+    it('falls back to the generic order error instead of a raw server exception', async () => {
+      const view = await renderReady()
+      act(() => view.result.current.addToCart(buildMenuItem()))
+      getItemAvailabilityMock.mockResolvedValue({ sellable: true, reason_code: 'AVAILABLE' })
+      addItemsMock.mockRejectedValueOnce({ message: 'There was an error.', exception: "KeyError: 'item'" })
+
+      await act(async () => {
+        await view.result.current.submitCart()
+      })
+
+      expect(view.result.current.error).toBe('Could not place the order. Please try again.')
+    })
   })
 
   describe('resetSession', () => {

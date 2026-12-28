@@ -405,8 +405,17 @@ def _resolve_session_menu(session, branch):
     from: the table's room menu, or the Take Away menu for a pickup."""
     if session.table:
         room = frappe.db.get_value("URY Table", session.table, "restaurant_room")
-        return resolve_restaurant_menu(branch=branch, room=room)
-    return resolve_restaurant_menu(branch=branch, order_type="Take Away", cashier=True)
+        menu = resolve_restaurant_menu(branch=branch, room=room)
+    else:
+        menu = resolve_restaurant_menu(branch=branch, order_type="Take Away", cashier=True)
+
+    # URY Menu Item rows don't carry Item.disabled, so drop those here (one
+    # query). Returns a new dict; the menu returned above is not mutated.
+    item_codes = [row["item"] for row in menu["items"]]
+    disabled = set()
+    if item_codes:
+        disabled = set(frappe.get_all("Item", filters={"name": ["in", item_codes], "disabled": 1}, pluck="name"))
+    return {**menu, "items": [row for row in menu["items"] if row["item"] not in disabled]}
 
 
 @frappe.whitelist(allow_guest=True)
@@ -433,6 +442,11 @@ def get_customer_availability(session, item_code):
     menus = frappe.get_all("URY Menu", filters={"branch": branch}, pluck="name")
     if not frappe.db.exists("URY Menu Item", {"parent": ["in", menus], "item": item_code}):
         frappe.throw(_("Item not found"), frappe.DoesNotExistError)
+    # A disabled Item stays on the menu rows. Return not sellable rather than
+    # throwing: the guest app soft-fails a thrown error (item shown as
+    # available), and its submit check would show "Item not found".
+    if frappe.db.get_value("Item", item_code, "disabled"):
+        return {"sellable": False, "available_qty": 0, "reason_code": "FG_OUT_OF_STOCK"}
 
     company = frappe.db.get_value("Branch", branch, "company")
     with _elevated():
@@ -609,7 +623,7 @@ def add_customer_items(session, items):
 
     with _elevated():
         menu = _resolve_session_menu(session, profile.branch)
-        menu_names = {m.get("item") for m in menu["items"]}
+        menu_names = {m.get("item"): m.get("item_name") for m in menu["items"]}
 
     clean_items = []
     for raw in items:
@@ -669,6 +683,10 @@ def add_customer_items(session, items):
             invoice.customer = profile.default_customer
 
         invoice.pos_profile = profile.pos_profile
+        if not invoice_name:
+            # A new invoice starts with the site's default company, and the
+            # stock checks below run before save() corrects it.
+            invoice.company = frappe.db.get_value("Branch", profile.branch, "company") or invoice.company
         invoice.custom_order_source = session.source
         invoice.custom_ordering_session = session.name
         if session.device:
@@ -724,6 +742,15 @@ def add_customer_items(session, items):
                 company=_self_order_company,
                 actor=frappe.session.user,
             )
+        elif _self_order_company:
+            # The guest app checks sellable before sending, but that check can
+            # be bypassed or stale, so the server enforces it here as well.
+            for item_code in {row["item"] for row in clean_items}:
+                if not get_item_availability(item_code, invoice.branch, _self_order_company)["sellable"]:
+                    frappe.throw(
+                        _("{0} is not available right now").format(menu_names[item_code] or item_code),
+                        frappe.ValidationError,
+                    )
 
         priced_items = price_items_for_invoice(
             clean_items, invoice.selling_price_list, profile.pos_profile, invoice.branch, menu.get("name"),
@@ -741,7 +768,8 @@ def add_customer_items(session, items):
 
         try:
             invoice.save(ignore_permissions=True)
-        except Exception as e:
+        except frappe.ValidationError as e:  # guests see this text, so leave database errors out
+            frappe.clear_messages()  # the wrapped error is already queued once
             frappe.throw(_("Error while placing order: {0}").format(e))
 
         if not session.invoice:
@@ -783,7 +811,9 @@ def add_customer_items(session, items):
             # Log for diagnostics, then re-raise so the whole confirm
             # request -- including the invoice.save() above -- rolls back.
             frappe.log_error(f"Self-order KOT creation failed: {e}", "KOT Error")
-            frappe.throw(_("Failed to create kitchen order ticket(s) for this order: {0}").format(str(e)))
+            frappe.clear_messages()
+            # Guests see this text, so the cause stays in the log.
+            frappe.throw(_("Your order could not be sent to the kitchen. Please try again or ask staff for help."))
 
     return _sanitize_invoice_for_customer(invoice)
 
