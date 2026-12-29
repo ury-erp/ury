@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Trash2, Edit, FrownIcon, Plus, Loader2, MessageSquare } from 'lucide-react';
 import { usePOSStore } from '../store/pos-store';
 import { cn } from '@ury/ui';
-import { createSendGuard, formatCurrency, isServerAnswer, parseFrappeError } from '@ury/core';
+import { formatCurrency } from '@ury/core';
 import { CustomerSelect } from './CustomerSelect';
 import ProductDialog from './ProductDialog';
 import OrderTypeSelect from './OrderTypeSelect';
@@ -10,11 +10,7 @@ import CommentDialog from './CommentDialog';
 import { Button, Badge } from '@ury/ui';
 import { getOrderKotStatus, type KotItemState } from '../lib/kot-status-api';
 import { Spinner } from '@ury/ui';
-import { syncOrder } from '../lib/order-api';
-import { useRootStore } from '../store/root-store';
-import type { RootState } from '../store/root-store';
-import { showToast } from '@ury/ui';
-import { DINE_IN, orderTypeLabel } from '../data/order-types';
+import { useSendOrder } from '../register/engine/useSendOrder';
 import { t } from '../i18n';
 import { useCartAvailability, cartQtyForItem, remainingHeadroom } from '../lib/cart-capacity';
 
@@ -35,15 +31,8 @@ const OrderPanel = () => {
     orderLoading,
     isOrderInteractionDisabled,
     isUpdatingOrder,
-    originalOrderType,
     posProfile,
-    selectedOrderType,
-    selectedTable,
-    selectedRoom,
-    selectedCustomer,
-    selectedAggregator,
-    resetOrderState,
-    paymentModes,
+    savedInvoice,
     orderId,
     orderComment,
     setOrderComment,
@@ -51,11 +40,8 @@ const OrderPanel = () => {
     setNoOfPax,
     lastModifiedTime
   } = usePOSStore();
-  const user = useRootStore((state: RootState) => state.user);
   const [editingItem, setEditingItem] = useState<typeof activeOrders[0] | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  // Taken synchronously at the top of the send handler; `isSubmitting` lags a fast second tap.
-  const [sendGuard] = useState(createSendGuard);
+  const { send, isSending: isSubmitting } = useSendOrder();
   const [showCommentDialog, setShowCommentDialog] = useState(false);
 
   // B04: real-time cart capacity headroom, keyed by item_code. Display-only
@@ -114,93 +100,6 @@ const OrderPanel = () => {
     setOrderComment(comment);
   };
 
-  const handleSubmit = async () => {
-    if (!sendGuard.tryAcquire()) return;
-    try {
-      if (!posProfile) {
-        throw new Error(t('errors.pos_profile_not_found'));
-      }
-
-      if (!user?.name) {
-        throw new Error(t('errors.user_not_logged_in'));
-      }
-
-      // Validate customer/aggregator details
-      if (selectedOrderType === 'Aggregators') {
-        if (!selectedAggregator?.customer) {
-          showToast.error(t('errors.select_aggregator'));
-          return;
-        }
-      } else if (!selectedCustomer?.name) {
-        showToast.error(t('errors.select_customer'));
-        return;
-      }
-
-      // Validate table selection for dine-in orders
-      if (selectedOrderType === DINE_IN && !selectedTable) {
-        showToast.error(t('errors.select_table', { order_type: orderTypeLabel(DINE_IN) }));
-        return;
-      }
-
-      setIsSubmitting(true);
-      
-      const leftDineIn = isUpdatingOrder && selectedOrderType !== 'Dine In' && selectedOrderType !== originalOrderType;
-      const orderData = {
-        items: activeOrders.map(item => ({
-          item: item.id,
-          item_name: item.name,
-          rate: item.selectedVariant?.price || item.price,
-          qty: item.quantity,
-          comment: item.comment || undefined,
-          // Stable line identity — without it the server cannot tell a
-          // quantity change on an existing line from a remove + re-add, and
-          // a 1 -> 2 bump cancels the original KOT and re-fires a full one
-          // instead of raising a +1 delta (B02b).
-          reservation_line_key: item.reservationLineKey || item.uniqueId,
-        })),
-        no_of_pax: noOfPax,
-        pos_profile: posProfile.name,
-        order_type: selectedOrderType,
-        // An edited invoice whose type changed to a non-Dine In type is sent without its table so the server releases it.
-        table: (leftDineIn ? null : selectedTable) || undefined,
-        room: (leftDineIn ? null : selectedRoom) || undefined,
-        customer: selectedOrderType === 'Aggregators' ? selectedAggregator?.customer : selectedCustomer?.id,
-        aggregator_id: selectedOrderType === 'Aggregators' ? selectedAggregator?.customer : undefined,
-        cashier: posProfile.cashier,
-        owner: posProfile.owner,
-        mode_of_payment: paymentModes[0],
-        last_invoice: isUpdatingOrder ? orderId : null,
-        last_modified_time: isUpdatingOrder ? (lastModifiedTime || undefined) : undefined,
-        invoice: isUpdatingOrder ? orderId : null,
-        waiter: user.name,
-        comments: orderComment || undefined
-      };
-
-      const result = await syncOrder({ ...orderData, request_id: sendGuard.requestIdFor(orderData) });
-      // The server answered (accepted or rejected): the next send is a new request.
-      sendGuard.settle();
-
-      // sync_order returns { status: 'Failure' } instead of throwing when the
-      // write is rejected (stale last_modified_time, table already occupied,
-      // or the invoice was already billed by another user).
-      if (result?.message && typeof result.message === 'object' && 'status' in result.message && result.message.status === 'Failure') {
-        showToast.error(isUpdatingOrder ? t('errors.order_modified') : t('errors.order_sync_failed'));
-        return;
-      }
-
-      // Reset all states after successful order submission
-      resetOrderState();
-      showToast.success(isUpdatingOrder ? t('success.order_updated') : t('success.order_created'));
-    } catch (error) {
-      if (isServerAnswer(error)) sendGuard.settle();
-      console.error('Failed to sync order:', error);
-      showToast.error(parseFrappeError(error, t('errors.failed_process_order')));
-    } finally {
-      sendGuard.release();
-      setIsSubmitting(false);
-    }
-  };
-
   const MIN_PAX = 1;
   const MAX_PAX = 50;
 
@@ -243,7 +142,8 @@ const OrderPanel = () => {
     </div>
   );
 
-  const isInteractionDisabled = isOrderInteractionDisabled() || isSubmitting;
+  // A merged bill's lines cannot be edited here.
+  const isInteractionDisabled = isOrderInteractionDisabled() || isSubmitting || Boolean(savedInvoice?.mergedInvoice);
 
   return (
     <div className="w-96 bg-white border-s border-border flex flex-col h-[calc(100vh-4rem)] fixed end-0 z-10">
@@ -413,7 +313,7 @@ const OrderPanel = () => {
               <span className="text-lg font-semibold">{formatCurrency(total)}</span>
             </div>
             <Button
-              onClick={handleSubmit}
+              onClick={() => send()}
               variant="default"
               size="default"
               className="w-full"

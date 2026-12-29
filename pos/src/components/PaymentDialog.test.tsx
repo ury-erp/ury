@@ -11,8 +11,11 @@ vi.mock("../store/pos-store", () => ({
   usePOSStore: () => mockUsePOSStore(),
 }));
 
+// The browser print window is now opened on the click, before any request.
 vi.mock("../lib/print", () => ({
   printOrder: vi.fn().mockResolvedValue("qz"),
+  openPrintWindow: vi.fn(() => ({ close: vi.fn(), closed: false })),
+  PrintBlockedError: class PrintBlockedError extends Error {},
 }));
 
 vi.mock("@ury/core", () => ({

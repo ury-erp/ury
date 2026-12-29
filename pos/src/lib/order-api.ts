@@ -50,6 +50,12 @@ export interface POSInvoice {
   no_of_pax?: number;
   custom_comments?: string | null;
   modified?: string;
+  net_total?: number;
+  total_taxes_and_charges?: number;
+  additional_discount_percentage?: number;
+  discount_amount?: number;
+  custom_split_group?: string | null;
+  custom_split_from?: string | null;
 }
 
 export interface TableOrder {
@@ -72,6 +78,23 @@ export async function getTableOrder(table_no: string): Promise<TableOrder> {
     return { message: null };
   }
 } 
+
+/**
+ * Refetches a saved invoice by name. Use this after print, payment, split,
+ * merge, transfer or qty reduction: the table lookup skips a printed bill.
+ */
+export async function fetchInvoiceByName(name: string): Promise<POSInvoice> {
+  const res = await call.get<{ message: POSInvoice }>('frappe.client.get', {
+    doctype: 'POS Invoice',
+    name,
+  });
+  return res.message;
+}
+
+/** `comments` for sync_order: an update must send '' to clear the saved comment. */
+export function orderCommentForSync(comment: string, isUpdate: boolean): string | undefined {
+  return isUpdate ? comment : comment || undefined;
+}
 
 export interface SyncOrderRequest {
   table?: string;

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import OrderPanel from "./OrderPanel";
 
 const h = vi.hoisted(() => ({
-  state: {} as { activeOrders: any[]; orderId: string | null; profileFlag: number },
+  state: {} as { activeOrders: any[]; orderId: string | null; profileFlag: number; mergedInvoice?: string },
   getOrderKotStatus: vi.fn(),
 }));
 
@@ -35,6 +35,7 @@ vi.mock("../store/pos-store", () => ({
     noOfPax: 2,
     setNoOfPax: vi.fn(),
     lastModifiedTime: null,
+    savedInvoice: h.state.mergedInvoice ? { mergedInvoice: h.state.mergedInvoice } : null,
   }),
 }));
 
@@ -104,6 +105,18 @@ describe("OrderPanel", () => {
   it("displays pax counter", () => {
     render(<OrderPanel />);
     expect(screen.getByText("cart.pax")).toBeInTheDocument();
+  });
+
+  it("disables line editing and sending for a merged bill", () => {
+    h.state = {
+      activeOrders: [{ uniqueId: "u1", item: "ITEM-1", name: "Americano", price: 12, quantity: 1 }],
+      orderId: null,
+      profileFlag: 0,
+      mergedInvoice: "INV-2",
+    };
+    render(<OrderPanel />);
+    expect(screen.getByRole("button", { name: "cart.add_new_order" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "cart.clear_cart" })).toBeDisabled();
   });
 
   describe("KOT status badge", () => {

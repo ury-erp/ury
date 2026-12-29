@@ -1,14 +1,10 @@
-import React, { useState, useEffect } from 'react';
+import React from 'react';
 import { X, Coins, Printer } from 'lucide-react';
-import { usePOSStore } from '../store/pos-store';
-import { formatCurrency, parseFrappeError } from '@ury/core';
-import { Button, Input, Dialog, DialogContent, showToast } from '@ury/ui';
-import { call } from '@ury/core';
-import { DEFAULT_PAYMENT_MODE } from '../data/order-types';
+import { formatCurrency } from '@ury/core';
+import { Button, Input, Dialog, DialogContent } from '@ury/ui';
 import { t } from '../i18n';
-import { printOrder } from '../lib/print';
-import { resolvePrintFormat, type POSInvoice } from '../lib/invoice-api';
-
+import { type POSInvoice } from '../lib/invoice-api';
+import { usePayment } from '../register/engine/usePayment';
 
 interface PaymentDialogProps {
   order?: (Pick<POSInvoice, 'custom_merged_pos_invoice'> & { invoice_printed?: string | number }) | null;
@@ -45,210 +41,60 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
   discountPercentage,
   discountAmount
 }) => {
-  const { paymentModes, fetchPaymentModes, posProfile: storePosProfile, currencySymbol } = usePOSStore();
-  const enablePaymentWithoutPrinting = Boolean(
-    Number(storePosProfile?.enable_payment_without_printing) === 1 ||
-    Number((storePosProfile as any)?.custom_enable_payment_without_printing) === 1
+  const {
+    paymentModes,
+    currencySymbol,
+    discountEnabled,
+    discountLocked,
+    discountType,
+    setDiscountType,
+    discountValue,
+    setDiscountValue,
+    applyDiscount,
+    appliedDiscount,
+    subtotal,
+    adjustment,
+    total: finalTotal,
+    paymentInputs,
+    setPaymentInput,
+    focusPaymentInput,
+    paymentsTotal,
+    shortfall,
+    isShort,
+    canTogglePrint,
+    printInvoice,
+    setPrintInvoice,
+    needsPrint,
+    blockedReason,
+    canPay,
+    isProcessing,
+    error,
+    pay,
+  } = usePayment(
+    {
+      invoice,
+      customer,
+      table,
+      tableLabel,
+      grandTotal,
+      roundedTotal,
+      discountPercentage,
+      discountAmount,
+      printed: order ? String(order.invoice_printed) !== '0' : false,
+      mergedInvoice: order?.custom_merged_pos_invoice || null,
+    },
+    {
+      posProfile,
+      cashier,
+      owner,
+      onPaid: async () => {
+        onClose();
+        clearSelectedOrder();
+        await fetchOrders();
+      },
+    },
   );
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [printInvoice, setPrintInvoice] = useState(enablePaymentWithoutPrinting);
-  const [error, setError] = useState<string | null>(null);
-  // Reopened orders keep their discount type: percentage wins, otherwise a fixed amount
-  const initialDiscountType: 'percentage' | 'amount' =
-    !discountPercentage && discountAmount && discountAmount > 0 ? 'amount' : 'percentage';
-  const initialDiscountValue = discountPercentage
-    ? String(discountPercentage)
-    : (discountAmount && discountAmount > 0 ? String(discountAmount) : '');
-  const [discountType, setDiscountType] = useState<'percentage' | 'amount'>(initialDiscountType);
-  const [discountValue, setDiscountValue] = useState<string>(initialDiscountValue);
-  const [appliedDiscount, setAppliedDiscount] = useState<number>(discountAmount || 0); // Only tracking transaction discount!
-  // The discount value sent to the server: only what was applied, so the payment matches the total shown
-  const [appliedDiscountValue, setAppliedDiscountValue] = useState<number | null>(
-    initialDiscountValue ? parseFloat(initialDiscountValue) : null
-  );
-  const [paymentInputs, setPaymentInputs] = useState<{ [mode: string]: string }>({});
-
-  useEffect(() => {
-    fetchPaymentModes();
-  }, [fetchPaymentModes]);
-
-  // baseTotal represents the amount before any invoice-level discount (like pricing rule or manual discount)
-  const baseTotal = grandTotal + (discountAmount || 0);
-
-  const handleApplyDiscount = () => {
-    const value = parseFloat(discountValue);
-    if (isNaN(value) || value <= 0) {
-      setError(t('errors.invalid_discount'));
-      return;
-    }
-    if (discountType === 'percentage') {
-      if (value > 100) {
-        setError(t('errors.discount_exceeds_max'));
-        return;
-      }
-      setAppliedDiscount((baseTotal * value) / 100);
-    } else {
-      if (value > baseTotal) {
-        setError(t('errors.discount_amount_exceeds_total'));
-        return;
-      }
-      setAppliedDiscount(value);
-    }
-    setAppliedDiscountValue(value);
-    setError(null);
-  };
-
-  // Editing the value after Apply drops the applied discount until Apply is clicked again
-  const handleDiscountValueChange = (value: string) => {
-    setDiscountValue(value);
-    if (appliedDiscountValue !== null && parseFloat(value) !== appliedDiscountValue) {
-      setAppliedDiscount(0);
-      setAppliedDiscountValue(null);
-    }
-  };
-
-  const handleDiscountTypeChange = (type: 'percentage' | 'amount') => {
-    if (type === discountType) return;
-    setDiscountType(type);
-    setDiscountValue('');
-    setAppliedDiscount(0);
-    setAppliedDiscountValue(null);
-    setError(null);
-  };
-
-  // Order summary logic
-  const subtotal = baseTotal;
-  const adjustment = roundedTotal - grandTotal;
-  const roundedAdjustment = Math.round(adjustment * 100) / 100;
-  const showAdjustment = Math.abs(roundedAdjustment) > 0.001;
-  const totalDiscount = appliedDiscount;
-  const discountedTotal = Math.max(0, subtotal - totalDiscount);
-  // If discount is applied, round up; else, round normally
-  const finalTotal = appliedDiscount > 0 ? Math.ceil(discountedTotal) : Math.round(discountedTotal);
-
-  // Calculate split payment total
-  const payments = paymentModes
-    .map((mode: any) => {
-      const id = typeof mode === 'string' ? mode : mode.id;
-      const amount = parseFloat(paymentInputs[id] || '');
-      return amount > 0 ? { mode_of_payment: id, amount } : null;
-    })
-    .filter(Boolean);
-  const paymentsTotal = payments.reduce((sum, p: any) => sum + p.amount, 0);
-  const shortfall = finalTotal - paymentsTotal;
-  const isShort = shortfall > 0.005;
-
-  const finalAdjustment = finalTotal - discountedTotal;
-  const roundedFinalAdjustment = Math.round(finalAdjustment * 100) / 100;
-  const showFinalAdjustment = Math.abs(roundedFinalAdjustment) > 0.001;
-
-  useEffect(()=>{
-    const defaultPaymentModePresent=paymentModes.find((mode)=>mode===DEFAULT_PAYMENT_MODE)
-    //only one payment mode should be present, then autofill the final amount, if not do not fill
-    const otherPaymentModesNotEntered=Object.keys(paymentInputs).length<=1;
-    if(finalTotal && paymentModes && DEFAULT_PAYMENT_MODE && defaultPaymentModePresent && otherPaymentModesNotEntered){
-      //check if default payment mode is present in paymentModes
-      setPaymentInputs((prev)=>({ 
-        ...prev,
-        [DEFAULT_PAYMENT_MODE]:String(finalTotal) 
-      }))
-    }
-  },[finalTotal,paymentModes])
-
-  // Helper to calculate remaining balance
-  const getRemainingBalance = (currentId: string) => {
-    const totalEntered = Object.entries(paymentInputs)
-      .filter(([id]) => id !== currentId)
-      .reduce((sum, [_, val]) => sum + (parseFloat(val) || 0), 0);
-    return Math.max(0, finalTotal - totalEntered);
-  };
-
-  // Handler for input focus to auto-fill remaining balance
-  const handlePaymentInputFocus = (id: string) => {
-    setPaymentInputs(inputs => {
-      // Only auto-fill if the field is empty or zero
-      if (!inputs[id] || parseFloat(inputs[id]) === 0) {
-        const remaining = getRemainingBalance(id);
-        return { ...inputs, [id]: remaining > 0 ? String(remaining) : '' };
-      }
-      return inputs;
-    });
-  };
-
-  const handlePayment = async () => {
-    setIsProcessing(true);
-    setError(null);
-    try {
-      const wasAlreadyPrinted = order ? String(order.invoice_printed) !== '0' : false;
-      if (!enablePaymentWithoutPrinting && !wasAlreadyPrinted) {
-        setError(t('errors.please_print_first'));
-        showToast.error(t('errors.please_print_first'));
-        setIsProcessing(false);
-        return;
-      }
-
-      if (printInvoice) {
-        // Step 1: Save draft invoice with discount and payment modes without submitting
-        await call.post('ury.ury.doctype.ury_order.ury_order.make_invoice', {
-          additionalDiscount: appliedDiscountValue,
-          discountType,
-          cashier,
-          customer,
-          invoice,
-          owner,
-          payments,
-          pos_profile: posProfile,
-          table,
-          submit_invoice: 0,
-        });
-
-        // Step 2: Print invoice with discount and payment modes included
-        if (storePosProfile) {
-          try {
-            await printOrder({
-              orderId: invoice,
-              posProfile: storePosProfile,
-              printFormat: resolvePrintFormat(order || {}, storePosProfile.print_format),
-            });
-          } catch (printErr: any) {
-            console.error('Print failed:', printErr);
-            const reason = printErr?.message || parseFrappeError(printErr) || 'Unknown error';
-            setError(`${t('errors.print_failed', { reason })} ${t('payment.payment_not_processed')}`);
-            showToast.error(`${t('errors.print_failed', { reason })} ${t('payment.payment_not_processed')}`);
-            setIsProcessing(false);
-            return;
-          }
-        }
-
-        // Step 3: Print succeeded! Submit the invoice to finalize payment
-        await call.post('ury.ury.doctype.ury_order.ury_order.submit_order_invoice', {
-          invoice,
-        });
-      } else {
-        await call.post('ury.ury.doctype.ury_order.ury_order.make_invoice', {
-          additionalDiscount: appliedDiscountValue,
-          discountType,
-          cashier,
-          customer,
-          invoice,
-          owner,
-          payments,
-          pos_profile: posProfile,
-          table,
-          submit_invoice: 1,
-        });
-      }
-      showToast.success(t('payment.success', { amount: formatCurrency(paymentsTotal) }));
-      onClose();
-      clearSelectedOrder();
-      await fetchOrders();
-    } catch (err) {
-      console.error('Payment failed:', err);
-      setError(parseFrappeError(err, t('errors.payment_failed')));
-    } finally {
-      setIsProcessing(false);
-    }
-  };
+  const showAdjustment = Math.abs(adjustment) > 0.001;
 
   return (
     <Dialog open={true} onOpenChange={onClose}>
@@ -268,7 +114,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
           </div>
 
           {/* Discount Section (conditional) */}
-          {storePosProfile?.enable_discount === 1 && (
+          {discountEnabled && (
             <div className="space-y-4 mb-6">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="text-lg font-semibold">
@@ -277,7 +123,8 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                 <div className="flex gap-2">
                   <Button
                     type="button"
-                    onClick={() => handleDiscountTypeChange('percentage')}
+                    onClick={() => setDiscountType('percentage')}
+                    disabled={discountLocked}
                     variant={discountType === 'percentage' ? 'default' : 'outline'}
                     size="sm"
                     aria-pressed={discountType === 'percentage'}
@@ -286,7 +133,8 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                   </Button>
                   <Button
                     type="button"
-                    onClick={() => handleDiscountTypeChange('amount')}
+                    onClick={() => setDiscountType('amount')}
+                    disabled={discountLocked}
                     variant={discountType === 'amount' ? 'default' : 'outline'}
                     size="sm"
                     aria-pressed={discountType === 'amount'}
@@ -301,19 +149,24 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                 <Input
                   type="number"
                   value={discountValue}
-                  onChange={(e) => handleDiscountValueChange(e.target.value)}
+                  onChange={(e) => setDiscountValue(e.target.value)}
+                  disabled={discountLocked}
                   placeholder={discountType === 'amount' ? t('payment.discount_amount_placeholder') : t('payment.discount_placeholder')}
                   size="sm"
                   className="flex-1"
                 />
                 <Button
-                  onClick={handleApplyDiscount}
+                  onClick={applyDiscount}
+                  disabled={discountLocked}
                   variant="default"
                   size="sm"
                 >
                   {t('common.apply')}
                 </Button>
               </div>
+              {discountLocked && (
+                <p className="text-xs text-gray-500">{t('payment.merged_no_discount')}</p>
+              )}
             </div>
           )}
 
@@ -321,18 +174,17 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
           <div className="space-y-4 mb-6">
             <h3 className="text-lg font-semibold">{t('payment.payment_methods')}</h3>
             <div className="grid grid-cols-1 gap-3">
-              {paymentModes.map((mode: any) => {
-                const id = typeof mode === 'string' ? mode : mode.id;
+              {paymentModes.map((id) => {
                 return (
                   <div key={id} className="flex items-center gap-3">
-                    <span className="w-24 font-medium">{typeof mode === 'string' ? mode : mode.name}</span>
+                    <span className="w-24 font-medium">{id}</span>
                     <Input
                       type="number"
                       min="0"
                       step="0.01"
                       value={paymentInputs[id] || ''}
-                      onChange={e => setPaymentInputs(inputs => ({ ...inputs, [id]: e.target.value }))}
-                      onFocus={() => handlePaymentInputFocus(id)}
+                      onChange={e => setPaymentInput(id, e.target.value)}
+                      onFocus={() => focusPaymentInput(id)}
                       placeholder={t('payment.amount_placeholder')}
                       className="flex-1"
                       size="sm"
@@ -399,10 +251,10 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                 </div>
               )}
               {/* Adjustment (if any) */}
-              {showFinalAdjustment && (
+              {showAdjustment && (
                 <div className="flex justify-between text-blue-600">
                   <span>{t('payment.adjustment')}</span>
-                  <span>{roundedFinalAdjustment > 0 ? '+' : ''}{formatCurrency(roundedFinalAdjustment)}</span>
+                  <span>{adjustment > 0 ? '+' : ''}{formatCurrency(adjustment)}</span>
                 </div>
               )}
               {/* Final Total (Rounded) */}
@@ -416,7 +268,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
           </div>
 
           {/* Print Invoice Checkbox */}
-          {enablePaymentWithoutPrinting && (
+          {canTogglePrint && (
             <div className="mb-4 flex items-center gap-2">
               <input
                 id="print-invoice-checkbox"
@@ -435,14 +287,22 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
             </div>
           )}
 
+          {blockedReason && (
+            <p role="alert" className="mb-2 text-sm text-red-700">{blockedReason}</p>
+          )}
+
           {/* Payment Button */}
           <Button
-            onClick={handlePayment}
-            disabled={isProcessing || payments.length === 0}
-            variant={isProcessing || payments.length === 0 ? "secondary" : "default"}
+            onClick={() => pay()}
+            disabled={!canPay}
+            variant={canPay ? "default" : "secondary"}
             className="w-full"
           >
-            {isProcessing ? t('payment.processing') : t('payment.pay_button', { amount: formatCurrency(paymentsTotal > 0 ? paymentsTotal : finalTotal) })}
+            {isProcessing
+              ? t('payment.processing')
+              : t(needsPrint ? 'payment.print_and_pay_button' : 'payment.pay_button', {
+                  amount: formatCurrency(paymentsTotal > 0 ? paymentsTotal : finalTotal),
+                })}
           </Button>
         </div>
       </DialogContent>

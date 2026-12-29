@@ -8,7 +8,8 @@ import { getCurrencyInfo, PosProfileCombined, getCombinedPosProfile } from '../l
 import { getMenuCourses } from '../lib/menu-course-api';
 import { getCustomerGroups, getCustomerTerritories } from '../lib/customer-api';
 import { DEFAULT_ORDER_TYPE, OrderType } from '../data/order-types';
-import { getTableOrder, POSInvoiceItem, TableOrder } from '../lib/order-api';
+import { getTableOrder, POSInvoice, POSInvoiceItem, TableOrder } from '../lib/order-api';
+import type { CartSnapshot, OrderTypeSwitch, SavedInvoice } from '../register/engine/types';
 import { getPaymentModes } from '../lib/payment-api';
 
 // Constants
@@ -161,6 +162,10 @@ interface POSState {
   orderComment: string;
   noOfPax: number;
   lastModifiedTime: string | null;
+  /** The invoice in the cart as the server last returned it; null for an unsent order. */
+  savedInvoice: SavedInvoice | null;
+  /** Set when a cart switched to Dine In still needs a table, so picking one keeps its lines. */
+  carryCartToTable: boolean;
   /**
    * Voluntarily-triggered POS Closing dialog (Header menu "Close Shift"),
    * distinct from POSOpeningProvider's own forced-closure blocking states.
@@ -178,6 +183,17 @@ interface POSStore extends POSState {
   addToOrder: (item: OrderItem) => Promise<void>;
   /** Replaces the cart with the rows of a saved invoice, keeping each row's line identity. */
   loadOrderItems: (rows: POSInvoiceItem[]) => void;
+  /**
+   * Opens a saved invoice for editing. `table`/`room` override the invoice's
+   * own, for a table that is a merged partner of the invoice's table.
+   */
+  loadSavedInvoice: (doc: POSInvoice, at?: { table?: string | null; room?: string | null }) => void;
+  /**
+   * Changes the order type without losing the cart. Loads the new menu first and
+   * re-prices the lines; lines that are not on it wait for `confirm`.
+   * Pass `aggregator` to switch to (or between) aggregators.
+   */
+  switchOrderTypeKeepingCart: (type: OrderType, opts?: { aggregator?: string }) => Promise<OrderTypeSwitch>;
   removeFromOrder: (uniqueId: string) => Promise<void>;
   updateQuantity: (uniqueId: string, quantity: number) => Promise<void>;
   clearOrder: () => Promise<void>;
@@ -232,6 +248,9 @@ const generateUniqueId = (item: OrderItem): string => {
   const addonIds = item.selectedAddons?.map(addon => addon.id).sort().join('-') || 'no-addons';
   return `${item.id}-${variantId}-${addonIds}`;
 };
+
+/** True when both lines are the same item with the same options, ignoring the note. */
+const isSameItem = (a: OrderItem, b: OrderItem): boolean => generateUniqueId(a) === generateUniqueId(b);
 
 const calculateItemPrice = (item: OrderItem): number => {
   const basePrice = item.selectedVariant?.price || item.price;
@@ -288,6 +307,100 @@ export const invoiceRowsToCartItems = (rows: POSInvoiceItem[]): OrderItem[] => {
   });
 };
 
+const toRestaurantMenuItem = (item: any): MenuItem => {
+  // Typed separately: `item_image` is carried on top of the MenuItem fields.
+  const menuItem = {
+    id: item.item,
+    name: item.item_name,
+    image: item.item_image || null,
+    price: typeof item.rate === 'string' ? parseFloat(item.rate) : item.rate || 0,
+    item: item.item,
+    item_name: item.item_name,
+    item_image: item.item_image,
+    course: item.course,
+    course_label: item.course_label || item.course,
+    description: item.description || '',
+    special_dish: item.special_dish || 0,
+    tax_rate: 0,
+  };
+  return menuItem;
+};
+
+const toAggregatorMenuItem = (item: any): MenuItem => ({
+  ...item,
+  id: item.item,
+  name: item.item_name,
+  image: item.item_image || null,
+  price: typeof item.rate === 'string' ? parseFloat(item.rate) : item.rate || 0,
+  category: item.course
+});
+
+/** Prices the lines from `menu`; a line whose item or option is not on it is `removed`. */
+const repriceLines = (lines: OrderItem[], menu: MenuItem[]) => {
+  const byCode = new Map(menu.map(item => [item.id, item]));
+  const kept: OrderItem[] = [];
+  const removed: OrderItem[] = [];
+  lines.forEach(line => {
+    const match = byCode.get(line.id);
+    const variant = line.selectedVariant ? byCode.get(line.selectedVariant.id) : undefined;
+    const addons = line.selectedAddons?.map(addon => byCode.get(addon.id));
+    if (!match || (line.selectedVariant && !variant) || addons?.some(addon => !addon)) {
+      removed.push(line);
+      return;
+    }
+    kept.push({
+      ...line,
+      price: match.price,
+      course: match.course,
+      course_label: match.course_label,
+      ...(line.selectedVariant && variant
+        ? { selectedVariant: { ...line.selectedVariant, price: variant.price } }
+        : {}),
+      ...(line.selectedAddons && addons
+        ? { selectedAddons: line.selectedAddons.map((addon, i) => ({ ...addon, price: addons[i]!.price })) }
+        : {}),
+    });
+  });
+  return { kept, removed };
+};
+
+type SnapshotSource = Pick<
+  POSState,
+  'activeOrders' | 'selectedOrderType' | 'selectedTable' | 'selectedCustomer' | 'selectedAggregator' | 'noOfPax' | 'orderComment'
+>;
+
+export const takeCartSnapshot = (state: SnapshotSource): CartSnapshot => ({
+  lines: state.activeOrders
+    .map(line => ({
+      key: line.uniqueId || generateUniqueId(line),
+      item: line.id,
+      qty: line.quantity,
+      comment: line.comment || '',
+    }))
+    .sort((a, b) => a.key.localeCompare(b.key)),
+  orderType: state.selectedOrderType,
+  table: state.selectedTable,
+  customer: (state.selectedOrderType === 'Aggregators'
+    ? state.selectedAggregator?.customer
+    : state.selectedCustomer?.id) || null,
+  pax: state.noOfPax,
+  comment: state.orderComment,
+});
+
+/** Unsent changes: any line on a new order, any difference from the snapshot on a saved one. */
+export const isCartDirty = (state: SnapshotSource & Pick<POSState, 'savedInvoice'>): boolean =>
+  state.savedInvoice
+    ? JSON.stringify(takeCartSnapshot(state)) !== JSON.stringify(state.savedInvoice.snapshot)
+    : state.activeOrders.length > 0;
+
+/** A merged bill's lines cannot be edited (print, pay and unmerge stay available). */
+export const isCartLocked = (state: Pick<POSState, 'savedInvoice'>): boolean =>
+  Boolean(state.savedInvoice?.mergedInvoice);
+
+// Only the latest menu request may write the menu, so a slow response cannot
+// put another order type's prices back.
+let menuRequest = 0;
+
 export const usePOSStore = create<POSStore>((set, get) => ({
   menuItems: [],
   categories: [],
@@ -324,6 +437,8 @@ export const usePOSStore = create<POSStore>((set, get) => ({
   orderComment: '',
   noOfPax: 1,
   lastModifiedTime: null,
+  savedInvoice: null,
+  carryCartToTable: false,
 
   initializeApp: async () => {
     try {
@@ -427,50 +542,30 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     const selectedRoom = leftDineIn ? null : get().selectedRoom;
     if (!posProfile?.branch) return;
 
+    const request = ++menuRequest;
     try {
       set({ menuLoading: true, error: null });
       const items = await getRestaurantMenu(posProfile.name, selectedRoom, selectedOrderType);
-      
-      const menuItems: MenuItem[] = items.map((item: any) => ({
-        id: item.item,
-        name: item.item_name,
-        image: item.item_image || null,
-        price: typeof item.rate === 'string' ? parseFloat(item.rate) : item.rate || 0,
-        item: item.item,
-        item_name: item.item_name,
-        item_image: item.item_image,
-        course: item.course,
-        course_label: item.course_label || item.course,
-        description: item.description || '',
-        special_dish: item.special_dish || 0,
-        tax_rate: 0,
-      }));
-
-      set({ menuItems });
+      if (request !== menuRequest) return;
+      set({ menuItems: items.map(toRestaurantMenuItem) });
     } catch (error) {
+      if (request !== menuRequest) return;
       set({ error: 'Failed to load menu items' });
       console.error('Error loading menu items:', error);
     } finally {
-      set({ menuLoading: false });
+      if (request === menuRequest) set({ menuLoading: false });
     }
   },
 
   fetchAggregatorMenu: async (aggregator: string) => {
+    const request = ++menuRequest;
     try {
       set({ menuLoading: true, error: null });
       const items = await getAggregatorMenu(aggregator);
-      
-      const menuItems: MenuItem[] = items.map((item: any) => ({
-        ...item,
-        id: item.item,
-        name: item.item_name,
-        image: item.item_image || null,
-        price: typeof item.rate === 'string' ? parseFloat(item.rate) : item.rate || 0,
-        category: item.course
-      }));
-
-      set({ menuItems, menuLoading: false });
+      if (request !== menuRequest) return;
+      set({ menuItems: items.map(toAggregatorMenuItem), menuLoading: false });
     } catch (error) {
+      if (request !== menuRequest) return;
       set({ error: 'Failed to load aggregator menu', menuLoading: false });
       console.error('Error loading aggregator menu:', error);
     }
@@ -513,13 +608,15 @@ export const usePOSStore = create<POSStore>((set, get) => ({
         throw new CartError(`Quantity must be between ${MIN_QUANTITY} and ${MAX_QUANTITY}`);
       }
 
-      const uniqueId = generateUniqueId(item);
-      const existingItemIndex = get().activeOrders.findIndex(orderItem => orderItem.uniqueId === uniqueId);
+      // The note is part of a line's identity: the same item with another note is its own line.
+      const note = item.comment || '';
+      const existingItemIndex = get().activeOrders.findIndex(
+        orderItem => isSameItem(orderItem, item) && (orderItem.comment || '') === note
+      );
 
       if (existingItemIndex !== -1) {
         const existingItem = get().activeOrders[existingItemIndex];
         const newQuantity = existingItem.quantity + item.quantity;
-        const newComment = item.comment !== undefined ? item.comment : existingItem?.comment || "";
 
         if (!get().validateQuantity(newQuantity)) {
           throw new CartError(`Cannot add item. Total quantity would exceed ${MAX_QUANTITY}`);
@@ -528,18 +625,25 @@ export const usePOSStore = create<POSStore>((set, get) => ({
         const newOrders = [...get().activeOrders];
         newOrders[existingItemIndex] = {
           ...existingItem,
-          quantity: newQuantity,
-          comment: newComment
+          quantity: newQuantity
         };
         
         set({ activeOrders: newOrders });
       } else {
+        const taken = new Set(
+          get().activeOrders.flatMap(line => [line.uniqueId, line.reservationLineKey])
+        );
+        const baseId = generateUniqueId(item);
+        const uniqueId = taken.has(baseId) ? `${baseId}-${uuidv4().slice(0, 8)}` : baseId;
+        const lineKey = item.reservationLineKey && !taken.has(item.reservationLineKey)
+          ? item.reservationLineKey
+          : uniqueId;
         const newOrders = [
           ...get().activeOrders,
           // A brand-new cart line owns its identity from creation: the
           // server persists this key on the invoice row and we echo it back
           // on every later sync (see OrderItem.reservationLineKey).
-          { ...item, uniqueId, reservationLineKey: item.reservationLineKey || uniqueId },
+          { ...item, uniqueId, reservationLineKey: lineKey },
         ];
         set({ activeOrders: newOrders });
       }
@@ -554,6 +658,168 @@ export const usePOSStore = create<POSStore>((set, get) => ({
 
   loadOrderItems: (rows: POSInvoiceItem[]) => {
     set({ activeOrders: invoiceRowsToCartItems(rows) });
+  },
+
+  loadSavedInvoice: (doc, at) => {
+    const prev = get();
+    const orderType = (doc.order_type as OrderType) || prev.selectedOrderType;
+    const table = (at?.table !== undefined ? at.table : doc.restaurant_table) || null;
+    const room = (at?.room !== undefined ? at.room : doc.custom_restaurant_room) || null;
+    const aggregator = orderType === 'Aggregators' ? doc.customer : null;
+    const cart = {
+      activeOrders: invoiceRowsToCartItems(doc.items || []),
+      selectedOrderType: orderType,
+      selectedTable: table,
+      selectedCustomer: doc.customer
+        ? { id: doc.customer, name: doc.customer_name, phone: doc.mobile_number }
+        : null,
+      selectedAggregator: aggregator ? { customer: aggregator } : null,
+      noOfPax: doc.no_of_pax || 1,
+      orderComment: doc.custom_comments || '',
+    };
+
+    set({
+      ...cart,
+      customerSource: 'order',
+      originalOrderType: orderType,
+      selectedRoom: room,
+      tableOrder: table ? { message: doc } : null,
+      isUpdatingOrder: true,
+      orderId: doc.name,
+      lastModifiedTime: doc.modified || null,
+      carryCartToTable: false,
+      selectedItem: null,
+      error: null,
+      ...(doc.name !== prev.orderId ? { searchQuery: '' } : {}),
+      savedInvoice: {
+        name: doc.name,
+        orderType,
+        customer: doc.customer,
+        table,
+        room,
+        printed: Number(doc.invoice_printed) === 1,
+        docstatus: doc.docstatus || 0,
+        status: doc.status,
+        netTotal: doc.net_total ?? doc.total,
+        totalTaxes: doc.total_taxes_and_charges ?? 0,
+        grandTotal: doc.grand_total,
+        roundedTotal: doc.rounded_total,
+        discountPercentage: doc.additional_discount_percentage ?? 0,
+        discountAmount: doc.discount_amount ?? 0,
+        mergedInvoice: doc.custom_merged_pos_invoice || null,
+        mergedTotal: doc.custom_merged_total ?? 0,
+        mergedTables: doc.custom_merged_tables || null,
+        splitGroup: doc.custom_split_group || null,
+        splitFrom: doc.custom_split_from || null,
+        modified: doc.modified || null,
+        snapshot: takeCartSnapshot(cart),
+      },
+    });
+
+    // Reload the menu only when it is priced differently from the one on screen.
+    if (aggregator) {
+      if (aggregator !== prev.selectedAggregator?.customer) get().fetchAggregatorMenu(aggregator);
+    } else if (orderType !== prev.selectedOrderType || room !== prev.selectedRoom) {
+      get().fetchMenuItems();
+    }
+  },
+
+  switchOrderTypeKeepingCart: async (type, opts) => {
+    const start = get();
+    const refused = (blocked: OrderTypeSwitch['blocked']): OrderTypeSwitch =>
+      ({ applied: false, removed: [], blocked, confirm: () => false });
+    const sameAggregator = type !== 'Aggregators'
+      || !opts?.aggregator
+      || opts.aggregator === start.selectedAggregator?.customer;
+    if (type === start.selectedOrderType && sameAggregator) {
+      return { applied: true, removed: [], confirm: () => true };
+    }
+    if (start.isUpdatingOrder && type !== start.selectedOrderType && !start.posProfile?.edit_order_type) {
+      return refused('locked');
+    }
+    if (isCartLocked(start)) return refused('merged');
+
+    const aggregator = type === 'Aggregators' ? opts?.aggregator || null : null;
+    // A saved bill that returns to Dine In gets its own room menu back.
+    const room = type === 'Dine In' && (!start.isUpdatingOrder || start.originalOrderType === 'Dine In')
+      ? start.selectedRoom
+      : null;
+
+    // No aggregator yet: there is no menu to price from until one is picked.
+    let menu: MenuItem[] | null = null;
+    const request = ++menuRequest;
+    if (type !== 'Aggregators' || aggregator) {
+      const profile = start.posProfile;
+      if (!profile?.branch) return refused('menu_failed');
+      set({ menuLoading: true, error: null });
+      try {
+        menu = aggregator
+          ? (await getAggregatorMenu(aggregator)).map(toAggregatorMenuItem)
+          : (await getRestaurantMenu(profile.name, room, type)).map(toRestaurantMenuItem);
+      } catch (error) {
+        console.error('Error loading menu items:', error);
+        if (request !== menuRequest) return refused('superseded');
+        set({ error: 'Failed to load menu items', menuLoading: false });
+        return refused('menu_failed');
+      }
+      if (request !== menuRequest) return refused('superseded');
+    }
+    set({ menuLoading: false });
+
+    const reprice = () => (menu
+      ? repriceLines(get().activeOrders, menu)
+      : { kept: get().activeOrders, removed: [] as OrderItem[] });
+    const shown = reprice().removed;
+
+    const apply = (): boolean => {
+      const state = get();
+      if (
+        request !== menuRequest
+        || state.orderId !== start.orderId
+        || state.selectedOrderType !== start.selectedOrderType
+      ) return false;
+      const { kept, removed } = reprice();
+      // A line added since the question was asked must not be dropped unseen.
+      if (removed.some(line => !shown.some(s => s.uniqueId === line.uniqueId))) return false;
+
+      set({
+        activeOrders: kept,
+        menuItems: menu ?? [],
+        selectedAggregator: aggregator ? { customer: aggregator } : null,
+      });
+
+      if (state.isUpdatingOrder) {
+        // Same rules as changeOrderTypeOnUpdate: the table stays in the store so
+        // switching back restores it, and the send omits it.
+        set({
+          selectedOrderType: type,
+          ...(state.selectedOrderType === 'Aggregators' && type !== 'Aggregators'
+            ? { selectedCustomer: resolveDefaultCustomer(type, state.posProfile) }
+            : {}),
+          ...(type === 'Dine In' && state.originalOrderType !== 'Dine In'
+            ? { selectedTable: null, selectedRoom: null }
+            : {}),
+        });
+        return true;
+      }
+
+      const leftDineIn = state.selectedOrderType === 'Dine In' && type !== 'Dine In';
+      set({
+        selectedOrderType: type,
+        ...(leftDineIn
+          ? { selectedTable: null, selectedRoom: null, tableOrder: null, orderId: null, lastModifiedTime: null }
+          : {}),
+        ...(state.customerSource === 'auto'
+          ? { selectedCustomer: resolveDefaultCustomer(type, state.posProfile) }
+          : {}),
+        carryCartToTable: type === 'Dine In' && !state.selectedTable && kept.length > 0,
+      });
+      return true;
+    };
+
+    if (shown.length > 0) return { applied: false, removed: shown, confirm: apply };
+    const applied = apply();
+    return { applied, removed: [], blocked: applied ? undefined : 'superseded', confirm: () => applied };
   },
 
   removeFromOrder: async (uniqueId: string) => {
@@ -636,6 +902,8 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       selectedOrderType: type,
       isUpdatingOrder: false,
       orderId: null,
+      savedInvoice: null,
+      carryCartToTable: false,
       searchQuery: '',
       ...(followDefault ? { selectedCustomer: resolveDefaultCustomer(type, posProfile) } : {}),
     });
@@ -778,9 +1046,10 @@ export const usePOSStore = create<POSStore>((set, get) => ({
   },
 
   getItemQuantityFromCart: (item: MenuItem): number => {
-    const uniqueId = generateUniqueId(item as OrderItem);
-    const cartItem = get().activeOrders.find(orderItem => orderItem.uniqueId === uniqueId);
-    return cartItem?.quantity || 0;
+    // All lines of the item, whatever their notes.
+    return get().activeOrders
+      .filter(orderItem => isSameItem(orderItem, item as OrderItem))
+      .reduce((sum, orderItem) => sum + orderItem.quantity, 0);
   },
 
   loadTableOrder: async (table: string) => {
@@ -788,22 +1057,26 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       set({ orderLoading: true, error: null });
       const response = await getTableOrder(table);
       const order = response.message;
+      // Lines carried over from another order type that still needed this table.
+      const carried = get().carryCartToTable ? get().activeOrders : [];
       if (order && order.name && order.items && order.items.length > 0) {
-        set({
-          tableOrder: response,
-          activeOrders: invoiceRowsToCartItems(order.items),
-          selectedCustomer: order.customer ? {
-            id: order.customer,
-            name: order.customer_name,
-            phone: order.mobile_number,
-          } : null,
-          customerSource: 'order',
-          isUpdatingOrder: true,
-          orderId: order.name,
-          noOfPax: order.no_of_pax || 1,
-          lastModifiedTime: order.modified || null,
-          orderComment: order.custom_comments || '',
-        });
+        get().loadSavedInvoice(order, { table, room: get().selectedRoom });
+        set({ tableOrder: response });
+        if (carried.length > 0) {
+          // The table already has an order: its lines stay and the carried ones are added.
+          const loaded = get().activeOrders;
+          const taken = new Set(loaded.flatMap(line => [line.uniqueId, line.reservationLineKey]));
+          set({
+            activeOrders: [
+              ...loaded,
+              ...carried.map(line => {
+                if (!taken.has(line.uniqueId) && !taken.has(line.reservationLineKey)) return line;
+                const uniqueId = `${generateUniqueId(line)}-${uuidv4().slice(0, 8)}`;
+                return { ...line, uniqueId, reservationLineKey: uniqueId };
+              }),
+            ],
+          });
+        }
       } else {
         const state = get();
         const orderCustomer = order && order.customer ? {
@@ -816,7 +1089,9 @@ export const usePOSStore = create<POSStore>((set, get) => ({
         // the customer before, so a previous table's pick never carries over).
         set({
           tableOrder: order ? response : null,
-          activeOrders: [],
+          activeOrders: carried,
+          savedInvoice: null,
+          carryCartToTable: false,
           ...(orderCustomer
             ? { selectedCustomer: orderCustomer, customerSource: 'order' as CustomerSource }
             : {
@@ -834,7 +1109,8 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       set({
         error: 'Failed to load table order',
         tableOrder: null,
-        activeOrders: [],
+        activeOrders: get().carryCartToTable ? get().activeOrders : [],
+        savedInvoice: null,
         selectedCustomer: null,
         customerSource: 'auto',
         isUpdatingOrder: false,
@@ -861,6 +1137,8 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       lastModifiedTime: null,
       orderComment: '',
       searchQuery: '',
+      savedInvoice: null,
+      carryCartToTable: false,
     });
   },
 
@@ -869,6 +1147,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       isUpdatingOrder: orderId !== null,
       orderId,
       originalOrderType: orderId !== null ? get().selectedOrderType : null,
+      ...(get().savedInvoice?.name !== orderId ? { savedInvoice: null } : {}),
     });
   },
 
@@ -893,6 +1172,8 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       noOfPax: 1,
       lastModifiedTime: null,
       searchQuery: '',
+      savedInvoice: null,
+      carryCartToTable: false,
     });
 
     fetchMenuItems();

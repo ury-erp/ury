@@ -111,9 +111,13 @@ const ProductDialog: React.FC<ProductDialogProps> = ({
 
   if (!selectedItem) return null;
 
+  // An add-on that is not on the active menu cannot be ordered.
+  const isOnMenu = (id: string) => menuItems.some((menuItem) => menuItem.item === id);
+  const orderableAddons = selectedAddons.filter((addon) => isOnMenu(addon.id));
+
   const basePrice = Number(selectedItem.price) || 0;
   const numericQuantity = quantity === '' ? 0 : parseFloat(quantity);
-  const addonsTotal = selectedAddons.reduce((sum, addon) => sum + addon.price, 0);
+  const addonsTotal = orderableAddons.reduce((sum, addon) => sum + addon.price, 0);
   const total = (basePrice + addonsTotal) * numericQuantity;
 
   const handleQuantityChange = (value: string) => {
@@ -137,25 +141,9 @@ const ProductDialog: React.FC<ProductDialogProps> = ({
       comment: comments || undefined,
     });
 
-    selectedAddons.forEach((addon) => {
-      const menuAddon = menuItems.find((item) => item.item === addon.id);
-      if (menuAddon) {
-        addToOrder({ ...menuAddon, quantity: numericQuantity, price: addon.price });
-      } else {
-        addToOrder({
-          id: addon.id,
-          name: addon.name,
-          price: addon.price,
-          quantity: numericQuantity,
-          image: null,
-          item: addon.id,
-          item_name: addon.name,
-          course: '',
-          description: '',
-          special_dish: 0,
-          tax_rate: 0,
-        } as OrderItem);
-      }
+    orderableAddons.forEach((addon) => {
+      const menuAddon = menuItems.find((item) => item.item === addon.id)!;
+      addToOrder({ ...menuAddon, quantity: numericQuantity, price: addon.price });
     });
 
     handleClose();
@@ -200,15 +188,15 @@ const ProductDialog: React.FC<ProductDialogProps> = ({
         const menuVariant = menuItems.find((m) => m.item === id);
         if (menuVariant) setSelectedItem(menuVariant);
       }}
-      addons={addonDetails.map((a) => ({
-        id: a.id,
-        name: a.name,
-        priceLabel: formatCurrency(a.price),
-      }))}
-      selectedAddonIds={selectedAddons.map((a) => a.id)}
+      addons={addonDetails.map((a) =>
+        isOnMenu(a.id)
+          ? { id: a.id, name: a.name, priceLabel: formatCurrency(a.price) }
+          : { id: a.id, name: `${a.name} (${t('product_dialog.addon_unavailable')})`, priceLabel: '—' }
+      )}
+      selectedAddonIds={orderableAddons.map((a) => a.id)}
       onToggleAddon={(id) => {
         const addon = addonDetails.find((a) => a.id === id);
-        if (!addon) return;
+        if (!addon || !isOnMenu(id)) return;
         setSelectedAddons((current) =>
           current.some((item) => item.id === id)
             ? current.filter((item) => item.id !== id)

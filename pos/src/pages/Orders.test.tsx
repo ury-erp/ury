@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { showToast } from "@ury/ui";
 import Orders from "./Orders";
-import { reprintKot } from "../lib/order-api";
+import { fetchInvoiceByName, reprintKot } from "../lib/order-api";
 
 // Mock UI components first
 vi.mock("@ury/ui", () => ({
@@ -69,6 +69,7 @@ const mockPosStore: {
   setSelectedTable: ReturnType<typeof vi.fn>;
   setSelectedCustomer: ReturnType<typeof vi.fn>;
   loadOrderItems: ReturnType<typeof vi.fn>;
+  loadSavedInvoice: ReturnType<typeof vi.fn>;
 } = {
   posProfile: { name: "POS-001" },
   resetOrderState: vi.fn(),
@@ -77,6 +78,7 @@ const mockPosStore: {
   setSelectedTable: vi.fn(),
   setSelectedCustomer: vi.fn(),
   loadOrderItems: vi.fn(),
+  loadSavedInvoice: vi.fn(),
 };
 
 vi.mock("../store/pos-store", () => ({
@@ -93,6 +95,8 @@ vi.mock("react-router-dom", () => ({
 vi.mock("@ury/core", () => ({
   formatCurrency: (amount: number) => `Rs. ${amount}`,
   normalizeFrappeTime: (time: any) => time || "2026-11-03 12:00:00",
+  canTableTransfer: vi.fn(() => false),
+  canCaptainTransfer: vi.fn(() => false),
   call: {
     get: vi.fn().mockResolvedValue({ message: { has_permission: true } }),
   },
@@ -103,6 +107,7 @@ vi.mock("../lib/order-api", () => ({
   splitBill: vi.fn().mockResolvedValue(undefined),
   cancelOrder: vi.fn().mockResolvedValue(undefined),
   reprintKot: vi.fn().mockResolvedValue(undefined),
+  fetchInvoiceByName: vi.fn(),
 }));
 
 // Mock invoice API
@@ -358,20 +363,16 @@ describe("Orders Page", () => {
         rounded_total: 45,
       } as any;
 
-      const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({
-          message: {
-            name: "ACC-PSINV-0002",
-            order_type: "Dine In",
-            customer: "CUST-1",
-            customer_name: "Walk-in",
-            mobile_number: "",
-            restaurant_table: null,
-            items: rows,
-          },
-        }),
-      } as unknown as Response);
+      const doc = {
+        name: "ACC-PSINV-0002",
+        order_type: "Dine In",
+        customer: "CUST-1",
+        customer_name: "Walk-in",
+        mobile_number: "",
+        restaurant_table: null,
+        items: rows,
+      };
+      vi.mocked(fetchInvoiceByName).mockResolvedValueOnce(doc as any);
 
       try {
         render(<Orders />);
@@ -380,12 +381,9 @@ describe("Orders Page", () => {
         await waitFor(() => {
           expect(navigateMock).toHaveBeenCalledWith("/register");
         });
-        expect(mockPosStore.loadOrderItems).toHaveBeenCalledWith(rows);
-        expect(fetchSpy).toHaveBeenCalledWith(
-          expect.stringContaining("name=ACC-PSINV-0002")
-        );
+        expect(fetchInvoiceByName).toHaveBeenCalledWith("ACC-PSINV-0002");
+        expect(mockPosStore.loadSavedInvoice).toHaveBeenCalledWith(doc);
       } finally {
-        fetchSpy.mockRestore();
         mockRootStoreState.selectedOrder = null;
       }
     });
