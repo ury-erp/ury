@@ -92,6 +92,7 @@ class TestMergeBillsSEC07(unittest.TestCase):
             
         mock_rollback.assert_called_once()
 
+    @patch("ury.ury_pos.api.require_own_branch", lambda doc: None)
     @patch("ury.ury_pos.api.frappe.get_doc")
     @patch("ury.ury_pos.api.frappe.has_permission")
     @patch("ury.ury_pos.api.frappe.db.rollback")
@@ -118,6 +119,7 @@ class TestMergeBillsSEC07(unittest.TestCase):
         mock_throw.assert_called_once_with("Cannot merge bills from different branches.", frappe.PermissionError)
         mock_rollback.assert_called_once()
 
+    @patch("ury.ury_pos.api.require_own_branch", lambda doc: None)
     @patch("ury.ury_pos.api.frappe.get_doc")
     @patch("ury.ury_pos.api.frappe.has_permission")
     @patch("ury.ury_pos.api.frappe.db.set_value")

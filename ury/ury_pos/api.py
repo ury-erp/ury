@@ -99,6 +99,22 @@ def getBranch():
 
     return branch_name
 
+
+def require_own_branch(doc):
+    """Refuse a document of another branch.
+
+    Administrator and System Managers without a branch may act on any branch.
+    """
+    try:
+        user_branch = getBranch()
+    except frappe.ValidationError:
+        if frappe.session.user != "Administrator" and "System Manager" not in frappe.get_roles():
+            raise
+        return
+    if doc.branch and doc.branch != user_branch:
+        frappe.throw(_("This bill belongs to another branch."), frappe.PermissionError)
+
+
 @frappe.whitelist()
 def getBranchRoom():
     user = frappe.session.user
@@ -1987,6 +2003,8 @@ def merge_bills(primary_invoice, secondary_invoice):
                 "You do not have permission to merge the selected bill.",
                 frappe.PermissionError,
             )
+
+        require_own_branch(primary_doc)
 
           # Prevent cross-branch merging
         if primary_doc.branch != secondary_doc.branch:

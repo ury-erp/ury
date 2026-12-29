@@ -13,7 +13,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt, get_datetime
 from erpnext.controllers.queries import item_query
-from ury.ury_pos.api import getBranch, getBranchRoom, getRoom, posOpening
+from ury.ury_pos.api import getBranch, getBranchRoom, getRoom, posOpening, require_own_branch
 from ury.ury.utils.branch_settings import (
 	get_branch_menu,
 	get_branch_order_type_menu,
@@ -3507,6 +3507,7 @@ def _submit_and_release_tables(invoice):
 @frappe.whitelist()
 def submit_order_invoice(invoice):
     doc = frappe.get_doc("POS Invoice", invoice)
+    require_own_branch(doc)
     if doc.docstatus == 1:
         return {"name": doc.name, "status": "Submitted"}
 
