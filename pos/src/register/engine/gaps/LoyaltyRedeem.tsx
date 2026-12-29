@@ -1,0 +1,89 @@
+import { useEffect, useState } from 'react';
+import { formatCurrency } from '@ury/core';
+import { Button, Input } from '@ury/ui';
+import { t } from '../../../i18n';
+import { getLoyaltyInfo, type LoyaltyInfo } from '../../../lib/register-api';
+import { usePOSStore } from '../../../store/pos-store';
+
+export interface Redemption {
+  points: number;
+  amount: number;
+}
+
+export interface LoyaltyRedeemProps {
+  customer: string;
+  /** The bill total before redemption. */
+  total: number;
+  merged?: boolean;
+  disabled?: boolean;
+  onChange: (redemption: Redemption) => void;
+}
+
+/** Shown only for a customer with a loyalty programme and points this bill can take. */
+export function LoyaltyRedeem({ customer, total, merged, disabled, onChange }: LoyaltyRedeemProps) {
+  const company = usePOSStore().posProfile?.company;
+  const [info, setInfo] = useState<LoyaltyInfo | null>(null);
+  const [value, setValue] = useState('');
+
+  useEffect(() => {
+    if (merged || !company || !customer || !(total > 0)) return;
+    let stale = false;
+    getLoyaltyInfo(customer, company, total)
+      .then(answer => !stale && setInfo(answer))
+      .catch(error => {
+        console.error('Failed to fetch loyalty points:', error);
+        if (!stale) setInfo(null);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [customer, company, total, merged]);
+
+  const factor = info?.conversion_factor || 0;
+  // The answer can be for an earlier total: never redeem more than the bill.
+  const max = !merged && info?.loyalty_program && info.points > 0 && factor > 0
+    ? Math.min(info.max_redeemable_points, Math.floor(total / factor + 1e-9))
+    : 0;
+  const points = Math.min(Math.max(0, Math.floor(Number(value) || 0)), max);
+  const amount = Math.round(points * factor * 100) / 100;
+
+  useEffect(() => {
+    onChange({ points, amount });
+    // Only a new redemption is reported.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [points, amount]);
+
+  if (max <= 0) return null;
+
+  return (
+    <div className="space-y-1" data-testid="loyalty">
+      <div className="flex items-center gap-2">
+        <Input
+          type="number"
+          min="0"
+          max={max}
+          step="1"
+          size="sm"
+          className="flex-1"
+          aria-label={t('register_extras.loyalty_points')}
+          placeholder={t('register_extras.loyalty_points')}
+          value={value}
+          disabled={disabled}
+          onChange={event => setValue(event.target.value)}
+        />
+        <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => setValue(String(max))}>
+          {t('register_extras.loyalty_use_max')}
+        </Button>
+      </div>
+      <p className="text-xs text-gray-500">
+        {t('register_extras.loyalty_balance', { points: info!.points, max })}
+      </p>
+      {points > 0 && (
+        <div className="flex justify-between text-sm text-green-600">
+          <span>{t('register_extras.loyalty_redeemed', { points })}</span>
+          <span>-{formatCurrency(amount)}</span>
+        </div>
+      )}
+    </div>
+  );
+}
