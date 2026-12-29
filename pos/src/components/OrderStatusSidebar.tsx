@@ -7,6 +7,8 @@ import { t } from '../i18n';
 
 interface OrderStatusSidebarProps {
   disabled?: boolean;
+  /** Cashiers' queue of every open bill, listed first. */
+  showOutstanding?: boolean;
   selectedStatus: OrderStatusType;
   setSelectedStatus: (status: OrderStatusType) => void;
   getStatusCount?: (status: OrderStatusType) => number;
@@ -16,11 +18,15 @@ const OrderStatusSidebar = ({
   disabled,
   selectedStatus,
   setSelectedStatus,
+  showOutstanding,
 }: OrderStatusSidebarProps) => {
   const { posProfile } = usePOSStore();
   
   // Get the appropriate status types based on POS profile settings
-  const statusTypes = getOrderStatusTypes(posProfile?.view_all_status, posProfile?.paid_limit);
+  const statusTypes = [
+    ...(showOutstanding ? [{ value: 'Outstanding' }] : []),
+    ...getOrderStatusTypes(posProfile?.view_all_status, posProfile?.paid_limit),
+  ];
 
   return (
     <div className={cn(

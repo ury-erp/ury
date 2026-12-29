@@ -6,6 +6,7 @@ import type { Filter } from 'frappe-js-sdk/lib/db/types';
 export interface POSInvoice {
   name: string;
   invoice_printed: number;
+  custom_bill_changed_after_print?: number;
   custom_printing_time?: string | null;
   grand_total: number;
   restaurant_table: string | null;
@@ -31,6 +32,11 @@ export interface POSInvoice {
   custom_merged_total?: number | null;
   discount_amount?: number;
   additional_discount_percentage?: number;
+  custom_delivery_rider?: string | null;
+  /** The next three come with Outstanding rows only. */
+  creation?: string;
+  age_minutes?: number;
+  items_preview?: Array<{ item_name: string; qty: number }>;
 }
 
 export interface SplitGroupInvoice extends POSInvoice {
@@ -70,7 +76,7 @@ interface GetPOSInvoicesResponse {
 }
 
 interface GetPOSInvoicesParams {
-  status: POSInvoice['status'];
+  status: OrderStatusType;
   limit?: number;
   limit_start?: number;
   paid_limit?: number;
@@ -187,6 +193,7 @@ export function mapSplitGroupInvoiceToPOSInvoice(inv: SplitGroupInvoice): POSInv
   return {
     name: inv.name,
     invoice_printed: inv.invoice_printed,
+    custom_bill_changed_after_print: inv.custom_bill_changed_after_print,
     custom_printing_time: inv.custom_printing_time ?? null,
     grand_total: inv.grand_total,
     restaurant_table: inv.restaurant_table,
@@ -296,23 +303,49 @@ export interface MergeBillsResponse {
   name?: string;
 }
 
-// export function getCombinedOrderTotals(order: Pick<POSInvoice, 'grand_total' | 'rounded_total' | 'custom_merged_total'>) {
-//   const mergedTotal = order.custom_merged_total ?? 0;
-//   return {
-//     grandTotal: order.grand_total + mergedTotal,
-//     roundedTotal: order.rounded_total + mergedTotal,
-//   };
-// }
+/** `rounded_total` is 0 when the profile disables rounding; `grand_total` then stands. */
 export function getCombinedOrderTotals(
-  order: Pick<POSInvoice, 'rounded_total' | 'custom_merged_total'>
+  order: Pick<POSInvoice, 'rounded_total' | 'custom_merged_total'> & { grand_total?: number }
 ) {
-  const roundedTotal =
-    (order.rounded_total ?? 0) + Math.round(order.custom_merged_total ?? 0);
+  const own = order.rounded_total || order.grand_total || 0;
+  const merged = order.custom_merged_total ?? 0;
+  const roundedTotal = order.rounded_total
+    ? own + Math.round(merged)
+    : Math.round((own + merged) * 100) / 100;
 
   return {
     grandTotal: roundedTotal,
     roundedTotal,
   };
+}
+
+/** Open bills on a table, including a merged group it belongs to. */
+export async function getOpenBillsForTable(table: string): Promise<POSInvoice[]> {
+  const rows = await db.getDocList(DOCTYPES.POS_INVOICE, {
+    fields: [
+      ...MERGE_CANDIDATE_FIELDS,
+      'net_total', 'total_taxes_and_charges', 'cashier', 'waiter',
+      'custom_bill_changed_after_print', 'custom_split_group', 'custom_split_from',
+      'custom_merged_pos_invoice', 'custom_merged_total', 'custom_delivery_rider',
+      'discount_amount', 'additional_discount_percentage',
+    ],
+    filters: [
+      ['branch', '=', getBranchFromSession()],
+      ['docstatus', '=', 0],
+      ['status', '=', 'Draft'],
+    ],
+    orFilters: [
+      ['restaurant_table', '=', table],
+      ['custom_merged_tables', 'like', `%${table}%`],
+    ],
+    limit: 50,
+  } as unknown as Parameters<typeof db.getDocList>[1]);
+
+  // `like` also matches T10 for T1.
+  return (rows as unknown as POSInvoice[]).filter(
+    (row) => row.restaurant_table === table
+      || (row.custom_merged_tables ?? '').split(',').some((name) => name.trim() === table)
+  );
 }
 
 export function isMergedBill(order: Pick<POSInvoice, 'custom_merged_pos_invoice'>) {
