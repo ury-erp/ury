@@ -1,0 +1,280 @@
+import { useEffect, useRef, useState } from 'react';
+import { formatCurrency } from '@ury/core';
+import { Button, Input } from '@ury/ui';
+import { DEFAULT_PAYMENT_MODE } from '../../../data/order-types';
+import { t } from '../../../i18n';
+import { isCartDirty, usePOSStore } from '../../../store/pos-store';
+import { newBill } from '../../engine/useBill';
+import { LoyaltyRedeem } from '../../engine/gaps/LoyaltyRedeem';
+import { payTargetFromSaved, quickCashAmounts, usePayment, type PaymentTarget } from '../../engine/usePayment';
+import { useRegisterActions } from '../../engine/components/RegisterActions';
+
+/** A key tapped before the order was sent; applied once the saved bill is on screen. */
+interface Intent {
+  mode: string;
+  /** Omitted: the whole amount due. */
+  amount?: number;
+}
+
+export interface PaymentStripProps {
+  /** Shown before the order is saved; the saved bill's own total is used after. */
+  amount: number;
+  beforeTax: boolean;
+  /** Change from the last payment, shown until the next bill starts. */
+  change: number;
+  /** Raised when Pay is pressed above, to move focus to the strip's pay key. */
+  focusToken: number;
+  onStart: () => void;
+  onPaid: (change: number) => void;
+}
+
+const STRIP = 'flex max-h-44 shrink-0 flex-wrap items-center gap-3 overflow-y-auto border-t-2 border-gray-900 bg-white px-2 py-1';
+
+const cashModeOf = (modes: string[]) => (modes.includes(DEFAULT_PAYMENT_MODE) ? DEFAULT_PAYMENT_MODE : modes[0]);
+
+function Due({ amount, note }: { amount: number; note?: string }) {
+  return (
+    <div className="min-w-32">
+      <p className="text-xs font-medium text-gray-600">{note ?? t('payment.amount_due')}</p>
+      <p className="text-2xl font-bold tabular-nums" data-testid="classic-due">{formatCurrency(amount)}</p>
+    </div>
+  );
+}
+
+function LivePayment({ target, focusToken, intent, onStart, onPaid }: Pick<PaymentStripProps, 'focusToken' | 'onStart' | 'onPaid'> & {
+  target: PaymentTarget;
+  intent: { current: Intent | null };
+}) {
+  const [loyalty, setLoyalty] = useState({ points: 0, amount: 0 });
+  const payment = usePayment(target, {
+    ...(loyalty.points ? { loyaltyPoints: loyalty.points, loyaltyAmount: loyalty.amount } : {}),
+    onPaid: ({ change }) => {
+      // The paid bill leaves the till; the next one starts empty.
+      newBill({ discard: true });
+      onPaid(change);
+    },
+  });
+  const payKey = useRef<HTMLButtonElement>(null);
+  const modes: string[] = payment.paymentModes;
+  const cash = cashModeOf(modes);
+  const otherTotal = payment.payments
+    .filter(entry => entry.mode_of_payment !== cash)
+    .reduce((sum, entry) => sum + entry.amount, 0);
+  const cashKeys = quickCashAmounts(Math.max(0, Math.round((payment.amountDue - otherTotal) * 100) / 100));
+
+  useEffect(() => {
+    onStart();
+    const wanted = intent.current;
+    intent.current = null;
+    if (!wanted) return;
+    if (wanted.amount === undefined) payment.payWith(wanted.mode);
+    else payment.setPaymentInput(wanted.mode, String(wanted.amount));
+    payKey.current?.focus();
+    // Once, for the bill this strip was opened for.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (focusToken) payKey.current?.focus();
+  }, [focusToken]);
+
+  return (
+    <section aria-label={t('pos_mode.classic.payment')} className={STRIP}>
+      <Due amount={payment.amountDue} />
+
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className="flex flex-wrap gap-2">
+          {modes.map(mode => (
+            <div key={mode} className="flex items-center gap-1">
+              <Button variant="outline" className="h-11" disabled={payment.isProcessing} onClick={() => payment.payWith(mode)}>
+                {mode}
+              </Button>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                className="h-11 w-24"
+                aria-label={mode}
+                placeholder={t('payment.amount_placeholder')}
+                value={payment.paymentInputs[mode] || ''}
+                disabled={payment.isProcessing}
+                onChange={event => payment.setPaymentInput(mode, event.target.value)}
+                onFocus={() => payment.focusPaymentInput(mode)}
+              />
+            </div>
+          ))}
+        </div>
+        {cash && cashKeys.length > 0 && (
+          <div className="flex flex-wrap gap-2" role="group" aria-label={t('payment.quick_cash')}>
+            {cashKeys.map((amount, index) => (
+              <Button
+                key={amount}
+                variant="secondary"
+                className="h-11 min-w-20 font-bold tabular-nums"
+                disabled={payment.isProcessing}
+                onClick={() => payment.setPaymentInput(cash, String(amount))}
+              >
+                {index === 0 ? t('payment.exact') : formatCurrency(amount)}
+              </Button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <LoyaltyRedeem
+        customer={target.customer}
+        total={payment.total}
+        merged={Boolean(target.mergedInvoice)}
+        disabled={payment.isProcessing}
+        onChange={setLoyalty}
+      />
+
+      {payment.discountEnabled && (
+        <div className="flex flex-col gap-1">
+          <div className="flex gap-1">
+            {(['percentage', 'amount'] as const).map(type => (
+              <Button
+                key={type}
+                variant={payment.discountType === type ? 'default' : 'outline'}
+                className="h-11 min-w-11"
+                aria-pressed={payment.discountType === type}
+                aria-label={t(`payment.discount_type_${type}`)}
+                disabled={payment.discountLocked || payment.isProcessing}
+                onClick={() => payment.setDiscountType(type)}
+              >
+                {type === 'percentage'
+                  ? t('payment.discount_type_percentage')
+                  : payment.currencySymbol || t('payment.discount_type_amount')}
+              </Button>
+            ))}
+            <Input
+              type="number"
+              className="h-11 w-20"
+              aria-label={t('payment.discount')}
+              placeholder={t('payment.discount')}
+              value={payment.discountValue}
+              disabled={payment.discountLocked || payment.isProcessing}
+              onChange={event => payment.setDiscountValue(event.target.value)}
+            />
+            <Button
+              variant="outline"
+              className="h-11"
+              disabled={payment.discountLocked || payment.isProcessing || payment.isPreviewing}
+              onClick={payment.applyDiscount}
+            >
+              {t('common.apply')}
+            </Button>
+          </div>
+          {payment.discountLocked && <p className="text-xs text-gray-600">{t('payment.merged_no_discount')}</p>}
+          {payment.appliedDiscount > 0 && (
+            <p className="text-sm text-green-700">
+              {t('payment.discount')} -{formatCurrency(payment.appliedDiscount)}
+            </p>
+          )}
+        </div>
+      )}
+
+      <div className="ms-auto flex flex-col items-end gap-1">
+        {payment.isShort && (
+          <p role="status" className="text-sm font-medium text-amber-800">
+            {t('payment.short_by', { amount: formatCurrency(payment.shortfall) })}
+          </p>
+        )}
+        {payment.change > 0 && (
+          <p role="status" className="text-lg font-bold text-gray-900">
+            {t('payment.change_due', { amount: formatCurrency(payment.change) })}
+          </p>
+        )}
+        {(payment.error || payment.blockedReason) && (
+          <p role="alert" className="max-w-xs text-sm text-red-700">{payment.error || payment.blockedReason}</p>
+        )}
+        {payment.canTogglePrint && (
+          <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
+            <input
+              type="checkbox"
+              className="h-5 w-5"
+              checked={payment.printInvoice}
+              onChange={event => payment.setPrintInvoice(event.target.checked)}
+            />
+            {t('payment.print_invoice')}
+          </label>
+        )}
+        <Button
+          ref={payKey}
+          className="h-14 min-w-48 text-lg font-bold"
+          data-testid="classic-pay"
+          disabled={!payment.canPay}
+          onClick={() => void payment.pay()}
+        >
+          {payment.isProcessing
+            ? t('payment.processing')
+            : payment.isPreviewing
+              ? t('common.loading')
+              : t(payment.needsPrint ? 'payment.print_and_pay' : 'payment.pay')}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+/** Before the order is saved: the same keys, each of which sends first. */
+function ReadyKeys({ amount, beforeTax, change, intent }: Pick<PaymentStripProps, 'amount' | 'beforeTax' | 'change'> & {
+  intent: { current: Intent | null };
+}) {
+  const actions = useRegisterActions({ onPay: () => {} });
+  const modes: string[] = usePOSStore(s => s.paymentModes);
+  const cash = cashModeOf(modes);
+
+  const start = async (wanted: Intent) => {
+    intent.current = wanted;
+    if (!(await actions.pay())) intent.current = null;
+  };
+
+  return (
+    <section aria-label={t('pos_mode.classic.payment')} className={STRIP}>
+      <Due amount={amount} note={beforeTax && amount > 0 ? t('register.before_tax') : undefined} />
+      <div className="flex flex-wrap gap-2">
+        {modes.map(mode => (
+          <Button key={mode} variant="outline" className="h-11" disabled={!actions.canPay} onClick={() => void start({ mode })}>
+            {mode}
+          </Button>
+        ))}
+      </div>
+      {cash && (
+        <div className="flex flex-wrap gap-2" role="group" aria-label={t('payment.quick_cash')}>
+          {quickCashAmounts(amount).map((value, index) => (
+            <Button
+              key={value}
+              variant="secondary"
+              className="h-11 min-w-20 font-bold tabular-nums"
+              disabled={!actions.canPay}
+              onClick={() => void start(index === 0 ? { mode: cash } : { mode: cash, amount: value })}
+            >
+              {index === 0 ? t('payment.exact') : formatCurrency(value)}
+            </Button>
+          ))}
+        </div>
+      )}
+      <p role="status" className="ms-auto text-sm text-gray-600">
+        {actions.payBlockedReason ?? (actions.canPay ? t('pos_mode.classic.send_hint') : t('errors.empty_order'))}
+      </p>
+      {change > 0 && (
+        <p role="status" data-testid="classic-change" className="text-2xl font-bold">
+          {t('payment.change_due', { amount: formatCurrency(change) })}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/** Always on screen. Pays the saved bill; before that, its keys send the order first. */
+export function PaymentStrip({ amount, beforeTax, change, ...props }: PaymentStripProps) {
+  const store = usePOSStore();
+  const intent = useRef<Intent | null>(null);
+  const saved = store.savedInvoice;
+
+  if (!saved || saved.docstatus !== 0 || isCartDirty(store)) {
+    return <ReadyKeys amount={amount} beforeTax={beforeTax} change={change} intent={intent} />;
+  }
+  return <LivePayment key={saved.name} target={payTargetFromSaved(saved, saved.table)} intent={intent} {...props} />;
+}
