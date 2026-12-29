@@ -569,7 +569,7 @@ export default function KeyboardMode() {
             </div>
             {/* Hidden, not unmounted: it owns its dialogs. The pay panel has the only pay button. */}
             <div hidden={Boolean(paying)}>
-              <RegisterActions {...actionOptions} showChange={false} className="[&>div]:flex-wrap" />
+              <RegisterActions {...actionOptions} showChange={false} />
             </div>
             {paying && (
               <Button variant="outline" className="h-11 w-full" disabled={processing} onClick={closePay}>

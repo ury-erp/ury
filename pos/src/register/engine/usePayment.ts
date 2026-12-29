@@ -178,7 +178,6 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
   ) === 1;
   const shortBlocked = isShort && !allowPartial;
   // Change can only be handed back from cash, so nothing else may exceed the amount due.
-  const cashMode = modeIds.includes(DEFAULT_PAYMENT_MODE) ? DEFAULT_PAYMENT_MODE : modeIds[0];
   // Only a mode really named Cash is known to be cash; without one nothing is refused as over-tendered.
   const nonCashTotal = modeIds.includes(DEFAULT_PAYMENT_MODE)
     ? payments.reduce((sum, p) => (p.mode_of_payment === DEFAULT_PAYMENT_MODE ? sum : sum + p.amount), 0)

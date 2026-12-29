@@ -156,6 +156,10 @@ UI renders
 ```
 
 **Key flows:**
+`/register` picks its layout from the POS mode. `Standard` uses the flow below. Tiles, Classic, Keyboard and
+Floor live in `src/register/modes/` and share `src/register/engine/`: see `docs/pos-modes.md` before changing
+either. A mode must not import `lib/*-api` or call the server itself (`modes/no-direct-api.test.ts`).
+
 1. **Boot:** `main.tsx` → `initI18n()` → `App.tsx` → `AuthGuard` checks session → `POSOpeningProvider` checks POS opening entry → store hydrates menu + profile.
 2. **Add to cart:** click `MenuCard` → `usePOSStore().addToOrder()` → re-render `OrderPanel`.
 3. **Submit order:** `OrderPanel.handleSubmit` → validate → `syncOrder()` → Frappe API → `resetOrderState()`.

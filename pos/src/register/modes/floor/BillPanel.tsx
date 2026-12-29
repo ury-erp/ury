@@ -142,7 +142,7 @@ export function BillPanel({ menu, onClose, onAddItems, onTableActions, notice }:
         </div>
         {/* Hidden, not unmounted: it owns its dialogs. The pay panel has the only pay button. */}
         <div hidden={Boolean(paying)}>
-          <RegisterActions keepOpenOnSend onPay={target => setPayName(target.invoice)} className="[&>div]:flex-wrap" />
+          <RegisterActions keepOpenOnSend onPay={target => setPayName(target.invoice)} />
         </div>
         {paying && (
           <Button variant="outline" className="h-11" disabled={store.isPaying} onClick={closePay}>

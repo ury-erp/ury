@@ -39,7 +39,7 @@ export function RegisterActions({ className, showChange = true, ...options }: Re
           {t('register_extras.last_change', { amount: formatCurrency(lastPayment.change) })}
         </p>
       )}
-      <div className="flex gap-2">
+      <div className="flex flex-wrap gap-2">
         <Button variant="outline" className="h-11 gap-2" disabled={actions.isPaying} onClick={actions.newOrder}>
           <FilePlus className="h-4 w-4" />
           {t('cart.new_order')}
