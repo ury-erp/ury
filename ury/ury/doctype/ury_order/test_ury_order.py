@@ -706,8 +706,11 @@ class TestURYOrder(FrappeTestCase):
             _branch_settings(custom_active_menu="Menu A") if doctype == "Branch" else "Menu A"
         )
 
-        with patch("ury.ury.doctype.ury_order.ury_order.frappe.db.sql"):
-            with self.assertRaises(frappe.ValidationError):
+        # The menu check has its own tests; this one is about the reservation.
+        with patch("ury.ury.doctype.ury_order.ury_order.frappe.db.sql"), patch(
+            "ury.ury.doctype.ury_order.ury_order._validate_sync_items_against_menu"
+        ):
+            with self.assertRaisesRegex(frappe.ValidationError, "insufficient stock"):
                 sync_order(
                     items='[{"item": "ITEM-1", "qty": 3}]',
                     cashier="fake_cashier",
