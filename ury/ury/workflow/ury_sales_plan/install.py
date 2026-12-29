@@ -28,6 +28,7 @@ REQUIRED_WORKFLOW_STATES = [
 	"Submitted for Approval",
 	"Locked for Production",
 	"Superseded/Cancelled",
+	"Submitted",  # URY Wastage workflow
 ]
 
 REQUIRED_WORKFLOW_ACTIONS = [
@@ -35,6 +36,7 @@ REQUIRED_WORKFLOW_ACTIONS = [
 	"Submit for Approval",
 	"Lock for Production",
 	"Supersede/Cancel",
+	"Submit",  # URY Wastage workflow
 ]
 
 

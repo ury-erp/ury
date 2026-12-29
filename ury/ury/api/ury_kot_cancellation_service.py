@@ -705,7 +705,7 @@ def resolve_cancellation_disposition(kot, item_row_name, disposition, qty, actor
 			"Draft URY Wastage {0} created (status=Draft, does not "
 			"reduce any entitlement until separately approved via "
 			"ury_wastage.approve_wastage, per that module's own documented "
-			"Draft-vs-Authorized semantics)."
+			"Draft-vs-Submitted semantics)."
 		).format(wastage_doc.name)
 
 	result["kot_closed"] = _close_cancel_kot_if_resolved(kot_doc)

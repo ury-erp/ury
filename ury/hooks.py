@@ -856,7 +856,7 @@ fixtures = [
         "or_filters": [["role_name", "like", "URY %"], ["role_name", "in", ["Self Ordering Manager"]]],
     },
     {"doctype": "Client Script", "filters": [["name", "in", ["Fetch Merged POS Invoice Details"]]]},
-    {"doctype": "Workflow", "filters": [["name", "in", ["URY Sales Plan"]]]},
+    {"doctype": "Workflow", "filters": [["name", "in", ["URY Sales Plan", "URY Wastage"]]]},
     # "Return to Draft" is a new Workflow Action introduced for "URY Sales
     # Plan" alongside its wider Supersede/Cancel reach -- unlike Desk's own
     # Workflow-editor UI (whose client JS auto-creates a matching

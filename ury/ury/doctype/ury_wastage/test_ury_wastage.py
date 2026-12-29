@@ -16,7 +16,7 @@ Flow B — End-of-Day (Desk) entry
     * validate() tags wastage_source="Physical Audit" when not set.
     * before_submit() reads custom_wastage_time from POS Profile and sets
       self.posting_date / self.posting_time (NOT the buggy self.date / self.time).
-    * on_submit() sets status="Authorized" via db_set for Draft docs.
+    * on_submit() sets status="Submitted" via db_set for Draft docs.
     * create_stock_entry() passes posting_date / posting_time correctly.
     * total_cost and total_price are computed and stored on the document.
 
@@ -152,6 +152,8 @@ def _make_controller(**overrides):
 	doc.submit = MagicMock(side_effect=lambda: setattr(doc, "docstatus", 1) or doc)
 	doc.insert = MagicMock()
 	doc.flags = frappe._dict()
+	doc.require_approver = MagicMock()
+	doc.get_doc_before_save = lambda: frappe._dict(status="Approved")
 	return doc
 
 
@@ -305,9 +307,9 @@ class TestMosaicFlow(unittest.TestCase):
 			 patch(f"{API_MODULE}.frappe.utils.now", return_value="2026-10-23 10:00:00"):
 			result = approve_wastage("WSTG-M1", actor="mgr@example.com")
 
-		self.assertEqual(result.status, "Authorized")
-		draft.submit.assert_called_once()
-		self.assertEqual(result.docstatus, 1)
+		self.assertEqual(result.status, "Approved")
+		draft.save.assert_called_once()
+		draft.submit.assert_not_called()
 
 	def test_approve_wastage_mosaic_computes_valuation_from_item_rate(self):
 		"""When issue_authorization is None, valuation = qty * item.rate."""
@@ -376,7 +378,7 @@ class TestMosaicFlow(unittest.TestCase):
 		from ury.ury.api.ury_wastage import approve_wastage
 
 		doc = frappe._dict({
-			"name": "WSTG-M4", "status": "Authorized",
+			"name": "WSTG-M4", "status": "Submitted",
 			"issue_authorization": None, "items": [], "audit_log": None,
 		})
 		doc.get = lambda k, d=None: dict(doc).get(k, d)
@@ -493,7 +495,7 @@ class TestEndOfDayFlow(unittest.TestCase):
 	# -- on_submit(): status + stock entry ---------------------------------
 
 	def test_on_submit_db_sets_status_authorized_for_draft(self):
-		"""on_submit() must db_set status='Authorized' when current status is Draft."""
+		"""on_submit() must db_set status='Submitted' when current status is Draft."""
 		from ury.ury.doctype.ury_wastage.ury_wastage import URYWastage
 		doc = _make_controller(status="Draft", wastage_source="Physical Audit")
 		mock_se = MagicMock()
@@ -506,12 +508,12 @@ class TestEndOfDayFlow(unittest.TestCase):
 			 patch.object(URYWastage, "create_stock_entry", return_value=mock_se):
 			doc.on_submit()
 
-		doc.db_set.assert_any_call("status", "Authorized")
+		doc.db_set.assert_any_call("status", "Submitted")
 
 	def test_on_submit_skips_authorize_when_already_authorized(self):
-		"""on_submit() must NOT db_set status if status is already Authorized."""
+		"""on_submit() must NOT db_set status if status is already Submitted."""
 		from ury.ury.doctype.ury_wastage.ury_wastage import URYWastage
-		doc = _make_controller(status="Authorized")
+		doc = _make_controller(status="Submitted")
 		mock_se = MagicMock()
 		mock_se.name = "MAT-WSTG-00002"
 
@@ -523,8 +525,8 @@ class TestEndOfDayFlow(unittest.TestCase):
 			doc.on_submit()
 
 		for c in doc.db_set.call_args_list:
-			if c[0][0] == "status" and c[0][1] == "Authorized":
-				self.fail("on_submit must not db_set status='Authorized' when already set")
+			if c[0][0] == "status" and c[0][1] == "Submitted":
+				self.fail("on_submit must not db_set status='Submitted' when already set")
 
 	def test_stock_entry_receives_posting_date_not_ghost_date(self):
 		"""create_stock_entry() must forward posting_date/posting_time to the
@@ -662,12 +664,55 @@ class TestEndOfDayFlow(unittest.TestCase):
 			 patch(f"{API_MODULE}.frappe.utils.now", return_value="2026-10-23 10:00:00"):
 			result = approve_wastage("WSTG-E1", actor="mgr@example.com")
 
-		self.assertEqual(result.status, "Authorized")
+		self.assertEqual(result.status, "Approved")
 
 
 # ---------------------------------------------------------------------------
 # Cross-flow role guards
 # ---------------------------------------------------------------------------
+
+class TestApproverOnDesk(unittest.TestCase):
+	"""Submitting or rejecting a record needs an approver role, however it is done."""
+
+	def _require_approver(self, roles, approved_by=None):
+		from ury.ury.doctype.ury_wastage.ury_wastage import URYWastage
+
+		doc = frappe._dict(approved_by=approved_by, approved_on=None)
+		with patch("frappe.session", frappe._dict(user="someone@example.com")), \
+			 patch(f"{API_MODULE}._actor_roles", return_value=set(roles)), \
+			 patch(f"{CONTROLLER_MODULE}.now_datetime", return_value="2026-12-29 10:00:00"):
+			URYWastage.require_approver(doc)
+		return doc
+
+	def test_production_manager_is_refused(self):
+		with self.assertRaises(frappe.PermissionError):
+			self._require_approver({"Production Manager", "Stock User"})
+
+	def test_approver_is_recorded(self):
+		doc = self._require_approver({"URY Manager"})
+		self.assertEqual(doc.approved_by, "someone@example.com")
+		self.assertEqual(doc.approved_on, "2026-12-29 10:00:00")
+
+	def test_recorded_approver_is_kept(self):
+		doc = self._require_approver({"URY Manager"}, approved_by="first@example.com")
+		self.assertEqual(doc.approved_by, "first@example.com")
+
+
+class TestSubmitNeedsApproval(unittest.TestCase):
+	def _require_approved(self, previous_status):
+		from ury.ury.doctype.ury_wastage.ury_wastage import URYWastage
+
+		doc = MagicMock()
+		doc.get_doc_before_save.return_value = frappe._dict(status=previous_status)
+		URYWastage.require_approved(doc)
+
+	def test_draft_cannot_be_submitted(self):
+		with self.assertRaises(frappe.ValidationError):
+			self._require_approved("Draft")
+
+	def test_approved_can_be_submitted(self):
+		self._require_approved("Approved")
+
 
 class TestWastageRoleGuards(unittest.TestCase):
 	"""Role guards that apply to both flows."""
@@ -717,7 +762,7 @@ class TestWastageRoleGuards(unittest.TestCase):
 			 patch(f"{API_MODULE}.frappe.has_permission", return_value=True), \
 			 patch(f"{API_MODULE}.frappe.get_doc", return_value=draft):
 			result = approve_wastage("WSTG-G1", actor="mgr@example.com")
-		self.assertEqual(result.status, "Authorized")
+		self.assertEqual(result.status, "Approved")
 
 	def test_system_manager_can_approve(self):
 		from ury.ury.api.ury_wastage import approve_wastage
@@ -726,7 +771,7 @@ class TestWastageRoleGuards(unittest.TestCase):
 			 patch(f"{API_MODULE}.frappe.has_permission", return_value=True), \
 			 patch(f"{API_MODULE}.frappe.get_doc", return_value=draft):
 			result = approve_wastage("WSTG-G1", actor="sysadmin@example.com")
-		self.assertEqual(result.status, "Authorized")
+		self.assertEqual(result.status, "Approved")
 
 	def test_rejected_doc_cannot_be_approved(self):
 		from ury.ury.api.ury_wastage import approve_wastage

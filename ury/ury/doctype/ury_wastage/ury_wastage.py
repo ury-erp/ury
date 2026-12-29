@@ -5,6 +5,7 @@ import frappe
 from frappe import _
 from frappe.model.document import Document
 from frappe.utils import flt, get_datetime, now_datetime
+from ury.ury.api.ury_wastage import APPROVE_ROLES, _require_role
 from ury.ury.api.ury_stock_check import get_available_stock
 from ury.ury.utils.department_scope import (
     get_incoming_rate,
@@ -23,6 +24,8 @@ class URYWastage(Document):
         if getattr(self, "status", None) != "Rejected":
             self.validate_batch_rows()
             self.validate_item_stock()
+        if getattr(self, "status", None) not in (None, "Draft"):
+            self.require_approver()
         if not getattr(self, "docstatus", 0):
             self.set_datetime()
 
@@ -50,8 +53,8 @@ class URYWastage(Document):
         self.total_cost = self.get_total_cost()
 
     def on_submit(self):
-        if self.status == "Draft":
-            self.db_set("status", "Authorized")
+        if self.status != "Submitted":
+            self.db_set("status", "Submitted")
         items = self.get_all_items()
         if items:
             stock_entry = self.create_stock_entry(items)
@@ -64,7 +67,21 @@ class URYWastage(Document):
     def on_cancel(self):
         self.cancel_stock_entry(getattr(self, "stock_entry", None))
     
+    def require_approver(self):
+        """Only an approver may move a record out of Draft, from Desk or the API."""
+        _require_role(frappe.session.user, APPROVE_ROLES, "approve/reject wastage")
+        if not self.approved_by:
+            self.approved_by = frappe.session.user
+            self.approved_on = now_datetime()
+
+    def require_approved(self):
+        before = self.get_doc_before_save()
+        if not before or before.status != "Approved":
+            frappe.throw(_("Approve this wastage before submitting it."))
+
     def before_submit(self):
+        self.require_approver()
+        self.require_approved()
         self.validate_item_stock()
         # Captured before the POS Profile override below can set edit_posting_date.
         manual_edit = bool(getattr(self, "edit_posting_date", 0))
