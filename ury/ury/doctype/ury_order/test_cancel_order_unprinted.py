@@ -104,3 +104,28 @@ class TestCancelOrderUnpaid(FrappeTestCase):
 
 		self.assertEqual([(p.mode_of_payment, p.amount) for p in doc.payments], [("Cash", 450)])
 		self.assertEqual((doc.paid_amount, doc.base_paid_amount), (450, 450))
+
+
+class TestCancelOrderRestartsOnConflict(FrappeTestCase):
+	"""The background KOT job can change the KOT while an order is being cancelled."""
+
+	@patch(f"{ORDER}.frappe.db.rollback")
+	@patch(f"{ORDER}._cancel_order")
+	def test_starts_again_from_a_fresh_read(self, inner, rollback):
+		inner.side_effect = [frappe.QueryDeadlockError("1020"), None]
+		cancel_order("INV-1", "guest left")
+		self.assertEqual(inner.call_count, 2)
+		rollback.assert_called_once()
+
+	@patch(f"{ORDER}.frappe.db.rollback")
+	@patch(f"{ORDER}._cancel_order", side_effect=frappe.QueryDeadlockError("1020"))
+	def test_gives_up_after_three_attempts(self, inner, _rollback):
+		self.assertRaises(frappe.QueryDeadlockError, cancel_order, "INV-1", "guest left")
+		self.assertEqual(inner.call_count, 3)
+
+	@patch(f"{ORDER}.frappe.db.rollback")
+	@patch(f"{ORDER}._cancel_order", side_effect=frappe.PermissionError)
+	def test_other_errors_are_not_retried(self, inner, rollback):
+		self.assertRaises(frappe.PermissionError, cancel_order, "INV-1", "guest left")
+		self.assertEqual(inner.call_count, 1)
+		rollback.assert_not_called()

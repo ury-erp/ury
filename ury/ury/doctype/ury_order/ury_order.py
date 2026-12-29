@@ -3014,8 +3014,28 @@ def customer_favourite_item(customer_name):
     return result
 
 
+CANCEL_ORDER_ATTEMPTS = 3
+
+
 @frappe.whitelist()
 def cancel_order(invoice_id, reason):
+    """Cancel an order and its KOTs.
+
+    Right after an order is sent, `run_kot_create_production` may still be
+    writing Work Order links on the same KOT. MariaDB then rejects this
+    transaction (error 1020) and it has to start again from a fresh read.
+    Nothing is committed before the end, so running it again is safe.
+    """
+    for attempt in range(1, CANCEL_ORDER_ATTEMPTS + 1):
+        try:
+            return _cancel_order(invoice_id, reason)
+        except frappe.QueryDeadlockError:
+            if attempt == CANCEL_ORDER_ATTEMPTS:
+                raise
+            frappe.db.rollback()
+
+
+def _cancel_order(invoice_id, reason):
     pos_invoice = frappe.get_doc("POS Invoice", invoice_id)
 
     # Authorization gate: the session user must hold cancel rights on this
