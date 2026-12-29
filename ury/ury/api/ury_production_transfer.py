@@ -128,9 +128,12 @@ from ury.ury.api.ury_batch_calc import round_up_to_multiple
 from frappe import _
 from frappe.utils import flt, nowdate
 
-from erpnext.stock.doctype.material_request.material_request import (
-	make_stock_entry as erpnext_make_stock_entry,
-)
+try:
+	from erpnext.stock.doctype.material_request.mapper import make_stock_entry as erpnext_make_stock_entry
+except ImportError:  # ERPNext 16
+	from erpnext.stock.doctype.material_request.material_request import (
+		make_stock_entry as erpnext_make_stock_entry,
+	)
 
 from ury.ury.api.ury_buffer_stock import (
 	buffered_department_shortage,

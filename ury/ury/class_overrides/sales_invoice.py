@@ -4,6 +4,12 @@ from erpnext.accounts.utils import get_account_currency
 from frappe import _
 from frappe.utils import flt
 
+try:
+	# ERPNext 17 builds the ledger entries in this class, not on the invoice.
+	from erpnext.accounts.doctype.sales_invoice.services.gl_composer import SalesInvoiceGLComposer
+except ImportError:  # ERPNext 16
+	SalesInvoiceGLComposer = None
+
 
 class CustomSalesInvoice(SalesInvoice):
 	def before_submit(self):
@@ -45,6 +51,11 @@ class CustomSalesInvoice(SalesInvoice):
 			self.ury_pos_discount_account = account
 		except Exception:
 			frappe.log_error(title="POS discount account not set", message=frappe.get_traceback())
+
+	def get_gl_entries(self, *args, **kwargs):
+		if SalesInvoiceGLComposer:
+			return POSDiscountGLComposer(self).compose(*args, **kwargs)
+		return super().get_gl_entries(*args, **kwargs)
 
 	def make_discount_gl_entries(self, gl_entries, *args):
 		# Newer ERPNext 16 releases also pass deferred_return_items; 16.54 and
@@ -106,12 +117,22 @@ class CustomSalesInvoice(SalesInvoice):
 			)
 
 	def get_pos_discount_income_account(self, item, deferred_return_items=None):
+		if SalesInvoiceGLComposer:
+			return SalesInvoiceGLComposer(self).get_item_income_account(item)
 		if hasattr(self, "get_item_income_account"):
 			return self.get_item_income_account(item, deferred_return_items)
 		# ERPNext 16.54 and older apply this rule inline when they book the income line.
 		if not item.get("enable_deferred_revenue") or self.get("is_return"):
 			return item.income_account
 		return item.deferred_revenue_account
+
+
+if SalesInvoiceGLComposer:
+
+	class POSDiscountGLComposer(SalesInvoiceGLComposer):
+		def make_discount_gl_entries(self, gl_entries):
+			super().make_discount_gl_entries(gl_entries)
+			self.doc.make_pos_discount_gl_entries(gl_entries)
 
 
 def get_pos_discount_shares(items):

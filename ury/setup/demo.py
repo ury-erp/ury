@@ -13,12 +13,16 @@ from erpnext.manufacturing.doctype.work_order.work_order import make_stock_entry
 
 from erpnext.accounts.doctype.payment_entry.payment_entry import get_payment_entry
 from erpnext.accounts.utils import get_fiscal_year
-from erpnext.buying.doctype.purchase_order.purchase_order import make_purchase_invoice
-from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice
-from erpnext.stock.doctype.material_request.material_request import make_purchase_order
-from erpnext.stock.doctype.material_request.material_request import make_stock_entry
 from ury.setup.pos_demo import generate_pos_demo
-from erpnext.buying.doctype.purchase_order.purchase_order import make_purchase_receipt
+
+try:
+    from erpnext.buying.doctype.purchase_order.mapper import make_purchase_invoice, make_purchase_receipt
+    from erpnext.selling.doctype.sales_order.mapper import make_sales_invoice
+    from erpnext.stock.doctype.material_request.mapper import make_purchase_order, make_stock_entry
+except ImportError:  # ERPNext 16
+    from erpnext.buying.doctype.purchase_order.purchase_order import make_purchase_invoice, make_purchase_receipt
+    from erpnext.selling.doctype.sales_order.sales_order import make_sales_invoice
+    from erpnext.stock.doctype.material_request.material_request import make_purchase_order, make_stock_entry
 from frappe.utils.telemetry import capture
 
 demo_cache = {}
