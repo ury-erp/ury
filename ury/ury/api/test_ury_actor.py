@@ -59,9 +59,7 @@ class TestUryActor(FrappeTestCase):
 		)
 		with signed_in_as(USER), patch.object(
 			ury_kot_cancellation_service, "_require_execution_doctype"
-		), patch.object(ury_kot_cancellation_service, "_require_kot"), patch.object(
-			ury_kot_cancellation_service, "require_cancel_kot_manager"
-		):
+		), patch.object(ury_kot_cancellation_service, "_require_kot"):
 			for function, args in calls:
 				with self.subTest(function=function.__name__):
 					with self.assertRaisesRegex(frappe.PermissionError, "another user"):

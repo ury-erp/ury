@@ -146,11 +146,13 @@ class TestURYKOTDisplaySEC06(FrappeTestCase):
     @patch("ury.ury.api.ury_kot_display.frappe.get_doc")
     @patch("ury.ury.api.ury_kot_display.frappe.get_roles")
     @patch("ury.ury.api.ury_kot_display.frappe.session")
-    def test_normal_user_without_manager_role(self, mock_session, mock_get_roles, mock_get_doc, mock_has_permission, mock_get_branch, mock_set_value):
+    def test_user_without_write_access_is_refused(self, mock_session, mock_get_roles, mock_get_doc, mock_has_permission, mock_get_branch, mock_set_value):
         mock_session.user = "normal_user@test.com"
         mock_get_roles.return_value = ["Cashier"]
         
-        with self.assertRaisesRegex(frappe.PermissionError, "Only a manager can confirm a cancelled KOT"):
+        mock_has_permission.return_value = False
+
+        with self.assertRaisesRegex(frappe.PermissionError, "do not have permission"):
             confirm_cancel_kot("KOT-001")
 
     @patch("ury.ury.api.ury_kot_display.frappe.db.set_value")

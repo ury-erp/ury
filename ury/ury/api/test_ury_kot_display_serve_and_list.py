@@ -206,7 +206,7 @@ class TestKotListBranch(FrappeTestCase):
 			patch(f"{MODULE}.frappe.get_roles", return_value=roles),
 			patch(f"{MODULE}.frappe.get_list", return_value=[]) as get_list,
 			patch(f"{MODULE}.getBranch", return_value="Branch A"),
-			patch(f"{MODULE}.is_cancel_kot_manager", return_value=False),
+			patch(f"{MODULE}.frappe.has_permission", return_value=True),
 		):
 			result = kot_list(**kwargs)
 		return result, get_list.call_args.kwargs["filters"]
