@@ -3344,6 +3344,14 @@ def _split_merged_payments(invoice, target, payments):
         invoice.append("payments", dict(mode_of_payment=payments[0]["mode_of_payment"], amount=0))
 
 
+def _refuse_settled(invoice, docstatus):
+    """Refuse to settle a bill that is already submitted or cancelled."""
+    if docstatus == 1:
+        frappe.throw(_("Invoice {0} is already submitted and cannot be settled again.").format(invoice))
+    if docstatus == 2:
+        frappe.throw(_("Invoice {0} is already cancelled and cannot be settled again.").format(invoice))
+
+
 def _prepare_invoice_for_payment(pos_profile, additionalDiscount=None, table=None, invoice=None, discountType=None):
     """Load the bill and calculate it with the discount, without saving it.
 
@@ -3356,10 +3364,8 @@ def _prepare_invoice_for_payment(pos_profile, additionalDiscount=None, table=Non
     order_type, docstatus = frappe.get_value("POS Invoice", invoice, ["order_type", "docstatus"]) or (None, 0)
 
     # get_order_invoice only finds drafts; settled bills would fail with a TypeError.
-    if invoice and docstatus == 1:
-        frappe.throw(_("Invoice {0} is already submitted and cannot be settled again.").format(invoice))
-    if invoice and docstatus == 2:
-        frappe.throw(_("Invoice {0} is already cancelled and cannot be settled again.").format(invoice))
+    if invoice:
+        _refuse_settled(invoice, docstatus)
 
     invoice = get_order_invoice(table, invoice, order_type, "Payments")
 
@@ -3516,6 +3522,7 @@ def submit_order_invoice(invoice):
     doc = frappe.get_doc("POS Invoice", invoice)
     if doc.docstatus == 1:
         return {"name": doc.name, "status": "Submitted"}
+    _refuse_settled(doc.name, doc.docstatus)
 
     if doc.custom_merged_pos_invoice:
         # make_invoice already split payments across both merged bills when the draft was saved; skip re-sync on submit.

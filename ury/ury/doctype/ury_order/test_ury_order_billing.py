@@ -774,13 +774,13 @@ class TestMakeInvoice(FrappeTestCase):
         )
 
     def test_refuses_an_already_submitted_or_cancelled_invoice(self):
-        for docstatus in (1, 2):
-            invoice = self._invoice()
+        for docstatus, word in ((1, "submitted"), (2, "cancelled")):
             with ExitStack() as stack:
                 stack.enter_context(
                     patch(f"{MODULE}.frappe.get_value", return_value=("Dine In", docstatus))
                 )
-                with self.assertRaises(frappe.ValidationError):
+                load = stack.enter_context(patch(f"{MODULE}.get_order_invoice"))
+                with self.assertRaisesRegex(frappe.ValidationError, f"already {word}"):
                     make_invoice(
                         customer="Walk In",
                         payments=[{"mode_of_payment": "Cash", "amount": 250}],
@@ -790,8 +790,15 @@ class TestMakeInvoice(FrappeTestCase):
                         table="T1",
                         invoice="POS-INV-SRC",
                     )
-            invoice.save.assert_not_called()
-            invoice.submit.assert_not_called()
+            load.assert_not_called()
+
+    def test_submit_order_invoice_refuses_a_cancelled_invoice(self):
+        invoice = self._invoice()
+        invoice.docstatus = 2
+        with patch(f"{MODULE}.frappe.get_doc", return_value=invoice):
+            with self.assertRaisesRegex(frappe.ValidationError, "already cancelled"):
+                submit_order_invoice(invoice.name)
+        invoice.submit.assert_not_called()
 
     def test_make_invoice_without_submit(self):
         invoice = self._invoice()
@@ -1241,7 +1248,7 @@ class TestGetPaymentTotals(FrappeTestCase):
         documents = {"POS Profile": profile, "POS Invoice": other_bill}
         with ExitStack() as stack:
             stack.enter_context(patch(f"{MODULE}.get_order_invoice", return_value=invoice))
-            stack.enter_context(patch(f"{MODULE}.frappe.get_value", return_value="Dine In"))
+            stack.enter_context(patch(f"{MODULE}.frappe.get_value", return_value=("Dine In", 0)))
             stack.enter_context(patch(f"{MODULE}.frappe.get_cached_doc", return_value=profile))
             stack.enter_context(
                 patch(f"{MODULE}.frappe.get_doc", side_effect=lambda doctype, name: documents[doctype])
