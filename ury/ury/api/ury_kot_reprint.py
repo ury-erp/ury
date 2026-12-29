@@ -74,7 +74,7 @@ def reprint_kot(invoice_number):
         frappe.throw(_("KOT Reprint is disabled in POS Profile."))
 
     try:
-        return _reprint(pos_invoice)
+        return _reprint(_settled_invoice(invoice_number))
     except frappe.ValidationError:
         raise
     except Exception:
@@ -83,6 +83,22 @@ def reprint_kot(invoice_number):
             message=f"KOT reprint failed for Invoice {invoice_number}\n{frappe.get_traceback()}",
         )
         frappe.throw(_("An unexpected error occurred while reprinting KOT. Please check logs."))
+
+
+def _settled_invoice(invoice_number):
+    """Read the bill once no change to it is still being saved.
+
+    The row lock waits for any open write to the bill (send, reduce, cancel).
+    """
+    if not frappe.flags.in_test:
+        # A new transaction, so the items read after the lock are current.
+        frappe.db.commit()
+    invoice = frappe.get_doc("POS Invoice", invoice_number, for_update=True)
+    if not frappe.flags.in_test:
+        frappe.db.commit()  # release the lock before the slow printing
+    if cint(invoice.get("docstatus")) == 2:
+        frappe.throw(_("This order was cancelled. There is nothing to reprint."))
+    return invoice
 
 
 def _reprint(pos_invoice):
