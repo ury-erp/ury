@@ -112,7 +112,14 @@
     "change_due": "Change due: {{amount}}",
     "success": "Payment successful: {{amount}} received",
     "print_invoice": "Print Invoice",
-    "payment_not_processed": "Payment was not processed."
+    "payment_not_processed": "Payment was not processed.",
+    "pay": "Pay",
+    "print_and_pay": "Print and pay",
+    "print_and_pay_button": "Print and pay {{amount}}",
+    "amount_due": "Amount due",
+    "exact": "Exact",
+    "quick_cash": "Quick cash",
+    "merged_no_discount": "Discount is not available on a merged bill"
   },
   "pos": {
     "not_opened_title": "POS Not Opened",
@@ -213,7 +220,8 @@
     "select_territory": "Select territory",
     "adding": "Adding Customer...",
     "add_button": "Add Customer",
-    "failed_create": "Failed to create customer. Please try again."
+    "failed_create": "Failed to create customer. Please try again.",
+    "phone_invalid": "Enter a valid phone number."
   },
   "comment": {
     "title": "Order Comments",
@@ -260,7 +268,13 @@
       "session_elsewhere": "You already have an open session elsewhere.",
       "generic": "Could not open the POS session. {{message}}",
       "load_failed": "Could not check the POS session status. Please try again."
-    }
+    },
+    "print_blocked": "The browser blocked the print window. Allow pop-ups for this site and try again.",
+    "merged_bill_locked": "A merged bill cannot be edited",
+    "billing_role_required": "Your role is not allowed to take payment",
+    "unsent_changes": "Send the order changes before payment",
+    "bill_not_draft": "This bill is already closed",
+    "max_quantity_reached": "Maximum quantity reached"
   },
   "success": {
     "order_cancelled": "Order cancelled successfully",
@@ -518,7 +532,8 @@
     "no_addons": "No add ons",
     "total": "Total",
     "update_order": "Update Order",
-    "add_to_order": "Add to Order"
+    "add_to_order": "Add to Order",
+    "addon_unavailable": "not on this menu"
   },
   "order_types": {
     "dine_in": "Dine In",
@@ -805,5 +820,42 @@
     "send": "Send message",
     "open": "Open assistant chat",
     "send_failed": "Sorry, that message didn't go through. Try again in a moment."
+  },
+  "bill_actions": {
+    "more": "More",
+    "no_bill": "No saved bill",
+    "no_items": "The bill has no items",
+    "nothing_to_split": "There is nothing to split",
+    "already_merged": "This bill is already merged",
+    "no_reprint_printer": "No KOT reprint printer is set up",
+    "no_cancel_permission": "You are not allowed to cancel this bill",
+    "reduce_after_print": "Available after the bill is printed",
+    "no_table": "The bill has no table",
+    "no_transfer_role": "Your role cannot transfer tables",
+    "no_captain_role": "Your role cannot transfer the captain"
+  },
+  "bill_lines": {
+    "quantity": "Quantity of {{item}}",
+    "increase": "Add one {{item}}",
+    "decrease": "Remove one {{item}}",
+    "note": "Note for {{item}}",
+    "edit": "Edit {{item}}",
+    "remove": "Remove {{item}}"
+  },
+  "bill_header": {
+    "order_type": "Order type",
+    "select_table": "Select table",
+    "aggregator": "Select aggregator",
+    "type_locked": "The order type of a saved order cannot be changed",
+    "fewer_guests": "Fewer guests",
+    "more_guests": "More guests",
+    "menu_failed": "Failed to load the menu",
+    "order_changed": "The order changed. Try again.",
+    "remove_title": "Remove unavailable items?",
+    "remove_description": "Not on the new menu: {{items}}",
+    "remove_confirm": "Remove and change"
+  },
+  "register": {
+    "before_tax": "before tax"
   }
 }

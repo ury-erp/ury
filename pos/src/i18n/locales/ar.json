@@ -119,7 +119,14 @@
     "change_due": "الباقي: {{amount}}",
     "success": "تم الدفع بنجاح: تم استلام {{amount}}",
     "print_invoice": "طباعة الفاتورة",
-    "payment_not_processed": "لم تتم معالجة الدفع."
+    "payment_not_processed": "لم تتم معالجة الدفع.",
+    "pay": "ادفع",
+    "print_and_pay": "اطبع وادفع",
+    "print_and_pay_button": "اطبع وادفع {{amount}}",
+    "amount_due": "المبلغ المستحق",
+    "exact": "المبلغ بالضبط",
+    "quick_cash": "مبالغ نقدية سريعة",
+    "merged_no_discount": "الخصم غير متاح على فاتورة مدمجة"
   },
   "pos": {
     "not_opened_title": "نقطة البيع غير مفتوحة",
@@ -220,7 +227,8 @@
     "select_territory": "حدد المنطقة",
     "adding": "جاري إضافة العميل...",
     "add_button": "إضافة العميل",
-    "failed_create": "فشل في إنشاء العميل. يرجى المحاولة مرة أخرى."
+    "failed_create": "فشل في إنشاء العميل. يرجى المحاولة مرة أخرى.",
+    "phone_invalid": "أدخل رقم هاتف صحيحًا."
   },
   "comment": {
     "title": "تعليقات الطلب",
@@ -267,7 +275,13 @@
       "session_elsewhere": "لديك وردية مفتوحة بالفعل في مكان آخر.",
       "generic": "تعذر فتح وردية نقطة البيع. {{message}}",
       "load_failed": "تعذر التحقق من حالة وردية نقطة البيع. يرجى المحاولة مرة أخرى."
-    }
+    },
+    "print_blocked": "حظر المتصفح نافذة الطباعة. اسمح بالنوافذ المنبثقة لهذا الموقع ثم حاول مرة أخرى.",
+    "merged_bill_locked": "لا يمكن تعديل فاتورة مدمجة",
+    "billing_role_required": "دورك لا يسمح بتحصيل الدفع",
+    "unsent_changes": "أرسل تغييرات الطلب قبل الدفع",
+    "bill_not_draft": "هذه الفاتورة مغلقة بالفعل",
+    "max_quantity_reached": "تم بلوغ الحد الأقصى للكمية"
   },
   "success": {
     "order_cancelled": "تم إلغاء الطلب بنجاح",
@@ -525,7 +539,8 @@
     "no_addons": "لا توجد إضافات",
     "total": "الإجمالي",
     "update_order": "تحديث الطلب",
-    "add_to_order": "إضافة إلى الطلب"
+    "add_to_order": "إضافة إلى الطلب",
+    "addon_unavailable": "غير موجود في هذه القائمة"
   },
   "order_types": {
     "dine_in": "طلب محلي",
@@ -812,5 +827,42 @@
     "send": "إرسال الرسالة",
     "open": "فتح محادثة المساعد",
     "send_failed": "عذراً، لم يتم إرسال الرسالة. حاول مرة أخرى بعد قليل."
+  },
+  "bill_actions": {
+    "more": "المزيد",
+    "no_bill": "لا توجد فاتورة محفوظة",
+    "no_items": "لا توجد أصناف في الفاتورة",
+    "nothing_to_split": "لا يوجد ما يمكن تقسيمه",
+    "already_merged": "هذه الفاتورة مدمجة بالفعل",
+    "no_reprint_printer": "لم يتم إعداد طابعة لإعادة طباعة طلب المطبخ",
+    "no_cancel_permission": "ليس لديك صلاحية إلغاء هذه الفاتورة",
+    "reduce_after_print": "متاح بعد طباعة الفاتورة",
+    "no_table": "لا توجد طاولة لهذه الفاتورة",
+    "no_transfer_role": "دورك لا يسمح بنقل الطاولات",
+    "no_captain_role": "دورك لا يسمح بنقل الكابتن"
+  },
+  "bill_lines": {
+    "quantity": "كمية {{item}}",
+    "increase": "إضافة {{item}} واحد",
+    "decrease": "إنقاص {{item}} واحد",
+    "note": "ملاحظة على {{item}}",
+    "edit": "تعديل {{item}}",
+    "remove": "حذف {{item}}"
+  },
+  "bill_header": {
+    "order_type": "نوع الطلب",
+    "select_table": "اختر الطاولة",
+    "aggregator": "اختر منصة التوصيل",
+    "type_locked": "لا يمكن تغيير نوع طلب محفوظ",
+    "fewer_guests": "تقليل عدد الضيوف",
+    "more_guests": "زيادة عدد الضيوف",
+    "menu_failed": "تعذر تحميل القائمة",
+    "order_changed": "تغير الطلب. حاول مرة أخرى.",
+    "remove_title": "حذف الأصناف غير المتاحة؟",
+    "remove_description": "غير موجودة في القائمة الجديدة: {{items}}",
+    "remove_confirm": "حذف وتغيير"
+  },
+  "register": {
+    "before_tax": "قبل الضريبة"
   }
 }

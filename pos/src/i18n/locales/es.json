@@ -91,7 +91,14 @@
     "processing": "Procesando...",
     "short_by": "Faltan {{amount}}",
     "change_due": "Cambio: {{amount}}",
-    "success": "Pago exitoso: se recibieron {{amount}}"
+    "success": "Pago exitoso: se recibieron {{amount}}",
+    "pay": "Pagar",
+    "print_and_pay": "Imprimir y pagar",
+    "print_and_pay_button": "Imprimir y pagar {{amount}}",
+    "amount_due": "Importe a pagar",
+    "exact": "Exacto",
+    "quick_cash": "Efectivo rápido",
+    "merged_no_discount": "El descuento no está disponible en una cuenta unida"
   },
   "pos": {
     "not_opened_title": "POS no abierto",
@@ -191,7 +198,8 @@
     "select_territory": "Seleccionar territorio",
     "adding": "Agregando cliente...",
     "add_button": "Agregar cliente",
-    "failed_create": "Error al crear el cliente. Inténtalo de nuevo."
+    "failed_create": "Error al crear el cliente. Inténtalo de nuevo.",
+    "phone_invalid": "Introduce un número de teléfono válido."
   },
   "comment": {
     "title": "Comentarios del pedido",
@@ -238,7 +246,13 @@
       "session_elsewhere": "Ya tienes una sesión abierta en otro lugar.",
       "generic": "No se pudo abrir la sesión de POS. {{message}}",
       "load_failed": "No se pudo verificar el estado de la sesión de POS. Inténtalo de nuevo."
-    }
+    },
+    "print_blocked": "El navegador bloqueó la ventana de impresión. Permita las ventanas emergentes para este sitio e inténtelo de nuevo.",
+    "merged_bill_locked": "Una cuenta combinada no se puede editar",
+    "billing_role_required": "Su rol no permite cobrar",
+    "unsent_changes": "Envíe los cambios del pedido antes del pago",
+    "bill_not_draft": "Esta cuenta ya está cerrada",
+    "max_quantity_reached": "Cantidad máxima alcanzada"
   },
   "success": {
     "order_cancelled": "Pedido cancelado correctamente",
@@ -481,7 +495,8 @@
     "no_addons": "Sin adicionales",
     "total": "Total",
     "update_order": "Actualizar pedido",
-    "add_to_order": "Agregar al pedido"
+    "add_to_order": "Agregar al pedido",
+    "addon_unavailable": "no está en este menú"
   },
   "order_types": {
     "dine_in": "En mesa",
@@ -620,5 +635,42 @@
     "eta_holds": "En espera",
     "session_ago_mins": "hace {{m}} min",
     "session_ago_hours": "hace {{h}} h {{m}} min"
+  },
+  "bill_actions": {
+    "more": "Más",
+    "no_bill": "No hay ninguna cuenta guardada",
+    "no_items": "La cuenta no tiene artículos",
+    "nothing_to_split": "No hay nada que dividir",
+    "already_merged": "Esta cuenta ya está combinada",
+    "no_reprint_printer": "No hay impresora configurada para reimprimir comandas",
+    "no_cancel_permission": "No tiene permiso para anular esta cuenta",
+    "reduce_after_print": "Disponible después de imprimir la cuenta",
+    "no_table": "La cuenta no tiene mesa",
+    "no_transfer_role": "Su rol no permite transferir mesas",
+    "no_captain_role": "Su rol no permite transferir el capitán"
+  },
+  "bill_lines": {
+    "quantity": "Cantidad de {{item}}",
+    "increase": "Añadir un {{item}}",
+    "decrease": "Quitar un {{item}}",
+    "note": "Nota para {{item}}",
+    "edit": "Editar {{item}}",
+    "remove": "Eliminar {{item}}"
+  },
+  "bill_header": {
+    "order_type": "Tipo de pedido",
+    "select_table": "Seleccionar mesa",
+    "aggregator": "Seleccionar agregador",
+    "type_locked": "No se puede cambiar el tipo de un pedido guardado",
+    "fewer_guests": "Menos comensales",
+    "more_guests": "Más comensales",
+    "menu_failed": "No se pudo cargar la carta",
+    "order_changed": "El pedido ha cambiado. Inténtelo de nuevo.",
+    "remove_title": "¿Quitar los artículos no disponibles?",
+    "remove_description": "No están en la nueva carta: {{items}}",
+    "remove_confirm": "Quitar y cambiar"
+  },
+  "register": {
+    "before_tax": "antes de impuestos"
   }
 }

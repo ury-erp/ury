@@ -93,7 +93,14 @@
     "change_due": "Monnaie à rendre : {{amount}}",
     "success": "Paiement réussi : {{amount}} reçu",
     "print_invoice": "Imprimer la facture",
-    "payment_not_processed": "Le paiement n'a pas été traité."
+    "payment_not_processed": "Le paiement n'a pas été traité.",
+    "pay": "Payer",
+    "print_and_pay": "Imprimer et payer",
+    "print_and_pay_button": "Imprimer et payer {{amount}}",
+    "amount_due": "Montant dû",
+    "exact": "Montant exact",
+    "quick_cash": "Espèces rapides",
+    "merged_no_discount": "La remise n'est pas disponible sur une addition fusionnée"
   },
   "pos": {
     "not_opened_title": "PDV non ouvert",
@@ -140,7 +147,8 @@
     "select_territory": "Sélectionner un territoire",
     "adding": "Ajout du client...",
     "add_button": "Ajouter le client",
-    "failed_create": "Échec de la création du client. Veuillez réessayer."
+    "failed_create": "Échec de la création du client. Veuillez réessayer.",
+    "phone_invalid": "Saisissez un numéro de téléphone valide."
   },
   "comment": {
     "title": "Commentaires de la commande",
@@ -187,7 +195,13 @@
       "session_elsewhere": "Vous avez déjà une session ouverte ailleurs.",
       "generic": "Impossible d'ouvrir la session PDV. {{message}}",
       "load_failed": "Impossible de vérifier l'état de la session PDV. Veuillez réessayer."
-    }
+    },
+    "print_blocked": "Le navigateur a bloqué la fenêtre d'impression. Autorisez les fenêtres pop-up pour ce site et réessayez.",
+    "merged_bill_locked": "Une addition fusionnée ne peut pas être modifiée",
+    "billing_role_required": "Votre rôle ne permet pas d'encaisser",
+    "unsent_changes": "Envoyez les modifications de la commande avant le paiement",
+    "bill_not_draft": "Cette addition est déjà clôturée",
+    "max_quantity_reached": "Quantité maximale atteinte"
   },
   "success": {
     "order_cancelled": "Commande annulée avec succès",
@@ -430,7 +444,8 @@
     "no_addons": "Aucun supplément",
     "total": "Total",
     "update_order": "Mettre à jour la commande",
-    "add_to_order": "Ajouter à la commande"
+    "add_to_order": "Ajouter à la commande",
+    "addon_unavailable": "absent de ce menu"
   },
   "order_types": {
     "dine_in": "Sur place",
@@ -613,5 +628,42 @@
     "eta_holds": "En attente",
     "session_ago_mins": "il y a {{m}} min",
     "session_ago_hours": "il y a {{h}} h {{m}} min"
+  },
+  "bill_actions": {
+    "more": "Plus",
+    "no_bill": "Aucune facture enregistrée",
+    "no_items": "La facture ne contient aucun article",
+    "nothing_to_split": "Il n'y a rien à diviser",
+    "already_merged": "Cette facture est déjà fusionnée",
+    "no_reprint_printer": "Aucune imprimante de réimpression des bons cuisine n'est configurée",
+    "no_cancel_permission": "Vous n'êtes pas autorisé à annuler cette facture",
+    "reduce_after_print": "Disponible après l'impression de la facture",
+    "no_table": "La facture n'a pas de table",
+    "no_transfer_role": "Votre rôle ne permet pas de transférer des tables",
+    "no_captain_role": "Votre rôle ne permet pas de transférer le chef de rang"
+  },
+  "bill_lines": {
+    "quantity": "Quantité de {{item}}",
+    "increase": "Ajouter un {{item}}",
+    "decrease": "Retirer un {{item}}",
+    "note": "Note pour {{item}}",
+    "edit": "Modifier {{item}}",
+    "remove": "Supprimer {{item}}"
+  },
+  "bill_header": {
+    "order_type": "Type de commande",
+    "select_table": "Choisir une table",
+    "aggregator": "Choisir un agrégateur",
+    "type_locked": "Le type d'une commande enregistrée ne peut pas être modifié",
+    "fewer_guests": "Moins de couverts",
+    "more_guests": "Plus de couverts",
+    "menu_failed": "Impossible de charger le menu",
+    "order_changed": "La commande a changé. Réessayez.",
+    "remove_title": "Retirer les articles indisponibles ?",
+    "remove_description": "Absents du nouveau menu : {{items}}",
+    "remove_confirm": "Retirer et changer"
+  },
+  "register": {
+    "before_tax": "hors taxes"
   }
 }
