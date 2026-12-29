@@ -55,7 +55,7 @@ export function OpenBills({ bills, current, disabled, onOpen }: OpenBillsProps) 
             title={order.customer}
             className={cn(
               'h-11 shrink-0 flex-col items-start gap-0 px-3 leading-tight',
-              current === order.name && 'border-2 border-gray-900 bg-amber-100',
+              current === order.name && 'border-2 border-gray-900 bg-amber-100 hover:border-gray-900 hover:bg-amber-100',
             )}
             onClick={() => onOpen(order.name)}
           >

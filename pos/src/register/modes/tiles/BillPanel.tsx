@@ -140,14 +140,14 @@ export function BillPanel({ menu, detailsOpen, onDetailsOpenChange, onPay, onBac
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         {/* Hidden, not unmounted: it owns dialogs and pending order type changes. */}
         <div className={cn('flex flex-col gap-2 border-b border-border p-2', !detailsOpen && 'hidden')}>
-          <div className="flex gap-1" role="group" aria-label={t('bill_header.order_type')}>
+          <div className="grid grid-cols-3 gap-1" role="group" aria-label={t('bill_header.order_type')}>
             {types.map(({ value, icon: Icon, label, disabled, reason }) => (
               <Button
                 key={value}
                 variant="outline"
                 aria-pressed={current === value}
                 className={cn(
-                  'h-14 min-w-0 flex-1 flex-col gap-1 px-0.5 text-[11px] leading-tight',
+                  'h-12 min-w-0 flex-col gap-0.5 px-0.5 text-xs leading-tight',
                   current === value && SELECTED_KEY,
                 )}
                 disabled={disabled}

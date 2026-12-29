@@ -51,7 +51,7 @@ export function TypeKeys() {
             disabled={disabled}
             title={reason}
             className={cn(
-              'flex min-h-16 min-w-0 flex-col items-center justify-center gap-0.5 break-words rounded-md px-0.5 py-1 text-center text-xs font-bold leading-tight text-white',
+              'flex min-h-16 min-w-0 flex-col items-center justify-center gap-0.5 break-words rounded-md px-0.5 py-1 text-center text-[11px] font-bold xl:text-xs leading-tight text-white',
               'focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-gray-900 disabled:opacity-40',
               COLOURS[value],
               type === value && 'ring-[3px] ring-inset ring-gray-900',
@@ -64,7 +64,8 @@ export function TypeKeys() {
           </button>
         ))}
       </div>
-      {reasons.map(reason => <p key={reason} className="px-2 text-xs text-gray-600">{reason}</p>)}
+      {/* Always one row, so the keys do not move when a bill is saved. */}
+      <p className="min-h-5 px-2 text-xs text-gray-600">{reasons.join(' ')}</p>
       {dialogs}
     </>
   );

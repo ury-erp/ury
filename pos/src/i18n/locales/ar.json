@@ -955,7 +955,7 @@
     "fire_later": "تأجيل إرسال {{item}}",
     "fire_now": "أرسل الآن",
     "seat": "مقعد {{number}}",
-    "hold": "تعليق",
+    "hold": "تعليق الطلب",
     "held_count": "المعلقة ({{count}})",
     "held_title": "الطلبات المعلقة",
     "this_device_only": "على هذا الجهاز فقط",

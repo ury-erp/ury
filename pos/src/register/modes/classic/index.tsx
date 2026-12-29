@@ -57,7 +57,7 @@ export default function ClassicMode() {
       <BillHeader
         hideTypes
         disabled={isPaying}
-        className="shrink-0 flex-row flex-wrap items-center min-h-[4.5rem] gap-3 border-b border-border bg-white px-2 py-1 [&>div:first-of-type]:w-64"
+        className="shrink-0 flex-row flex-wrap items-center min-h-[4.5rem] gap-3 border-b border-border bg-white px-2 py-1 [&>[data-part=customer]]:w-64"
       />
 
       <div className="flex min-h-0 flex-1">

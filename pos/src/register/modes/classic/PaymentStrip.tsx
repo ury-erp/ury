@@ -107,6 +107,8 @@ function LivePayment({ target, intent, onStart, onPaid }: Pick<PaymentStripProps
                   // Selected, so typing replaces the filled amount instead of adding to it.
                   requestAnimationFrame(() => input.select());
                 }}
+                // A click would otherwise drop the selection.
+                onMouseUp={event => event.preventDefault()}
               />
             </div>
           ))}

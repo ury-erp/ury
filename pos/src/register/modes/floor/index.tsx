@@ -214,7 +214,7 @@ export default function FloorMode() {
         ) : (
           <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
             <div className="flex flex-wrap items-center gap-2">
-              <div className="flex min-w-0 flex-1 gap-2 overflow-x-auto p-0.5">
+              <div className="flex min-w-0 grow basis-full flex-wrap gap-2 p-0.5 xl:basis-0">
                 {rooms.map(room => (
                   <Button
                     key={room.name}

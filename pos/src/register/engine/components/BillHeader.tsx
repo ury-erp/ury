@@ -91,23 +91,27 @@ export function BillHeader({ className, disabled, waiter, hideTypes, ref }: Bill
   return (
     <div className={cn('flex flex-col gap-2', className)}>
       {!hideTypes && (
-        <div ref={typesRef} className="flex flex-wrap gap-2" role="group" aria-label={t('bill_header.order_type')}>
+        <div ref={typesRef} className="grid grid-cols-3 gap-1" role="group" aria-label={t('bill_header.order_type')}>
           {types.map(({ value, icon: Icon, label, disabled: off, reason }) => (
             <Button
               key={value}
               variant="outline"
               aria-pressed={type === value}
-              className={cn('h-11 gap-2', type === value && SELECTED_KEY)}
+              className={cn('h-12 min-w-0 flex-col gap-0.5 px-0.5 text-xs leading-tight', type === value && SELECTED_KEY)}
               disabled={off}
               title={reason}
               onClick={() => void switchTo(value)}
             >
-              <Icon className="h-4 w-4" />
+              <Icon className="h-4 w-4 shrink-0" />
               {label}
             </Button>
           ))}
         </div>
       )}
+
+      <div ref={heldRef} className="empty:hidden">
+        <HeldOrdersButton disabled={Boolean(disabled) || isSending} />
+      </div>
 
       {type === DINE_IN && (
         <Button variant="outline" className="h-11 justify-start gap-2" disabled={isDisabled} onClick={openTablePicker}>
@@ -116,7 +120,7 @@ export function BillHeader({ className, disabled, waiter, hideTypes, ref }: Bill
         </Button>
       )}
 
-      <div ref={customerRef} className="[&_button]:min-h-11 [&_input]:min-h-11">
+      <div ref={customerRef} data-part="customer" className="[&_button]:min-h-11 [&_input]:min-h-11">
         {type === 'Aggregators' ? (
           <AggregatorPicker
             value={store.selectedAggregator?.customer || ''}
@@ -172,9 +176,6 @@ export function BillHeader({ className, disabled, waiter, hideTypes, ref }: Bill
       {orderComment && <p className="break-words text-sm italic text-gray-500">{orderComment}</p>}
 
       <RiderSelect />
-      <div ref={heldRef} className="empty:hidden">
-        <HeldOrdersButton disabled={Boolean(disabled) || isSending} />
-      </div>
 
       {dialogs}
       {noting && (
