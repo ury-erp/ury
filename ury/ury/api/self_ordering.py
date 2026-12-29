@@ -149,6 +149,10 @@ def _verify_qr_token(token):
         profile, table, signature = raw.rsplit("|", 2)
     except Exception:
         frappe.throw(_("Invalid ordering link"), frappe.PermissionError)
+    # The decoder ignores extra characters. Accept only the issued spelling, or
+    # one link could be altered endlessly to get a fresh rate limit each time.
+    if base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=") != token:
+        frappe.throw(_("Invalid ordering link"), frappe.PermissionError)
 
     secret = _get_profile_secret(profile)
     expected = _sign(f"{profile}|{table}", secret)

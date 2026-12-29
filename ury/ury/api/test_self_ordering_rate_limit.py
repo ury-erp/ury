@@ -3,6 +3,7 @@
 
 """Guest calls that create or send something are rate limited; reads are not."""
 
+import base64
 from unittest.mock import patch
 
 import frappe
@@ -65,6 +66,16 @@ class TestSelfOrderingRateLimit(FrappeTestCase):
             device_credential="x",
         )
         self.assertIsNot(other, frappe.RateLimitExceededError)
+
+    def test_an_altered_link_is_refused(self):
+        raw = "Profile|T1|signature"
+        issued = base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+        with patch.object(self_ordering, "_get_profile_secret") as secret:
+            for altered in (issued + ".", issued + "=", issued[:4] + "!" + issued[4:]):
+                self.assertIs(
+                    self._call(self_ordering._verify_qr_token, token=altered), frappe.PermissionError
+                )
+            secret.assert_not_called()
 
     def _assign(self, device, pin):
         return self._call(
