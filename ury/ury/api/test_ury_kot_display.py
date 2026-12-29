@@ -8,6 +8,8 @@ from ury.ury.api.ury_kot_display import (
     _apply_cancellations,
     _ensure_ready_before_serve,
 )
+from frappe.utils import add_to_date, get_datetime, now_datetime
+from ury.ury.api.ury_kot_display import _kot_display_filters
 
 
 class TestServeKotBlocksCancelled(FrappeTestCase):
@@ -236,3 +238,22 @@ class TestURYKOTDisplaySEC06(FrappeTestCase):
         self.assertEqual(mock_set_value.call_count, 2)
         mock_set_value.assert_any_call("URY KOT", "KOT-001", "verified", 1)
         mock_set_value.assert_any_call("URY KOT", "KOT-001", "verified_by", "Administrator")
+
+
+class TestKOTDisplayWindow(FrappeTestCase):
+    def _since(self, order_status, shift_start):
+        with patch.object(frappe.db, "get_value", return_value=shift_start):
+            return _kot_display_filters(order_status, "Branch A")["creation"][1]
+
+    def test_unserved_tickets_stay_from_the_start_of_the_open_shift(self):
+        shift = add_to_date(now_datetime(), days=-2)
+        self.assertEqual(get_datetime(self._since("Ready For Prepare", shift)), shift)
+
+    def test_never_shorter_than_three_hours(self):
+        limit = add_to_date(now_datetime(), hours=-2, minutes=-59)
+        for shift in (None, add_to_date(now_datetime(), minutes=-10)):
+            self.assertLess(get_datetime(self._since("Ready For Prepare", shift)), limit)
+
+    def test_served_tickets_keep_the_three_hour_window(self):
+        since = get_datetime(self._since("Served", add_to_date(now_datetime(), days=-2)))
+        self.assertGreater(since, add_to_date(now_datetime(), hours=-3, minutes=-1))

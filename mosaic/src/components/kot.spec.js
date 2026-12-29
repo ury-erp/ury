@@ -150,3 +150,15 @@ describe("live updates on the kitchen screen", () => {
     wrapper.unmount();
   });
 });
+
+describe("ticket age", () => {
+  it("counts from the day the ticket was created", async () => {
+    const wrapper = await mountKot([]);
+    const created = new Date(Date.now() - 50 * 60 * 60 * 1000);
+    const pad = (n) => String(n).padStart(2, "0");
+    const creation = `${created.getFullYear()}-${pad(created.getMonth() + 1)}-${pad(created.getDate())} ${pad(created.getHours())}:${pad(created.getMinutes())}:${pad(created.getSeconds())}.123456`;
+
+    expect(wrapper.vm.calculateTimeRemaining(creation).label).toBe("50:00");
+    wrapper.unmount();
+  });
+});
