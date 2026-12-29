@@ -1,19 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, MessageSquare } from 'lucide-react';
+import { ChevronDown, UserPlus } from 'lucide-react';
 import { Button, cn } from '@ury/ui';
 import { formatCurrency } from '@ury/core';
-import CommentDialog from '../../../components/CommentDialog';
 import { orderTypeLabel } from '../../../data/order-types';
 import { t } from '../../../i18n';
 import { isCartLocked, usePOSStore } from '../../../store/pos-store';
 import { BillActionDialogs } from '../../engine/components/BillActionDialogs';
-import { BillHeader } from '../../engine/components/BillHeader';
+import { BillHeader, type BillHeaderHandle } from '../../engine/components/BillHeader';
 import { BillLines } from '../../engine/components/BillLines';
 import { MoreActions } from '../../engine/components/MoreActions';
 import { RegisterActions } from '../../engine/components/RegisterActions';
+import { RelatedBills } from '../../engine/components/RelatedBills';
 import { useBill } from '../../engine/useBill';
 import { useBillActions, useCartBill } from '../../engine/useBillActions';
 import type { UseMenu } from '../../engine/useMenu';
+import { useOrderTypeSwitch } from '../../engine/useOrderTypeSwitch';
 import type { PaymentTarget } from '../../engine/usePayment';
 import { useTotalsPreview } from '../../engine/useTotalsPreview';
 
@@ -63,8 +64,10 @@ export function BillPanel({ menu, detailsOpen, onDetailsOpenChange, onPay }: Bil
   const customer = usePOSStore((s) => s.selectedCustomer?.name);
   const aggregator = usePOSStore((s) => s.selectedAggregator?.customer);
   const pax = usePOSStore((s) => s.noOfPax);
-  const orderComment = usePOSStore((s) => s.orderComment);
-  const [commenting, setCommenting] = useState(false);
+  const isPaying = usePOSStore((s) => s.isPaying);
+  const { types, current, switchTo, dialogs } = useOrderTypeSwitch({ disabled: isPaying });
+  const header = useRef<BillHeaderHandle>(null);
+  const [wantCustomer, setWantCustomer] = useState(false);
   const scroller = useRef<HTMLDivElement>(null);
   const previousCount = useRef(lineCount);
 
@@ -73,9 +76,21 @@ export function BillPanel({ menu, detailsOpen, onDetailsOpenChange, onPay }: Bil
     if (lineCount > previousCount.current && scroller.current) {
       scroller.current.scrollTop = scroller.current.scrollHeight;
     }
+    // Lines need the room, however they were added.
+    if (lineCount > previousCount.current) onDetailsOpenChange(false);
     if (lineCount === 0 && previousCount.current > 0) onDetailsOpenChange(true);
     previousCount.current = lineCount;
   }, [lineCount, onDetailsOpenChange]);
+
+  // Focus only once the header is shown.
+  useEffect(() => {
+    if (!wantCustomer || !detailsOpen) return;
+    header.current?.focusCustomer();
+    setWantCustomer(false);
+  }, [wantCustomer, detailsOpen]);
+
+  const forAggregator = orderType === 'Aggregators';
+  const needsCustomer = forAggregator ? !aggregator : !customer;
 
   const summary = [
     orderTypeLabel(orderType),
@@ -86,20 +101,61 @@ export function BillPanel({ menu, detailsOpen, onDetailsOpenChange, onPay }: Bil
 
   return (
     <aside aria-label={t('register_tiles.bill')} className="flex min-h-0 w-[21rem] shrink-0 flex-col border-s border-border bg-white xl:w-96">
-      <Button
-        variant="ghost"
-        className="h-11 shrink-0 justify-between gap-2 rounded-none border-b border-border px-3"
-        aria-expanded={detailsOpen}
-        aria-label={`${t('register_tiles.order_details')}: ${summary}`}
-        onClick={() => onDetailsOpenChange(!detailsOpen)}
-      >
-        <span className="truncate">{summary}</span>
-        <ChevronDown className={cn('h-4 w-4', detailsOpen && 'rotate-180')} />
-      </Button>
+      <div className="flex shrink-0 items-center border-b border-border">
+        <Button
+          variant="ghost"
+          className="h-11 min-w-0 flex-1 justify-between gap-2 rounded-none px-3"
+          aria-expanded={detailsOpen}
+          aria-label={`${t('register_tiles.order_details')}: ${summary}`}
+          onClick={() => onDetailsOpenChange(!detailsOpen)}
+        >
+          <span className="truncate">{summary}</span>
+          <ChevronDown className={cn('h-4 w-4 shrink-0', detailsOpen && 'rotate-180')} />
+        </Button>
+        {!detailsOpen && needsCustomer && (
+          <Button
+            variant="outline"
+            className="me-2 h-11 shrink-0 gap-1 rounded-full border-amber-400 bg-amber-50 px-3 text-amber-900"
+            disabled={locked || loading || isPaying}
+            onClick={() => {
+              setWantCustomer(true);
+              onDetailsOpenChange(true);
+            }}
+          >
+            <UserPlus className="h-4 w-4" />
+            {t(forAggregator ? 'bill_header.aggregator' : 'register_tiles.add_customer')}
+          </Button>
+        )}
+      </div>
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         {/* Hidden, not unmounted: it owns dialogs and pending order type changes. */}
-        <BillHeader className={cn('border-b border-border p-2', !detailsOpen && 'hidden')} />
+        <div className={cn('flex flex-col gap-2 border-b border-border p-2', !detailsOpen && 'hidden')}>
+          <div className="flex gap-1" role="group" aria-label={t('bill_header.order_type')}>
+            {types.map(({ value, icon: Icon, label, disabled, reason }) => (
+              <Button
+                key={value}
+                variant="outline"
+                aria-pressed={current === value}
+                className={cn(
+                  'h-14 min-w-0 flex-1 flex-col gap-1 px-0.5 text-[11px] leading-tight',
+                  current === value && 'border-primary-600 bg-primary-50 text-primary-700',
+                )}
+                disabled={disabled}
+                title={reason ?? label}
+                onClick={() => void switchTo(value)}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span className="max-w-full truncate">{label}</span>
+              </Button>
+            ))}
+          </div>
+          <BillHeader ref={header} hideTypes disabled={isPaying} />
+        </div>
+        {/* A sibling bill must not be opened in the middle of a payment. */}
+        <fieldset disabled={isPaying} className="contents">
+          <RelatedBills className="p-2" />
+        </fieldset>
         {locked && <p role="status" className="bg-amber-50 p-2 text-sm text-amber-800">{t('errors.merged_bill_locked')}</p>}
         {loading ? (
           <p role="status" className="p-4 text-center text-sm text-gray-500">{t('cart.loading_order')}</p>
@@ -118,26 +174,13 @@ export function BillPanel({ menu, detailsOpen, onDetailsOpenChange, onPay }: Bil
       </div>
 
       <div className="flex shrink-0 flex-col gap-2 border-t border-border p-2">
-        <div className="flex gap-2">
-          <Button variant="outline" className="h-11 flex-1 gap-2" disabled={locked || loading} onClick={() => setCommenting(true)}>
-            <MessageSquare className={cn('h-4 w-4', orderComment && 'text-blue-600')} />
-            {t(orderComment ? 'cart.edit_comment' : 'cart.add_comment')}
-          </Button>
-          <MoreActions actions={actions} className="flex-1" />
-        </div>
+        <MoreActions actions={actions} />
         <Totals />
         <RegisterActions keepOpenOnSend onPay={onPay} />
       </div>
 
       <BillActionDialogs actions={actions} />
-      {commenting && (
-        <CommentDialog
-          isOpen
-          initialComment={orderComment}
-          onClose={() => setCommenting(false)}
-          onSave={(comment) => usePOSStore.getState().setOrderComment(comment)}
-        />
-      )}
+      {dialogs}
     </aside>
   );
 }

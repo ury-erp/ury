@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const h = vi.hoisted(() => ({
@@ -6,7 +6,10 @@ const h = vi.hoisted(() => ({
   fetchInvoice: vi.fn(),
   post: vi.fn(),
   print: vi.fn(),
-  fetchOrders: vi.fn(),
+  openBills: vi.fn(),
+  searchBills: vi.fn(),
+  splitGroup: vi.fn(),
+  availability: {} as Record<string, { sellable: boolean }>,
 }));
 
 vi.mock('../../../i18n', () => ({ t: (key: string) => key }));
@@ -15,23 +18,20 @@ vi.mock('@ury/core', async (original) => ({
   call: { post: h.post, get: vi.fn().mockResolvedValue({ message: { has_permission: false } }) },
 }));
 vi.mock('../../../store/root-store', () => {
-  const state = {
-    user: { name: 'u1', roles: [] },
-    orders: [{ name: 'INV-9', restaurant_table: 'T4', customer: 'C9', grand_total: 9, rounded_total: 9 }],
-    selectedStatus: 'Draft',
-    orderSearchQuery: '',
-    orderLoading: false,
-    error: null,
-    fetchOrders: h.fetchOrders,
-    setSelectedStatus: vi.fn(),
-    setOrderSearchQuery: vi.fn(),
-  };
+  const state = { user: { name: 'u1', roles: [] } };
   return {
     useRootStore: Object.assign((select?: (s: typeof state) => unknown) => (select ? select(state) : state), {
       getState: () => state,
     }),
   };
 });
+vi.mock('../../../lib/invoice-api', async (original) => ({
+  ...(await original<typeof import('../../../lib/invoice-api')>()),
+  getPOSInvoices: h.openBills,
+  searchPosInvoice: h.searchBills,
+  getSplitGroup: h.splitGroup,
+  getPOSInvoiceItems: vi.fn().mockResolvedValue({ items: [], taxes: [] }),
+}));
 vi.mock('../../../lib/menu-api', () => {
   const menu = vi.fn().mockResolvedValue([{ item: 'tea', item_name: 'Tea', rate: 5, course: 'Drinks' }]);
   return { getRestaurantMenu: menu, getAggregatorMenu: menu };
@@ -56,9 +56,9 @@ vi.mock('../../../lib/print', () => ({
   PrintBlockedError: class extends Error {},
 }));
 vi.mock('../../../lib/kot-status-api', () => ({ getOrderKotStatus: vi.fn().mockResolvedValue({ items: {} }) }));
-vi.mock('../../../lib/use-menu-availability', () => ({
-  useMenuAvailability: () => ({ availabilityMap: {}, refetchItem: vi.fn() }),
-  sortMenuItemsByAvailability: (items: unknown[]) => items,
+vi.mock('../../../lib/use-menu-availability', async (original) => ({
+  ...(await original<typeof import('../../../lib/use-menu-availability')>()),
+  useMenuAvailability: () => ({ availabilityMap: h.availability, refetchItem: vi.fn() }),
 }));
 vi.mock('../../../components/ProductDialog', () => ({ default: () => <div data-testid="product-dialog" /> }));
 vi.mock('../../../components/CustomerPicker', () => ({ CustomerPicker: () => null }));
@@ -88,11 +88,17 @@ const strip = () => within(screen.getByRole('region', { name: 'pos_mode.classic.
 
 beforeEach(() => {
   vi.clearAllMocks();
+  h.availability = {};
   localStorage.clear();
   h.syncOrder.mockResolvedValue({ message: invoice() });
   h.post.mockResolvedValue({ message: {} });
   h.print.mockResolvedValue(undefined);
   h.fetchInvoice.mockResolvedValue(invoice());
+  h.openBills.mockResolvedValue({
+    invoices: [{ name: 'INV-9', restaurant_table: 'T4', order_type: 'Dine In', customer: 'C9', grand_total: 9, rounded_total: 9 }],
+    hasMore: false,
+  });
+  h.splitGroup.mockResolvedValue({ invoices: [] });
   usePOSStore.setState({
     posProfile: { name: 'P', branch: 'B', company: 'Co', cashier: 'u1' } as never,
     menuItems: [{ id: 'tea', item: 'tea', name: 'Tea', price: 5, image: null, course: 'Drinks' }] as never,
@@ -104,6 +110,8 @@ beforeEach(() => {
     searchQuery: '',
     quickFilter: 'all',
     selectedOrderType: 'Take Away',
+    isPaying: false,
+    isSending: false,
     selectedTable: null,
     selectedRoom: null,
     selectedAggregator: null,
@@ -185,7 +193,7 @@ describe('Classic mode', () => {
 
   it('recalls an open bill with one tap', async () => {
     render(<ClassicMode />);
-    fireEvent.click(screen.getByRole('button', { name: /T4/ }));
+    fireEvent.click(await screen.findByRole('button', { name: /T4/ }));
     await waitFor(() => expect(h.fetchInvoice).toHaveBeenCalledWith('INV-9'));
     await waitFor(() => expect(screen.getAllByTestId('classic-line')).toHaveLength(1));
   });
@@ -198,5 +206,81 @@ describe('Classic mode', () => {
     for (const button of keys.getAllByRole('button')) expect(button).toBeDisabled();
     expect(screen.getByText('errors.merged_bill_locked')).toBeInTheDocument();
     expect(typeKey('order_types.delivery')).toBeDisabled();
+  });
+
+  it('keeps one way to pay: the bill column has Send and New only', async () => {
+    render(<ClassicMode />);
+    addTea();
+    const column = within(screen.getByRole('region', { name: 'pos_mode.classic.bill' }));
+    expect(column.getByRole('button', { name: 'register_extras.send' })).toBeEnabled();
+    expect(column.getByRole('button', { name: 'cart.new_order' })).toBeEnabled();
+    expect(column.queryByRole('button', { name: /payment\.(pay|print_and_pay)/ })).not.toBeInTheDocument();
+    fireEvent.click(column.getByRole('button', { name: 'cart.new_order' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'register_extras.discard_confirm' }));
+    expect(store().activeOrders).toHaveLength(0);
+  });
+
+  it('does not put focus on Pay for a bill that is only opened', async () => {
+    render(<ClassicMode />);
+    addTea();
+    fireEvent.click(strip().getByRole('button', { name: 'payment.exact' }));
+    await screen.findByTestId('classic-pay');
+    store().resetOrderState();
+    store().loadSavedInvoice(invoice({ name: 'INV-3' }));
+    const pay = await screen.findByTestId('classic-pay');
+    expect(pay).not.toHaveFocus();
+  });
+
+  it('labels open bills by table or type and pages the list', async () => {
+    h.openBills.mockResolvedValue({
+      invoices: [{ name: 'INV-7', restaurant_table: null, order_type: 'Delivery', customer: 'C7', grand_total: 7, rounded_total: 7 }],
+      hasMore: true,
+    });
+    render(<ClassicMode />);
+    expect(await screen.findByRole('button', { name: /order_types\.delivery/ })).toBeInTheDocument();
+    expect(h.openBills).toHaveBeenCalledWith(expect.objectContaining({ status: 'Outstanding' }));
+    fireEvent.click(screen.getByRole('button', { name: 'pos_mode.classic.load_more' }));
+    await waitFor(() => expect(h.openBills).toHaveBeenLastCalledWith(expect.objectContaining({ limit_start: 1 })));
+  });
+
+  it('shows the split group of the open bill', async () => {
+    render(<ClassicMode />);
+    store().loadSavedInvoice(invoice({ custom_split_group: 'G1' }));
+    expect(await screen.findByTestId('related-bills')).toBeInTheDocument();
+  });
+
+  it('blocks opening, new order and type changes while paying', async () => {
+    render(<ClassicMode />);
+    addTea();
+    const chip = await screen.findByRole('button', { name: /T4/ });
+    act(() => usePOSStore.setState({ isPaying: true }));
+    expect(chip).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'cart.new_order' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'bill_actions.more' })).toBeDisabled();
+    expect(typeKey('order_types.delivery')).toBeDisabled();
+    const keys = within(screen.getByRole('group', { name: 'pos_mode.classic.line_keys' }));
+    for (const button of keys.getAllByRole('button')) expect(button).toBeDisabled();
+  });
+
+  it('uses the header without its type buttons, and marks bill rows in a grid', () => {
+    render(<ClassicMode />);
+    addTea();
+    expect(screen.queryByRole('group', { name: 'bill_header.order_type' })).not.toBeInTheDocument();
+    expect(screen.getByRole('grid')).toBeInTheDocument();
+    expect(screen.getByTestId('classic-line')).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('puts sold-out items after the ones that can be sold', () => {
+    h.availability = { apple: { sellable: false } };
+    usePOSStore.setState({
+      menuItems: [
+        { id: 'apple', item: 'apple', name: 'Apple', price: 5, image: null, course: 'Drinks' },
+        { id: 'tea', item: 'tea', name: 'Tea', price: 5, image: null, course: 'Drinks' },
+      ] as never,
+    });
+    render(<ClassicMode />);
+    const keys = screen.getAllByTestId('item-key');
+    expect(keys[0]).toHaveTextContent('Tea');
+    expect(keys[1]).toHaveAttribute('aria-disabled', 'true');
   });
 });

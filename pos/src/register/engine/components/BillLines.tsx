@@ -1,13 +1,13 @@
 import { useState, type ReactNode } from 'react';
 import { Clock, Edit, MessageSquare, Minus, Plus, Trash2 } from 'lucide-react';
-import { Button, Input, cn, showToast } from '@ury/ui';
+import { Button, Input, cn } from '@ury/ui';
 import { formatCurrency } from '@ury/core';
 import ProductDialog from '../../../components/ProductDialog';
 import { t } from '../../../i18n';
-import { isCartLocked, setFireLater, usePOSStore, type OrderItem } from '../../../store/pos-store';
+import { usePOSStore, type OrderItem } from '../../../store/pos-store';
 import { LineNoteDialog } from '../gaps/LineNoteDialog';
 import type { BillActions } from '../useBillActions';
-import { useSendOrder } from '../useSendOrder';
+import { useLineActions } from '../useLineActions';
 import { KotBadge, useKotStatus } from './KotBadge';
 
 const round3 = (value: number) => Math.round(value * 1000) / 1000;
@@ -64,52 +64,18 @@ export function BillLines({
   className, lineClassName, disabled, selectedKey, onSelect, headroom, reduce, empty = null,
 }: BillLinesProps) {
   const activeOrders = usePOSStore(s => s.activeOrders);
-  const locked = usePOSStore(isCartLocked);
-  const loading = usePOSStore(s => s.orderLoading);
-  const { send, isSending } = useSendOrder();
+  const actions = useLineActions({ headroom, reduce, disabled });
+  const { locked, disabled: isDisabled, setQty } = actions;
   const kot = useKotStatus();
   const [editing, setEditing] = useState<OrderItem | null>(null);
   const [noting, setNoting] = useState<OrderItem | null>(null);
-  const isDisabled = Boolean(disabled) || locked || loading || isSending;
 
   // qty 0 rows are fully reduced lines the server keeps.
   const lines = activeOrders.filter(line => line.quantity > 0);
 
-  const setQuantity = (line: OrderItem, quantity: number) => {
-    const state = usePOSStore.getState();
-    if (quantity <= 0) {
-      state.removeFromOrder(line.uniqueId!);
-      return;
-    }
-    if (!state.validateQuantity(quantity)) {
-      showToast.error(t('errors.max_quantity_reached'));
-      return;
-    }
-    const left = headroom?.(line);
-    if (left !== undefined && quantity - line.quantity > left) {
-      showToast.error(t('cart.insufficient_capacity'));
-      return;
-    }
-    state.updateQuantity(line.uniqueId!, quantity);
-  };
-
-  const decrease = (line: OrderItem) => {
-    if (reduce?.reduceQty.allowed && line.invoiceItemName) {
-      reduce.reduceQty.run({ name: line.invoiceItemName, item_name: line.name, qty: line.quantity });
-      return;
-    }
-    setQuantity(line, Math.max(0, round3(line.quantity - 1)));
-  };
-
   const edit = (line: OrderItem) => {
     usePOSStore.getState().setSelectedItem({ ...line });
     setEditing(line);
-  };
-
-  const fireNow = (line: OrderItem) => {
-    setFireLater(line.uniqueId!, false);
-    // A sent order goes to the kitchen at once; a new one includes the line when it is sent.
-    if (usePOSStore.getState().isUpdatingOrder) void send({ keepOpen: true });
   };
 
   if (lines.length === 0) return <>{empty}</>;
@@ -117,9 +83,8 @@ export function BillLines({
   return (
     <div className={cn('flex flex-col', className)}>
       {lines.map(line => {
-        const left = headroom?.(line);
-        const atCapacity = left !== undefined && left <= 0;
-        const reducing = Boolean(line.invoiceItemName) && reduce?.reducingItemKey === line.invoiceItemName;
+        const atCapacity = actions.atCapacity(line);
+        const reducing = actions.isReducing(line);
         const selected = selectedKey === line.uniqueId;
         return (
           <div
@@ -151,23 +116,23 @@ export function BillLines({
                 size="icon"
                 aria-label={t('bill_lines.decrease', { item: line.name })}
                 disabled={isDisabled || reducing}
-                onClick={() => decrease(line)}
+                onClick={() => actions.dec(line)}
               >
                 <Minus className="h-4 w-4" />
               </Button>
-              <QtyInput line={line} disabled={isDisabled} onCommit={qty => setQuantity(line, qty)} />
+              <QtyInput line={line} disabled={isDisabled} onCommit={qty => setQty(line, qty)} />
               <Button
                 variant="outline"
                 size="icon"
                 aria-label={t('bill_lines.increase', { item: line.name })}
                 title={atCapacity ? t('cart.insufficient_capacity') : undefined}
                 disabled={isDisabled || atCapacity}
-                onClick={() => setQuantity(line, round3(line.quantity + 1))}
+                onClick={() => actions.inc(line)}
               >
                 <Plus className="h-4 w-4" />
               </Button>
               {line.fireLater && (
-                <Button variant="outline" className="h-11" disabled={isDisabled} onClick={() => fireNow(line)}>
+                <Button variant="outline" className="h-11" disabled={isDisabled} onClick={() => actions.toggleLater(line)}>
                   {t('register_extras.fire_now')}
                 </Button>
               )}
@@ -179,7 +144,7 @@ export function BillLines({
                     aria-label={t('register_extras.fire_later', { item: line.name })}
                     title={t('register_extras.fire_later', { item: line.name })}
                     disabled={isDisabled}
-                    onClick={() => setFireLater(line.uniqueId!, true)}
+                    onClick={() => actions.toggleLater(line)}
                   >
                     <Clock className="h-4 w-4" />
                   </Button>
@@ -208,7 +173,7 @@ export function BillLines({
                   className="text-red-500 hover:text-red-600"
                   aria-label={t('bill_lines.remove', { item: line.name })}
                   disabled={isDisabled && !(locked && line.fireLater)}
-                  onClick={() => usePOSStore.getState().removeFromOrder(line.uniqueId!)}
+                  onClick={() => actions.remove(line)}
                 >
                   <Trash2 className="h-4 w-4" />
                 </Button>
@@ -234,7 +199,7 @@ export function BillLines({
       {noting && (
         <LineNoteDialog
           initialNote={noting.comment || ''}
-          onSave={note => usePOSStore.getState().updateItemComment(noting.uniqueId!, note)}
+          onSave={note => actions.note(noting, note)}
           onClose={() => setNoting(null)}
         />
       )}

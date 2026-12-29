@@ -12,6 +12,7 @@ export function FloorMenu({ menu, onBack }: { menu: UseMenu; onBack: () => void 
   const tap = useItemTap(menu);
   const cart = usePOSStore(s => s.activeOrders);
   const needsAggregator = usePOSStore(s => s.selectedOrderType === 'Aggregators' && !s.selectedAggregator);
+  const paying = usePOSStore(s => s.isPaying);
   const special = menu.filter !== 'all';
 
   const body = () => {
@@ -70,7 +71,7 @@ export function FloorMenu({ menu, onBack }: { menu: UseMenu; onBack: () => void 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">
       <div className="flex gap-2">
-        <Button variant="outline" className="h-11 gap-2" onClick={onBack}>
+        <Button variant="outline" className="h-11 gap-2" disabled={paying} onClick={onBack}>
           <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
           {t('floor.back_to_tables')}
         </Button>

@@ -104,17 +104,22 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
       },
     },
   );
+  // Closing mid-payment would hide its outcome.
+  const close = () => {
+    if (!isProcessing) onClose();
+  };
   const showAdjustment = Math.abs(adjustment) > 0.001;
 
   return (
-    <Dialog open={true} onOpenChange={onClose}>
+    <Dialog open={true} onOpenChange={close}>
       <DialogContent variant="xlarge" className="bg-white w-full max-w-4xl max-h-dialog-max-h flex flex-col md:flex-row p-0" showCloseButton={false}>
         {/* Left Column - Discount and Payment Mode */}
         <div className="md:w-1/2 p-6 border-b md:border-b-0 md:border-e border-border overflow-y-auto">
           <div className="flex justify-between items-center mb-6">
             <h2 className="text-2xl font-bold text-gray-900">{t('payment.title')}</h2>
             <Button
-              onClick={onClose}
+              onClick={close}
+              disabled={isProcessing}
               variant="ghost"
               size="icon"
               className="p-2"

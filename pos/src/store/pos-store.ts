@@ -173,6 +173,12 @@ interface POSState {
   carryCartToTable: boolean;
   /** True while an order is being sent; the cart cannot be edited then. */
   isSending: boolean;
+  /** True while a bill is being paid: no cart edits, and screens must not close the payment (Back, Escape). */
+  isPaying: boolean;
+  /** The last payment taken, so its change stays on screen until the next item is added. */
+  lastPayment: { invoice: string; change: number } | null;
+  /** Why the last menu load failed. Unlike `error` nothing else writes it. */
+  menuError: string | null;
   /**
    * Voluntarily-triggered POS Closing dialog (Header menu "Close Shift"),
    * distinct from POSOpeningProvider's own forced-closure blocking states.
@@ -183,8 +189,11 @@ interface POSState {
 }
 
 interface POSStore extends POSState {
-  fetchMenuItems: () => Promise<void>;
-  fetchAggregatorMenu: (aggregator: string) => Promise<void>;
+  /** `background` keeps the shown menu and errors as they are until the new menu arrives. */
+  fetchMenuItems: (opts?: { background?: boolean }) => Promise<void>;
+  fetchAggregatorMenu: (aggregator: string, opts?: { background?: boolean }) => Promise<void>;
+  /** Drops a table order still loading, before the cart gets another bill. */
+  cancelTableLoad: () => void;
   fetchCategories: () => Promise<void>;
   fetchPaymentModes: () => Promise<void>;
   addToOrder: (item: OrderItem) => Promise<void>;
@@ -421,16 +430,20 @@ export const isCartLocked = (state: Pick<POSState, 'savedInvoice'>): boolean =>
   Boolean(state.savedInvoice?.mergedInvoice);
 
 /** Says why and returns true when the cart must not be edited now. */
-const refuseCartEdit = (state: Pick<POSState, 'savedInvoice' | 'isSending'>): boolean => {
-  const reason = state.isSending
-    ? 'errors.send_in_progress'
-    : isCartLocked(state) ? 'errors.merged_bill_locked' : null;
+const refuseCartEdit = (state: Pick<POSState, 'savedInvoice' | 'isSending' | 'isPaying'>): boolean => {
+  const reason = state.isPaying
+    ? 'errors.payment_in_progress'
+    : state.isSending
+      ? 'errors.send_in_progress'
+      : isCartLocked(state) ? 'errors.merged_bill_locked' : null;
   if (reason) showToast.error(t(reason));
   return reason !== null;
 };
 
 // Only the latest table load may write the order.
 let tableRequest = 0;
+// A table answer older than an order type change applies only if it still fits.
+let typeChange = 0;
 
 // Only the latest menu request may write the menu, so a slow response cannot
 // put another order type's prices back.
@@ -475,6 +488,9 @@ export const usePOSStore = create<POSStore>((set, get) => ({
   savedInvoice: null,
   carryCartToTable: false,
   isSending: false,
+  isPaying: false,
+  lastPayment: null,
+  menuError: null,
 
   initializeApp: async () => {
     try {
@@ -571,7 +587,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     }
   },
 
-  fetchMenuItems: async () => {
+  fetchMenuItems: async (opts) => {
     const { posProfile, selectedOrderType, isUpdatingOrder, originalOrderType } = get();
     // An edited invoice whose type changed is priced from the new order type's menu, not the table's room menu.
     const leftDineIn = isUpdatingOrder && selectedOrderType !== 'Dine In' && selectedOrderType !== originalOrderType;
@@ -579,38 +595,47 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     if (selectedOrderType === 'Aggregators') {
       // Aggregator orders are priced from the aggregator's menu, never the restaurant's.
       const aggregator = get().selectedAggregator?.customer;
-      if (aggregator) return get().fetchAggregatorMenu(aggregator);
+      if (aggregator) {
+        return opts?.background
+          ? get().fetchAggregatorMenu(aggregator, opts)
+          : get().fetchAggregatorMenu(aggregator);
+      }
       menuRequest++;
       set({ menuItems: [], menuLoading: false });
       return;
     }
     if (!posProfile?.branch) return;
 
-    const request = ++menuRequest;
+    // A background refresh never supersedes another request, only the reverse.
+    const background = Boolean(opts?.background) && get().menuItems.length > 0;
+    const request = background ? menuRequest : ++menuRequest;
     try {
-      set({ menuLoading: true, error: null });
+      if (!background) set({ menuLoading: true, error: null, menuError: null });
       const items = await getRestaurantMenu(posProfile.name, selectedRoom, selectedOrderType);
       if (request !== menuRequest) return;
       set({ menuItems: items.map(toRestaurantMenuItem) });
     } catch (error) {
       if (request !== menuRequest) return;
-      set({ error: 'Failed to load menu items' });
+      if (!background) set({ error: 'Failed to load menu items', menuError: 'Failed to load menu items' });
       console.error('Error loading menu items:', error);
     } finally {
-      if (request === menuRequest) set({ menuLoading: false });
+      if (!background && request === menuRequest) set({ menuLoading: false });
     }
   },
 
-  fetchAggregatorMenu: async (aggregator: string) => {
-    const request = ++menuRequest;
+  fetchAggregatorMenu: async (aggregator, opts) => {
+    const background = Boolean(opts?.background) && get().menuItems.length > 0;
+    const request = background ? menuRequest : ++menuRequest;
     try {
-      set({ menuLoading: true, error: null });
+      if (!background) set({ menuLoading: true, error: null, menuError: null });
       const items = await getAggregatorMenu(aggregator);
       if (request !== menuRequest) return;
-      set({ menuItems: items.map(toAggregatorMenuItem), menuLoading: false });
+      set({ menuItems: items.map(toAggregatorMenuItem), ...(background ? {} : { menuLoading: false }) });
     } catch (error) {
       if (request !== menuRequest) return;
-      set({ error: 'Failed to load aggregator menu', menuLoading: false });
+      if (!background) {
+        set({ error: 'Failed to load aggregator menu', menuError: 'Failed to load aggregator menu', menuLoading: false });
+      }
       console.error('Error loading aggregator menu:', error);
     }
   },
@@ -636,7 +661,8 @@ export const usePOSStore = create<POSStore>((set, get) => ({
   fetchPaymentModes: async () => {
     try {
       const modes = await getPaymentModes();
-      set({ paymentModes: modes });
+      // An unchanged list keeps its identity: screens refetch it on every mount.
+      if (JSON.stringify(modes) !== JSON.stringify(get().paymentModes)) set({ paymentModes: modes });
     } catch (error) {
       console.error('Failed to fetch payment modes:', error);
     }
@@ -648,6 +674,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
 
   addToOrder: async (item: OrderItem) => {
     if (refuseCartEdit(get())) return;
+    if (get().lastPayment) set({ lastPayment: null });
     try {
       if (!get().validateQuantity(item.quantity)) {
         throw new CartError(`Quantity must be between ${MIN_QUANTITY} and ${MAX_QUANTITY}`);
@@ -805,7 +832,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     if (type !== 'Aggregators' || aggregator) {
       const profile = start.posProfile;
       if (!profile?.branch) return refused('menu_failed');
-      set({ menuLoading: true, error: null });
+      set({ menuLoading: true, error: null, menuError: null });
       try {
         menu = aggregator
           ? (await getAggregatorMenu(aggregator)).map(toAggregatorMenuItem)
@@ -813,7 +840,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       } catch (error) {
         console.error('Error loading menu items:', error);
         if (request !== menuRequest) return refused('superseded');
-        set({ error: 'Failed to load menu items', menuLoading: false });
+        set({ error: 'Failed to load menu items', menuError: 'Failed to load menu items', menuLoading: false });
         return refused('menu_failed');
       }
       if (request !== menuRequest) return refused('superseded');
@@ -835,6 +862,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       const { kept, removed } = reprice();
       // A line added since the question was asked must not be dropped unseen.
       if (removed.some(line => !shown.some(s => s.uniqueId === line.uniqueId))) return false;
+      typeChange++;
 
       set({
         activeOrders: kept,
@@ -879,7 +907,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
   removeFromOrder: async (uniqueId: string) => {
     // A later line is not on the bill, so even a locked bill can drop it.
     const later = get().activeOrders.some(item => item.uniqueId === uniqueId && item.fireLater);
-    if (!(later && !get().isSending) && refuseCartEdit(get())) return;
+    if (!(later && !get().isSending && !get().isPaying) && refuseCartEdit(get())) return;
     try {
       const newOrders = get().activeOrders.filter(item => item.uniqueId !== uniqueId);
       set({ activeOrders: newOrders });
@@ -957,6 +985,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     // (the aggregator flow owns its customer).
     const followDefault = !isUpdatingOrder && customerSource === 'auto';
 
+    typeChange++;
     set({ 
       activeOrders: [],
       selectedOrderType: type,
@@ -1110,13 +1139,25 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       .reduce((sum, orderItem) => sum + orderItem.quantity, 0);
   },
 
+  cancelTableLoad: () => {
+    tableRequest++;
+    set({ orderLoading: false });
+  },
+
   loadTableOrder: async (table: string) => {
     const request = ++tableRequest;
+    const typeAtStart = typeChange;
     try {
       set({ orderLoading: true, error: null });
       const response = await getTableOrder(table);
       if (request !== tableRequest) return;
       const order = response.message;
+      // The type changed meanwhile: only an order of the new type may fill a still empty cart.
+      // (The captain screen sets the table's type right after selecting it.)
+      if (
+        typeChange !== typeAtStart
+        && !(order?.order_type === get().selectedOrderType && get().activeOrders.length === 0)
+      ) return;
       // Lines carried over from another order type that still needed this table.
       const carried = get().carryCartToTable ? get().activeOrders : [];
       if (order && order.name && order.items && order.items.length > 0) {
@@ -1147,6 +1188,8 @@ export const usePOSStore = create<POSStore>((set, get) => ({
         // Entering an empty table: a saved (empty) order keeps its own customer, otherwise
         // preselect the default for the current order type (entering a table always reset
         // the customer before, so a previous table's pick never carries over).
+        // Carried lines keep their own customer, pax and note unless the table has a customer.
+        const keep = carried.length > 0 && !orderCustomer;
         set({
           tableOrder: order ? response : null,
           activeOrders: carried,
@@ -1154,19 +1197,21 @@ export const usePOSStore = create<POSStore>((set, get) => ({
           carryCartToTable: false,
           ...(orderCustomer
             ? { selectedCustomer: orderCustomer, customerSource: 'order' as CustomerSource }
-            : {
-                selectedCustomer: resolveDefaultCustomer(state.selectedOrderType, state.posProfile),
-                customerSource: 'auto' as CustomerSource,
-              }),
+            : keep && state.selectedCustomer
+              ? {}
+              : {
+                  selectedCustomer: resolveDefaultCustomer(state.selectedOrderType, state.posProfile),
+                  customerSource: 'auto' as CustomerSource,
+                }),
           isUpdatingOrder: false,
           orderId: order?.name || null,
-          noOfPax: order?.no_of_pax || 1,
+          noOfPax: keep ? state.noOfPax : order?.no_of_pax || 1,
           lastModifiedTime: order?.modified || null,
-          orderComment: order?.custom_comments || '',
+          orderComment: keep ? state.orderComment : order?.custom_comments || '',
         });
       }
     } catch (error) {
-      if (request !== tableRequest) return;
+      if (request !== tableRequest || typeChange !== typeAtStart) return;
       const carrying = get().carryCartToTable;
       set({
         error: 'Failed to load table order',
@@ -1190,7 +1235,9 @@ export const usePOSStore = create<POSStore>((set, get) => ({
 
   clearTableOrder: () => {
     const { selectedOrderType, posProfile } = get();
+    tableRequest++;
     set({
+      orderLoading: false,
       tableOrder: null,
       activeOrders: [],
       selectedCustomer: resolveDefaultCustomer(selectedOrderType, posProfile),
@@ -1217,7 +1264,8 @@ export const usePOSStore = create<POSStore>((set, get) => ({
 
   resetOrderState: () => {
     const { fetchMenuItems, posProfile } = get();
-    
+    tableRequest++;
+
     set({
       selectedCustomer: resolveDefaultCustomer(DEFAULT_ORDER_TYPE, posProfile),
       customerSource: 'auto',

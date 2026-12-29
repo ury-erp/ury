@@ -5,11 +5,12 @@ import { usePOSStore } from '../../../store/pos-store';
 import { BillHeader } from '../../engine/components/BillHeader';
 import { useBill } from '../../engine/useBill';
 import { useMenu } from '../../engine/useMenu';
+import { useOpenBills } from '../../engine/useOpenBills';
 import { useSendOrder } from '../../engine/useSendOrder';
 import { useTotalsPreview } from '../../engine/useTotalsPreview';
 import { BillColumn } from './BillColumn';
 import { ItemKeys } from './ItemKeys';
-import { OpenBills, useOpenBills } from './OpenBills';
+import { OpenBills } from './OpenBills';
 import { PaymentStrip } from './PaymentStrip';
 
 /** Everything on one screen: bill at the start, items in the middle, courses at the end, payment below. */
@@ -19,11 +20,12 @@ export default function ClassicMode() {
   const { isSending } = useSendOrder();
   // One preview for the bill total and the payment strip.
   const preview = useTotalsPreview({ enabled: bill.isEstimate });
-  const bills = useOpenBills(isSending);
+  const bills = useOpenBills({ paused: isSending });
+  // Nothing may replace or close the bill while it is being paid.
+  const isPaying = usePOSStore(s => s.isPaying);
   const fetchPaymentModes = usePOSStore(s => s.fetchPaymentModes);
   const [recall, setRecall] = useState<string | null>(null);
   const [change, setChange] = useState(0);
-  const [focusPay, setFocusPay] = useState(0);
   const opening = useRef(false);
 
   useEffect(() => {
@@ -45,13 +47,17 @@ export default function ClassicMode() {
 
   return (
     <div data-testid="mode-classic" className="flex h-full min-h-0 w-full min-w-0 flex-1 flex-col bg-gray-100">
-      <OpenBills bills={bills} current={bill.invoice?.name} disabled={isSending} onOpen={name => void open(name)} />
+      <OpenBills bills={bills} current={bill.invoice?.name} disabled={isSending || isPaying} onOpen={name => void open(name)} />
 
-      {/* The engine header, without its type buttons: the large keys below the bill replace them. */}
-      <BillHeader className="shrink-0 flex-row flex-wrap items-center gap-3 border-b border-border bg-white px-2 py-1 [&>[role=group]]:hidden [&>div:nth-of-type(2)]:w-64" />
+      {/* The large keys below the bill replace the header's type buttons. */}
+      <BillHeader
+        hideTypes
+        disabled={isPaying}
+        className="shrink-0 flex-row flex-wrap items-center gap-3 border-b border-border bg-white px-2 py-1 [&>div:first-of-type]:w-64"
+      />
 
       <div className="flex min-h-0 flex-1">
-        <BillColumn menu={menu} preview={preview} onChanged={bills.refresh} onPayRequested={() => setFocusPay(n => n + 1)} />
+        <BillColumn menu={menu} preview={preview} onChanged={bills.refresh} />
         <ItemKeys menu={menu} />
       </div>
 
@@ -59,7 +65,6 @@ export default function ClassicMode() {
         amount={bill.isEstimate ? preview.total : bill.total}
         beforeTax={bill.isEstimate && preview.isEstimate}
         change={change}
-        focusToken={focusPay}
         onStart={() => setChange(0)}
         onPaid={value => {
           setChange(value);

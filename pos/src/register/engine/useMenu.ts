@@ -42,8 +42,8 @@ export const findItemByCode = <T extends { item: string }>(items: T[], code: str
   return matches.length === 1 ? matches[0] : null;
 };
 
-const loadMenu = async () => {
-  await usePOSStore.getState().fetchMenuItems();
+const loadMenu = async (opts?: { background?: boolean }) => {
+  await usePOSStore.getState().fetchMenuItems(opts);
 };
 
 /** Menu state for a register screen. Call it once per screen: it owns the availability checks and the refetch timer. */
@@ -77,12 +77,9 @@ export function useMenu() {
 
   const refresh = useCallback(async () => {
     const state = usePOSStore.getState();
-    // Loading a menu clears the store's error: leave load errors on screen, but
-    // a leftover cart message must not stop the refresh for good.
-    if (state.menuLoading || state.orderLoading || state.error?.startsWith('Failed to ')) return;
-    await loadMenu();
-    // A failed background refetch keeps the menu on screen instead of replacing it with an error.
-    if (usePOSStore.getState().error?.startsWith('Failed to load')) usePOSStore.setState({ error: null });
+    // A failed menu load stays on screen; other errors must not stop the refresh.
+    if (state.menuLoading || state.orderLoading || state.menuError) return;
+    await loadMenu({ background: true });
 
     const codes = Array.from(new Set(latest.current.menuItems.map((entry) => entry.item)));
     for (let i = 0; i < codes.length; i += REFRESH_BATCH) {

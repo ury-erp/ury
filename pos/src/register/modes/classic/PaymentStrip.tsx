@@ -22,8 +22,6 @@ export interface PaymentStripProps {
   beforeTax: boolean;
   /** Change from the last payment, shown until the next bill starts. */
   change: number;
-  /** Raised when Pay is pressed above, to move focus to the strip's pay key. */
-  focusToken: number;
   onStart: () => void;
   onPaid: (change: number) => void;
 }
@@ -41,7 +39,7 @@ function Due({ amount, note }: { amount: number; note?: string }) {
   );
 }
 
-function LivePayment({ target, focusToken, intent, onStart, onPaid }: Pick<PaymentStripProps, 'focusToken' | 'onStart' | 'onPaid'> & {
+function LivePayment({ target, intent, onStart, onPaid }: Pick<PaymentStripProps, 'onStart' | 'onPaid'> & {
   target: PaymentTarget;
   intent: { current: Intent | null };
 }) {
@@ -73,10 +71,6 @@ function LivePayment({ target, focusToken, intent, onStart, onPaid }: Pick<Payme
     // Once, for the bill this strip was opened for.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    if (focusToken) payKey.current?.focus();
-  }, [focusToken]);
 
   return (
     <section aria-label={t('pos_mode.classic.payment')} className={STRIP}>

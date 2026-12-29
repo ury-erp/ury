@@ -15,6 +15,7 @@ import { MenuPane } from './MenuPane';
 export default function TilesMode() {
   const menu = useMenu();
   const saved = usePOSStore((s) => s.savedInvoice);
+  const isPaying = usePOSStore((s) => s.isPaying);
   const [detailsOpen, setDetailsOpen] = useState(() => usePOSStore.getState().activeOrders.length === 0);
   const [payingName, setPayingName] = useState<string | null>(null);
   // Follows the saved bill, and closes by itself when another bill is loaded.
@@ -33,7 +34,13 @@ export default function TilesMode() {
             className="absolute inset-0 z-20 overflow-y-auto bg-white p-3 animate-overlay-in"
           >
             <div className="mx-auto flex max-w-lg flex-col gap-3 [&_button]:min-h-11 [&_input]:min-h-11">
-              <Button autoFocus variant="outline" className="self-start gap-2" onClick={() => setPayingName(null)}>
+              <Button
+                autoFocus
+                variant="outline"
+                className="self-start gap-2"
+                disabled={isPaying}
+                onClick={() => setPayingName(null)}
+              >
                 <ArrowLeft className="h-4 w-4 rtl:rotate-180" />
                 {t('register_tiles.back_to_menu')}
               </Button>

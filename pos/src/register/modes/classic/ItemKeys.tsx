@@ -6,9 +6,10 @@ import { t } from '../../../i18n';
 import { usePOSStore } from '../../../store/pos-store';
 import { useItemTap } from '../../engine/useItemTap';
 import type { UseMenu } from '../../engine/useMenu';
+import { courseStripe } from './courses';
 
 const courseKey = (selected: boolean) => cn(
-  'min-h-11 w-full shrink-0 rounded-md border-2 px-2 py-1 text-start text-sm font-semibold',
+  'min-h-11 w-full shrink-0 rounded-md border-2 border-s-8 px-2 py-1 text-start text-sm font-semibold',
   'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 focus-visible:ring-offset-1',
   selected ? 'border-gray-900 bg-gray-900 text-white' : 'border-gray-300 bg-white text-gray-900',
 );
@@ -37,7 +38,7 @@ export function ItemKeys({ menu }: { menu: UseMenu }) {
           ) : menu.items.length === 0 ? (
             <p className="p-4 text-center text-sm text-gray-500">{t('common.no_items_found')}</p>
           ) : (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] gap-2">
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(7rem,1fr))] gap-1.5">
               {menu.items.map(item => {
                 const reason = menu.unavailableReason(item);
                 const count = inCart(item.item);
@@ -47,22 +48,29 @@ export function ItemKeys({ menu }: { menu: UseMenu }) {
                     type="button"
                     data-testid="item-key"
                     aria-disabled={menu.isUnavailable(item) || menu.disabled}
+                    title={item.name}
                     className={cn(
-                      'relative flex min-h-20 select-none flex-col justify-between gap-1 rounded-md border-2 border-gray-300 bg-white p-2 text-start',
+                      'relative flex h-16 select-none flex-col justify-between overflow-hidden rounded-md border-2 border-s-4 border-gray-300 bg-white px-1.5 py-1 text-start',
                       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 active:bg-amber-100',
                       count > 0 && 'border-gray-900',
+                      courseStripe(menu.courses, item.course),
                       reason && 'bg-gray-200 text-gray-500',
                     )}
                     {...tap.bind(item)}
                   >
-                    {menu.showImage && item.image && (
-                      <img src={item.image} alt="" className="h-16 w-full rounded object-cover" />
-                    )}
-                    <span className="text-sm font-semibold leading-tight">{item.name}</span>
-                    <span className="text-sm tabular-nums">{formatCurrency(item.price)}</span>
-                    {reason && <span className="text-xs font-medium text-red-700">{reason}</span>}
+                    <span className={cn('line-clamp-2 text-xs font-semibold leading-tight', count > 0 && 'pe-5')}>
+                      {item.name}
+                    </span>
+                    <span className="flex w-full items-center justify-between gap-1">
+                      {reason
+                        ? <span className="truncate text-xs font-medium text-red-700">{reason}</span>
+                        : <span className="text-xs tabular-nums">{formatCurrency(item.price)}</span>}
+                      {menu.showImage && item.image && (
+                        <img src={item.image} alt="" className="h-5 w-5 shrink-0 rounded object-cover" />
+                      )}
+                    </span>
                     {count > 0 && (
-                      <span className="absolute end-1 top-1 rounded bg-gray-900 px-1.5 text-xs font-bold text-white">
+                      <span className="absolute end-0.5 top-0.5 rounded bg-gray-900 px-1.5 text-xs font-bold text-white">
                         {count}
                       </span>
                     )}
@@ -76,7 +84,7 @@ export function ItemKeys({ menu }: { menu: UseMenu }) {
 
       <nav
         aria-label={t('pos_mode.classic.courses')}
-        className="flex w-32 shrink-0 flex-col gap-1 overflow-y-auto border-s border-border p-1 xl:w-40"
+        className="flex w-32 shrink-0 flex-col gap-1 overflow-y-auto border-s border-border p-1 xl:w-36"
       >
         <button
           type="button"
@@ -95,7 +103,7 @@ export function ItemKeys({ menu }: { menu: UseMenu }) {
             key={course.name}
             type="button"
             aria-pressed={menu.course === course.name}
-            className={courseKey(menu.course === course.name)}
+            className={cn(courseKey(menu.course === course.name), courseStripe(menu.courses, course.name))}
             onClick={() => menu.setCourse(course.name)}
           >
             {course.label}

@@ -1,19 +1,17 @@
-import { useEffect, useState } from 'react';
-import { HandPlatter, Minus, Plus, UserCheck } from 'lucide-react';
-import { Button, ConfirmDialog, Select, SelectItem, cn, showToast } from '@ury/ui';
-import { isUserRestrictedFromTableOrders } from '@ury/core';
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
+import { HandPlatter, MessageSquare, Minus, Plus, UserCheck } from 'lucide-react';
+import { Button, Select, SelectItem, cn } from '@ury/ui';
+import CommentDialog from '../../../components/CommentDialog';
 import { CustomerPicker } from '../../../components/CustomerPicker';
-import TableSelectionDialog from '../../../components/TableSelectionDialog';
-import { DINE_IN, ORDER_TYPES, orderTypeLabel, type OrderType } from '../../../data/order-types';
+import { DINE_IN } from '../../../data/order-types';
 import { t } from '../../../i18n';
 import { getAggregators, type Aggregator } from '../../../lib/aggregator-api';
 import { formatMergedTableLabel } from '../../../lib/table-utils';
 import { isCartLocked, usePOSStore } from '../../../store/pos-store';
-import { useRootStore } from '../../../store/root-store';
 import { HeldOrdersButton } from '../gaps/HeldOrdersButton';
 import { RiderSelect } from '../gaps/RiderSelect';
+import { useOrderTypeSwitch } from '../useOrderTypeSwitch';
 import { useSendOrder } from '../useSendOrder';
-import type { OrderTypeSwitch } from '../types';
 
 const MIN_PAX = 1;
 const MAX_PAX = 50;
@@ -43,113 +41,86 @@ function AggregatorPicker({ value, disabled, onChange }: { value: string; disabl
   );
 }
 
+/** Lets a mode drive the header from hot keys. */
+export interface BillHeaderHandle {
+  focusType: () => void;
+  openTable: () => void;
+  focusCustomer: () => void;
+  openHeld: () => void;
+}
+
 export interface BillHeaderProps {
   className?: string;
   disabled?: boolean;
   /** Waiter of the saved bill; defaults to the one on the table's order. */
   waiter?: string | null;
+  /** For a mode with its own order type keys. */
+  hideTypes?: boolean;
+  ref?: Ref<BillHeaderHandle>;
 }
 
-/** Order type (keeping the cart), table, customer or aggregator, pax and waiter. */
-export function BillHeader({ className, disabled, waiter }: BillHeaderProps) {
+/** Order type (keeping the cart), table, customer or aggregator, pax, waiter and order note. */
+export function BillHeader({ className, disabled, waiter, hideTypes, ref }: BillHeaderProps) {
   const store = usePOSStore();
-  const user = useRootStore(root => root.user);
   const { isSending } = useSendOrder();
-  const [showTables, setShowTables] = useState(false);
-  const [pending, setPending] = useState<OrderTypeSwitch | null>(null);
-  // Restored when the table dialog is closed without a pick.
-  const [previous, setPrevious] = useState<{ type: OrderType; aggregator?: string } | null>(null);
+  const { types, current: type, switchTo, openTablePicker, dialogs } = useOrderTypeSwitch({ disabled });
+  const [noting, setNoting] = useState(false);
+  const typesRef = useRef<HTMLDivElement>(null);
+  const customerRef = useRef<HTMLDivElement>(null);
+  const heldRef = useRef<HTMLDivElement>(null);
 
-  const { selectedOrderType: type, selectedTable, noOfPax, posProfile, tableOrder } = store;
-  const locked = isCartLocked(store);
-  const isDisabled = Boolean(disabled) || locked || isSending || store.orderLoading;
-  const typeLocked = store.isUpdatingOrder && !posProfile?.edit_order_type;
-  const restricted = isUserRestrictedFromTableOrders(user, posProfile);
+  const { selectedTable, noOfPax, tableOrder, orderComment } = store;
+  const isDisabled = Boolean(disabled) || isCartLocked(store) || isSending || store.orderLoading;
 
   const orderWaiter = waiter ?? (tableOrder?.message?.name === store.orderId ? tableOrder?.message?.waiter : null);
   const tableLabel = selectedTable && tableOrder?.message?.restaurant_table
     ? formatMergedTableLabel(tableOrder.message.restaurant_table, tableOrder.message.custom_merged_tables)
     : selectedTable;
 
-  const openTables = () => {
-    // Unsent lines of a new order move to the picked table instead of being cleared.
-    const state = usePOSStore.getState();
-    if (!state.isUpdatingOrder && state.activeOrders.length > 0) {
-      usePOSStore.setState({ carryCartToTable: true });
-    }
-    setShowTables(true);
-  };
-
-  const afterSwitch = (next: OrderType) => {
-    if (next === DINE_IN && !usePOSStore.getState().selectedTable) openTables();
-  };
-
-  const switchType = async (next: OrderType, aggregator?: string) => {
-    const before = { type, aggregator: store.selectedAggregator?.customer };
-    const result = await usePOSStore.getState()
-      .switchOrderTypeKeepingCart(next, aggregator ? { aggregator } : undefined);
-    if (result.blocked === 'menu_failed') showToast.error(t('bill_header.menu_failed'));
-    if (result.blocked === 'merged') showToast.error(t('errors.merged_bill_locked'));
-    if (result.blocked) return;
-    if (next !== before.type) setPrevious(before);
-    if (result.applied) afterSwitch(next);
-    else setPending(result);
-  };
-
-  const confirmRemoval = () => {
-    if (!pending?.confirm()) showToast.error(t('bill_header.order_changed'));
-    else afterSwitch(usePOSStore.getState().selectedOrderType);
-    setPending(null);
-  };
-
-  const closeTables = () => {
-    setShowTables(false);
-    const state = usePOSStore.getState();
-    if (state.selectedOrderType !== DINE_IN || state.selectedTable) return;
-    usePOSStore.setState({ carryCartToTable: false });
-    if (previous && previous.type !== DINE_IN) {
-      void state.switchOrderTypeKeepingCart(previous.type, { aggregator: previous.aggregator });
-    }
-  };
+  useImperativeHandle(ref, () => ({
+    focusType: () => typesRef.current?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus(),
+    openTable: openTablePicker,
+    // A search field, the aggregator list, or "change" once a customer is chosen.
+    focusCustomer: () => (customerRef.current?.querySelector<HTMLElement>('input, select')
+      ?? customerRef.current?.querySelector<HTMLElement>('button'))?.focus(),
+    // The list button is the last one the held-orders control shows.
+    openHeld: () => heldRef.current?.querySelector<HTMLButtonElement>('button:last-of-type')?.click(),
+  }));
 
   return (
     <div className={cn('flex flex-col gap-2', className)}>
-      <div className="flex flex-wrap gap-2" role="group" aria-label={t('bill_header.order_type')}>
-        {ORDER_TYPES.map(({ value, icon: Icon }) => {
-          const dineInBlocked = value === DINE_IN && restricted;
-          const off = isDisabled || dineInBlocked || (typeLocked && value !== type);
-          return (
+      {!hideTypes && (
+        <div ref={typesRef} className="flex flex-wrap gap-2" role="group" aria-label={t('bill_header.order_type')}>
+          {types.map(({ value, icon: Icon, label, disabled: off, reason }) => (
             <Button
               key={value}
               variant="outline"
               aria-pressed={type === value}
               className={cn('h-11 gap-2', type === value && 'border-primary-600 bg-primary-50 text-primary-700')}
               disabled={off}
-              title={dineInBlocked
-                ? t('errors.dine_in_restricted')
-                : typeLocked && value !== type ? t('bill_header.type_locked') : undefined}
-              onClick={() => switchType(value)}
+              title={reason}
+              onClick={() => void switchTo(value)}
             >
               <Icon className="h-4 w-4" />
-              {orderTypeLabel(value)}
+              {label}
             </Button>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+      )}
 
       {type === DINE_IN && (
-        <Button variant="outline" className="h-11 justify-start gap-2" disabled={isDisabled} onClick={openTables}>
+        <Button variant="outline" className="h-11 justify-start gap-2" disabled={isDisabled} onClick={openTablePicker}>
           <HandPlatter className="h-4 w-4" />
           {tableLabel || t('bill_header.select_table')}
         </Button>
       )}
 
-      <div className="[&_button]:min-h-11 [&_input]:min-h-11">
+      <div ref={customerRef} className="[&_button]:min-h-11 [&_input]:min-h-11">
         {type === 'Aggregators' ? (
           <AggregatorPicker
             value={store.selectedAggregator?.customer || ''}
             disabled={isDisabled}
-            onChange={name => switchType('Aggregators', name)}
+            onChange={name => void switchTo('Aggregators', { aggregator: name })}
           />
         ) : (
           <CustomerPicker value={store.selectedCustomer} onChange={store.setSelectedCustomer} disabled={isDisabled} />
@@ -188,24 +159,31 @@ export function BillHeader({ className, disabled, waiter }: BillHeaderProps) {
         </p>
       )}
 
-      <RiderSelect />
-      <HeldOrdersButton disabled={Boolean(disabled) || isSending} />
+      <Button
+        variant="outline"
+        className="h-11 justify-start gap-2"
+        disabled={isDisabled}
+        onClick={() => setNoting(true)}
+      >
+        <MessageSquare className={cn('h-4 w-4', orderComment && 'text-blue-600')} />
+        {t(orderComment ? 'cart.edit_comment' : 'cart.add_comment')}
+      </Button>
+      {orderComment && <p className="break-words text-sm italic text-gray-500">{orderComment}</p>}
 
-      {showTables && <TableSelectionDialog onClose={closeTables} />}
-      <ConfirmDialog
-        open={pending !== null}
-        onOpenChange={open => {
-          if (!open) setPending(null);
-        }}
-        title={t('bill_header.remove_title')}
-        description={t('bill_header.remove_description', {
-          items: pending?.removed.map(line => line.name).join(', ') ?? '',
-        })}
-        cancelLabel={t('common.cancel')}
-        confirmLabel={t('bill_header.remove_confirm')}
-        confirmVariant="danger"
-        onConfirm={confirmRemoval}
-      />
+      <RiderSelect />
+      <div ref={heldRef} className="empty:hidden">
+        <HeldOrdersButton disabled={Boolean(disabled) || isSending} />
+      </div>
+
+      {dialogs}
+      {noting && (
+        <CommentDialog
+          isOpen
+          initialComment={orderComment}
+          onClose={() => setNoting(false)}
+          onSave={comment => usePOSStore.getState().setOrderComment(comment)}
+        />
+      )}
     </div>
   );
 }

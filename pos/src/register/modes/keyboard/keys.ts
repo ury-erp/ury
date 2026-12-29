@@ -1,6 +1,6 @@
 export type KeyAction =
   | 'hold' | 'new' | 'type' | 'table' | 'note' | 'discount'
-  | 'send' | 'print' | 'pay' | 'customer' | 'options' | 'more';
+  | 'send' | 'print' | 'pay' | 'customer' | 'open' | 'options' | 'more';
 
 export interface Shortcut {
   action: KeyAction;
@@ -23,6 +23,7 @@ export const SHORTCUTS: Shortcut[] = [
   { action: 'print', labelKey: 'order.print', fkey: 'F9', alt: 'KeyP' },
   { action: 'pay', labelKey: 'payment.pay', fkey: 'F10', alt: 'KeyY' },
   { action: 'customer', labelKey: 'register_keys.customer', alt: 'KeyC' },
+  { action: 'open', labelKey: 'register_keys.open_bill', alt: 'KeyR' },
   { action: 'options', labelKey: 'register_keys.options', alt: 'KeyO' },
   { action: 'more', labelKey: 'bill_actions.more', alt: 'KeyA' },
 ];

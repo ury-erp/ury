@@ -55,6 +55,8 @@ const Panel: React.FC<PayPanelProps> = ({ target, ...options }) => {
               type="number"
               size="sm"
               className="flex-1"
+              aria-label={t('payment.discount')}
+              data-discount-input
               value={payment.discountValue}
               disabled={payment.discountLocked || payment.isProcessing}
               placeholder={payment.discountType === 'amount'

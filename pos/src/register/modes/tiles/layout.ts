@@ -26,14 +26,18 @@ export const SIZE_CLASSES: Record<TileSize, string> = {
 
 export const tileKey = (tile: Pick<LayoutTile, 'type' | 'id'>) => `${tile.type}:${tile.id}`;
 
-/** Used until a layout is saved: every course, then every item. */
-export const defaultTiles = (
-  courses: Array<{ name: string }>,
-  items: Array<{ item: string }>,
-): LayoutTile[] => [
-  ...courses.map((course): LayoutTile => ({ type: 'course', id: course.name, size: '1x1' })),
-  ...items.map((entry): LayoutTile => ({ type: 'item', id: entry.item, size: '1x1' })),
-];
+/** Used until a layout is saved: items only, special dishes first. Course tiles are added by a manager. */
+export const defaultTiles = (items: Array<{ item: string; special_dish?: number }>): LayoutTile[] =>
+  [
+    ...items.filter((entry) => entry.special_dish === 1),
+    ...items.filter((entry) => entry.special_dish !== 1),
+  ].map((entry): LayoutTile => ({ type: 'item', id: entry.item, size: '1x1' }));
+
+const COURSE_COLORS = COLORS.filter((color) => color !== 'slate');
+
+/** A course tile without a chosen colour takes one by its place among the courses. */
+export const courseColor = (courses: Array<{ name: string }>, id: string): TileColor =>
+  COURSE_COLORS[Math.max(0, courses.findIndex((course) => course.name === id)) % COURSE_COLORS.length];
 
 export const moveTile = (tiles: LayoutTile[], from: number, to: number): LayoutTile[] => {
   if (from === to || from < 0 || to < 0 || from >= tiles.length || to >= tiles.length) return tiles;

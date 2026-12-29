@@ -12,7 +12,7 @@ import { useRegisterActions } from '../../engine/components/RegisterActions';
 import { useItemTap } from '../../engine/useItemTap';
 import type { UseMenu } from '../../engine/useMenu';
 import { LayoutEditor } from './LayoutEditor';
-import { defaultTiles, tileKey } from './layout';
+import { courseColor, defaultTiles, tileKey } from './layout';
 import { Tile } from './Tile';
 
 const EDIT_ROLES = ['URY Manager', 'URY Admin', 'System Manager'];
@@ -89,17 +89,32 @@ export function MenuPane({ menu, onAdded }: { menu: UseMenu; onAdded: () => void
         label={label}
         detail={entry ? t('register_tiles.item_count', { count: entry.count }) : undefined}
         size={tile.size}
-        color={tile.color ?? (tile.type === 'course' ? 'slate' : 'blue')}
+        color={tile.color ?? (tile.type === 'course' ? courseColor(menu.courses, tile.id) : 'blue')}
+        initial={tile.type === 'course'}
         onClick={open}
       />
     );
   };
 
-  const tiles = home
-    ? (menu.layout?.tiles.length
-        ? menu.layout.tiles.map(layoutTile)
-        : defaultTiles(menu.courses, menu.items).map(layoutTile))
-    : menu.items.map((item) => itemTile(item));
+  // A saved layout with nothing on this menu (an aggregator's, say) would leave home blank.
+  const saved = menu.layout?.tiles ?? [];
+  const useSaved = saved.length > 0 && (
+    saved.every((tile) => tile.type === 'action')
+    || saved.some((tile) => tile.type !== 'action' && tileLabel(tile) !== null)
+  );
+
+  const soldOut = (tile: LayoutTile) => {
+    const item = tile.type === 'item' ? byCode.get(tile.id) : undefined;
+    return Boolean(item && menu.isUnavailable(item));
+  };
+
+  const homeTiles = () => {
+    const all = useSaved ? saved : defaultTiles(menu.items);
+    // Sold-out items go last so nothing sellable sits behind them.
+    return [...all.filter((tile) => !soldOut(tile)), ...all.filter(soldOut)].map(layoutTile);
+  };
+
+  const tiles = home ? homeTiles() : menu.items.map((item) => itemTile(item));
 
   const tab = (key: string, label: string, active: boolean, onClick: () => void) => (
     <Button
@@ -129,7 +144,7 @@ export function MenuPane({ menu, onAdded }: { menu: UseMenu; onAdded: () => void
         </div>
       );
     }
-    if (menu.items.length === 0 && !(home && menu.layout?.tiles.length)) {
+    if (menu.items.length === 0 && !(home && useSaved)) {
       return <p className="p-6 text-center text-gray-600">{t('common.no_items_found')}</p>;
     }
     return (

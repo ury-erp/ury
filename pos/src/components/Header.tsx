@@ -34,6 +34,9 @@ const Header = () => {
   const { orderSearchQuery, setOrderSearchQuery } = useRootStore();
   const [orderSearchInput, setOrderSearchInput] = useState(orderSearchQuery);
 
+  // These modes have their own menu search, so the header's would be a second one.
+  const modeHasSearch = location.pathname === '/register' && (mode === 'Tiles' || mode === 'Keyboard');
+
   // Determine placeholder and handlers based on route
   let searchPlaceholder = t('header.search_placeholder_default');
   let searchValue: string | undefined = undefined;
@@ -86,7 +89,10 @@ const Header = () => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        searchInputRef.current?.focus();
+        // Without a header search, the mode's own field takes the shortcut.
+        (searchInputRef.current ?? document.querySelector<HTMLInputElement>(
+          '[data-testid="mode-tiles"] input[type="search"], [data-testid="mode-keyboard"] [role="combobox"]'
+        ))?.focus();
       }
     };
     document.addEventListener('keydown', handleKeyDown);
@@ -157,7 +163,7 @@ const Header = () => {
         </div>
 
         {/* Search Bar */}
-        {location.pathname !== '/dashboard' ? (
+        {location.pathname !== '/dashboard' && !modeHasSearch ? (
           <div className="px-3 py-1 h-7 flex-1 flex items-center max-w-2xl mx-8 bg-gray-50 hover:bg-gray-100 border border-input rounded-md text-sm">
             <Input
               ref={searchInputRef}

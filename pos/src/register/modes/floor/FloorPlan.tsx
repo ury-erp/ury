@@ -13,6 +13,15 @@ const MIN_H = 84;
 const PAD = 12;
 /** Below this the tiles get too small to tap, so the plan scrolls instead. */
 const MIN_SCALE = 0.75;
+/** A plan with few tables grows into the space, up to this. */
+const MAX_SCALE = 1.8;
+
+// Fewer tables get larger cards; more get denser rows so they stay in view.
+const gridClass = (count: number) => {
+  if (count <= 8) return 'grid-cols-[repeat(auto-fill,minmax(14rem,1fr))] auto-rows-[minmax(11rem,auto)]';
+  if (count <= 20) return 'grid-cols-[repeat(auto-fill,minmax(11rem,1fr))] auto-rows-[minmax(8rem,auto)]';
+  return 'grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] auto-rows-[minmax(6rem,auto)]';
+};
 
 const STATE_STYLES = {
   free: 'border-emerald-300 bg-emerald-50 text-emerald-900',
@@ -62,7 +71,7 @@ export function FloorPlan({ tables, selected, disabled, disabledReason, reservat
   const width = Math.max(0, ...placed.map(p => p.x - minX + p.width)) + PAD * 2;
   const height = Math.max(0, ...placed.map(p => p.y - minY + p.height)) + PAD * 2;
   const scale = view.width && view.height
-    ? Math.max(MIN_SCALE, Math.min(1, view.width / width, view.height / height))
+    ? Math.max(MIN_SCALE, Math.min(MAX_SCALE, view.width / width, view.height / height))
     : 1;
 
   const tile = (table: Table) => {
@@ -88,8 +97,8 @@ export function FloorPlan({ tables, selected, disabled, disabledReason, reservat
           selected === table.name && 'ring-2 ring-primary-600',
         )}
       >
-        <span className="flex max-w-full items-center gap-1">
-          <span className="truncate text-base font-semibold">{table.name}</span>
+        <span className="flex max-w-full flex-wrap items-center justify-center gap-1">
+          <span className="min-w-0 text-base font-semibold [overflow-wrap:anywhere]">{table.name}</span>
           {late && (
             <span
               role="img"
@@ -149,9 +158,9 @@ export function FloorPlan({ tables, selected, disabled, disabledReason, reservat
           ))}
         </div>
       ) : (
-        <div className="grid grid-cols-[repeat(auto-fill,minmax(8rem,1fr))] gap-3 p-3">
+        <div className={cn('grid gap-3 p-3', gridClass(tables.length))}>
           {tables.map(table => (
-            <div key={table.name} className="h-24">{tile(table)}</div>
+            <div key={table.name}>{tile(table)}</div>
           ))}
         </div>
       )}

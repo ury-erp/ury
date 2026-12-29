@@ -48,9 +48,15 @@ vi.mock('../../../lib/print', () => ({
   PrintBlockedError: class extends Error {},
 }));
 vi.mock('../../../lib/kot-status-api', () => ({ getOrderKotStatus: vi.fn(async () => ({ items: {} })) }));
-vi.mock('../../../components/CustomerPicker', () => ({ CustomerPicker: () => null }));
+vi.mock('../../../components/CustomerPicker', () => ({
+  CustomerPicker: () => <input aria-label="customer-search" />,
+}));
+vi.mock('../../engine/components/RelatedBills', () => ({
+  RelatedBills: () => <button type="button">related-bill</button>,
+}));
 vi.mock('../../../components/ProductDialog', () => ({ default: () => <div data-testid="product-dialog" /> }));
 
+import { getItemAvailability } from '../../../lib/availability-api';
 import type { POSInvoice } from '../../../lib/order-api';
 import { usePOSStore } from '../../../store/pos-store';
 import { useRegisterDialogs } from '../../engine/gaps/useRegisterActions';
@@ -77,6 +83,13 @@ const profile = (over: Record<string, unknown> = {}) =>
   ({ name: 'P', branch: 'B', company: 'Co', paymentModes: [], ...over }) as never;
 
 const lines = () => usePOSStore.getState().activeOrders;
+
+const withLayout = (tiles: unknown[]) =>
+  usePOSStore.setState({
+    posProfile: profile({ custom_pos_tile_layout: JSON.stringify({ version: 1, tiles, courseOrder: [] }) }),
+  });
+
+const tileNames = () => screen.getAllByTestId('tile').map((tile) => tile.textContent);
 
 const renderMode = async () => {
   render(<TilesMode />);
@@ -120,6 +133,9 @@ beforeEach(() => {
     profileLoading: false,
     isSending: false,
     error: null,
+    isPaying: false,
+    menuError: null,
+    lastPayment: null,
   });
 });
 
@@ -211,6 +227,11 @@ describe('Tiles mode', () => {
     const fetchPosProfile = vi.fn();
     usePOSStore.setState({ fetchPosProfile });
     h.saveLayout.mockResolvedValue({});
+    withLayout([
+      { type: 'course', id: 'Drinks', size: '1x1' },
+      { type: 'course', id: 'Sweets', size: '1x1' },
+      { type: 'item', id: 'tea', size: '1x1' },
+    ]);
     await renderMode();
     fireEvent.click(screen.getByRole('button', { name: 'register_tiles.edit_layout' }));
     const first = screen.getAllByTestId('tile')[0];
@@ -229,5 +250,65 @@ describe('Tiles mode', () => {
     ]);
     expect(layout.courseOrder).toEqual(['Sweets', 'Drinks']);
     expect(fetchPosProfile).toHaveBeenCalled();
+  });
+
+  it('shows only item tiles by default, special dishes first and sold-out ones last', async () => {
+    h.menu.mockResolvedValue([
+      { item: 'tea', item_name: 'Tea', rate: 5, course: 'Drinks' },
+      { item: 'cake', item_name: 'Cake', rate: 8, course: 'Sweets', special_dish: 1 },
+      { item: 'ale', item_name: 'Ale', rate: 9, course: 'Drinks', special_dish: 1 },
+    ]);
+    vi.mocked(getItemAvailability).mockImplementation(async (params) =>
+      (JSON.stringify(params).includes('"ale"') ? { sellable: false, available_qty: 0, reason_code: 'PLAN_EXHAUSTED' } : null) as never);
+    await renderMode();
+    await waitFor(() => expect(tileNames()[tileNames().length - 1]).toContain('Ale'));
+    expect(tileNames()).toHaveLength(3);
+    expect(tileNames()[0]).toContain('Cake');
+    expect(screen.queryByTestId('tile-initial')).toBeNull();
+    vi.mocked(getItemAvailability).mockImplementation(async () => null as never);
+  });
+
+  it('gives a course tile a colour and an initial', async () => {
+    withLayout([{ type: 'course', id: 'Drinks', size: '1x1' }]);
+    render(<TilesMode />);
+    const initial = await screen.findByTestId('tile-initial');
+    expect(initial).toHaveTextContent('D');
+    expect(screen.getByTestId('tile').className).not.toMatch(/bg-card|bg-slate/);
+  });
+
+  it('falls back to the default tiles when the saved layout is not on this menu', async () => {
+    withLayout([{ type: 'item', id: 'gone', size: '1x1' }]);
+    await renderMode();
+    expect(tileNames()).toHaveLength(2);
+  });
+
+  it('collapses the details once there are items and offers to add a customer', async () => {
+    usePOSStore.setState({ selectedCustomer: null });
+    await renderMode();
+    const toggle = screen.getByRole('button', { name: /register_tiles.order_details/ });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    addTea();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(screen.getByRole('button', { name: 'register_tiles.add_customer' }));
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('textbox', { name: 'customer-search' })).toHaveFocus();
+  });
+
+  it('has one order note button and mounts the related bills', async () => {
+    await renderMode();
+    expect(screen.getAllByRole('button', { name: 'cart.add_comment' })).toHaveLength(1);
+    expect(screen.getByRole('button', { name: 'related-bill' })).toBeEnabled();
+    expect(screen.getAllByRole('group', { name: 'bill_header.order_type' })).toHaveLength(1);
+  });
+
+  it('cannot leave or open a related bill while a payment runs', async () => {
+    usePOSStore.setState({ posProfile: profile({ enable_payment_without_printing: 1 }) });
+    await renderMode();
+    addTea();
+    fireEvent.click(screen.getByRole('button', { name: 'payment.pay' }));
+    const panel = await screen.findByRole('region', { name: 'payment.title' });
+    act(() => usePOSStore.setState({ isPaying: true }));
+    expect(within(panel).getByRole('button', { name: 'register_tiles.back_to_menu' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'related-bill' })).toBeDisabled();
   });
 });

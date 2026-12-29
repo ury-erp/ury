@@ -257,7 +257,9 @@
     "send_in_progress": "Se está enviando el pedido. Inténtelo de nuevo en un momento.",
     "order_loading": "El pedido de la mesa todavía se está cargando",
     "empty_order": "Añada un artículo antes de enviar",
-    "discount_preview_failed": "No se pudo calcular el descuento. No se ha aplicado."
+    "discount_preview_failed": "No se pudo calcular el descuento. No se ha aplicado.",
+    "payment_in_progress": "Hay un pago en curso. Espere a que termine.",
+    "menu_loading": "El menú aún se está cargando. Inténtelo de nuevo."
   },
   "success": {
     "order_cancelled": "Pedido cancelado correctamente",
@@ -687,7 +689,10 @@
     "remove_confirm": "Quitar y cambiar"
   },
   "register": {
-    "before_tax": "antes de impuestos"
+    "before_tax": "antes de impuestos",
+    "print_waiting": "Impresa, esperando {{time}}",
+    "bill_already_paid": "Esta cuenta ya está pagada",
+    "open_bill_failed": "No se pudo abrir la cuenta"
   },
   "pos_mode": {
     "title": "Modo del punto de venta",
@@ -729,7 +734,9 @@
       "send_hint": "Una tecla de pago envía primero el pedido",
       "open_bills": "Cuentas abiertas",
       "no_open_bills": "No hay cuentas abiertas",
-      "open_failed": "No se pudo abrir la cuenta"
+      "open_failed": "No se pudo abrir la cuenta",
+      "load_more": "Cargar más",
+      "search_bills": "Buscar una cuenta"
     },
     "keyboard": {
       "name": "Teclado",
@@ -774,7 +781,8 @@
     "loyalty_points": "Puntos de fidelidad",
     "loyalty_use_max": "Usar máximo",
     "loyalty_balance": "Saldo {{points}}. Hasta {{max}} en esta cuenta.",
-    "loyalty_redeemed": "Puntos canjeados ({{points}})"
+    "loyalty_redeemed": "Puntos canjeados ({{points}})",
+    "last_change": "Último pago, cambio a devolver: {{amount}}"
   },
   "register_tiles": {
     "edit_layout": "Editar diseño",
@@ -812,7 +820,8 @@
       "blue": "Azul",
       "violet": "Violeta",
       "pink": "Rosa"
-    }
+    },
+    "add_customer": "Añadir cliente"
   },
   "register_keys": {
     "command_label": "Código o nombre del artículo",
@@ -837,7 +846,14 @@
     "customer": "Cliente",
     "options": "Opciones",
     "tax": "Impuestos",
-    "total": "Total"
+    "total": "Total",
+    "open_bill": "Abrir cuenta",
+    "search_bills": "Buscar cuentas abiertas",
+    "no_bills": "No hay cuentas abiertas",
+    "more_bills": "Cargar más",
+    "col_item": "Artículo",
+    "col_qty": "Cant.",
+    "col_amount": "Importe"
   },
   "floor": {
     "counter_order": "Pedido en mostrador",
@@ -853,7 +869,11 @@
     "reservations_off": "Las reservas están desactivadas en esta sucursal",
     "unmerge_busy": "Separe cuando la mesa esté libre",
     "printed_bill": "La cuenta impresa de esta mesa está en Cuentas abiertas.",
-    "load_failed": "No se pudo cargar el pedido de esta mesa. Toque la mesa de nuevo."
+    "load_failed": "No se pudo cargar el pedido de esta mesa. Toque la mesa de nuevo.",
+    "counter_bills": "Cuentas de mostrador abiertas",
+    "no_counter_bills": "No hay cuentas de mostrador abiertas",
+    "bills_failed": "No se pudieron cargar las cuentas abiertas",
+    "choose_bill": "Mesa {{table}}: elija una cuenta"
   },
   "bill_requests": {
     "title": "Cuentas solicitadas",

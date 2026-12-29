@@ -42,9 +42,10 @@ export function useRegisterActions({ onPay, keepOpenOnSend = false }: RegisterAc
   const { send: sendOrder, isSending } = useSendOrder();
   const locked = usePOSStore(isCartLocked);
   const loading = usePOSStore(s => s.orderLoading);
+  const isPaying = usePOSStore(s => s.isPaying);
   useRootStore(s => s.user);
 
-  const busy = isSending || loading;
+  const busy = isSending || loading || isPaying;
   const hasLines = bill.items.some(line => line.quantity > 0);
   const canSend = hasLines && !locked && !busy && (!bill.isSaved || bill.isDirty);
   const payBlockedReason = hasLines ? payRefusal() : null;
@@ -105,6 +106,7 @@ export function useRegisterActions({ onPay, keepOpenOnSend = false }: RegisterAc
     canSend,
     canPay,
     isSending,
+    isPaying,
     payLabel: t(printFirst ? 'payment.print_and_pay' : 'payment.pay'),
     payBlockedReason,
   };

@@ -411,3 +411,11 @@ describe('usePayment cash drawer', () => {
     expect(h.drawer).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('PayPanel discount field', () => {
+  it('is labelled and marked for keyboard use', () => {
+    const { container } = render(<PayPanel target={target()} onPaid={vi.fn()} />);
+    const input = container.querySelector('[data-discount-input]');
+    expect(input).toHaveAttribute('aria-label', 'payment.discount');
+  });
+});

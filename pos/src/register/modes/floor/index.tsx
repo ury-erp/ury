@@ -1,29 +1,38 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { isUserRestrictedFromTableOrders } from '@ury/core';
-import { Button, ConfirmDialog, Spinner, cn } from '@ury/ui';
+import { Button, ConfirmDialog, Spinner, cn, showToast } from '@ury/ui';
 import { DINE_IN } from '../../../data/order-types';
 import { t } from '../../../i18n';
 import type { Table } from '../../../lib/table-api';
 import { isCartDirty, usePOSStore } from '../../../store/pos-store';
 import { useRootStore } from '../../../store/root-store';
+import type { POSInvoice } from '../../../store/slices/orders-slice';
 import { TableActionDialogs } from '../../engine/components/BillActionDialogs';
-import { newBill } from '../../engine/useBill';
+import { newBill, useBill } from '../../engine/useBill';
 import { useMenu } from '../../engine/useMenu';
+import { openTableBills } from '../../engine/useOpenBills';
 import { useFloor, useReservations, useTableActions, useTableAttention } from '../../engine/useTableActions';
+import { CounterBills, TableBillsDialog } from './BillList';
 import { BillPanel } from './BillPanel';
 import { FloorMenu } from './FloorMenu';
 import { FloorPlan } from './FloorPlan';
 import { TableActionsDialog } from './TableActionsDialog';
 
 /** What waits for the "discard unsent items" answer. */
-type Pending = { kind: 'table'; table: Table } | { kind: 'counter' } | { kind: 'close' };
+type Pending =
+  | { kind: 'table'; table: Table }
+  | { kind: 'bill'; name: string }
+  | { kind: 'counter' }
+  | { kind: 'close' };
 
 export default function FloorMode() {
   const navigate = useNavigate();
   const { posProfile, selectedTable, selectedRoom, savedInvoice, activeOrders, isUpdatingOrder, orderLoading, error } =
     usePOSStore();
+  const paying = usePOSStore(s => s.isPaying);
   const user = useRootStore(state => state.user);
+  const { openBill } = useBill();
   const branch = posProfile?.branch ?? null;
   const menu = useMenu();
   const attention = useTableAttention(posProfile?.tableAttention);
@@ -38,6 +47,11 @@ export default function FloorMode() {
   const [picking, setPicking] = useState(false);
   const [actionsFor, setActionsFor] = useState<Table | null>(null);
   const [pending, setPending] = useState<Pending | null>(null);
+  const [choices, setChoices] = useState<{ table: string; bills: POSInvoice[] } | null>(null);
+  // Only the latest tap may act on a table's bill lookup.
+  const lookup = useRef(0);
+  // While a bill loads, another tap would be overwritten by it.
+  const opening = useRef(false);
   // Remounts the bill panel so each bill starts with its default folding.
   const [billKey, setBillKey] = useState(0);
 
@@ -63,7 +77,41 @@ export default function FloorMode() {
     void floorRef.current.reload();
   }, [savedInvoice?.modified]);
 
+  const showBill = async (name: string) => {
+    lookup.current++;
+    opening.current = true;
+    // Before the load, so the new bill is not mounted twice.
+    setBillKey(key => key + 1);
+    // Any discard was confirmed by the tap that led here.
+    const result = await openBill(name, { discard: true });
+    opening.current = false;
+    if (result !== 'ok') {
+      showToast.error(t('register.open_bill_failed'));
+      return;
+    }
+    setCounter(false);
+    setShowMenu(false);
+  };
+
   const openTable = async (table: Table) => {
+    const request = ++lookup.current;
+    // A printed bill is not returned as the table's order, so look the bills up first.
+    if (table.occupied === 1) {
+      const before = usePOSStore.getState().activeOrders;
+      const bills = await openTableBills(table.name).catch(failure => {
+        console.error('Failed to fetch the table bills:', failure);
+        return [] as POSInvoice[];
+      });
+      if (request !== lookup.current) return;
+      if (bills.length > 1 || Number(bills[0]?.invoice_printed) === 1) {
+        const state = usePOSStore.getState();
+        // Lines added during the lookup must not be lost.
+        if (state.isPaying || (state.activeOrders !== before && isCartDirty(state))) return;
+        if (bills.length > 1) setChoices({ table: table.name, bills });
+        else await showBill(bills[0].name);
+        return;
+      }
+    }
     if (!(await actions.openTable(table.name))) return;
     setCounter(false);
     setBillKey(key => key + 1);
@@ -71,6 +119,7 @@ export default function FloorMode() {
   };
 
   const openCounter = () => {
+    lookup.current++;
     newBill({ discard: true });
     setCounter(true);
     setBillKey(key => key + 1);
@@ -78,6 +127,7 @@ export default function FloorMode() {
   };
 
   const closeBill = () => {
+    lookup.current++;
     newBill({ discard: true });
     setCounter(false);
     setShowMenu(false);
@@ -85,12 +135,14 @@ export default function FloorMode() {
 
   const run = (next: Pending) => {
     if (next.kind === 'table') void openTable(next.table);
+    else if (next.kind === 'bill') void showBill(next.name);
     else if (next.kind === 'counter') openCounter();
     else closeBill();
   };
 
   /** Replacing the cart asks first when it has unsent changes. */
   const request = (next: Pending) => {
+    if (opening.current || usePOSStore.getState().isPaying) return;
     if (isCartDirty(usePOSStore.getState())) setPending(next);
     else run(next);
   };
@@ -144,8 +196,8 @@ export default function FloorMode() {
       <FloorPlan
         tables={tables}
         selected={selectedTable}
-        disabled={restricted && !picking}
-        disabledReason={t('errors.dine_in_restricted')}
+        disabled={paying || (restricted && !picking)}
+        disabledReason={paying ? t('errors.payment_in_progress') : t('errors.dine_in_restricted')}
         reservations={reservations}
         attention={attention}
         onPick={pickTable}
@@ -184,14 +236,15 @@ export default function FloorMode() {
                 variant="outline"
                 className={cn('h-11', picking && 'border-primary-600 bg-primary-50 text-primary-700')}
                 aria-pressed={picking}
+                disabled={paying}
                 onClick={() => setPicking(!picking)}
               >
                 {t('tables.table_actions')}
               </Button>
-              <Button variant="outline" className="h-11" onClick={() => navigate('/orders')}>
+              <Button variant="outline" className="h-11" disabled={paying} onClick={() => navigate('/orders')}>
                 {t('floor.open_bills')}
               </Button>
-              <Button className="h-11" onClick={() => request({ kind: 'counter' })}>
+              <Button className="h-11" disabled={paying} onClick={() => request({ kind: 'counter' })}>
                 {t('floor.counter_order')}
               </Button>
             </div>
@@ -212,9 +265,7 @@ export default function FloorMode() {
           notice={notice}
         />
       ) : (
-        <aside className="hidden w-80 shrink-0 items-center justify-center border-s border-border bg-white p-6 text-center text-gray-500 md:flex lg:w-96">
-          {t('floor.pick_table')}
-        </aside>
+        <CounterBills onOpen={name => request({ kind: 'bill', name })} />
       )}
 
       {actionsFor && (
@@ -224,6 +275,17 @@ export default function FloorMode() {
           actions={actions}
           reservationsEnabled={reservations.enabled}
           onClose={() => setActionsFor(null)}
+        />
+      )}
+      {choices && (
+        <TableBillsDialog
+          table={choices.table}
+          bills={choices.bills}
+          onClose={() => setChoices(null)}
+          onOpen={name => {
+            setChoices(null);
+            request({ kind: 'bill', name });
+          }}
         />
       )}
       <TableActionDialogs actions={actions} />

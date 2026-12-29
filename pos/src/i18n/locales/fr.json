@@ -206,7 +206,9 @@
     "send_in_progress": "Envoi de la commande en cours. Réessayez dans un instant.",
     "order_loading": "La commande de la table est encore en cours de chargement",
     "empty_order": "Ajoutez un article avant l'envoi",
-    "discount_preview_failed": "Impossible de calculer la remise. Elle n’a pas été appliquée."
+    "discount_preview_failed": "Impossible de calculer la remise. Elle n’a pas été appliquée.",
+    "payment_in_progress": "Un paiement est en cours. Attendez qu'il se termine.",
+    "menu_loading": "Le menu est encore en cours de chargement. Réessayez."
   },
   "success": {
     "order_cancelled": "Commande annulée avec succès",
@@ -680,7 +682,10 @@
     "remove_confirm": "Retirer et changer"
   },
   "register": {
-    "before_tax": "hors taxes"
+    "before_tax": "hors taxes",
+    "print_waiting": "Imprimée, en attente depuis {{time}}",
+    "bill_already_paid": "Cette addition est déjà payée",
+    "open_bill_failed": "Impossible d'ouvrir l'addition"
   },
   "pos_mode": {
     "title": "Mode du point de vente",
@@ -722,7 +727,9 @@
       "send_hint": "Une touche de paiement envoie d'abord la commande",
       "open_bills": "Additions ouvertes",
       "no_open_bills": "Aucune addition ouverte",
-      "open_failed": "Impossible d'ouvrir l'addition"
+      "open_failed": "Impossible d'ouvrir l'addition",
+      "load_more": "Charger plus",
+      "search_bills": "Chercher une addition"
     },
     "keyboard": {
       "name": "Clavier",
@@ -767,7 +774,8 @@
     "loyalty_points": "Points de fidélité",
     "loyalty_use_max": "Maximum",
     "loyalty_balance": "Solde {{points}}. Jusqu'à {{max}} sur cette addition.",
-    "loyalty_redeemed": "Points utilisés ({{points}})"
+    "loyalty_redeemed": "Points utilisés ({{points}})",
+    "last_change": "Dernier paiement, monnaie à rendre : {{amount}}"
   },
   "register_tiles": {
     "edit_layout": "Modifier la disposition",
@@ -805,7 +813,8 @@
       "blue": "Bleu",
       "violet": "Violet",
       "pink": "Rose"
-    }
+    },
+    "add_customer": "Ajouter un client"
   },
   "register_keys": {
     "command_label": "Code ou nom de l'article",
@@ -830,7 +839,14 @@
     "customer": "Client",
     "options": "Options",
     "tax": "Taxes",
-    "total": "Total"
+    "total": "Total",
+    "open_bill": "Ouvrir une addition",
+    "search_bills": "Rechercher une addition ouverte",
+    "no_bills": "Aucune addition ouverte",
+    "more_bills": "Afficher plus",
+    "col_item": "Article",
+    "col_qty": "Qté",
+    "col_amount": "Montant"
   },
   "floor": {
     "counter_order": "Commande au comptoir",
@@ -846,7 +862,11 @@
     "reservations_off": "Les réservations sont désactivées pour cette succursale",
     "unmerge_busy": "Dissociez quand la table est libre",
     "printed_bill": "La note imprimée de cette table se trouve dans Notes ouvertes.",
-    "load_failed": "La commande de cette table n'a pas pu être chargée. Touchez de nouveau la table."
+    "load_failed": "La commande de cette table n'a pas pu être chargée. Touchez de nouveau la table.",
+    "counter_bills": "Additions au comptoir ouvertes",
+    "no_counter_bills": "Aucune addition au comptoir ouverte",
+    "bills_failed": "Impossible de charger les additions ouvertes",
+    "choose_bill": "Table {{table}} : choisissez une addition"
   },
   "bill_requests": {
     "title": "Demandes d'addition",

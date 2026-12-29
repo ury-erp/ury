@@ -1,16 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatCurrency } from '@ury/core';
-import { Button, Input, cn, showToast } from '@ury/ui';
+import { Button, Input, cn } from '@ury/ui';
 import ProductDialog from '../../../components/ProductDialog';
 import { t } from '../../../i18n';
-import { isCartLocked, setFireLater, usePOSStore, type OrderItem } from '../../../store/pos-store';
+import { usePOSStore, type OrderItem } from '../../../store/pos-store';
 import { KotBadge, useKotStatus } from '../../engine/components/KotBadge';
 import { LineNoteDialog } from '../../engine/gaps/LineNoteDialog';
 import type { BillActions } from '../../engine/useBillActions';
+import { useLineActions } from '../../engine/useLineActions';
 import type { UseMenu } from '../../engine/useMenu';
-import { useSendOrder } from '../../engine/useSendOrder';
-
-const round3 = (value: number) => Math.round(value * 1000) / 1000;
 
 /** The line that was just added or raised, else the current selection, else the last line. */
 function useSelectedLine(lines: OrderItem[]) {
@@ -28,9 +26,10 @@ function useSelectedLine(lines: OrderItem[]) {
 export function BillTable({ menu, reduce }: { menu: UseMenu; reduce: BillActions }) {
   const activeOrders = usePOSStore(s => s.activeOrders);
   const getItemPrice = usePOSStore(s => s.getItemPrice);
-  const locked = usePOSStore(isCartLocked);
   const loading = usePOSStore(s => s.orderLoading);
-  const { send, isSending } = useSendOrder();
+  const isPaying = usePOSStore(s => s.isPaying);
+  const actions = useLineActions({ headroom: menu.headroom, reduce, disabled: isPaying });
+  const { locked, disabled } = actions;
   const kot = useKotStatus();
   // qty 0 rows are fully reduced lines the server keeps.
   const lines = activeOrders.filter(line => line.quantity > 0);
@@ -39,49 +38,13 @@ export function BillTable({ menu, reduce }: { menu: UseMenu; reduce: BillActions
   const [noting, setNoting] = useState<OrderItem | null>(null);
   const [editing, setEditing] = useState<OrderItem | null>(null);
 
-  const disabled = locked || loading || isSending;
   const off = disabled || !selected;
-  const left = selected ? menu.headroom(selected) : undefined;
-  const atCapacity = left !== undefined && left <= 0;
-
-  const setQuantity = (line: OrderItem, quantity: number) => {
-    const state = usePOSStore.getState();
-    if (quantity <= 0) {
-      void state.removeFromOrder(line.uniqueId!);
-      return;
-    }
-    if (!state.validateQuantity(quantity)) {
-      showToast.error(t('errors.max_quantity_reached'));
-      return;
-    }
-    if (left !== undefined && quantity - line.quantity > left) {
-      showToast.error(t('cart.insufficient_capacity'));
-      return;
-    }
-    void state.updateQuantity(line.uniqueId!, quantity);
-  };
-
-  const decrease = () => {
-    if (!selected) return;
-    // A saved printed row is reduced on the server, which raises the cancel-KOT.
-    if (reduce.reduceQty.allowed && selected.invoiceItemName) {
-      void reduce.reduceQty.run({ name: selected.invoiceItemName, item_name: selected.name, qty: selected.quantity });
-      return;
-    }
-    setQuantity(selected, Math.max(0, round3(selected.quantity - 1)));
-  };
+  const atCapacity = selected ? actions.atCapacity(selected) : false;
 
   const commitQty = () => {
     const value = Number(qty);
-    if (selected && qty?.trim() && Number.isFinite(value) && value >= 0) setQuantity(selected, round3(value));
+    if (selected && qty?.trim() && Number.isFinite(value) && value >= 0) actions.setQty(selected, value);
     setQty(null);
-  };
-
-  const toggleLater = () => {
-    if (!selected) return;
-    setFireLater(selected.uniqueId!, !selected.fireLater);
-    // A sent order goes to the kitchen at once; a new one includes the line when it is sent.
-    if (selected.fireLater && usePOSStore.getState().isUpdatingOrder) void send({ keepOpen: true });
   };
 
   const keys = 'h-11 min-w-0 px-0.5 text-xs font-semibold xl:text-sm';
@@ -94,7 +57,7 @@ export function BillTable({ menu, reduce }: { menu: UseMenu; reduce: BillActions
         ) : lines.length === 0 ? (
           <p className="p-4 text-center text-sm text-gray-500">{t('cart.empty_title')}</p>
         ) : (
-          <table className="w-full border-collapse text-sm">
+          <table role="grid" aria-label={t('pos_mode.classic.bill')} className="w-full border-collapse text-sm">
             <thead className="sticky top-0 bg-gray-900 text-white">
               <tr>
                 <th scope="col" className="w-8 px-1 py-1 text-start">{t('pos_mode.classic.number')}</th>
@@ -181,7 +144,7 @@ export function BillTable({ menu, reduce }: { menu: UseMenu; reduce: BillActions
             className={cn(keys, 'text-xl')}
             aria-label={t('bill_lines.increase', { item: selected?.name ?? '' })}
             disabled={off || atCapacity}
-            onClick={() => selected && setQuantity(selected, round3(selected.quantity + 1))}
+            onClick={() => selected && actions.inc(selected)}
           >
             +
           </Button>
@@ -189,8 +152,8 @@ export function BillTable({ menu, reduce }: { menu: UseMenu; reduce: BillActions
             variant="outline"
             className={cn(keys, 'text-xl')}
             aria-label={t('bill_lines.decrease', { item: selected?.name ?? '' })}
-            disabled={off || (Boolean(selected?.invoiceItemName) && reduce.reducingItemKey === selected?.invoiceItemName)}
-            onClick={decrease}
+            disabled={off || (selected ? actions.isReducing(selected) : false)}
+            onClick={() => selected && actions.dec(selected)}
           >
             −
           </Button>
@@ -217,15 +180,15 @@ export function BillTable({ menu, reduce }: { menu: UseMenu; reduce: BillActions
             // A line already on the order cannot be held back.
             disabled={off || Boolean(selected?.invoiceItemName && !selected.fireLater)}
             title={selected?.invoiceItemName && !selected.fireLater ? t('pos_mode.classic.already_sent') : undefined}
-            onClick={toggleLater}
+            onClick={() => selected && actions.toggleLater(selected)}
           >
             {selected?.fireLater ? t('register_extras.fire_now') : t('register_extras.later')}
           </Button>
           <Button
             className={cn(keys, 'bg-red-700 text-white hover:bg-red-800')}
             // A held-back line is not on the bill, so even a merged bill can drop it.
-            disabled={!selected || (disabled && !(locked && selected.fireLater))}
-            onClick={() => selected && void usePOSStore.getState().removeFromOrder(selected.uniqueId!)}
+            disabled={!selected || (disabled && !(locked && selected.fireLater && !isPaying))}
+            onClick={() => selected && actions.remove(selected)}
           >
             {t('pos_mode.classic.void')}
           </Button>
@@ -248,7 +211,7 @@ export function BillTable({ menu, reduce }: { menu: UseMenu; reduce: BillActions
       {noting && (
         <LineNoteDialog
           initialNote={noting.comment || ''}
-          onSave={note => void usePOSStore.getState().updateItemComment(noting.uniqueId!, note)}
+          onSave={note => actions.note(noting, note)}
           onClose={() => setNoting(null)}
         />
       )}

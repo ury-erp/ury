@@ -7,6 +7,9 @@ const h = vi.hoisted(() => ({
   fetch: vi.fn(),
   post: vi.fn(),
   print: vi.fn(),
+  openBills: vi.fn(),
+  search: vi.fn(),
+  availability: {} as Record<string, unknown>,
   toast: { success: vi.fn(), error: vi.fn() },
 }));
 
@@ -25,6 +28,12 @@ vi.mock('../../../store/root-store', () => {
     useRootStore: Object.assign((select: (s: typeof state) => unknown) => select(state), { getState: () => state }),
   };
 });
+vi.mock('../../../lib/invoice-api', async importOriginal => ({
+  ...(await importOriginal<typeof import('../../../lib/invoice-api')>()),
+  getPOSInvoices: h.openBills,
+  searchPosInvoice: h.search,
+  getSplitGroup: vi.fn().mockResolvedValue({ message: [] }),
+}));
 vi.mock('../../../lib/menu-api', () => ({ getRestaurantMenu: h.menu, getAggregatorMenu: h.menu }));
 vi.mock('../../../lib/order-api', () => ({
   syncOrder: h.syncOrder,
@@ -50,7 +59,7 @@ vi.mock('../../../lib/availability-api', async importOriginal => ({
   getItemAvailability: vi.fn().mockResolvedValue({ sellable: true }),
 }));
 vi.mock('../../../lib/use-menu-availability', () => {
-  const value = { availabilityMap: {}, refetchItem: vi.fn() };
+  const value = { availabilityMap: h.availability, refetchItem: vi.fn() };
   return { useMenuAvailability: () => value, sortMenuItemsByAvailability: (items: unknown[]) => items };
 });
 vi.mock('../../../lib/kot-status-api', () => ({ getOrderKotStatus: vi.fn().mockResolvedValue({ items: {} }) }));
@@ -92,11 +101,16 @@ const cart = () => store().activeOrders.map(line => [line.item, line.quantity]);
 beforeEach(() => {
   vi.clearAllMocks();
   localStorage.clear();
+  Object.keys(h.availability).forEach(key => delete h.availability[key]);
   useRegisterDialogs.setState({ confirmNew: false, paying: null });
   h.menu.mockResolvedValue([]);
   h.post.mockResolvedValue({});
   h.print.mockResolvedValue('socket');
+  h.openBills.mockResolvedValue({ invoices: [], hasMore: false });
   usePOSStore.setState({
+    isPaying: false,
+    lastPayment: null,
+    menuError: null,
     posProfile: { name: 'P', branch: 'B', company: 'Co', cashier: 'u1' } as never,
     menuItems: MENU,
     categories: [],
@@ -248,5 +262,117 @@ describe('Keyboard mode', () => {
     press('Delete');
     expect(cart()).toEqual([['101', 1]]);
     expect(h.toast.error).toHaveBeenCalledWith('errors.merged_bill_locked');
+  });
+});
+
+describe('Keyboard mode fixes', () => {
+  const openPay = async () => {
+    h.syncOrder.mockResolvedValue({ message: invoice() });
+    h.fetch.mockResolvedValue(invoice());
+    render(<KeyboardMode />);
+    enter('101');
+    press('F10');
+    const cash = await screen.findByRole('spinbutton', { name: 'Cash' });
+    await waitFor(() => expect(cash).toHaveFocus());
+    return cash;
+  };
+
+  it('keeps the pay panel open while the payment runs', async () => {
+    const cash = await openPay();
+    act(() => { usePOSStore.setState({ isPaying: true }); });
+
+    const cancel = screen.getByRole('button', { name: /common.cancel/ });
+    expect(cancel).toBeDisabled();
+    fireEvent.keyDown(cash, { key: 'Escape' });
+    press('Escape');
+    fireEvent.change(box(), { target: { value: '1' } });
+    expect(screen.getByRole('spinbutton', { name: 'Cash' })).toBeInTheDocument();
+    press('F2');
+    expect(useRegisterDialogs.getState().confirmNew).toBe(false);
+    expect(h.toast.error).toHaveBeenCalledWith('errors.payment_in_progress');
+
+    act(() => { usePOSStore.setState({ isPaying: false }); });
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    fireEvent.keyDown(box(), { key: 'Escape' });
+    expect(screen.queryByRole('spinbutton', { name: 'Cash' })).not.toBeInTheDocument();
+  });
+
+  it('finds the discount field by its marker: F7 focuses it and Enter applies', async () => {
+    usePOSStore.setState({
+      posProfile: { name: 'P', cashier: 'u1', enable_discount: 1 } as never,
+    });
+    await openPay();
+    press('F7');
+    const discount = screen.getByRole('spinbutton', { name: 'payment.discount' });
+    expect(discount).toHaveFocus();
+    const apply = screen.getByRole('button', { name: 'common.apply' });
+    const clicked = vi.fn();
+    apply.addEventListener('click', clicked);
+    fireEvent.keyDown(discount, { key: 'Enter' });
+    expect(clicked).toHaveBeenCalledTimes(1);
+    expect(h.post).not.toHaveBeenCalled();
+  });
+
+  it('claims the list only while it is shown', async () => {
+    render(<KeyboardMode />);
+    expect(box()).toHaveAttribute('aria-expanded', 'true');
+    expect(box()).toHaveAttribute('aria-controls', 'keyboard-results');
+    fireEvent.change(box(), { target: { value: 'zzz' } });
+    expect(box()).toHaveAttribute('aria-expanded', 'false');
+    expect(box()).not.toHaveAttribute('aria-controls');
+  });
+
+  it('drives the header for the type, table and customer keys', () => {
+    render(<KeyboardMode />);
+    press('F3');
+    expect(screen.getByRole('button', { pressed: true, name: /take_away|Take Away/i })).toHaveFocus();
+    press('c', { code: 'KeyC', altKey: true });
+    expect(screen.getByLabelText('customer')).toHaveFocus();
+  });
+
+  it('lists sold-out items last', () => {
+    h.availability['101'] = { sellable: false };
+    render(<KeyboardMode />);
+    const names = () => screen.getAllByRole('option').map(option => option.id);
+    expect(names()).toEqual(['keyboard-item-102', 'keyboard-item-1010', 'keyboard-item-101']);
+    fireEvent.change(box(), { target: { value: '10' } });
+    expect(names()[2]).toBe('keyboard-item-101');
+  });
+
+  it('shows the bill as a table', () => {
+    render(<KeyboardMode />);
+    enter('2*101');
+    const table = screen.getByRole('table');
+    expect(within(table).getAllByRole('columnheader').map(cell => cell.textContent))
+      .toEqual(['register_keys.col_item', 'register_keys.col_qty', 'register_keys.col_amount']);
+    expect(within(table).getByRole('spinbutton')).toHaveValue(2);
+    expect(within(table).getByText(/10/)).toBeInTheDocument();
+  });
+
+  it('drops the code column when codes only repeat names', () => {
+    render(<KeyboardMode />);
+    expect(screen.getAllByTestId('item-code')).toHaveLength(3);
+    act(() => { usePOSStore.setState({ menuItems: [entry('Tea', 'Tea')] as unknown as MenuItem[] }); });
+    expect(screen.queryByTestId('item-code')).not.toBeInTheDocument();
+  });
+
+  it('opens an outstanding bill from the keyboard, asking before dropping lines', async () => {
+    h.openBills.mockResolvedValue({
+      invoices: [{ name: 'INV-1', customer: 'C1', order_type: 'Take Away', rounded_total: 5 }],
+      hasMore: false,
+    });
+    h.fetch.mockResolvedValue(invoice());
+    render(<KeyboardMode />);
+    enter('102');
+    press('r', { code: 'KeyR', altKey: true });
+    const search = screen.getByRole('textbox', { name: 'register_keys.search_bills' });
+    await screen.findByText('INV-1');
+    await act(async () => { fireEvent.keyDown(search, { key: 'Enter' }); });
+    expect(cart()).toEqual([['102', 1]]);
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'register_extras.discard_confirm' }));
+    });
+    expect(store().savedInvoice?.name).toBe('INV-1');
+    expect(cart()).toEqual([['101', 1]]);
   });
 });

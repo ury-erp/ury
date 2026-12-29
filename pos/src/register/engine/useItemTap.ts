@@ -30,7 +30,14 @@ export function useItemTap(menu: ItemTapMenu) {
 
   const canAdd = (item: MenuItem): boolean => {
     const state = usePOSStore.getState();
-    if (state.isMenuInteractionDisabled() || state.isOrderInteractionDisabled()) return false;
+    if (state.isMenuInteractionDisabled() || state.isOrderInteractionDisabled()) {
+      showToast.error(t(state.orderLoading ? 'errors.order_loading' : 'errors.menu_loading'));
+      return false;
+    }
+    if (state.isPaying) {
+      showToast.error(t('errors.payment_in_progress'));
+      return false;
+    }
     if (state.isSending) {
       showToast.error(t('errors.send_in_progress'));
       return false;

@@ -59,6 +59,11 @@ async function sendOrder({ keepOpen = false }: { keepOpen?: boolean } = {}): Pro
       throw new Error(t('errors.user_not_logged_in'));
     }
 
+    if (state.isPaying) {
+      showToast.error(t('errors.payment_in_progress'));
+      return { ok: false };
+    }
+
     if (isCartLocked(state)) {
       showToast.error(t('errors.merged_bill_locked'));
       return { ok: false };

@@ -6,7 +6,7 @@ import { saveTileLayout } from '../../../lib/register-api';
 import type { LayoutTile, TileColor, TileLayout } from '../../../lib/register-api';
 import { usePOSStore } from '../../../store/pos-store';
 import type { UseMenu } from '../../engine/useMenu';
-import { ACTION_TILES, COLORS, COLOR_CLASSES, MAX_TILES, SIZES, buildLayout, defaultTiles, moveTile, tileKey } from './layout';
+import { ACTION_TILES, COLORS, COLOR_CLASSES, MAX_TILES, SIZES, buildLayout, courseColor, defaultTiles, moveTile, tileKey } from './layout';
 import { Tile } from './Tile';
 
 const SIZE_LABELS = { '1x1': 'register_tiles.small', '2x1': 'register_tiles.wide', '2x2': 'register_tiles.large' };
@@ -20,7 +20,7 @@ export interface LayoutEditorProps {
 
 export function LayoutEditor({ menu, tileLabel, onDone }: LayoutEditorProps) {
   const saved = menu.layout?.tiles.length ? menu.layout : null;
-  const initial = () => defaultTiles(menu.courses, menu.allItems).slice(0, MAX_TILES);
+  const initial = () => defaultTiles(menu.allItems).slice(0, MAX_TILES);
   const [tiles, setTiles] = useState<LayoutTile[]>(() => saved?.tiles ?? initial());
   // An untouched default is saved as empty, so new menu items keep appearing.
   const [isDefault, setDefault] = useState(!saved);
@@ -150,7 +150,8 @@ export function LayoutEditor({ menu, tileLabel, onDone }: LayoutEditorProps) {
             label={tileLabel(tile) ?? tile.id}
             reason={tileLabel(tile) === null ? t('register_tiles.not_on_menu') : null}
             size={tile.size}
-            color={tile.color}
+            color={tile.color ?? (tile.type === 'course' ? courseColor(menu.courses, tile.id) : undefined)}
+            initial={tile.type === 'course'}
             selected={selected === index}
             aria-pressed={selected === index}
             draggable

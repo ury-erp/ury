@@ -279,7 +279,9 @@
     "send_in_progress": "The order is being sent. Try again in a moment.",
     "order_loading": "The table's order is still loading",
     "empty_order": "Add an item before sending",
-    "discount_preview_failed": "Could not calculate the discount. It was not applied."
+    "discount_preview_failed": "Could not calculate the discount. It was not applied.",
+    "payment_in_progress": "A payment is in progress. Wait for it to finish.",
+    "menu_loading": "The menu is still loading. Try again."
   },
   "success": {
     "order_cancelled": "Order cancelled successfully",
@@ -872,7 +874,10 @@
     "remove_confirm": "Remove and change"
   },
   "register": {
-    "before_tax": "before tax"
+    "before_tax": "before tax",
+    "print_waiting": "Printed, waiting {{time}}",
+    "bill_already_paid": "This bill is already paid",
+    "open_bill_failed": "Could not open the bill"
   },
   "pos_mode": {
     "title": "POS mode",
@@ -914,7 +919,9 @@
       "send_hint": "A payment key sends the order first",
       "open_bills": "Open bills",
       "no_open_bills": "No open bills",
-      "open_failed": "Could not open the bill"
+      "open_failed": "Could not open the bill",
+      "load_more": "Load more",
+      "search_bills": "Find a bill"
     },
     "keyboard": {
       "name": "Keyboard",
@@ -959,7 +966,8 @@
     "loyalty_points": "Loyalty points",
     "loyalty_use_max": "Use max",
     "loyalty_balance": "Balance {{points}}. Up to {{max}} on this bill.",
-    "loyalty_redeemed": "Points redeemed ({{points}})"
+    "loyalty_redeemed": "Points redeemed ({{points}})",
+    "last_change": "Last payment, change due: {{amount}}"
   },
   "register_tiles": {
     "edit_layout": "Edit layout",
@@ -997,7 +1005,8 @@
       "blue": "Blue",
       "violet": "Violet",
       "pink": "Pink"
-    }
+    },
+    "add_customer": "Add customer"
   },
   "register_keys": {
     "command_label": "Item code or name",
@@ -1022,7 +1031,14 @@
     "customer": "Customer",
     "options": "Options",
     "tax": "Tax",
-    "total": "Total"
+    "total": "Total",
+    "open_bill": "Open bill",
+    "search_bills": "Search open bills",
+    "no_bills": "No open bills",
+    "more_bills": "Load more",
+    "col_item": "Item",
+    "col_qty": "Qty",
+    "col_amount": "Amount"
   },
   "floor": {
     "counter_order": "Counter order",
@@ -1038,7 +1054,11 @@
     "reservations_off": "Reservations are off for this branch",
     "unmerge_busy": "Unmerge when the table is free",
     "printed_bill": "This table's printed bill is in Open bills.",
-    "load_failed": "This table's order could not be loaded. Tap the table again."
+    "load_failed": "This table's order could not be loaded. Tap the table again.",
+    "counter_bills": "Open counter bills",
+    "no_counter_bills": "No open counter bills",
+    "bills_failed": "Could not load the open bills",
+    "choose_bill": "Table {{table}}: choose a bill"
   },
   "bill_requests": {
     "title": "Bill requests",

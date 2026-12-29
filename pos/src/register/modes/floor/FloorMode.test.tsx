@@ -11,6 +11,9 @@ const h = vi.hoisted(() => ({
   printOrder: vi.fn(),
   tables: vi.fn(),
   menu: vi.fn(),
+  tableBills: vi.fn(),
+  openBills: vi.fn(),
+  availability: vi.fn(),
 }));
 
 vi.mock('../../../i18n', async (importOriginal) => ({
@@ -37,12 +40,19 @@ vi.mock('../../../lib/table-api', async (importOriginal) => ({
   getBranchReservationSettings: vi.fn(async () => null),
   checkTableReservation: vi.fn(async () => null),
 }));
+vi.mock('../../../lib/invoice-api', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../lib/invoice-api')>()),
+  getOpenBillsForTable: h.tableBills,
+  getPOSInvoices: h.openBills,
+  getSplitGroup: vi.fn(async () => ({ invoices: [] })),
+  getPOSInvoiceItems: vi.fn(async () => ({ items: [] })),
+}));
 vi.mock('../../../lib/menu-api', () => ({ getRestaurantMenu: h.menu, getAggregatorMenu: vi.fn(async () => []) }));
 vi.mock('../../../lib/payment-api', () => ({ getPaymentModes: vi.fn(async () => ['Cash']) }));
 vi.mock('../../../lib/menu-course-api', () => ({ getMenuCourses: vi.fn(async () => []) }));
 vi.mock('../../../lib/availability-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../lib/availability-api')>()),
-  getItemAvailability: vi.fn(async () => ({ sellable: true, available_qty: null })),
+  getItemAvailability: h.availability,
 }));
 vi.mock('../../../lib/register-api', () => ({
   previewOrderTotals: vi.fn(async () => ({ net_total: 10, taxes: [], total_taxes: 0, grand_total: 10, rounded_total: 10 })),
@@ -97,6 +107,9 @@ beforeEach(() => {
   h.fetchInvoiceByName.mockResolvedValue(invoice());
   h.post.mockResolvedValue({ message: {} });
   h.printOrder.mockResolvedValue(undefined);
+  h.tableBills.mockResolvedValue([]);
+  h.openBills.mockResolvedValue({ invoices: [], hasMore: false });
+  h.availability.mockResolvedValue({ sellable: true, available_qty: null });
   useRootStore.setState({ user: { name: 'Administrator', full_name: 'A', roles: ['URY Manager'] } as never });
   usePOSStore.getState().resetOrderState();
   usePOSStore.setState({
@@ -191,5 +204,85 @@ describe('FloorMode', () => {
     expect(within(dialog).getByRole('button', { name: /order.print/ })).toBeDisabled();
     expect(within(dialog).getByRole('button', { name: /tables.merge_tables/ })).toBeEnabled();
     expect(within(dialog).getByRole('button', { name: /tables.reserve_table/ })).toHaveTextContent('floor.reservations_off');
+  });
+
+  const printed = (over: Record<string, unknown> = {}) =>
+    invoice({ invoice_printed: 1, restaurant_table: 'T2', ...over });
+
+  it('opens the bill of a printed table and allows payment', async () => {
+    h.tableBills.mockResolvedValue([printed()]);
+    h.fetchInvoiceByName.mockResolvedValue(printed());
+    await renderMode();
+    fireEvent.click(screen.getByTestId('table-T2'));
+    await waitFor(() => expect(usePOSStore.getState().savedInvoice?.name).toBe('INV-1'));
+    expect(h.tableBills).toHaveBeenCalledWith('T2');
+    click('payment.pay');
+    expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    expect(h.syncOrder).not.toHaveBeenCalled();
+  });
+
+  it('asks which bill when a table has several', async () => {
+    h.tableBills.mockResolvedValue([printed(), printed({ name: 'INV-2' })]);
+    h.fetchInvoiceByName.mockResolvedValue(printed({ name: 'INV-2' }));
+    await renderMode();
+    fireEvent.click(screen.getByTestId('table-T2'));
+    fireEvent.click(await screen.findByTestId('bill-INV-2'));
+    await waitFor(() => expect(usePOSStore.getState().savedInvoice?.name).toBe('INV-2'));
+    expect(h.fetchInvoiceByName).toHaveBeenCalledWith('INV-2');
+  });
+
+  it('lists open counter bills, not table bills, while no bill is open', async () => {
+    const counter = printed({ name: 'INV-9', restaurant_table: null, order_type: 'Take Away' });
+    h.openBills.mockResolvedValue({ invoices: [counter, printed()], hasMore: false });
+    h.fetchInvoiceByName.mockResolvedValue(counter);
+    await renderMode();
+    const row = await screen.findByTestId('bill-INV-9');
+    expect(screen.queryByTestId('bill-INV-1')).not.toBeInTheDocument();
+    fireEvent.click(row);
+    await waitFor(() => expect(usePOSStore.getState().savedInvoice?.name).toBe('INV-9'));
+  });
+
+  it('shows the related bills of a split bill', async () => {
+    const split = printed({ custom_split_group: 'G1' });
+    h.tableBills.mockResolvedValue([split]);
+    h.fetchInvoiceByName.mockResolvedValue(split);
+    await renderMode();
+    fireEvent.click(screen.getByTestId('table-T2'));
+    expect(await screen.findByTestId('related-bills')).toBeInTheDocument();
+  });
+
+  it('does not let the screen be left during a payment', async () => {
+    await addTeaToT1();
+    act(() => usePOSStore.setState({ isPaying: true }));
+    expect(screen.getByRole('button', { name: 'floor.back_to_tables' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'floor.close_bill' })).toBeDisabled();
+    act(() => usePOSStore.setState({ isPaying: false }));
+    click('floor.back_to_tables');
+    act(() => usePOSStore.setState({ isPaying: true }));
+    expect(screen.getByTestId('table-T2')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'floor.counter_order' })).toBeDisabled();
+    act(() => usePOSStore.setState({ isPaying: false }));
+  });
+
+  it('lists sold-out items after the others', async () => {
+    h.menu.mockResolvedValue([{ ...MENU_ROW, item: 'ALE', item_name: 'Ale' }, MENU_ROW]);
+    h.availability.mockImplementation(async ({ item_code }: { item_code: string }) =>
+      ({ sellable: item_code !== 'ALE', available_qty: null }));
+    await renderMode();
+    click('floor.counter_order');
+    await waitFor(() => {
+      const names = screen.getAllByRole('button', { name: /Tea|Ale/ }).map(node => node.textContent);
+      expect(names[0]).toContain('Tea');
+      expect(names[1]).toContain('Ale');
+    });
+  });
+
+  it('gives a room with few tables large cards and wraps long names', async () => {
+    const plain = (name: string) => ({ ...table(name, 0), layout_x: undefined, layout_y: undefined });
+    h.tables.mockResolvedValue([plain('T1'), plain('Waiting Table Long Name')]);
+    await renderMode();
+    const card = screen.getByTestId('table-Waiting Table Long Name');
+    expect(card.parentElement?.parentElement?.className).toContain('14rem');
+    expect(within(card).getByText('Waiting Table Long Name').className).not.toContain('truncate');
   });
 });

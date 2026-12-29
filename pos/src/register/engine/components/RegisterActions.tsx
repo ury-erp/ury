@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { formatCurrency } from '@ury/core';
 import { FilePlus, Send } from 'lucide-react';
 import { Button, ConfirmDialog, Dialog, DialogContent, DialogHeader, DialogTitle, cn } from '@ury/ui';
 import { t } from '../../../i18n';
@@ -11,19 +13,34 @@ import { PayPanel } from './PayPanel';
 export { useRegisterActions };
 
 /** Send, pay and new order. Render once per screen: it owns their dialogs. */
-export function RegisterActions({ className, ...options }: RegisterActionsOptions & { className?: string }) {
+export function RegisterActions({ className, showChange = true, ...options }: RegisterActionsOptions & {
+  className?: string;
+  /** Off where the screen already shows the change of the last payment. */
+  showChange?: boolean;
+}) {
   const actions = useRegisterActions(options);
   const { confirmNew, paying } = useRegisterDialogs();
   const saved = usePOSStore(s => s.savedInvoice);
-  const closePay = () => useRegisterDialogs.setState({ paying: null });
+  const lastPayment = usePOSStore(s => s.lastPayment);
+  // The dialog stays while the payment runs, so its outcome is seen.
+  const closePay = () => {
+    if (!usePOSStore.getState().isPaying) useRegisterDialogs.setState({ paying: null });
+  };
+  // The dialog state outlives the screen: leaving must not reopen it later.
+  useEffect(() => () => useRegisterDialogs.setState({ paying: null, confirmNew: false }), []);
 
   return (
     <div className={cn('flex flex-col gap-2', className)}>
       {actions.payBlockedReason && (
         <p role="status" className="text-sm text-amber-700">{actions.payBlockedReason}</p>
       )}
+      {showChange && lastPayment && lastPayment.change > 0 && (
+        <p role="status" data-testid="last-change" className="text-lg font-bold text-gray-900">
+          {t('register_extras.last_change', { amount: formatCurrency(lastPayment.change) })}
+        </p>
+      )}
       <div className="flex gap-2">
-        <Button variant="outline" className="h-11 gap-2" onClick={actions.newOrder}>
+        <Button variant="outline" className="h-11 gap-2" disabled={actions.isPaying} onClick={actions.newOrder}>
           <FilePlus className="h-4 w-4" />
           {t('cart.new_order')}
         </Button>

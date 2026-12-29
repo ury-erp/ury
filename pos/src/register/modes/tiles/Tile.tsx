@@ -13,10 +13,12 @@ export interface TileProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   size?: TileSize;
   color?: TileColor;
   selected?: boolean;
+  /** Shows the label's first letter as a badge. */
+  initial?: boolean;
 }
 
 /** One square of the grid: a course, an item or an action. */
-export function Tile({ label, detail, reason, count, image, size = '1x1', color, selected, className, ...props }: TileProps) {
+export function Tile({ label, detail, reason, count, image, size = '1x1', color, selected, initial, className, ...props }: TileProps) {
   return (
     <button
       type="button"
@@ -34,6 +36,15 @@ export function Tile({ label, detail, reason, count, image, size = '1x1', color,
     >
       {image && (
         <img src={image} alt="" draggable={false} className="mb-1 min-h-0 w-full flex-1 rounded object-cover" />
+      )}
+      {initial && (
+        <span
+          aria-hidden="true"
+          data-testid="tile-initial"
+          className="absolute start-2 top-2 flex h-8 w-8 items-center justify-center rounded-full bg-white/80 text-base font-bold uppercase text-gray-900"
+        >
+          {Array.from(label.trim())[0]}
+        </span>
       )}
       <span className="line-clamp-2 text-sm font-medium leading-5 text-gray-900">{label}</span>
       {detail && <span className="text-xs tabular-nums text-gray-600">{detail}</span>}

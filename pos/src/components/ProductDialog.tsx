@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ProductConfigurator } from '@ury/ui';
 import { formatCurrency, db } from '@ury/core';
+import { showToast } from '@ury/ui';
 import { OrderItem, usePOSStore } from '../store/pos-store';
 import { t } from '../i18n';
 
@@ -25,7 +26,6 @@ const ProductDialog: React.FC<ProductDialogProps> = ({
     addToOrder,
     removeFromOrder,
     setSelectedItem,
-    getItemQuantityFromCart,
     activeOrders,
     menuItems,
     posProfile,
@@ -48,7 +48,8 @@ const ProductDialog: React.FC<ProductDialogProps> = ({
     initialAddons
   );
   const [quantity, setQuantity] = useState<string>(
-    editMode ? initialQuantity?.toString() || '0' : '0'
+    // Submitting adds to the cart, so a new entry starts at one, not at the cart's quantity.
+    editMode ? initialQuantity?.toString() || '0' : '1'
   );
   const [comments, setComments] = useState<string>(
     itemToReplace?.comment || existingCartItem?.comment || ''
@@ -73,15 +74,8 @@ const ProductDialog: React.FC<ProductDialogProps> = ({
   }, [selectedItem]);
 
   useEffect(() => {
-    if (!editMode && selectedItem) {
-      if (existingCartItem) {
-        setQuantity(existingCartItem.quantity.toString());
-        setComments(existingCartItem.comment || '');
-      } else {
-        setQuantity(getItemQuantityFromCart(selectedItem).toString());
-      }
-    }
-  }, [selectedItem, editMode, getItemQuantityFromCart, existingCartItem]);
+    if (!editMode && existingCartItem) setComments(existingCartItem.comment || '');
+  }, [selectedItem, editMode, existingCartItem]);
 
   const addonDetails = useMemo(() => {
     const rows = Array.isArray(itemDoc?.custom_pos_add_on_items)
@@ -132,6 +126,21 @@ const ProductDialog: React.FC<ProductDialogProps> = ({
 
   const handleAddToOrder = () => {
     if (isNaN(numericQuantity) || numericQuantity <= 0) return;
+    // Checked before the old line goes: a refused add would lose it. Includes the line it merges into.
+    const merged = activeOrders
+      .filter(
+        (line) =>
+          line.uniqueId !== itemToReplace?.uniqueId &&
+          line.id === selectedItem.id &&
+          !line.selectedVariant &&
+          !line.selectedAddons?.length &&
+          (line.comment || '') === comments
+      )
+      .reduce((sum, line) => sum + line.quantity, 0);
+    if (numericQuantity + merged > 99) {
+      showToast.error(t('errors.max_quantity_reached'));
+      return;
+    }
     if (editMode && itemToReplace?.uniqueId) removeFromOrder(itemToReplace.uniqueId);
 
     addToOrder({
@@ -218,7 +227,7 @@ const ProductDialog: React.FC<ProductDialogProps> = ({
         noAddons: t('product_dialog.no_addons'),
         total: t('product_dialog.total'),
         submit:
-          editMode || existingCartItem
+          editMode
             ? t('product_dialog.update_order')
             : t('product_dialog.add_to_order'),
       }}

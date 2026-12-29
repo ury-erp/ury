@@ -286,7 +286,9 @@
     "send_in_progress": "يتم إرسال الطلب. حاول مرة أخرى بعد لحظات.",
     "order_loading": "لا يزال طلب الطاولة قيد التحميل",
     "empty_order": "أضف صنفاً قبل الإرسال",
-    "discount_preview_failed": "تعذر حساب الخصم. لم يتم تطبيقه."
+    "discount_preview_failed": "تعذر حساب الخصم. لم يتم تطبيقه.",
+    "payment_in_progress": "الدفع قيد التنفيذ. انتظر حتى ينتهي.",
+    "menu_loading": "لا تزال القائمة قيد التحميل. حاول مرة أخرى."
   },
   "success": {
     "order_cancelled": "تم إلغاء الطلب بنجاح",
@@ -879,7 +881,10 @@
     "remove_confirm": "حذف وتغيير"
   },
   "register": {
-    "before_tax": "قبل الضريبة"
+    "before_tax": "قبل الضريبة",
+    "print_waiting": "تمت الطباعة، في الانتظار {{time}}",
+    "bill_already_paid": "هذه الفاتورة مدفوعة بالفعل",
+    "open_bill_failed": "تعذر فتح الفاتورة"
   },
   "pos_mode": {
     "title": "وضع نقطة البيع",
@@ -921,7 +926,9 @@
       "send_hint": "زر الدفع يرسل الطلب أولاً",
       "open_bills": "الفواتير المفتوحة",
       "no_open_bills": "لا توجد فواتير مفتوحة",
-      "open_failed": "تعذر فتح الفاتورة"
+      "open_failed": "تعذر فتح الفاتورة",
+      "load_more": "تحميل المزيد",
+      "search_bills": "ابحث عن فاتورة"
     },
     "keyboard": {
       "name": "لوحة المفاتيح",
@@ -966,7 +973,8 @@
     "loyalty_points": "نقاط الولاء",
     "loyalty_use_max": "استخدام الحد الأقصى",
     "loyalty_balance": "الرصيد {{points}}. حتى {{max}} في هذه الفاتورة.",
-    "loyalty_redeemed": "النقاط المستبدلة ({{points}})"
+    "loyalty_redeemed": "النقاط المستبدلة ({{points}})",
+    "last_change": "آخر دفعة، الباقي للعميل: {{amount}}"
   },
   "register_tiles": {
     "edit_layout": "تعديل التخطيط",
@@ -1004,7 +1012,8 @@
       "blue": "أزرق",
       "violet": "بنفسجي",
       "pink": "وردي"
-    }
+    },
+    "add_customer": "إضافة عميل"
   },
   "register_keys": {
     "command_label": "رمز الصنف أو اسمه",
@@ -1029,7 +1038,14 @@
     "customer": "العميل",
     "options": "الخيارات",
     "tax": "الضريبة",
-    "total": "الإجمالي"
+    "total": "الإجمالي",
+    "open_bill": "فتح فاتورة",
+    "search_bills": "ابحث في الفواتير المفتوحة",
+    "no_bills": "لا توجد فواتير مفتوحة",
+    "more_bills": "تحميل المزيد",
+    "col_item": "الصنف",
+    "col_qty": "الكمية",
+    "col_amount": "المبلغ"
   },
   "floor": {
     "counter_order": "طلب الكاونتر",
@@ -1045,7 +1061,11 @@
     "reservations_off": "الحجوزات غير مفعلة لهذا الفرع",
     "unmerge_busy": "افصل الطاولات عندما تكون شاغرة",
     "printed_bill": "فاتورة هذه الطاولة المطبوعة موجودة في الفواتير المفتوحة.",
-    "load_failed": "تعذر تحميل طلب هذه الطاولة. اضغط على الطاولة مرة أخرى."
+    "load_failed": "تعذر تحميل طلب هذه الطاولة. اضغط على الطاولة مرة أخرى.",
+    "counter_bills": "فواتير الكاونتر المفتوحة",
+    "no_counter_bills": "لا توجد فواتير كاونتر مفتوحة",
+    "bills_failed": "تعذر تحميل الفواتير المفتوحة",
+    "choose_bill": "الطاولة {{table}}: اختر فاتورة"
   },
   "bill_requests": {
     "title": "طلبات الفاتورة",

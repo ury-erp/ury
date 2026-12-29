@@ -10,6 +10,7 @@ import { BillActionDialogs } from '../../engine/components/BillActionDialogs';
 import { BillHeader } from '../../engine/components/BillHeader';
 import { BillLines } from '../../engine/components/BillLines';
 import { MoreActions } from '../../engine/components/MoreActions';
+import { RelatedBills } from '../../engine/components/RelatedBills';
 import { RegisterActions } from '../../engine/components/RegisterActions';
 import { useBill } from '../../engine/useBill';
 import { useBillActions, useCartBill } from '../../engine/useBillActions';
@@ -70,7 +71,13 @@ export function BillPanel({ menu, onClose, onAddItems, onTableActions, notice }:
           {t('floor.details')}
           <ChevronDown className={cn('h-4 w-4', showDetails && 'rotate-180')} />
         </Button>
-        <Button variant="ghost" className="h-11 w-11 p-0" aria-label={t('floor.close_bill')} onClick={onClose}>
+        <Button
+          variant="ghost"
+          className="h-11 w-11 p-0"
+          aria-label={t('floor.close_bill')}
+          disabled={store.isPaying}
+          onClick={onClose}
+        >
           <X className="h-5 w-5" />
         </Button>
       </div>
@@ -78,6 +85,7 @@ export function BillPanel({ menu, onClose, onAddItems, onTableActions, notice }:
       <div className="min-h-0 flex-1 overflow-y-auto">
         {/* Hidden rather than removed: it owns the table picker. */}
         <BillHeader className={cn('border-b border-border p-2', !showDetails && 'hidden')} />
+        <RelatedBills className="p-2 empty:hidden" />
         {locked && <p role="status" className="bg-amber-50 p-2 text-sm text-amber-800">{t('errors.merged_bill_locked')}</p>}
         {store.orderLoading ? (
           <Spinner message={t('tables.loading_table_order')} />
@@ -112,7 +120,7 @@ export function BillPanel({ menu, onClose, onAddItems, onTableActions, notice }:
             </Button>
           )}
           {onTableActions && (
-            <Button variant="outline" className="h-11 flex-1" onClick={onTableActions}>
+            <Button variant="outline" className="h-11 flex-1" disabled={store.isPaying} onClick={onTableActions}>
               {t('tables.table_actions')}
             </Button>
           )}

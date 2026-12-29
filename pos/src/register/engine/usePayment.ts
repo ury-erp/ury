@@ -112,6 +112,9 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
   // What was on the bill when this screen last printed it.
   const [printedAs, setPrintedAs] = useState<string | null>(null);
   const [paymentInputs, setPaymentInputs] = useState<{ [mode: string]: string }>({});
+  // The mode `payWith` put the whole amount on; it follows the amount until edited.
+  const [wholeMode, setWholeMode] = useState<string | null>(null);
+  const [filledFor, setFilledFor] = useState<string | null>(null);
 
   useEffect(() => {
     fetchPaymentModes();
@@ -145,6 +148,24 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
   const amountDue = Math.max(0, round2(total - loyaltyAmount));
 
   const modeIds: string[] = paymentModes;
+
+  // Refilled while rendering, not in an effect: no frame may show (or pay) the old amount.
+  const fillKey = JSON.stringify([amountDue, modeIds]);
+  if (fillKey !== filledFor) {
+    setFilledFor(fillKey);
+    if (amountDue || loyaltyAmount) {
+      setPaymentInputs(prev => {
+        const entered = Object.keys(prev).filter(id => prev[id] !== '');
+        const amount = amountDue ? String(amountDue) : '';
+        if (wholeMode && entered.length === 1 && entered[0] === wholeMode) return { [wholeMode]: amount };
+        // The default mode is filled only while nothing is entered on another one.
+        return modeIds.includes(DEFAULT_PAYMENT_MODE) && entered.every(id => id === DEFAULT_PAYMENT_MODE)
+          ? { ...prev, [DEFAULT_PAYMENT_MODE]: amount }
+          : prev;
+      });
+    }
+  }
+
   const payments = modeIds
     .map(id => ({ mode_of_payment: id, amount: parseFloat(paymentInputs[id] || '') }))
     .filter(payment => payment.amount > 0);
@@ -157,15 +178,6 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
   ) === 1;
   const shortBlocked = isShort && !allowPartial;
 
-  useEffect(() => {
-    // Autofill the default mode while no other mode has been entered
-    if (modeIds.includes(DEFAULT_PAYMENT_MODE) && Object.keys(paymentInputs).length <= 1 && (amountDue || loyaltyAmount)) {
-      setPaymentInputs(prev => ({ ...prev, [DEFAULT_PAYMENT_MODE]: amountDue ? String(amountDue) : '' }));
-    }
-    // Only a new amount or mode list refills; typing must not.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [amountDue, paymentModes]);
-
   const remainingFor = (inputs: { [mode: string]: string }, currentId: string) => {
     const entered = Object.entries(inputs)
       .filter(([id]) => id !== currentId)
@@ -173,8 +185,10 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
     return Math.max(0, round2(amountDue - entered));
   };
 
-  const setPaymentInput = (id: string, value: string) =>
+  const setPaymentInput = (id: string, value: string) => {
+    setWholeMode(null);
     setPaymentInputs(inputs => ({ ...inputs, [id]: value }));
+  };
 
   /** Fills an empty or zero field with what is still to be paid. */
   const focusPaymentInput = (id: string) =>
@@ -185,8 +199,10 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
     });
 
   /** Puts the whole amount on one mode. */
-  const payWith = (id: string) =>
+  const payWith = (id: string) => {
+    setWholeMode(id);
     setPaymentInputs(amountDue > 0 ? { [id]: String(amountDue) } : {});
+  };
 
   const cancelPreview = () => {
     previewRequest.current++;
@@ -217,9 +233,9 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
   const removingDiscount = !unchanged && sentDiscount === null;
   useEffect(() => {
     if (removingDiscount && !previewed && !isPreviewing && !error) void loadPreview(0);
-    // A failed preview is not retried until the discount changes.
+    // A failed preview is not retried until the discount is edited, which clears the error.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [removingDiscount, discountType, isPreviewing]);
+  }, [removingDiscount, discountType, isPreviewing, error]);
 
   const applyDiscount = () => {
     if (merged) return;
@@ -250,6 +266,7 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
   // Editing the value after Apply drops the applied discount until Apply is clicked again
   const setDiscountValue = (value: string) => {
     setValue(value);
+    setError(null);
     if (previewingValue.current && parseFloat(value) !== previewingValue.current) cancelPreview();
     if (appliedValue !== null && parseFloat(value) !== appliedValue) setAppliedValue(null);
   };
@@ -336,12 +353,15 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
     let requested = false;
     const fail = async (message: string) => {
       setError(message);
+      // The panel may be gone by now, so the message is also a toast.
+      showToast.error(message);
       if (!handedOver) printWindow?.close();
       if (requested) options.onFailed?.({ error: message, invoice: await refetch() });
     };
 
     let paid = false;
     try {
+      usePOSStore.setState?.({ isPaying: true });
       setIsProcessing(true);
       setError(null);
 
@@ -373,7 +393,6 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
           handedOver = false;
           const reason = (printErr as Error)?.message || parseFrappeError(printErr) || 'Unknown error';
           const message = `${t('errors.print_failed', { reason })} ${t('payment.payment_not_processed')}`;
-          showToast.error(message);
           await fail(message);
           return false;
         }
@@ -390,6 +409,7 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
       await fail(message);
     } finally {
       inFlight.delete(target.invoice);
+      usePOSStore.setState?.({ isPaying: inFlight.size > 0 });
       setIsProcessing(false);
     }
 
@@ -402,7 +422,9 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
       // Not awaited: the drawer must never hold up or fail a taken payment.
       void openCashDrawer(posProfile);
     }
-    showToast.success(t('payment.success', { amount: formatCurrency(paymentsTotal) }));
+    usePOSStore.setState?.({ lastPayment: { invoice: target.invoice, change } });
+    const changeNote = change > 0 ? ` ${t('payment.change_due', { amount: formatCurrency(change) })}` : '';
+    showToast.success(`${t('payment.success', { amount: formatCurrency(paymentsTotal) })}${changeNote}`);
     // The payment is done; an error in the follow-up must not read as a failed payment.
     try {
       await options.onPaid?.({ invoice: target.invoice, change });

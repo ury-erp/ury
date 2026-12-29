@@ -4,28 +4,31 @@ import {
 } from 'react';
 import { X } from 'lucide-react';
 import { formatCurrency } from '@ury/core';
-import { Button, Input, Spinner, cn, showToast } from '@ury/ui';
+import { Button, ConfirmDialog, Input, Spinner, cn, showToast } from '@ury/ui';
 import ProductDialog from '../../../components/ProductDialog';
-import { DEFAULT_PAYMENT_MODE, DINE_IN } from '../../../data/order-types';
+import { DEFAULT_PAYMENT_MODE } from '../../../data/order-types';
 import { t } from '../../../i18n';
 import { formatMergedTableLabel } from '../../../lib/table-utils';
 import { isCartLocked, usePOSStore, type MenuItem, type OrderItem } from '../../../store/pos-store';
 import { BillActionDialogs } from '../../engine/components/BillActionDialogs';
-import { BillHeader } from '../../engine/components/BillHeader';
-import { BillLines } from '../../engine/components/BillLines';
+import { BillHeader, type BillHeaderHandle } from '../../engine/components/BillHeader';
 import { MoreActions } from '../../engine/components/MoreActions';
 import { PayPanel } from '../../engine/components/PayPanel';
 import { RegisterActions, useRegisterActions } from '../../engine/components/RegisterActions';
+import { RelatedBills } from '../../engine/components/RelatedBills';
 import { useHeldOrders, MAX_HELD } from '../../engine/gaps/held-orders';
 import { LineNoteDialog } from '../../engine/gaps/LineNoteDialog';
 import { newBill, useBill } from '../../engine/useBill';
 import { useBillActions, useCartBill } from '../../engine/useBillActions';
 import { useItemTap } from '../../engine/useItemTap';
+import { useLineActions } from '../../engine/useLineActions';
 import { useMenu } from '../../engine/useMenu';
 import { payTargetFromSaved, type PaymentTarget } from '../../engine/usePayment';
 import { useTotalsPreview } from '../../engine/useTotalsPreview';
+import { BillTable } from './BillTable';
 import { parseCommand, pickItem, searchItems } from './command';
 import { SHORTCUTS, findShortcut, type KeyAction } from './keys';
+import { OpenBillDialog } from './OpenBillDialog';
 
 // Gaps this short between keys come from a barcode scanner, not from a person.
 const SCAN_GAP_MS = 30;
@@ -48,22 +51,26 @@ export default function KeyboardMode() {
   const held = useHeldOrders();
   const activeOrders = usePOSStore(s => s.activeOrders);
   const saved = usePOSStore(s => s.savedInvoice);
-  const orderType = usePOSStore(s => s.selectedOrderType);
   const discountOn = usePOSStore(s => s.posProfile?.enable_discount === 1);
   const paymentModes = usePOSStore(s => s.paymentModes);
   const locked = usePOSStore(isCartLocked);
+  // Money is moving: nothing may close or change the bill until it answers.
+  const processing = usePOSStore(s => s.isPaying);
+  const change = usePOSStore(s => s.lastPayment?.change ?? 0);
+  const lineActions = useLineActions({ headroom: menu.headroom, reduce: actions, disabled: processing });
 
   const [text, setText] = useState('');
   const [highlight, setHighlight] = useState(0);
   const [moved, setMoved] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
   const [payName, setPayName] = useState<string | null>(null);
-  const [change, setChange] = useState(0);
   const [noting, setNoting] = useState<OrderItem | null>(null);
   const [editing, setEditing] = useState<OrderItem | null>(null);
+  const [browsing, setBrowsing] = useState(false);
+  const [recall, setRecall] = useState<string | null>(null);
 
   const inputRef = useRef<HTMLInputElement>(null);
-  const headerRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<BillHeaderHandle>(null);
   const payRef = useRef<HTMLDivElement>(null);
   const moreRef = useRef<HTMLDivElement>(null);
   const payFocus = useRef<'cash' | 'discount'>('cash');
@@ -71,10 +78,7 @@ export default function KeyboardMode() {
 
   const actionOptions = {
     keepOpenOnSend: true,
-    onPay: (target: PaymentTarget) => {
-      setChange(0);
-      setPayName(target.invoice);
-    },
+    onPay: (target: PaymentTarget) => setPayName(target.invoice),
   };
   const register = useRegisterActions(actionOptions);
 
@@ -83,8 +87,14 @@ export default function KeyboardMode() {
   const current = lines.find(line => line.uniqueId === selected) ?? lines[lines.length - 1] ?? null;
 
   const command = parseCommand(text);
+  // Sold-out items go last, so they are never in the way of the rest.
+  const sellableFirst = (items: MenuItem[]) =>
+    [...items].sort((a, b) => Number(menu.isUnavailable(a)) - Number(menu.isUnavailable(b)));
+  const find = (term: string) => sellableFirst(searchItems(menu.allItems, term));
   // A typed term searches the whole menu (as a scan must); the course filter is for browsing.
-  const results = command.term ? searchItems(menu.allItems, command.term) : menu.items;
+  const results = command.term ? find(command.term) : sellableFirst(menu.items);
+  // A code column that repeats the name says nothing.
+  const showCodes = results.some(item => item.item !== item.name);
   const picked = pickItem(results, command.term, highlight, moved);
   const marked = picked ? results.indexOf(picked) : -1;
 
@@ -95,23 +105,22 @@ export default function KeyboardMode() {
     if (!panel) return;
     const cash = paymentModes.includes(DEFAULT_PAYMENT_MODE) ? DEFAULT_PAYMENT_MODE : paymentModes[0];
     const inputs = Array.from(panel.querySelectorAll<HTMLInputElement>('input[type="number"]'));
-    // The discount field is the only number field without a payment mode's name.
     const target = payFocus.current === 'discount'
-      ? inputs.find(input => !input.getAttribute('aria-label'))
+      ? inputs.find(input => input.hasAttribute('data-discount-input'))
       : inputs.find(input => input.getAttribute('aria-label') === cash);
     target?.focus();
     target?.select();
   };
 
-  const isPaying = Boolean(paying);
+  const panelOpen = Boolean(paying);
   useEffect(() => {
-    if (!isPaying) {
+    if (!panelOpen) {
       focusCommand();
       return;
     }
     const timer = setTimeout(focusPay, 0);
     return () => clearTimeout(timer);
-  }, [isPaying, paymentModes]);
+  }, [panelOpen, paymentModes]);
 
   // Keep the line that was just added or increased selected.
   const previous = useRef(activeOrders);
@@ -126,6 +135,10 @@ export default function KeyboardMode() {
     setText(value);
     setMoved(false);
     setHighlight(0);
+  };
+
+  const closePay = () => {
+    if (!usePOSStore.getState().isPaying) setPayName(null);
   };
 
   const addItem = (item: MenuItem, qty: number): boolean => {
@@ -147,49 +160,22 @@ export default function KeyboardMode() {
     return true;
   };
 
-  const setQuantity = (line: OrderItem, quantity: number) => {
-    const state = usePOSStore.getState();
-    const reducible = actions.reduceQty.allowed && line.invoiceItemName;
-    if (quantity < line.quantity && reducible) {
-      // Sent rows of a printed bill go down one at a time, with a cancel KOT.
-      if (quantity === Math.max(0, round3(line.quantity - 1))) {
-        actions.reduceQty.run({ name: line.invoiceItemName!, item_name: line.name, qty: line.quantity });
-      } else showToast.error(t('register_keys.use_minus'));
-      return;
-    }
-    if (quantity <= 0) {
-      state.removeFromOrder(line.uniqueId!);
-      return;
-    }
-    if (!state.validateQuantity(quantity)) {
-      showToast.error(t('errors.max_quantity_reached'));
-      return;
-    }
-    const left = menu.headroom(line);
-    if (left !== undefined && quantity - line.quantity > left) {
-      showToast.error(t('cart.insufficient_capacity'));
-      return;
-    }
-    state.updateQuantity(line.uniqueId!, quantity);
-  };
-
   const submit = (value: string) => {
     const parsed = parseCommand(value);
     if (parsed.kind === 'set') {
-      if (current) setQuantity(current, parsed.qty);
+      if (current) lineActions.setQty(current, parsed.qty);
       else showToast.error(t('register_keys.no_line'));
       type('');
       return;
     }
     if (!parsed.term && !moved) return;
     // Built from the field's own value: a scanner's Enter can arrive before a re-render.
-    const item = moved ? results[highlight] : pickItem(searchItems(menu.allItems, parsed.term), parsed.term, 0, false);
+    const item = moved ? results[highlight] : pickItem(find(parsed.term), parsed.term, 0, false);
     if (!item) {
       showToast.error(t('register_keys.no_match', { term: parsed.term }));
       inputRef.current?.select();
       return;
     }
-    setChange(0);
     if (addItem(item, parsed.qty)) type('');
     else inputRef.current?.select();
   };
@@ -238,11 +224,12 @@ export default function KeyboardMode() {
       step(key === 'ArrowDown' ? 1 : -1);
     } else if (key === 'Escape') {
       if (!empty) type('');
-      else setPayName(null);
+      else closePay();
     } else if (empty && current && (key === '+' || key === '-' || key === 'Delete')) {
       event.preventDefault();
-      if (key === 'Delete') usePOSStore.getState().removeFromOrder(current.uniqueId!);
-      else setQuantity(current, Math.max(0, round3(current.quantity + (key === '+' ? 1 : -1))));
+      if (key === 'Delete') lineActions.remove(current);
+      else if (key === '+') lineActions.inc(current);
+      else lineActions.dec(current);
     }
   };
 
@@ -271,9 +258,7 @@ export default function KeyboardMode() {
 
   const hold = () => {
     if (!held.canHold) {
-      const label = t('register_extras.held_count', { count: held.orders.length });
-      Array.from(headerRef.current?.querySelectorAll('button') ?? [])
-        .find(button => button.textContent === label)?.click();
+      headerRef.current?.openHeld();
       return;
     }
     const outcome = held.hold();
@@ -289,32 +274,18 @@ export default function KeyboardMode() {
   };
 
   const run = (action: KeyAction) => {
-    const reason = reasons[action];
+    const reason = processing ? t('errors.payment_in_progress') : reasons[action];
     if (reason) {
       showToast.error(reason);
       return;
     }
-    const header = headerRef.current;
-    const types = header?.querySelector<HTMLElement>('[role="group"]');
     switch (action) {
       case 'hold': return hold();
       case 'new': return register.newOrder();
-      case 'type': return types?.querySelector<HTMLElement>('[aria-pressed="true"]')?.focus();
-      case 'table': {
-        // The header's table button follows the order types; Dine In is the first type.
-        const button = (orderType === DINE_IN ? types?.nextElementSibling : types?.firstElementChild) as
-          HTMLButtonElement | null | undefined;
-        if (button?.disabled) showToast.error(button.title || t('register_keys.table_unavailable'));
-        return button?.click();
-      }
-      case 'customer': {
-        // The picker is a search field, or a "change" button once a customer is chosen.
-        const block = types?.parentElement;
-        const field = block?.querySelector<HTMLElement>('input, select')
-          ?? Array.from(block?.querySelectorAll('button') ?? [])
-            .find(button => button.textContent === t('common.change'));
-        return field?.focus();
-      }
+      case 'type': return headerRef.current?.focusType();
+      case 'table': return headerRef.current?.openTable();
+      case 'customer': return headerRef.current?.focusCustomer();
+      case 'open': return setBrowsing(true);
       case 'note': return setNoting(current);
       case 'options': return openOptions();
       case 'send': void register.send(); return;
@@ -324,6 +295,15 @@ export default function KeyboardMode() {
       case 'discount': return pay('discount');
       case 'more': return moreRef.current?.querySelector('button')?.click();
     }
+  };
+
+  const openBill = async (name: string, discard = false) => {
+    setBrowsing(false);
+    if (usePOSStore.getState().isPaying) return;
+    const result = await bill.openBill(name, { discard });
+    if (result === 'dirty') setRecall(name);
+    else if (result === 'failed') showToast.error(t('register.open_bill_failed'));
+    else setPayName(null);
   };
 
   const onWindowKey = useRef<(event: KeyboardEvent) => void>(() => {});
@@ -359,7 +339,7 @@ export default function KeyboardMode() {
     const target = event.target as HTMLElement;
     if (event.key === 'Escape') {
       event.preventDefault();
-      setPayName(null);
+      closePay();
       return;
     }
     if (target.tagName !== 'INPUT') return;
@@ -376,7 +356,7 @@ export default function KeyboardMode() {
       (target as HTMLInputElement).select();
       return;
     }
-    if (!target.getAttribute('aria-label')) {
+    if (target.hasAttribute('data-discount-input')) {
       (target.nextElementSibling as HTMLElement | null)?.click();
       return;
     }
@@ -398,6 +378,9 @@ export default function KeyboardMode() {
     }, 0);
   };
 
+  const menuFailed = Boolean(menu.error) && !menu.allItems.length;
+  const listShown = !paying && !menu.loading && !menuFailed && results.length > 0;
+
   const estimate = bill.isEstimate && preview.isEstimate;
   const taxes = bill.isEstimate ? preview.totalTaxes : bill.taxes;
   const total = bill.isEstimate ? preview.total : bill.total;
@@ -416,8 +399,8 @@ export default function KeyboardMode() {
           autoComplete="off"
           spellCheck={false}
           role="combobox"
-          aria-expanded="true"
-          aria-controls="keyboard-results"
+          aria-expanded={listShown}
+          aria-controls={listShown ? 'keyboard-results' : undefined}
           aria-activedescendant={marked >= 0 && results[marked] ? `keyboard-item-${results[marked].id}` : undefined}
           aria-label={t('register_keys.command_label')}
           placeholder={t('register_keys.placeholder')}
@@ -425,7 +408,7 @@ export default function KeyboardMode() {
           value={text}
           onChange={event => {
             type(event.target.value);
-            setPayName(null);
+            closePay();
           }}
           onKeyDown={onCommandKey}
         />
@@ -441,7 +424,7 @@ export default function KeyboardMode() {
           <section aria-label={t('payment.title')} className="min-h-0 overflow-y-auto border-e border-border bg-white p-3">
             <div className="mb-2 flex items-center justify-between gap-2">
               <h2 className="text-base font-semibold">{t('payment.title')}</h2>
-              <Button variant="ghost" className="h-11 gap-1" onClick={() => setPayName(null)}>
+              <Button variant="ghost" className="h-11 gap-1" disabled={processing} onClick={closePay}>
                 <X className="h-4 w-4" />
                 {t('common.cancel')} (Esc)
               </Button>
@@ -452,10 +435,9 @@ export default function KeyboardMode() {
                   paying,
                   paying.table ? formatMergedTableLabel(paying.table, paying.mergedTables) : null,
                 )}
-                onPaid={({ change: due }) => {
+                onPaid={() => {
                   setPayName(null);
                   newBill({ discard: true });
-                  setChange(due);
                 }}
               />
             </div>
@@ -487,7 +469,7 @@ export default function KeyboardMode() {
               <div className="flex flex-1 items-center justify-center">
                 <Spinner message={t('common.loading')} />
               </div>
-            ) : menu.error && !menu.allItems.length ? (
+            ) : menuFailed ? (
               <div role="alert" className="flex flex-1 flex-col items-center justify-center gap-2 p-4 text-center">
                 <p className="text-sm text-red-700">{menu.error}</p>
                 <Button className="h-11" onClick={() => void usePOSStore.getState().fetchMenuItems()}>
@@ -519,7 +501,11 @@ export default function KeyboardMode() {
                         )}
                         {...tap.bind(item)}
                       >
-                        <span className="w-16 shrink-0 truncate font-mono text-sm text-gray-500">{item.item}</span>
+                        {showCodes && (
+                          <span data-testid="item-code" className="w-16 shrink-0 truncate font-mono text-sm text-gray-500">
+                            {item.item === item.name ? '' : item.item}
+                          </span>
+                        )}
                         <span className="min-w-0 flex-1 text-sm font-medium text-gray-900">
                           {item.name}
                           {unavailable && <span className="block text-xs text-red-700">{menu.unavailableReason(item)}</span>}
@@ -537,19 +523,29 @@ export default function KeyboardMode() {
         <section aria-label={t('register_keys.bill')} className="flex min-h-0 flex-col border-e border-border bg-white">
           {locked && <p role="status" className="bg-amber-50 p-2 text-sm text-amber-800">{t('errors.merged_bill_locked')}</p>}
           <div className="min-h-0 flex-1 overflow-y-auto">
-            <BillLines
-              selectedKey={current?.uniqueId}
-              onSelect={setSelected}
-              headroom={menu.headroom}
-              reduce={actions}
-              empty={<p className="p-4 text-center text-sm text-gray-500">{t('register_keys.empty_bill')}</p>}
-            />
+            {/* Another bill must not be opened while this one is being paid. */}
+            {!processing && <RelatedBills className="p-2" />}
+            {lines.length ? (
+              <BillTable
+                lines={lines}
+                selectedKey={current?.uniqueId}
+                actions={lineActions}
+                onSelect={setSelected}
+                onNote={setNoting}
+                onEdit={line => {
+                  usePOSStore.getState().setSelectedItem({ ...line });
+                  setEditing(line);
+                }}
+              />
+            ) : (
+              <p className="p-4 text-center text-sm text-gray-500">{t('register_keys.empty_bill')}</p>
+            )}
           </div>
         </section>
 
         <aside className="flex min-h-0 flex-col bg-white">
-          <div ref={headerRef} className="min-h-0 flex-1 overflow-y-auto p-2">
-            <BillHeader />
+          <div className="min-h-0 flex-1 overflow-y-auto p-2">
+            <BillHeader ref={headerRef} disabled={processing} />
           </div>
           <div className="space-y-2 border-t border-border p-2">
             {!estimate && taxes > 0 && (
@@ -568,14 +564,14 @@ export default function KeyboardMode() {
             <div ref={moreRef}>
               <MoreActions actions={actions} className="w-full" />
             </div>
-            <RegisterActions {...actionOptions} className="[&>div]:flex-wrap" />
+            <RegisterActions {...actionOptions} showChange={false} className="[&>div]:flex-wrap" />
           </div>
         </aside>
       </div>
 
-      <nav aria-label={t('register_keys.legend')} className="grid grid-cols-6 gap-1 border-t border-border bg-white p-1 xl:grid-cols-12">
+      <nav aria-label={t('register_keys.legend')} className="grid grid-cols-7 gap-1 border-t border-border bg-white p-1 xl:grid-cols-[repeat(13,minmax(0,1fr))]">
         {SHORTCUTS.map(shortcut => {
-          const reason = reasons[shortcut.action];
+          const reason = processing ? t('errors.payment_in_progress') : reasons[shortcut.action];
           return (
             <button
               key={shortcut.action}
@@ -600,6 +596,23 @@ export default function KeyboardMode() {
       </nav>
 
       <BillActionDialogs actions={actions} />
+      {browsing && <OpenBillDialog onPick={name => void openBill(name)} onClose={() => setBrowsing(false)} />}
+      <ConfirmDialog
+        open={recall !== null}
+        onOpenChange={next => {
+          if (!next) setRecall(null);
+        }}
+        title={t('register_extras.discard_title')}
+        description={t('register_extras.discard_description')}
+        cancelLabel={t('common.cancel')}
+        confirmLabel={t('register_extras.discard_confirm')}
+        confirmVariant="danger"
+        onConfirm={() => {
+          const name = recall;
+          setRecall(null);
+          if (name) void openBill(name, true);
+        }}
+      />
       {tap.isDialogOpen && <ProductDialog onClose={tap.closeDialog} />}
       {editing && (
         <ProductDialog
@@ -617,7 +630,7 @@ export default function KeyboardMode() {
       {noting && (
         <LineNoteDialog
           initialNote={noting.comment || ''}
-          onSave={note => usePOSStore.getState().updateItemComment(noting.uniqueId!, note)}
+          onSave={note => lineActions.note(noting, note)}
           onClose={() => setNoting(null)}
         />
       )}

@@ -52,8 +52,9 @@ export type PayBlock = 'unsaved' | 'dirty' | 'empty' | 'not_draft' | 'role' | 'l
 // Only the latest openBill may load, so a slow one cannot replace a newer bill.
 let openRequest = 0;
 
-/** Starts an empty order. Refuses unsent changes unless `discard` is set. */
-export function newBill({ discard = false }: { discard?: boolean } = {}): 'ok' | 'dirty' {
+/** Starts an empty order. Refuses unsent changes unless `discard` is set, and any during a payment. */
+export function newBill({ discard = false }: { discard?: boolean } = {}): 'ok' | 'dirty' | 'paying' {
+  if (usePOSStore.getState().isPaying) return 'paying';
   if (!discard && isCartDirty(usePOSStore.getState())) return 'dirty';
   openRequest++;
   usePOSStore.getState().resetOrderState();
@@ -71,6 +72,7 @@ async function openBill(name: string, { discard = false }: { discard?: boolean }
     const now = usePOSStore.getState();
     // Lines added while the bill was loading must not be overwritten.
     if (now.activeOrders !== before.activeOrders && isCartDirty(now)) return 'dirty';
+    now.cancelTableLoad?.();
     now.loadSavedInvoice(doc);
     return 'ok';
   } catch (error) {
@@ -101,6 +103,7 @@ export function useBill() {
     if (isMergedBill({ custom_merged_pos_invoice: invoice.mergedInvoice })) {
       total = getCombinedOrderTotals({
         rounded_total: invoice.roundedTotal,
+        grand_total: invoice.grandTotal,
         custom_merged_total: invoice.mergedTotal,
       }).roundedTotal;
     }
