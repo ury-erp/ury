@@ -66,9 +66,10 @@ class TestCancelPaidBill(FrappeTestCase):
 		cancel_kot.assert_not_called()
 
 	def test_manager_cancels_a_paid_bill(self, *_):
-		bill = _bill()
-		self.cancel(bill, ["URY Manager"])
-		bill.cancel.assert_called_once()
+		for role in ("URY Manager", "Restaurant Manager", "Accounts Manager"):
+			bill = _bill()
+			self.cancel(bill, [role])
+			bill.cancel.assert_called_once()
 
 	def test_cashier_still_cancels_an_unpaid_order(self, *_):
 		bill = _bill(docstatus=0)

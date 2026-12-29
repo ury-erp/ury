@@ -3035,7 +3035,9 @@ def customer_favourite_item(customer_name):
 
 
 # Roles that may cancel a paid bill.
-PAID_CANCEL_ROLES = frozenset({"URY Manager", "URY Admin", "System Manager", "Administrator"})
+PAID_CANCEL_ROLES = frozenset(
+    {"URY Manager", "Restaurant Manager", "Accounts Manager", "URY Admin", "System Manager", "Administrator"}
+)
 
 
 def _cancel_refusal(pos_invoice):

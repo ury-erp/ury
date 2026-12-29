@@ -52,7 +52,13 @@
 		// Drafts have no standard Cancel button.
 		refresh(frm) {
 			// Only a manager may cancel a paid bill; cancel_order() enforces it.
-			const managers = ["URY Manager", "URY Admin", "System Manager"];
+			const managers = [
+				"URY Manager",
+				"Restaurant Manager",
+				"Accounts Manager",
+				"URY Admin",
+				"System Manager",
+			];
 			if (is_desk_form() && frm.doc.docstatus === 1 && !managers.some((r) => frappe.user_roles.includes(r))) {
 				frm.page.clear_secondary_action();
 			}
