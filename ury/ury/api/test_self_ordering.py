@@ -19,6 +19,7 @@ import frappe
 
 from ury.ury.api.ury_stock_policy import StockPolicy
 from ury.ury.api.self_ordering import (
+    _guest_quantity,
     _linked_item_options,
     get_customer_availability,
     _verify_qr_token,
@@ -1604,3 +1605,14 @@ class TestGetPaymentStatus(unittest.TestCase):
         result = get_payment_status("session-token")
         self.assertIsNone(result["status"])
         mock_db_get_value.assert_not_called()
+
+
+class TestGuestQuantity(unittest.TestCase):
+    def test_whole_numbers_are_accepted(self):
+        for value in (1, 2, 3.0, "4"):
+            self.assertEqual(_guest_quantity(value, "Sandwich"), float(value))
+
+    def test_other_values_are_refused(self):
+        for value in (0, -1, 0.001, 0.5, 2.5, "nan", "inf", "-inf", "two", None):
+            with self.subTest(value=value), self.assertRaises(frappe.ValidationError):
+                _guest_quantity(value, "Sandwich")
