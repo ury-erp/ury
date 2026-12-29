@@ -1,6 +1,6 @@
 {
  "actions": [],
- "creation": "2026-09-16 00:00:00.000000",
+ "creation": "2026-09-16 00:00:00",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -21,11 +21,11 @@
   "purchase_request_warehouse",
   "use_store_stock_before_purchase",
   "max_buffer_stock_percent",
-  "production_stock_transfer_rule",
-  "transfer_in_purchase_uom",
   "add_buffer_stock_on",
   "procurement_column",
   "enable_auto_supplier_wise_purchase_order",
+  "production_stock_transfer_rule",
+  "transfer_in_purchase_uom",
   "advanced_section",
   "production_job_stale_minutes"
  ],
@@ -113,6 +113,7 @@
    "non_negative": 1
   },
   {
+   "collapsible": 1,
    "fieldname": "procurement_section",
    "fieldtype": "Section Break",
    "label": "Procurement"
@@ -191,8 +192,9 @@
  ],
  "index_web_pages_for_search": 1,
  "issingle": 1,
+ "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-29 12:00:00.000000",
+ "modified": "2026-12-29 16:01:47.762673",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Production Settings",
@@ -222,6 +224,7 @@
    "write": 1
   }
  ],
+ "row_format": "Dynamic",
  "sort_field": "modified",
  "sort_order": "DESC",
  "states": [],
