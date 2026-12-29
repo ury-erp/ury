@@ -5,7 +5,7 @@ from ury.setup_customizations import get_pos_mode_fields, get_rider_fields
 
 
 def execute():
-	"""Add the POS mode and rider fields, and keep existing tills on Standard."""
+	"""Add the POS mode, rider and reprint fields, and keep existing tills on Standard."""
 	fields = get_pos_mode_fields()
 
 	# Adding a column with a default fills existing rows with it, so the column is

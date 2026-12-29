@@ -390,6 +390,7 @@ class TestURYOrder(FrappeTestCase):
                 waiter="fake_waiter",
                 pos_profile="Test Profile",
                 table="Table 1",
+                invoice="POS-INV-001",
             )
 
         mock_reconcile.assert_called_once_with(
@@ -482,6 +483,7 @@ class TestURYOrder(FrappeTestCase):
                 waiter="fake_waiter",
                 pos_profile="Test Profile",
                 table="Table 1",
+                invoice="POS-INV-001",
             )
 
         mock_reconcile.assert_not_called()
@@ -561,6 +563,7 @@ class TestURYOrder(FrappeTestCase):
                 waiter="fake_waiter",
                 pos_profile="Test Profile",
                 table="Table 1",
+                invoice="POS-INV-002",
             )
 
         mock_reconcile.assert_not_called()
@@ -658,6 +661,7 @@ class TestURYOrder(FrappeTestCase):
                     waiter="fake_waiter",
                     pos_profile="Test Profile",
                     table="Table 1",
+                    invoice="POS-INV-001",
                 )
 
         # The invoice save already happened (it precedes kot_execute); the
@@ -2416,6 +2420,26 @@ class TestSplitBillReservations(FrappeTestCase):
             items=[item_a, item_b],
             rounded_total=250,
         )
+
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all", return_value=[])
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.set_value")
+    @patch("ury.ury.doctype.ury_order.ury_order.reconcile_order_reservations")
+    @patch("ury.ury.doctype.ury_order.ury_order._enforce_order_access")
+    @patch("ury.ury.doctype.ury_order.ury_order.getBranch", return_value="Test Branch")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.new_doc")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
+    @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission", return_value=True)
+    def test_splitting_a_printed_bill_requires_a_reprint(
+        self, _perm, mock_get_doc, mock_new_doc, *_mocks
+    ):
+        source = self._build_source()
+        source.invoice_printed = 1
+        mock_get_doc.return_value = source
+        mock_new_doc.return_value = _FakeInvoice(name=None, invoice_printed=0, invoice_created=0)
+
+        split_bill("POS-INV-SRC", json.dumps([{"name": "ITEM-ROW-A", "qty": 1}]))
+
+        self.assertEqual(source.custom_bill_changed_after_print, 1)
 
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.set_value")

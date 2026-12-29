@@ -54,6 +54,7 @@ class TestMakeInvoiceLoyalty(unittest.TestCase):
 			("frappe.get_value", {"return_value": "Take Away"}),
 			("frappe.db.get_value", {"return_value": "Points"}),
 			("frappe.get_cached_doc", {"return_value": MagicMock(company="Company A")}),
+			("frappe.get_system_settings", {"return_value": "Banker's Rounding"}),
 		):
 			patcher = patch(f"{ORDER}.{name}", **kwargs)
 			self.addCleanup(patcher.stop)

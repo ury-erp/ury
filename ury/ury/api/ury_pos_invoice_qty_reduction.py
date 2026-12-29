@@ -250,6 +250,8 @@ def reduce_order_item_qty(invoice_id, item_row_name, new_qty, item_code=None, re
 			pos_invoice.remove(item_row)
 		else:
 			item_row.qty = new_qty
+		if pos_invoice.docstatus == 0 and pos_invoice.get("invoice_printed") == 1:
+			pos_invoice.custom_bill_changed_after_print = 1
 		pos_invoice.save(ignore_permissions=False)
 	finally:
 		frappe.flags.ury_qty_reduction = False

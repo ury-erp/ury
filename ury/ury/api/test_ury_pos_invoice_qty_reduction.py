@@ -206,6 +206,8 @@ class TestQtyReductionOnAllowedOrderType(FrappeTestCase):
 		# Verify invoice was saved with updated qty
 		invoice.save.assert_called_once()
 		self.assertEqual(invoice.items[0].qty, 1)
+		# The bill was printed, so it has to be printed again before payment.
+		self.assertEqual(invoice.custom_bill_changed_after_print, 1)
 
 		# Verify cancel-KOT was created with cancelled_qty = delta (original 2 - new 1 = 1)
 		self.assertEqual(len(created_kots), 1)

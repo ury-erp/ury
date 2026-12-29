@@ -75,14 +75,14 @@ class TestCourseHoursAtTheTill(unittest.TestCase):
 		items = resolve_restaurant_menu("Branch A")["items"]
 		self.assertEqual([item["item"] for item in items], ["Soup"])
 
-	def _validate(self, past_item):
+	def _validate(self, past_item, qty=2):
 		with patch(f"{ORDER}._resolve_menu_for_sync", return_value="Menu A"), patch(
 			f"{ORDER}.frappe.get_all", return_value=[SimpleNamespace(item="Idli", course="Breakfast")]
 		), patch(f"{ORDER}.frappe.db.get_value", return_value=0), patch(
 			f"{ORDER}.get_closed_courses", return_value={"Breakfast"}
 		):
 			_validate_sync_items_against_menu(
-				[{"item": "Idli", "qty": 2}], past_item, "Branch A", order_type="Take Away"
+				[{"item": "Idli", "qty": qty}], past_item, "Branch A", order_type="Take Away"
 			)
 
 	def test_new_line_outside_hours_is_refused(self):
@@ -91,4 +91,13 @@ class TestCourseHoursAtTheTill(unittest.TestCase):
 		self.assertIn("not served at this time", str(ctx.exception))
 
 	def test_saved_line_outside_hours_is_still_valid(self):
-		self._validate([{"item_code": "Idli", "qty": 1}])
+		self._validate([{"item_code": "Idli", "qty": 2}])
+		self._validate([{"item_code": "Idli", "qty": 2}], qty=1)
+
+	def test_quantity_increase_outside_hours_is_refused(self):
+		with self.assertRaises(frappe.ValidationError) as ctx:
+			self._validate([{"item_code": "Idli", "qty": 1}])
+		self.assertIn("not served at this time", str(ctx.exception))
+
+	def test_increase_is_counted_across_lines_of_one_item(self):
+		self._validate([{"item_code": "Idli", "qty": 1}, {"item_code": "Idli", "qty": 1}])

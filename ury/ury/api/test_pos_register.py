@@ -195,6 +195,7 @@ class TestDeliveryRider(_PosRegisterTest):
 		self.frappe.get_doc.return_value = self.doc
 		self.frappe.has_permission.return_value = True
 		self.frappe.db.sql.return_value = [{"name": "rider@example.com", "full_name": "Rider"}]
+		self.access = self.start_patch("_enforce_order_access")
 
 	def test_riders_are_the_enabled_users_of_the_branch(self):
 		self.assertEqual(pos_register.get_delivery_riders(), self.frappe.db.sql.return_value)
@@ -229,6 +230,11 @@ class TestDeliveryRider(_PosRegisterTest):
 		self.doc.docstatus, self.doc.order_type = 0, "Take Away"
 		self.assert_refused(frappe.ValidationError)
 
+	def test_order_access_is_required(self):
+		self.access.side_effect = frappe.PermissionError
+		self.assert_refused(frappe.PermissionError)
+		self.access.assert_called_once_with(self.doc, require_modify=True)
+
 	def test_user_outside_the_branch_is_refused(self):
 		self.assert_refused(frappe.ValidationError, rider="other@example.com")
 
@@ -262,3 +268,71 @@ class TestLoyaltyInfo(_PosRegisterTest):
 	def test_programme_of_another_company(self):
 		self.details.return_value.company = "Company B"
 		self.assertEqual(self.info()["points"], 0)
+
+
+class TestPreviewBillDiscount(_PosRegisterTest):
+	def setUp(self):
+		super().setUp()
+		self.doc = MagicMock(
+			branch="Branch A",
+			docstatus=0,
+			pos_profile="Profile A",
+			discount_amount=10,
+			net_total=90,
+			total_taxes_and_charges=4.5,
+			grand_total=94.5,
+			rounded_total=95,
+		)
+		self.frappe.get_doc.return_value = self.doc
+		self.frappe.has_permission.return_value = True
+		self.access = self.start_patch("_enforce_order_access")
+		self.merged = self.start_patch("_is_merged_bill", return_value=False)
+		self.validate = self.start_patch("_validate_additional_discount", return_value=10)
+		self.apply = self.start_patch("_apply_invoice_discount")
+		self.start_patch("apply_staff_discount_policy")
+
+	def preview(self):
+		return pos_register.preview_bill_discount("INV-1", "amount", "10")
+
+	def assert_refused(self, exception):
+		with self.assertRaises(exception):
+			self.preview()
+		self.apply.assert_not_called()
+
+	def test_returns_totals_without_saving(self):
+		self.assertEqual(
+			self.preview(),
+			{
+				"discount_amount": 10,
+				"net_total": 90,
+				"total_taxes": 4.5,
+				"grand_total": 94.5,
+				"rounded_total": 95,
+			},
+		)
+		self.validate.assert_called_once_with("10", "Profile A", "amount")
+		self.apply.assert_called_once_with(
+			self.doc, 10, "amount", self.frappe.get_cached_doc.return_value, True
+		)
+		self.doc.save.assert_not_called()
+		self.doc.db_set.assert_not_called()
+
+	def test_other_branch_is_refused(self):
+		self.doc.branch = "Branch B"
+		self.assert_refused(frappe.PermissionError)
+
+	def test_order_access_is_required(self):
+		self.access.side_effect = frappe.PermissionError
+		self.assert_refused(frappe.PermissionError)
+
+	def test_merged_bill_is_refused(self):
+		self.merged.return_value = True
+		self.assert_refused(frappe.ValidationError)
+
+	def test_settled_bill_is_refused(self):
+		self.doc.docstatus = 1
+		self.assert_refused(frappe.ValidationError)
+
+	def test_discount_permission_is_enforced(self):
+		self.validate.side_effect = frappe.PermissionError
+		self.assert_refused(frappe.PermissionError)

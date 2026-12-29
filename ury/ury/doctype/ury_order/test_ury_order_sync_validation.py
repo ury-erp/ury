@@ -143,14 +143,16 @@ class TestMenuItemValidationB2(unittest.TestCase):
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all")
     @patch("ury.ury.doctype.ury_order.ury_order._resolve_menu_for_sync")
     def test_preserves_historic_off_menu_lines(self, mock_menu, mock_get_all, mock_get_value):
+        # A quantity increase reads the menu for serving hours; an off-menu item stays allowed.
+        mock_menu.return_value = "Menu A"
+        mock_get_all.return_value = []
         _validate_sync_items_against_menu(
             [{"item": "OldDish", "qty": 2}],
             past_item=[{"item_code": "OldDish", "qty": 1}],
             branch="Branch A",
             order_type="Dine In",
         )
-        mock_menu.assert_not_called()
-        mock_get_all.assert_not_called()
+        mock_get_value.assert_not_called()
 
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value", return_value=0)
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all")

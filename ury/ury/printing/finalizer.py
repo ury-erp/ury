@@ -138,6 +138,10 @@ def _finalize_bill(print_job_id, final_state, metadata, failure_reason):
         if invoice:
             frappe.db.set_value("POS Invoice", invoice, "invoice_printed", 1)
 
+            from ury.ury.api.ury_print import _clear_reprint_marker
+
+            _clear_reprint_marker(invoice)
+
         if restaurant_table:
             release_tables_without_open_order(_get_table_group(restaurant_table), exclude_invoices=[invoice])
             frappe.db.commit()

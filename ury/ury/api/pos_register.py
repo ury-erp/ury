@@ -9,7 +9,15 @@ from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 from frappe import _
 from frappe.utils import cint, flt
 
-from ury.ury.doctype.ury_order.ury_order import _resolve_menu_for_sync, price_items_for_invoice
+from ury.ury.doctype.ury_order.ury_order import (
+	_apply_invoice_discount,
+	_enforce_order_access,
+	_is_merged_bill,
+	_resolve_menu_for_sync,
+	_validate_additional_discount,
+	price_items_for_invoice,
+)
+from ury.ury.hooks.ury_pos_invoice import apply_staff_discount_policy
 from ury.ury.utils.branch_settings import get_branch_menu, get_branch_settings
 from ury.ury_pos.api import getBranch
 from ury.ury_pos.default_customer import resolve_default_customer
@@ -188,6 +196,40 @@ def preview_order_totals(
 
 
 @frappe.whitelist()
+def preview_bill_discount(invoice, discount_type, discount_value):
+	"""Totals `make_invoice` would produce for a saved draft with this discount. Writes nothing."""
+	doc = frappe.get_doc("POS Invoice", invoice)
+	if doc.branch != getBranch() or not frappe.has_permission("POS Invoice", "read", doc=doc):
+		frappe.throw(_("Not permitted to access this order"), frappe.PermissionError)
+	_enforce_order_access(doc, require_modify=True)
+	if doc.docstatus != 0:
+		frappe.throw(_("A discount can only be applied to an open bill."), frappe.ValidationError)
+	if _is_merged_bill(doc):
+		frappe.throw(
+			_("A discount cannot be applied to a merged bill. Remove the discount to settle it."),
+			frappe.ValidationError,
+		)
+
+	discount_type = (discount_type or "percentage").strip().lower()
+	discount = _validate_additional_discount(discount_value, doc.pos_profile, discount_type)
+	profile = frappe.get_cached_doc("POS Profile", doc.pos_profile)
+
+	# The document is changed in memory only and never saved.
+	_apply_invoice_discount(doc, discount, discount_type, profile, True)
+	doc.calculate_taxes_and_totals()
+	# Settlement enforces the staff discount caps when it saves.
+	apply_staff_discount_policy(doc)
+
+	return {
+		"discount_amount": flt(doc.discount_amount),
+		"net_total": flt(doc.net_total),
+		"total_taxes": flt(doc.total_taxes_and_charges),
+		"grand_total": flt(doc.grand_total),
+		"rounded_total": flt(doc.rounded_total),
+	}
+
+
+@frappe.whitelist()
 def get_delivery_riders():
 	"""Enabled users of the caller's branch."""
 	return frappe.db.sql(
@@ -207,6 +249,7 @@ def set_delivery_rider(invoice, rider=None):
 	doc = frappe.get_doc("POS Invoice", invoice)
 	if doc.branch != getBranch() or not frappe.has_permission("POS Invoice", "write", doc=doc):
 		frappe.throw(_("Not permitted to modify this order"), frappe.PermissionError)
+	_enforce_order_access(doc, require_modify=True)
 	if doc.docstatus != 0 or doc.order_type != "Delivery":
 		frappe.throw(_("A rider can only be set on an open Delivery bill."), frappe.ValidationError)
 

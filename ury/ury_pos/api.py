@@ -322,6 +322,7 @@ def get_split_group(invoice):
         "custom_split_from",
         "custom_split_group",
         "invoice_printed",
+        "custom_bill_changed_after_print",
         "restaurant_table",
         "custom_merged_tables",
         "rounded_total",
@@ -507,7 +508,7 @@ def getPosInvoice(status, limit, limit_start):
         invoices = frappe.db.sql(
             """
             SELECT
-                name, creation, invoice_printed, custom_printing_time, grand_total, restaurant_table,
+                name, creation, invoice_printed, custom_bill_changed_after_print, custom_printing_time, grand_total, restaurant_table,
                 custom_merged_tables, cashier, waiter, net_total, posting_time,
                 total_taxes_and_charges, customer, status, mobile_number,
                 posting_date, rounded_total, order_type,
@@ -527,7 +528,7 @@ def getPosInvoice(status, limit, limit_start):
         invoices = frappe.db.sql(
             """
             SELECT 
-                name, invoice_printed, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
+                name, invoice_printed, custom_bill_changed_after_print, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
                 cashier, waiter, net_total, posting_time, 
                 total_taxes_and_charges, customer, status, mobile_number, 
                 posting_date, rounded_total, order_type,
@@ -550,7 +551,7 @@ def getPosInvoice(status, limit, limit_start):
         invoices = frappe.db.sql(
             """
             SELECT 
-                name, invoice_printed, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
+                name, invoice_printed, custom_bill_changed_after_print, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
                 cashier, waiter, net_total, posting_time, 
                 total_taxes_and_charges, customer, status, mobile_number, 
                 posting_date, rounded_total, order_type,
@@ -572,7 +573,7 @@ def getPosInvoice(status, limit, limit_start):
         invoices = frappe.db.sql(
             """
             SELECT 
-                name, invoice_printed, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
+                name, invoice_printed, custom_bill_changed_after_print, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
                 cashier, waiter, net_total, posting_time, 
                 total_taxes_and_charges, customer, status, mobile_number,
                 posting_date, rounded_total, order_type, additional_discount_percentage,
@@ -592,7 +593,7 @@ def getPosInvoice(status, limit, limit_start):
         invoices = frappe.db.sql(
             """
             SELECT 
-                name, invoice_printed, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
+                name, invoice_printed, custom_bill_changed_after_print, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
                 cashier, waiter, net_total, posting_time, 
                 total_taxes_and_charges, customer, status, mobile_number,
                 posting_date, rounded_total, order_type, additional_discount_percentage,
@@ -682,6 +683,7 @@ def searchPosInvoice(query,status):
             "net_total",
             "mobile_number",
             "invoice_printed",
+            "custom_bill_changed_after_print",
             "custom_printing_time",
             "cashier",
             "waiter",
@@ -2101,7 +2103,7 @@ def merge_bills(primary_invoice, secondary_invoice):
                     },
                 )
 
-            doc.custom_merged_total = source_invoice.rounded_total
+            doc.custom_merged_total = source_invoice.rounded_total or source_invoice.grand_total
 
             doc.flags.ignore_version = True
 

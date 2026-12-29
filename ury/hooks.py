@@ -542,6 +542,7 @@ fixtures = [
                     "POS Invoice-waiter",
                     "POS Invoice-custom_waiter_employee",
                     "POS Invoice-custom_delivery_rider",
+                    "POS Invoice-custom_bill_changed_after_print",
                     "POS Invoice-custom_closing_employee",
                     "POS Invoice-column_break_rwbwf",
                     "POS Invoice-no_of_pax",

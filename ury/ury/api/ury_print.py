@@ -48,6 +48,17 @@ def _mark_invoice_printed(invoice_name, was_printed=None, update_modified=True):
 	frappe.db.set_value(
 		"POS Invoice", invoice_name, values, update_modified=update_modified
 	)
+	_clear_reprint_marker(invoice_name)
+
+
+def _clear_reprint_marker(invoice_name):
+	"""The printout matches the bill again, and its merged partner printed with it."""
+	frappe.db.sql(
+		"""UPDATE `tabPOS Invoice` SET custom_bill_changed_after_print = 0
+		WHERE custom_bill_changed_after_print = 1
+		AND (name = %(name)s OR custom_merged_pos_invoice = %(name)s)""",
+		{"name": invoice_name},
+	)
 
 
 @frappe.whitelist()
@@ -201,6 +212,8 @@ def qz_print_update(invoice):
 
                 if new_invoice_printed != 1:
                     return {"status": "Failure"}
+            else:
+                _clear_reprint_marker(invoice)
         
         from ury.ury.api.ury_fulfilment_posting_service import trigger_manufacture_on_bill_print
         trigger_manufacture_on_bill_print(invoice)
@@ -235,6 +248,8 @@ def print_pos_page(doctype, name, print_format):
         if restaurant_table:
             release_tables_without_open_order(_get_table_group(restaurant_table), exclude_invoices=[name])
             frappe.db.commit()
+    else:
+        _clear_reprint_marker(name)
 
     from ury.ury.api.ury_fulfilment_posting_service import trigger_manufacture_on_bill_print
     trigger_manufacture_on_bill_print(name)

@@ -107,7 +107,7 @@ def get_pos_mode_fields():
 			"fieldtype": "Check",
 			"label": "Allow POS Mode Change",
 			"description": "Let POS users switch the screen mode on their device.",
-			"default": 1,
+			"default": "1",
 			"insert_after": "custom_pos_mode",
 		},
 		{
@@ -122,14 +122,14 @@ def get_pos_mode_fields():
 			"fieldtype": "Check",
 			"label": "Enable Cash Drawer",
 			"description": "Open the cash drawer through QZ after a payment.",
-			"default": 0,
+			"default": "0",
 			"insert_after": "custom_pos_tile_layout",
 		},
 	]
 
 
 def get_rider_fields():
-	"""Optional delivery rider on the bill."""
+	"""Optional delivery rider on the bill, and the server's reprint marker."""
 	return [
 		{
 			"fieldname": "custom_delivery_rider",
@@ -142,6 +142,16 @@ def get_rider_fields():
 			"no_copy": 1,
 			"print_hide": 1,
 			"insert_after": "custom_waiter_employee",
+		},
+		{
+			"fieldname": "custom_bill_changed_after_print",
+			"fieldtype": "Check",
+			"label": "Bill Changed After Print",
+			"hidden": 1,
+			"read_only": 1,
+			"no_copy": 1,
+			"print_hide": 1,
+			"insert_after": "custom_delivery_rider",
 		},
 	]
 

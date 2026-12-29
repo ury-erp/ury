@@ -98,7 +98,7 @@ class TestMergedPartnerFailure(unittest.TestCase):
 		target = MagicMock(docstatus=target_docstatus)
 		target.submit.side_effect = frappe.ValidationError("partner failed")
 		target.save.side_effect = None if target_docstatus == 0 else frappe.ValidationError("locked")
-		with patch.object(frappe.flags, "in_bill_merge_sync", False, create=True), patch(
+		with patch.dict(frappe.flags, {"in_bill_merge_sync": False}), patch(
 			f"{HOOKS}.frappe.db.exists", return_value=True
 		), patch(f"{HOOKS}.frappe.get_doc", return_value=target), patch(
 			f"{HOOKS}.frappe.log_error"
@@ -120,7 +120,7 @@ class TestMergedPartnerFailure(unittest.TestCase):
 		target = MagicMock(docstatus=0)
 		target.save.side_effect = frappe.ValidationError("draft save failed")
 		doc = MagicMock(custom_merged_pos_invoice="POS-INV-B", docstatus=0, paid_amount=0)
-		with patch.object(frappe.flags, "in_bill_merge_sync", False, create=True), patch(
+		with patch.dict(frappe.flags, {"in_bill_merge_sync": False}), patch(
 			f"{HOOKS}.frappe.db.exists", return_value=True
 		), patch(f"{HOOKS}.frappe.get_doc", return_value=target), patch(
 			f"{HOOKS}.frappe.log_error"
