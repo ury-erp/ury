@@ -1,74 +1,21 @@
-"""Pre-produced finished-goods fulfilment service (V3-71).
+"""Records that a pre-produced item on a kitchen ticket has been fulfilled.
 
-Implements the PRE_PRODUCED half of the fulfilment layer described by the
-approved V3-70 transition checklist
-(tracks/sa-v3_nxt/outputs/V3-70-fulfilment-accounting-transition-checklist.md,
-Section 3, point 1 and Section 9's "Summary for implementers"): a new,
-additive service that exists alongside the current `update_stock=1` POS
-Invoice path, is not called by `ury_order.py` or any live POS flow, and does
-not touch `ury_order.py`'s two `update_stock = 1` assignments or its
-`header_fields` copy list. MTO fulfilment (manufacture-then-fulfil,
-micro-batch posting) is explicitly out of scope -- that is V3-72.
+`fulfil_preproduced_order` takes a ticket whose execution is READY or SERVED,
+marks the item's stock reservation as fulfilled and adds one
+`URY Fulfilment Record`. It posts nothing to ERPNext stock: it creates no Stock
+Entry and the record keeps `posted_to_erpnext = 0`.
 
-This module composes three already-accepted, unwired modules, copied
-byte-identical into this worktree (same reuse pattern as V3-32/V3-44/V3-54):
+No screen or server code in URY calls it at present, though it is whitelisted.
+The stock entries of the sale flow are
+posted by `ury_fulfilment_posting_service`, which writes its own records.
 
-  - `ury_reservation_service.py` (V3-43) -- `fulfil_reservation` is the only
-    function this module calls to consume stock authority. This module never
-    invents its own stock authority: a pre-produced item must already have
-    an active `URY Stock Reservation` (status Reserved) referenced by
-    `reservation_ref` before it can be fulfilled here.
-  - `ury_stock_service.py` (V3-32) -- copied for pattern consistency (the
-    "storage-only tracking record, never a real Stock Entry" discipline this
-    module also follows for its own new `URY Fulfilment Record` doctype).
-    This module does not call into `ury_stock_service.py`'s
-    transfer/receipt/return functions directly -- those model central-store
-    <-> department movement against a `URY Issue Authorization`, a different
-    authority chain than reservation-backed pre-produced fulfilment.
-  - `ury_kot_execution_service.py` (V3-53) -- this module reads (never
-    writes) `URY KOT Execution.state` to gate fulfilment: a pre-produced item
-    may only be fulfilled once its KOT's execution has reached READY (ready
-    for pickup/counter items) or SERVED (served-at-table items). This module
-    never calls `start_execution`/`mark_ready`/`serve_execution` itself --
-    driving the execution state machine remains that module's exclusive
-    responsibility.
+Order of checks, so that a refused call leaves the reservation untouched:
 
-New doctype (`URY Fulfilment Record`, ury/ury/doctype/ury_fulfilment_record/)
-is storage-only, following the V3-31/32/33/43/53 pattern: every row this
-module writes has `posted_to_erpnext = 0` (False), because this task
-explicitly does NOT post to real ERPNext stock -- that is the eventual job
-of V3-73's flag-flip integration, once the V3-70 evidence bar is met, not
-this task. This module never calls a real ERPNext stock-mutation API: no
-`Stock Entry` is created or submitted anywhere here, and `Bin` is never
-written via `frappe.db.set_value` or any other mutation path.
-
-Idempotency: mirrors V3-53's per-key dedup shape, adapted to this module's
-natural key. A repeated `fulfil_preproduced_order` call for the same
-`(kot, item_code)` pair that has already produced a PRE_PRODUCED
-`URY Fulfilment Record` row returns that existing row's result unchanged
-(`idempotent_replay=True`) -- it does not re-call `fulfil_reservation` (which
-would itself fail closed on an already-Fulfilled reservation, since
-`fulfil_reservation` only accepts rows currently in `Reserved` state) and
-does not insert a second `URY Fulfilment Record` row. The dedup lookup runs
-before the KOT-execution-state check and before `fulfil_reservation` is
-called, so a replayed call for an already-fulfilled pair never touches
-either dependency again.
-
-Fail-closed order of operations (read before changing this module):
-
-  1. defensive existence checks (both dependency doctypes on this site);
-  2. idempotency dedup lookup on `(kot, item_code, fulfilment_type=
-     PRE_PRODUCED)` -- return the existing result unchanged if found;
-  3. required-scope validation (kot, item_code, qty, reservation_ref, branch,
-     company all resolved/non-empty);
-  4. KOT-execution-state gate: the KOT's current `URY KOT Execution.state`
-     must be READY or SERVED, else raise -- checked BEFORE the reservation is
-     touched, so a rejected fulfilment never leaves the reservation
-     partially transitioned;
-  5. `fulfil_reservation(reservation_ref)` -- fails closed (raises) if the
-     reservation does not exist or is not currently `Reserved`;
-  6. insert the new `URY Fulfilment Record` row, `posted_to_erpnext=0`,
-     append audit, return the result.
+  1. the doctypes it depends on exist;
+  2. the ticket, item, quantity and reservation are given;
+  3. a repeat call for the same ticket and item returns the first record;
+  4. the caller may create a record, and the ticket is READY or SERVED;
+  5. the reservation is still Reserved; it is then fulfilled and recorded.
 """
 
 import json
@@ -90,8 +37,7 @@ PRE_PRODUCED = "PRE_PRODUCED"
 
 READY_STATES = (READY, SERVED)
 
-# Stable reason codes, mirroring V3-53's `ExecutionError` reason-code
-# discipline so callers can branch on failure kind without string-matching
+# Stable reason codes, like the KOT execution service's `ExecutionError`, so callers can branch on failure kind without string-matching
 # messages.
 NOT_PERMITTED = "NOT_PERMITTED"
 MISSING_SCOPE = "MISSING_SCOPE"
@@ -110,8 +56,7 @@ class FulfilmentError(frappe.ValidationError):
 
 
 # ---------------------------------------------------------------------------
-# Defensive existence checks (mirror V3-51/52/53's pattern for not-yet-
-# migrated doctype dependencies).
+# Defensive existence checks (for doctypes not yet migrated).
 # ---------------------------------------------------------------------------
 
 
@@ -184,7 +129,7 @@ def _kot_scope(kot):
 def _current_execution_state(kot):
 	"""Read (never write) the latest `URY KOT Execution.state` for `kot`.
 
-	No row yet means the KOT is implicitly QUEUED (per V3-53's own
+	No row yet means the KOT is implicitly QUEUED (per the execution service's own
 	convention) -- returns None here, which the caller treats as
 	not-READY/SERVED and rejects.
 	"""
@@ -312,9 +257,8 @@ def fulfil_preproduced_order(kot, item_code, qty, reservation_ref, actor=None):
 	# truth for "may this quantity be consumed."
 	fulfil_reservation(reservation_ref)
 
-	# Step 6: record the fulfilment. Storage-only -- never a real ERPNext
-	# Stock Entry, never a Bin mutation. posted_to_erpnext is always 0/False
-	# here; flipping it is exclusively V3-73's job.
+	# Step 6: record the fulfilment. A record only: no Stock Entry and no Bin
+	# change, so posted_to_erpnext stays 0.
 	doc = frappe.get_doc(
 		{
 			"doctype": FULFILMENT_DOCTYPE,
