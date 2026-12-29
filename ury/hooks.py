@@ -691,6 +691,7 @@ fixtures = [
                     "POS Profile-restaurant_prefix",
                     "POS Profile-show_image",
                     "POS Profile-custom_daily_pos_close",
+                    "POS Profile-custom_block_closing_with_unpaid_bills",
                     "POS Profile-validate_outdated_pos_opening",
                     "POS Profile-section_break_wp1tv",
                     "POS Profile-dependent_checklist",

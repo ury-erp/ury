@@ -147,6 +147,7 @@
     "title": "Close POS",
     "description": "Review sales for your session and enter the actual closing amounts.",
     "loading": "Loading closing details...",
+    "unpaid_bills": "Unpaid bills: {{count}}",
     "no_open_entry": "No open POS Opening Entry was found for your session.",
     "period_start": "Period Start",
     "period_end": "Period End",

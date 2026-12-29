@@ -125,6 +125,7 @@
     "title": "Cerrar POS",
     "description": "Revisa las ventas de tu sesión e ingresa los montos reales de cierre.",
     "loading": "Cargando datos de cierre...",
+    "unpaid_bills": "Cuentas sin pagar: {{count}}",
     "no_open_entry": "No se encontró una entrada de apertura de POS abierta para tu sesión.",
     "period_start": "Inicio del período",
     "period_end": "Fin del período",

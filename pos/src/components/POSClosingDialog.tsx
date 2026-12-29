@@ -21,6 +21,7 @@ import {
   getOpenPosOpeningEntries,
   getSubCashierPosInvoices,
   getMainCashierPosInvoices,
+  getUnpaidBillCount,
   createSubPosClosing,
   submitSubPosClosing,
   createPosClosingEntry,
@@ -299,6 +300,7 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
   const [isSubCashier, setIsSubCashier] = useState(false);
   const [periodEndDate, setPeriodEndDate] = useState<Date>(new Date());
   const [invoiceCount, setInvoiceCount] = useState(0);
+  const [unpaidCount, setUnpaidCount] = useState(0);
   const [totals, setTotals] = useState<AggregatedTotals>({ grandTotal: 0, netTotal: 0, totalQty: 0 });
   const [rows, setRows] = useState<ClosingPaymentSummary[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -375,6 +377,12 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
         }
       }
       setIsSubCashier(subCashier);
+      // Only a warning: closing goes on if the count cannot be read.
+      setUnpaidCount(
+        subCashier
+          ? 0
+          : await getUnpaidBillCount(posProfile.name, ownEntry.period_start_date).catch(() => 0)
+      );
 
       const now = await getServerNow();
       setPeriodEndDate(now);
@@ -693,6 +701,12 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
               ) : (
                 <p className="py-8 text-center text-sm text-gray-500">
                   {t('pos_closing.no_invoices')}
+                </p>
+              )}
+
+              {unpaidCount > 0 && (
+                <p className="mt-3 text-sm font-medium text-amber-700">
+                  {t('pos_closing.unpaid_bills', { count: unpaidCount })}
                 </p>
               )}
 
