@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { formatCurrency } from '@ury/core';
-import { Button, Input } from '@ury/ui';
+import { Button, Input, cn } from '@ury/ui';
 import { t } from '../../../i18n';
 import { getLoyaltyInfo, type LoyaltyInfo } from '../../../lib/register-api';
 import { usePOSStore } from '../../../store/pos-store';
@@ -16,11 +16,13 @@ export interface LoyaltyRedeemProps {
   total: number;
   merged?: boolean;
   disabled?: boolean;
+  /** Everything on one row. */
+  inline?: boolean;
   onChange: (redemption: Redemption) => void;
 }
 
 /** Shown only for a customer with a loyalty programme and points this bill can take. */
-export function LoyaltyRedeem({ customer, total, merged, disabled, onChange }: LoyaltyRedeemProps) {
+export function LoyaltyRedeem({ customer, total, merged, disabled, inline, onChange }: LoyaltyRedeemProps) {
   const company = usePOSStore().posProfile?.company;
   const [info, setInfo] = useState<LoyaltyInfo | null>(null);
   const [value, setValue] = useState('');
@@ -56,30 +58,29 @@ export function LoyaltyRedeem({ customer, total, merged, disabled, onChange }: L
   if (max <= 0) return null;
 
   return (
-    <div className="space-y-1" data-testid="loyalty">
+    <div className={inline ? 'flex items-center gap-2' : 'space-y-1'} data-testid="loyalty">
       <div className="flex items-center gap-2">
         <Input
           type="number"
           min="0"
           max={max}
           step="1"
-          size="sm"
-          className="flex-1"
+          className="h-11 min-w-36 flex-1"
           aria-label={t('register_extras.loyalty_points')}
           placeholder={t('register_extras.loyalty_points')}
           value={value}
           disabled={disabled}
           onChange={event => setValue(event.target.value)}
         />
-        <Button type="button" variant="outline" size="sm" disabled={disabled} onClick={() => setValue(String(max))}>
+        <Button type="button" variant="outline" className="h-11" disabled={disabled} onClick={() => setValue(String(max))}>
           {t('register_extras.loyalty_use_max')}
         </Button>
       </div>
-      <p className="text-xs text-gray-500">
+      <p className={cn('text-xs text-gray-500', inline && 'max-w-32')}>
         {t('register_extras.loyalty_balance', { points: info!.points, max })}
       </p>
       {points > 0 && (
-        <div className="flex justify-between text-sm text-green-600">
+        <div className="flex justify-between gap-1 text-sm text-green-600">
           <span>{t('register_extras.loyalty_redeemed', { points })}</span>
           <span>-{formatCurrency(amount)}</span>
         </div>

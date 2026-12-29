@@ -36,19 +36,22 @@ function Riders({ invoice, rider }: { invoice: string; rider: string | null }) {
   };
 
   return (
-    <Select
-      className="h-11"
-      aria-label={t('register_extras.rider')}
-      placeholder={t('register_extras.rider')}
-      value={rider || NONE}
-      disabled={busy}
-      onValueChange={assign}
-    >
-      <SelectItem value={NONE}>{t('register_extras.no_rider')}</SelectItem>
-      {riders.map(entry => (
-        <SelectItem key={entry.name} value={entry.name}>{entry.full_name || entry.name}</SelectItem>
-      ))}
-    </Select>
+    <div data-part="rider" className="flex items-center gap-2">
+      <span className="shrink-0 text-sm font-medium text-gray-700">{t('register_extras.rider')}</span>
+      <Select
+        className="h-11 min-w-0 flex-1 [&>select]:h-11"
+        aria-label={t('register_extras.rider')}
+        placeholder={t('register_extras.rider')}
+        value={rider || NONE}
+        disabled={busy}
+        onValueChange={assign}
+      >
+        <SelectItem value={NONE}>{t('register_extras.no_rider')}</SelectItem>
+        {riders.map(entry => (
+          <SelectItem key={entry.name} value={entry.name}>{entry.full_name || entry.name}</SelectItem>
+        ))}
+      </Select>
+    </div>
   );
 }
 

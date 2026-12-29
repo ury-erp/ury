@@ -28,16 +28,20 @@ export interface PaymentStripProps {
   onPaid: (change: number) => void;
 }
 
-// Below xl the open payment row wraps; its height is reserved so the keys do not move on Send.
-const STRIP = 'flex max-h-44 min-h-44 xl:min-h-[6.5rem] shrink-0 flex-wrap items-center gap-3 overflow-y-auto border-t-2 border-gray-900 bg-white px-2 py-1';
+// One fixed height before, during and after payment, so the keys above it never move.
+const STRIP = 'flex min-h-[6.5rem] shrink-0 items-center gap-2 xl:gap-3 border-t-2 border-gray-900 bg-white px-2 py-1';
+
+// A row that does not fit scrolls sideways instead of wrapping.
+const ROW = 'flex items-center gap-2 overflow-x-auto [&>*]:shrink-0';
 
 const cashModeOf = (modes: string[]) => (modes.includes(DEFAULT_PAYMENT_MODE) ? DEFAULT_PAYMENT_MODE : modes[0]);
 
-function Due({ amount, note }: { amount: number; note?: string }) {
+function Due({ amount, note, discount = 0 }: { amount: number; note?: string; discount?: number }) {
   return (
-    <div className="min-w-32">
+    <div className="min-w-24 shrink-0 xl:min-w-32">
       <p className="text-xs font-medium text-gray-600">{note ?? t('payment.amount_due')}</p>
       <p className="text-2xl font-bold tabular-nums" data-testid="classic-due">{formatCurrency(amount)}</p>
+      {discount > 0 && <p className="text-xs text-green-700">{t('payment.discount')} -{formatCurrency(discount)}</p>}
     </div>
   );
 }
@@ -83,10 +87,10 @@ function LivePayment({ target, intent, onStart, onPaid }: Pick<PaymentStripProps
 
   return (
     <section aria-label={t('pos_mode.classic.payment')} className={STRIP}>
-      <Due amount={payment.amountDue} />
+      <Due amount={payment.amountDue} discount={payment.appliedDiscount} />
 
       <div className="flex min-w-0 flex-1 flex-col gap-1">
-        <div className="flex flex-wrap gap-2">
+        <div className={ROW}>
           {modes.map(mode => (
             <div key={mode} className="flex items-center gap-1">
               <Button variant="outline" className="h-11" disabled={payment.isProcessing} onClick={() => payment.payWith(mode)}>
@@ -96,7 +100,7 @@ function LivePayment({ target, intent, onStart, onPaid }: Pick<PaymentStripProps
                 type="number"
                 min="0"
                 step="0.01"
-                className="h-11 w-24"
+                className="h-11 w-16 px-2 xl:w-24 xl:px-3"
                 aria-label={mode}
                 placeholder={t('payment.amount_placeholder')}
                 value={payment.paymentInputs[mode] || ''}
@@ -113,106 +117,100 @@ function LivePayment({ target, intent, onStart, onPaid }: Pick<PaymentStripProps
               />
             </div>
           ))}
-        </div>
-        {cash && cashKeys.length > 0 && (
-          <div className="flex flex-wrap gap-2" role="group" aria-label={t('payment.quick_cash')}>
-            {cashKeys.map((amount, index) => (
-              <Button
-                key={amount}
-                variant="secondary"
-                className="h-11 min-w-20 font-bold tabular-nums"
-                disabled={payment.isProcessing}
-                onClick={() => payment.setPaymentInput(cash, String(amount))}
-              >
-                {index === 0 ? t('payment.exact') : formatCurrency(amount)}
-              </Button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      <LoyaltyRedeem
-        customer={target.customer}
-        total={payment.total}
-        merged={Boolean(target.mergedInvoice)}
-        disabled={payment.isProcessing}
-        onChange={setLoyalty}
-      />
-
-      {payment.discountEnabled && (
-        <div className="flex flex-col gap-1">
-          <div className="flex gap-1">
-            {(['percentage', 'amount'] as const).map(type => (
-              <Button
-                key={type}
-                variant={payment.discountType === type ? 'default' : 'outline'}
-                className="h-11 min-w-11"
-                aria-pressed={payment.discountType === type}
-                aria-label={t(`payment.discount_type_${type}`)}
+          {payment.discountEnabled && (
+            <div className="flex items-center gap-1">
+              {(['percentage', 'amount'] as const).map(type => (
+                <Button
+                  key={type}
+                  variant={payment.discountType === type ? 'default' : 'outline'}
+                  className="h-11 min-w-11"
+                  aria-pressed={payment.discountType === type}
+                  aria-label={t(`payment.discount_type_${type}`)}
+                  disabled={payment.discountLocked || payment.isProcessing}
+                  onClick={() => payment.setDiscountType(type)}
+                >
+                  {type === 'percentage'
+                    ? t('payment.discount_type_percentage')
+                    : payment.currencySymbol || t('payment.discount_type_amount')}
+                </Button>
+              ))}
+              <Input
+                ref={discountInput}
+                type="number"
+                className="h-11 w-20 px-2 xl:w-28 xl:px-3"
+                aria-label={t('payment.discount')}
+                placeholder={t('payment.discount')}
+                value={payment.discountValue}
                 disabled={payment.discountLocked || payment.isProcessing}
-                onClick={() => payment.setDiscountType(type)}
+                onChange={event => payment.setDiscountValue(event.target.value)}
+              />
+              <Button
+                variant="outline"
+                className="h-11"
+                disabled={payment.discountLocked || payment.isProcessing || payment.isPreviewing}
+                onClick={payment.applyDiscount}
               >
-                {type === 'percentage'
-                  ? t('payment.discount_type_percentage')
-                  : payment.currencySymbol || t('payment.discount_type_amount')}
+                {t('common.apply')}
               </Button>
-            ))}
-            <Input
-              ref={discountInput}
-              type="number"
-              className="h-11 w-28"
-              aria-label={t('payment.discount')}
-              placeholder={t('payment.discount')}
-              value={payment.discountValue}
-              disabled={payment.discountLocked || payment.isProcessing}
-              onChange={event => payment.setDiscountValue(event.target.value)}
-            />
-            <Button
-              variant="outline"
-              className="h-11"
-              disabled={payment.discountLocked || payment.isProcessing || payment.isPreviewing}
-              onClick={payment.applyDiscount}
-            >
-              {t('common.apply')}
-            </Button>
-          </div>
-          {payment.discountLocked && <p className="text-xs text-gray-600">{t('payment.merged_no_discount')}</p>}
-          {payment.appliedDiscount > 0 && (
-            <p className="text-sm text-green-700">
-              {t('payment.discount')} -{formatCurrency(payment.appliedDiscount)}
-            </p>
+              {payment.discountLocked && <p className="max-w-32 text-xs text-gray-600">{t('payment.merged_no_discount')}</p>}
+            </div>
           )}
         </div>
-      )}
+        <div className={ROW}>
+          {cash && cashKeys.length > 0 && (
+            <div className="flex gap-2" role="group" aria-label={t('payment.quick_cash')}>
+              {cashKeys.map((amount, index) => (
+                <Button
+                  key={amount}
+                  variant="secondary"
+                  className="h-11 min-w-16 px-2 font-bold xl:min-w-20 xl:px-4 tabular-nums"
+                  disabled={payment.isProcessing}
+                  onClick={() => payment.setPaymentInput(cash, String(amount))}
+                >
+                  {index === 0 ? t('payment.exact') : formatCurrency(amount)}
+                </Button>
+              ))}
+            </div>
+          )}
+          <LoyaltyRedeem
+            inline
+            customer={target.customer}
+            total={payment.total}
+            merged={Boolean(target.mergedInvoice)}
+            disabled={payment.isProcessing}
+            onChange={setLoyalty}
+          />
+          {payment.canTogglePrint && (
+            <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
+              <input
+                type="checkbox"
+                className="h-5 w-5"
+                checked={payment.printInvoice}
+                onChange={event => payment.setPrintInvoice(event.target.checked)}
+              />
+              {t('payment.print_invoice')}
+            </label>
+          )}
+        </div>
+      </div>
 
-      <div className="ms-auto flex flex-col items-end gap-1">
+      <div className="ms-auto flex shrink-0 flex-col items-end gap-0.5">
         {payment.isShort && (
-          <p role="status" className="text-sm font-medium text-amber-800">
+          <p role="status" className="max-w-48 text-xs font-medium text-amber-800">
             {t('payment.short_by', { amount: formatCurrency(payment.shortfall) })}
           </p>
         )}
         {payment.change > 0 && (
-          <p role="status" className="text-lg font-bold text-gray-900">
+          <p role="status" className="text-base font-bold leading-tight text-gray-900">
             {t('payment.change_due', { amount: formatCurrency(payment.change) })}
           </p>
         )}
         {(payment.error || payment.blockedReason) && (
-          <p role="alert" className="max-w-xs text-sm text-red-700">{payment.error || payment.blockedReason}</p>
-        )}
-        {payment.canTogglePrint && (
-          <label className="flex min-h-11 items-center gap-2 text-sm font-medium">
-            <input
-              type="checkbox"
-              className="h-5 w-5"
-              checked={payment.printInvoice}
-              onChange={event => payment.setPrintInvoice(event.target.checked)}
-            />
-            {t('payment.print_invoice')}
-          </label>
+          <p role="alert" className="line-clamp-2 max-w-48 text-xs text-red-700" title={payment.error || payment.blockedReason || undefined}>{payment.error || payment.blockedReason}</p>
         )}
         <Button
           ref={payKey}
-          className="h-14 min-w-48 text-lg font-bold"
+          className="h-14 min-w-36 text-lg font-bold xl:min-w-48"
           data-testid="classic-pay"
           disabled={!payment.canPay}
           onClick={() => void payment.pay()}
@@ -245,34 +243,36 @@ function ReadyKeys({ amount, beforeTax, change, intent }: Pick<PaymentStripProps
   return (
     <section aria-label={t('pos_mode.classic.payment')} className={STRIP}>
       <Due amount={amount} note={beforeTax && amount > 0 ? t('register.before_tax') : undefined} />
-      <div className="flex flex-wrap gap-2">
-        {modes.map(mode => (
-          <Button key={mode} variant="outline" className="h-11" disabled={!actions.canPay} onClick={() => void start({ mode })}>
-            {mode}
-          </Button>
-        ))}
-      </div>
-      {cash && (
-        <div className="flex flex-wrap gap-2" role="group" aria-label={t('payment.quick_cash')}>
-          {quickCashAmounts(amount).map((value, index) => (
-            <Button
-              key={value}
-              variant="secondary"
-              className="h-11 min-w-20 font-bold tabular-nums"
-              disabled={!actions.canPay}
-              onClick={() => void start(index === 0 ? { mode: cash } : { mode: cash, amount: value })}
-            >
-              {index === 0 ? t('payment.exact') : formatCurrency(value)}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <div className={ROW}>
+          {modes.map(mode => (
+            <Button key={mode} variant="outline" className="h-11" disabled={!actions.canPay} onClick={() => void start({ mode })}>
+              {mode}
             </Button>
           ))}
+          {discountEnabled && (
+            <Button variant="outline" className="h-11" disabled={!actions.canPay} onClick={() => void start({ discount: true })}>
+              {t('payment.discount')}
+            </Button>
+          )}
         </div>
-      )}
-      {discountEnabled && (
-        <Button variant="outline" className="h-11" disabled={!actions.canPay} onClick={() => void start({ discount: true })}>
-          {t('payment.discount')}
-        </Button>
-      )}
-      <p role="status" className="ms-auto text-sm text-gray-600">
+        {cash && (
+          <div className={ROW} role="group" aria-label={t('payment.quick_cash')}>
+            {quickCashAmounts(amount).map((value, index) => (
+              <Button
+                key={value}
+                variant="secondary"
+                className="h-11 min-w-16 px-2 font-bold xl:min-w-20 xl:px-4 tabular-nums"
+                disabled={!actions.canPay}
+                onClick={() => void start(index === 0 ? { mode: cash } : { mode: cash, amount: value })}
+              >
+                {index === 0 ? t('payment.exact') : formatCurrency(value)}
+              </Button>
+            ))}
+          </div>
+        )}
+      </div>
+      <p role="status" className="ms-auto max-w-48 shrink-0 text-sm text-gray-600">
         {actions.payBlockedReason ?? (actions.canPay ? t('pos_mode.classic.send_hint') : t('errors.empty_order'))}
       </p>
       {change > 0 && (
