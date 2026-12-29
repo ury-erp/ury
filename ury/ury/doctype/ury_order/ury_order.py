@@ -3056,6 +3056,10 @@ def cancel_order(invoice_id, reason):
                 frappe.PermissionError,
             )
 
+    # Refuse before anything below starts changing tables, tickets or stock.
+    if pos_invoice.docstatus == 2:
+        frappe.throw(_("Invoice {0} is already cancelled.").format(invoice_id))
+
     # Release the full merge cluster, not only the primary table and CSV partners.
     # commit=False: the release must roll back with the rest of the cancellation
     # if a later step (KOT cancel, submit, cancel) throws; otherwise the table
@@ -3111,10 +3115,6 @@ def cancel_order(invoice_id, reason):
             title="Delayed cancellation alert notification failed",
             message=f"Failed to send fraud alert for invoice {invoice_id}: {str(e)}"
         )
-
-    # Ensure invoice is not already cancelled
-    if pos_invoice.docstatus == 2:
-        frappe.throw(_("Invoice {0} is already cancelled.").format(invoice_id))
 
     # A merged pair link each other, which would block cancelling a paid one.
     _detach_merged_bill(pos_invoice)
