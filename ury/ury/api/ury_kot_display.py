@@ -77,12 +77,10 @@ def _ensure_ready_before_serve(kot_name):
 
 
 # Function to mark it as verified in a cancel type KOT.
-# The verifying user is derived from the session and must hold a manager-level
-# role, so confirmation cannot be self-attributed or forged by the caller.
+# Anyone who may update the ticket in its branch can do it. The verifying user is
+# taken from the session, so it cannot be forged by the caller.
 @frappe.whitelist()
 def confirm_cancel_kot(name):
-    require_cancel_kot_manager()
-
     # Fetch the KOT document
     try:
         kot_doc = frappe.get_doc("URY KOT", name)
@@ -93,25 +91,6 @@ def confirm_cancel_kot(name):
 
     frappe.db.set_value("URY KOT", name, "verified", 1)
     frappe.db.set_value("URY KOT", name, "verified_by", frappe.session.user)
-
-
-CANCEL_KOT_MANAGER_ROLES = {"URY Manager", "URY Admin", "System Manager"}
-
-
-def is_cancel_kot_manager():
-    return frappe.session.user == "Administrator" or bool(
-        CANCEL_KOT_MANAGER_ROLES.intersection(frappe.get_roles())
-    )
-
-
-def require_cancel_kot_manager():
-    """Clearing a cancel KOT is a control: whoever cut the order must not also
-    be able to make the kitchen's record of it disappear."""
-    if not is_cancel_kot_manager():
-        frappe.throw(
-            _("Only a manager can confirm a cancelled KOT."),
-            frappe.PermissionError,
-        )
 
 
 def require_cancel_kot_access(kot_doc):
@@ -360,7 +339,7 @@ def kot_list(production: str | None = None):
     return {
         "KOT": KOT,
         "Dashboard": dashboard,
-        "can_clear_cancelled": is_cancel_kot_manager(),
+        "can_clear_cancelled": frappe.has_permission("URY KOT", "write"),
         "Branch": display_branch,
         "kot_alert_time": kot_alert_time,
         "audio_alert": audio_alert,

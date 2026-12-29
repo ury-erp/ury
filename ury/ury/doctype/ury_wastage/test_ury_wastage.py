@@ -168,10 +168,9 @@ class TestMosaicFlow(unittest.TestCase):
 		patcher.start()
 		self.addCleanup(patcher.stop)
 		# Who may resolve is covered in test_ury_kot_cancellation_disposition.
-		for check in ("require_cancel_kot_manager", "require_cancel_kot_access"):
-			patcher = patch(f"{CANCELLATION_MODULE}.{check}")
-			patcher.start()
-			self.addCleanup(patcher.stop)
+		patcher = patch(f"{CANCELLATION_MODULE}.require_cancel_kot_access")
+		patcher.start()
+		self.addCleanup(patcher.stop)
 
 	def _make_kot_doc(self, item="ITEM-A", qty=5, cancelled_qty="2"):
 		doc = frappe._dict({
