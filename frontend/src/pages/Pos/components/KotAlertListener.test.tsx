@@ -14,6 +14,8 @@ vi.mock("../lib/realtime", () => ({
   useKotErrorChannels: (...args: any[]) => mockUseKotErrorChannels(...args),
 }));
 
+vi.mock("@ury/core", () => ({ subscribeKotPrintFailed: () => () => {} }));
+
 vi.mock("@ury/ui", () => ({
   showToast: { error: vi.fn() },
 }));

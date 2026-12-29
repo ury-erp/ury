@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { subscribeKotPrintFailed } from '@ury/core';
 import { useKotErrorChannels } from '../lib/realtime';
 import { showToast } from '@ury/ui';
 import { usePOSStore } from '../store/pos-store';
@@ -71,6 +72,9 @@ const KotAlertListener: React.FC = () => {
 
   // Subscribe to all production unit channels
   useKotErrorChannels(branch, productionUnits, handleKotError);
+
+  // Ticket print failures arrive per user, not per production unit
+  useEffect(() => subscribeKotPrintFailed(handleKotError), [handleKotError]);
 
   // This component has no visible UI
   return null;
