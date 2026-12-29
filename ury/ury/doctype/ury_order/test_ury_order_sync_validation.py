@@ -157,7 +157,8 @@ class TestMenuItemValidationB2(unittest.TestCase):
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value", return_value=0)
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all")
     @patch("ury.ury.doctype.ury_order.ury_order._resolve_menu_for_sync")
-    def test_aggregator_skips_menu_membership(self, mock_menu, mock_get_all, mock_get_value):
+    @patch("ury.ury.doctype.ury_order.ury_order.get_closed_items", return_value=set())
+    def test_aggregator_skips_menu_membership(self, mock_closed, mock_menu, mock_get_all, mock_get_value):
         _validate_sync_items_against_menu(
             [{"item": "AggItem", "qty": 1}],
             past_item=[],
@@ -167,6 +168,8 @@ class TestMenuItemValidationB2(unittest.TestCase):
         mock_menu.assert_not_called()
         mock_get_all.assert_not_called()
         mock_get_value.assert_called_with("Item", "AggItem", "disabled")
+        # Only the serving hours apply, never menu membership.
+        mock_closed.assert_called_once_with("Branch A", ["AggItem"])
 
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value", return_value=1)
     def test_aggregator_still_rejects_disabled_item_master(self, _mock_get_value):
