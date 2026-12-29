@@ -491,3 +491,28 @@ class TestTimeoutPropagatesThroughPrintLayers(unittest.TestCase):
 
 if __name__ == "__main__":
 	unittest.main()
+
+
+class TestKotPrintSubmissionFailure(unittest.TestCase):
+	def _publish(self, **print_doc):
+		kot = frappe.get_doc(
+			{"doctype": "URY KOT", "name": "KOT-1", "owner": "cashier@example.com",
+			 "restaurant_table": "T1", "production": "Kitchen"}
+		)
+		printer = MagicMock()
+		printer.print_doc.configure_mock(**print_doc)
+		with patch.object(frappe, "get_doc", return_value=printer), patch.object(frappe, "publish_realtime") as publish:
+			kot.print_kot_on_printer("P1", "Standard")
+		return publish
+
+	def test_user_is_told_when_the_job_cannot_be_submitted(self):
+		for failure in ({"side_effect": RuntimeError("boom")}, {"return_value": {"status": "Failure"}}):
+			publish = self._publish(**failure)
+			event, payload = publish.call_args.args
+			self.assertEqual(event, "kot_print_failed")
+			self.assertEqual(publish.call_args.kwargs["user"], "cashier@example.com")
+			self.assertIn("T1 (Kitchen)", payload["message"])
+
+	def test_no_second_message_for_a_failure_the_finalizer_reports(self):
+		publish = self._publish(return_value={"status": "Failure", "failure_stage": "CUPS_SUBMIT"})
+		publish.assert_not_called()

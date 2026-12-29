@@ -16,6 +16,7 @@ import {
   INVOICE_PRINT_COMPLETED_EVENT,
   INVOICE_PRINT_FAILED_EVENT,
   subscribeInvoicePrintResult,
+  subscribeKotPrintFailed,
   subscribeTableOccupancy,
 } from './realtime';
 import { TABLE_OCCUPANCY_EVENT } from './utils/tableOccupancy';
@@ -77,5 +78,15 @@ describe('bill print result realtime subscription', () => {
     unsubscribe();
     expect(socketMock.off).toHaveBeenCalledWith(INVOICE_PRINT_COMPLETED_EVENT, onCompleted);
     expect(socketMock.off).toHaveBeenCalledWith(INVOICE_PRINT_FAILED_EVENT, onFailed);
+  });
+
+  it('listens for failed kitchen ticket prints and removes the listener', async () => {
+    const onFailed = vi.fn();
+
+    const unsubscribe = subscribeKotPrintFailed(onFailed);
+    await vi.waitFor(() => expect(socketMock.on).toHaveBeenCalledWith('kot_print_failed', onFailed));
+
+    unsubscribe();
+    expect(socketMock.off).toHaveBeenCalledWith('kot_print_failed', onFailed);
   });
 });

@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { showToast } from '@ury/ui'
 import {
   subscribeInvoicePrintResult,
+  subscribeKotPrintFailed,
   type InvoicePrintCompleted,
   type InvoicePrintFailed,
 } from '@ury/core'
@@ -53,6 +54,11 @@ export default function PrintResultListener() {
     }
     return subscribeInvoicePrintResult(onCompleted, onFailed)
   }, [])
+
+  useEffect(
+    () => subscribeKotPrintFailed(({ message }) => showToast.error(message, { autoClose: FAILED_TOAST_MS })),
+    []
+  )
 
   return null
 }
