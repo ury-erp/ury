@@ -1267,21 +1267,19 @@ def validate_pos_close(pos_profile):
     enable_unclosed_pos_check = frappe.db.get_value("POS Profile",pos_profile,"custom_daily_pos_close")
     
     if enable_unclosed_pos_check:
+        # The business day runs from 05:00, so before 05:00 it is still yesterday's
+        # and a shift opened last evening (or after midnight) is the current one.
         current_datetime = frappe.utils.now_datetime()
-        start_of_day = current_datetime.replace(hour=5, minute=0, second=0, microsecond=0)
-        
-        if current_datetime > start_of_day:
-            previous_day = start_of_day - timedelta(days=1)
-            
-        else:
-            previous_day = start_of_day
-    
+        business_day = current_datetime.date()
+        if current_datetime.hour < 5:
+            business_day -= timedelta(days=1)
+
         # A session left open for 2+ days (missed close, not just yesterday's)
-        # must still be caught, not just one opened exactly on `previous_day`.
+        # must still be caught, not just one opened the day before.
         unclosed_pos_opening = frappe.db.exists(
             "POS Opening Entry",
             {
-                "posting_date": ["<=", previous_day.date()],
+                "posting_date": ["<", business_day],
                 "status": "Open",
                 "pos_profile": pos_profile,
                 "docstatus": 1
