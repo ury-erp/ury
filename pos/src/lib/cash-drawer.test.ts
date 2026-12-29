@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ load: vi.fn(), print: vi.fn() }));
+const h = vi.hoisted(() => ({ load: vi.fn(), print: vi.fn(), sign: vi.fn() }));
 
-vi.mock('@ury/core', () => ({ printWithQz: vi.fn(), loadQzPrinter: h.load }));
+vi.mock('@ury/core', () => ({ printWithQz: vi.fn(), loadQzPrinter: h.load, setUpQzSigning: h.sign }));
 vi.mock('./invoice-api', () => ({}));
 vi.mock('qz-tray', () => ({
   default: {
@@ -22,6 +22,8 @@ describe('openCashDrawer', () => {
   it('sends a raw ESC p pulse', async () => {
     await openCashDrawer(profile);
     expect(h.load).toHaveBeenCalledWith('till');
+    // The drawer can be the first QZ job of the day, before any bill set up signing.
+    expect(h.sign.mock.invocationCallOrder[0]).toBeLessThan(h.load.mock.invocationCallOrder[0]);
     expect(h.print).toHaveBeenCalledWith({ printer: 'receipt' }, [expect.objectContaining({ type: 'raw', data: '1B700019FA' })]);
   });
 

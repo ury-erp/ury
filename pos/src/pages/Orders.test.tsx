@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterAll, describe, expect, it, vi, beforeEach } from "vitest";
 import { showToast } from "@ury/ui";
+import { getOpenBillRiders } from "../lib/register-api";
 import Orders from "./Orders";
 import { fetchInvoiceByName, reprintKot } from "../lib/order-api";
 
@@ -164,7 +165,7 @@ vi.mock("../components/BillRequestStrip", () => ({
 }));
 
 vi.mock("../lib/register-api", () => ({
-  getDeliveryRiders: vi.fn().mockResolvedValue([{ name: "sam@x.test", full_name: "Sam" }]),
+  getOpenBillRiders: vi.fn().mockResolvedValue([]),
 }));
 
 vi.mock("../components/PaymentDialog", () => ({
@@ -494,15 +495,19 @@ describe("Orders Page", () => {
       expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     });
 
-    it("filters by rider once a bill has one", async () => {
-      mockRootStoreState.orders = [row("INV-1", { custom_delivery_rider: "sam@x.test" }), row("INV-2")] as any;
+    it("asks the server for one rider's bills", async () => {
+      vi.mocked(getOpenBillRiders).mockResolvedValue([{ name: "sam@x.test", full_name: "Sam" }]);
+      const setRiderFilter = vi.fn();
+      Object.assign(mockRootStoreState, { setRiderFilter, orders: [row("INV-2", { custom_delivery_rider: "sam@x.test" })] });
       render(<Orders />);
       await screen.findByRole("option", { name: "Sam" });
+      // The bill itself names the rider too.
+      expect(screen.getAllByText(/Sam/).length).toBeGreaterThan(1);
 
       fireEvent.change(screen.getByRole("combobox"), { target: { value: "sam@x.test" } });
 
-      expect(screen.getByText(/INV-1/)).toBeInTheDocument();
-      expect(screen.queryByText(/INV-2/)).not.toBeInTheDocument();
+      expect(setRiderFilter).toHaveBeenCalledWith("sam@x.test");
+      vi.mocked(getOpenBillRiders).mockResolvedValue([]);
     });
 
     it("labels print, split and settle on the selected bill", () => {

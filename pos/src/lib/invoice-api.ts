@@ -82,6 +82,8 @@ interface GetPOSInvoicesParams {
   paid_limit?: number;
   /** Outstanding bills only: newest first instead of oldest first. */
   newest_first?: 1;
+  /** Outstanding bills only: those of one delivery rider. */
+  rider?: string;
 }
 
 interface GetPOSInvoiceItemsResponse {
@@ -93,7 +95,8 @@ export async function getPOSInvoices({
   limit,
   limit_start,
   paid_limit,
-  newest_first
+  newest_first,
+  rider
 }: GetPOSInvoicesParams) {
   try {
     // Use paid_limit as the limit for Recently Paid status
@@ -105,7 +108,8 @@ export async function getPOSInvoices({
         status,
         limit: actualLimit,
         limit_start,
-        ...(newest_first ? { newest_first } : {})
+        ...(newest_first ? { newest_first } : {}),
+        ...(rider ? { rider } : {})
       }
     );
 

@@ -76,11 +76,19 @@ export function LoyaltyRedeem({ customer, total, merged, disabled, inline, onCha
           {t('register_extras.loyalty_use_max')}
         </Button>
       </div>
-      <p className={cn('text-xs text-gray-500', inline && 'max-w-32')}>
-        {t('register_extras.loyalty_balance', { points: info!.points, max })}
-      </p>
+      {/* On one row there is space for one text: the redemption replaces the balance. */}
+      {(!inline || points === 0) && (
+        <p className={cn('text-xs text-gray-500', inline && 'max-w-32')}>
+          {t('register_extras.loyalty_balance', { points: info!.points, max })}
+        </p>
+      )}
       {points > 0 && (
-        <div className="flex justify-between gap-1 text-sm text-green-600">
+        <div
+          className={cn(
+            'text-green-600',
+            inline ? 'flex max-w-32 flex-col text-xs' : 'flex justify-between gap-1 text-sm',
+          )}
+        >
           <span>{t('register_extras.loyalty_redeemed', { points })}</span>
           <span>-{formatCurrency(amount)}</span>
         </div>

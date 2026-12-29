@@ -250,18 +250,18 @@
       "generic": "No se pudo abrir la sesión de POS. {{message}}",
       "load_failed": "No se pudo verificar el estado de la sesión de POS. Inténtalo de nuevo."
     },
-    "print_blocked": "El navegador bloqueó la ventana de impresión. Permita las ventanas emergentes para este sitio e inténtelo de nuevo.",
-    "merged_bill_locked": "Una cuenta combinada no se puede editar",
-    "billing_role_required": "Su rol no permite cobrar",
-    "unsent_changes": "Envíe los cambios del pedido antes del pago",
+    "print_blocked": "El navegador bloqueó la ventana de impresión. Permite las ventanas emergentes para este sitio e inténtalo de nuevo.",
+    "merged_bill_locked": "Una cuenta unida no se puede editar",
+    "billing_role_required": "Tu rol no permite cobrar",
+    "unsent_changes": "Envía los cambios del pedido antes del pago",
     "bill_not_draft": "Esta cuenta ya está cerrada",
     "max_quantity_reached": "Cantidad máxima alcanzada",
-    "send_in_progress": "Se está enviando el pedido. Inténtelo de nuevo en un momento.",
+    "send_in_progress": "Se está enviando el pedido. Inténtalo de nuevo en un momento.",
     "order_loading": "El pedido de la mesa todavía se está cargando",
-    "empty_order": "Añada un artículo antes de enviar",
+    "empty_order": "Añade un artículo antes de enviar",
     "discount_preview_failed": "No se pudo calcular el descuento. No se ha aplicado.",
-    "payment_in_progress": "Hay un pago en curso. Espere a que termine.",
-    "menu_loading": "El menú aún se está cargando. Inténtelo de nuevo."
+    "payment_in_progress": "Hay un pago en curso. Espera a que termine.",
+    "menu_loading": "El menú aún se está cargando. Inténtalo de nuevo."
   },
   "success": {
     "order_cancelled": "Pedido cancelado correctamente",
@@ -663,13 +663,13 @@
     "no_bill": "No hay ninguna cuenta guardada",
     "no_items": "La cuenta no tiene artículos",
     "nothing_to_split": "No hay nada que dividir",
-    "already_merged": "Esta cuenta ya está combinada",
-    "no_reprint_printer": "No hay impresora configurada para reimprimir comandas",
-    "no_cancel_permission": "No tiene permiso para anular esta cuenta",
+    "already_merged": "Esta cuenta ya está unida",
+    "no_reprint_printer": "No hay impresora configurada para reimprimir KOT",
+    "no_cancel_permission": "No tienes permiso para cancelar esta cuenta",
     "reduce_after_print": "Disponible después de imprimir la cuenta",
     "no_table": "La cuenta no tiene mesa",
-    "no_transfer_role": "Su rol no permite transferir mesas",
-    "no_captain_role": "Su rol no permite transferir el capitán"
+    "no_transfer_role": "Tu rol no permite transferir mesas",
+    "no_captain_role": "Tu rol no permite transferir al capitán"
   },
   "bill_lines": {
     "quantity": "Cantidad de {{item}}",
@@ -686,10 +686,10 @@
     "type_locked": "No se puede cambiar el tipo de un pedido guardado",
     "fewer_guests": "Menos comensales",
     "more_guests": "Más comensales",
-    "menu_failed": "No se pudo cargar la carta",
-    "order_changed": "El pedido ha cambiado. Inténtelo de nuevo.",
+    "menu_failed": "No se pudo cargar el menú",
+    "order_changed": "El pedido ha cambiado. Inténtalo de nuevo.",
     "remove_title": "¿Quitar los artículos no disponibles?",
-    "remove_description": "No están en la nueva carta: {{items}}",
+    "remove_description": "No están en el nuevo menú: {{items}}",
     "remove_confirm": "Quitar y cambiar"
   },
   "register": {
@@ -702,23 +702,23 @@
   "pos_mode": {
     "title": "Modo del punto de venta",
     "this_device": "Solo se aplica a este dispositivo",
-    "set_by_manager": "Definido por su gerente",
+    "set_by_manager": "Definido por tu administrador",
     "load_failed": "No se pudo mostrar esta pantalla.",
     "use_standard": "Usar la pantalla estándar",
     "standard": {
       "name": "Estándar",
-      "description": "La carta con el panel del pedido al lado."
+      "description": "El menú con el panel del pedido al lado."
     },
     "tiles": {
       "name": "Mosaico",
-      "description": "Botones grandes de color que puede ordenar."
+      "description": "Mosaicos grandes de color que puedes ordenar."
     },
     "classic": {
       "name": "Clásico",
       "description": "Cuenta a un lado, teclas de tipo de pedido y efectivo.",
       "items": "Artículos",
       "courses": "Categorías",
-      "hold_hint": "Toque para añadir. Mantenga para opciones.",
+      "hold_hint": "Toca para añadir. Mantén pulsado para ver opciones.",
       "number": "N.º",
       "item": "Artículo",
       "qty": "Cant.",
@@ -752,16 +752,16 @@
     },
     "floor": {
       "name": "Sala",
-      "description": "Empiece por el plano de mesas."
+      "description": "Empieza por el plano de mesas."
     }
   },
   "register_extras": {
     "send": "Enviar",
-    "all_later": "Todas las líneas están en espera. Lance una antes de enviar.",
-    "pay_later": "Lance o quite las líneas en espera antes de cobrar.",
+    "all_later": "Todas las líneas están pospuestas. Marca al menos una para enviar ahora.",
+    "pay_later": "Envía o quita las líneas pospuestas antes de cobrar.",
     "later": "Más tarde",
-    "fire_later": "Lanzar {{item}} más tarde",
-    "fire_now": "Lanzar ahora",
+    "fire_later": "Enviar {{item}} más tarde",
+    "fire_now": "Enviar ahora",
     "seat": "Asiento {{number}}",
     "hold": "Aparcar",
     "held_count": "Aparcados ({{count}})",
@@ -803,7 +803,7 @@
     "colour": "Color",
     "move_earlier": "Mover antes",
     "move_later": "Mover después",
-    "edit_hint": "Seleccione un mosaico para moverlo, cambiar su tamaño o color, o arrástrelo.",
+    "edit_hint": "Selecciona un mosaico para moverlo, cambiar su tamaño o color, o arrástralo.",
     "saved": "Diseño guardado",
     "save_failed": "No se pudo guardar el diseño",
     "not_on_menu": "No está en este menú",
@@ -812,7 +812,7 @@
     "type_action": "Acción",
     "courses": "Categorías",
     "item_count": "Artículos: {{count}}",
-    "pick_aggregator": "Seleccione un agregador para ver su menú",
+    "pick_aggregator": "Selecciona un agregador para ver su menú",
     "net": "Total neto",
     "bill": "Cuenta",
     "order_details": "Detalles del pedido",
@@ -842,13 +842,13 @@
     "retry": "Reintentar",
     "empty_bill": "Todavía no hay artículos",
     "no_match": "Ningún artículo coincide con {{term}}",
-    "no_line": "Añada primero un artículo",
+    "no_line": "Añade primero un artículo",
     "use_minus": "Artículo ya enviado. Redúzcalo de uno en uno con la tecla menos",
     "nothing_to_send": "No hay nada nuevo que enviar",
-    "nothing_to_hold": "Nada que dejar en espera",
+    "nothing_to_hold": "Nada que aparcar",
     "discount_off": "Esta caja no permite descuentos",
     "table_unavailable": "Las mesas no están disponibles",
-    "scan_while_paying": "Parece un escaneo. Escriba el importe",
+    "scan_while_paying": "Parece un escaneo. Escribe el importe",
     "table": "Mesa",
     "note": "Nota",
     "customer": "Cliente",
@@ -868,20 +868,20 @@
     "back_to_tables": "Volver a las mesas",
     "open_bills": "Cuentas abiertas",
     "add_items": "Añadir artículos",
-    "table_actions_hint": "Toque una mesa para elegir una acción",
-    "pick_table": "Elija una mesa o inicie un pedido en mostrador.",
-    "close_bill": "Cerrar la cuenta",
+    "table_actions_hint": "Toca una mesa para elegir una acción",
+    "pick_table": "Elige una mesa o inicia un pedido en mostrador.",
+    "close_bill": "Cerrar el panel de la cuenta",
     "details": "Detalles",
-    "transfer_role": "Su rol no permite transferir mesas",
-    "captain_role": "Su rol no permite cambiar de capitán",
+    "transfer_role": "Tu rol no permite transferir mesas",
+    "captain_role": "Tu rol no permite transferir al capitán",
     "reservations_off": "Las reservas están desactivadas en esta sucursal",
     "unmerge_busy": "Separe cuando la mesa esté libre",
     "printed_bill": "La cuenta impresa de esta mesa está en Cuentas abiertas.",
-    "load_failed": "No se pudo cargar el pedido de esta mesa. Toque la mesa de nuevo.",
+    "load_failed": "No se pudo cargar el pedido de esta mesa. Toca la mesa de nuevo.",
     "counter_bills": "Cuentas de mostrador abiertas",
     "no_counter_bills": "No hay cuentas de mostrador abiertas",
     "bills_failed": "No se pudieron cargar las cuentas abiertas",
-    "choose_bill": "Mesa {{table}}: elija una cuenta"
+    "choose_bill": "Mesa {{table}}: elige una cuenta"
   },
   "bill_requests": {
     "title": "Cuentas solicitadas",
@@ -889,7 +889,7 @@
     "open_bill": "Abrir cuenta",
     "acknowledge": "Confirmar",
     "resolve": "Hecho",
-    "choose_bill": "Elija una cuenta de la mesa {{table}}",
+    "choose_bill": "Elige una cuenta de la mesa {{table}}",
     "no_open_bill": "No hay cuenta abierta para la mesa {{table}}",
     "lookup_failed": "No se pudo abrir la cuenta"
   }

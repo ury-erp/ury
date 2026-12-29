@@ -1,4 +1,4 @@
-import { loadQzPrinter, printWithQz } from '@ury/core';
+import { loadQzPrinter, printWithQz, setUpQzSigning } from '@ury/core';
 import { t } from '../i18n';
 import {
   getBillPrintCopies,
@@ -79,6 +79,7 @@ export async function openCashDrawer(posProfile?: PosProfileCombined | null): Pr
   const { custom_enable_cash_drawer: enabled, print_type, qz_host } = posProfile || {};
   if (Number(enabled) !== 1 || print_type !== 'qz' || !qz_host) return;
   try {
+    setUpQzSigning();
     await loadQzPrinter(qz_host);
     const { default: qz } = await import('qz-tray');
     const printer = await qz.printers.getDefault();

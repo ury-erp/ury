@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import frappe
 
-from ury.ury.api.course_hours import get_closed_courses, is_within_hours
+from ury.ury.api.course_hours import get_closed_courses, get_closed_items, is_within_hours
 from ury.ury.doctype.ury_order.ury_order import _validate_sync_items_against_menu
 from ury.ury_pos.api import resolve_restaurant_menu
 
@@ -101,3 +101,25 @@ class TestCourseHoursAtTheTill(unittest.TestCase):
 
 	def test_increase_is_counted_across_lines_of_one_item(self):
 		self._validate([{"item_code": "Idli", "qty": 1}, {"item_code": "Idli", "qty": 1}])
+
+
+class TestAggregatorCourseHours(unittest.TestCase):
+	@patch(f"{MODULE}.get_closed_courses", return_value={"Breakfast"})
+	@patch(f"{MODULE}.get_branch_menu", return_value="Menu A")
+	@patch(f"{MODULE}.frappe.get_all")
+	def test_course_comes_from_the_branch_menu(self, get_all, _menu, _closed):
+		get_all.return_value = [
+			frappe._dict(item="Idli", course="Breakfast"),
+			frappe._dict(item="Soup", course="Starters"),
+		]
+		self.assertEqual(get_closed_items("Branch A", ["Idli", "Soup", "Combo"]), {"Idli"})
+
+	def test_new_and_added_lines_outside_hours_are_refused(self):
+		for past in ([], [{"item_code": "Idli", "qty": 1}]):
+			with patch(f"{ORDER}.get_closed_items", return_value={"Idli"}), patch(
+				f"{ORDER}.frappe.db.get_value", return_value=0
+			), self.assertRaises(frappe.ValidationError) as ctx:
+				_validate_sync_items_against_menu(
+					[{"item": "Idli", "qty": 2}], past, "Branch A", order_type="Aggregators"
+				)
+			self.assertIn("not served at this time", str(ctx.exception))

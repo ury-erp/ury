@@ -5,6 +5,8 @@ from datetime import timedelta
 import frappe
 from frappe.utils import now_datetime
 
+from ury.ury.utils.branch_settings import get_branch_menu
+
 
 def _time_of_day(value):
 	"""A Time field value as a timedelta since midnight, or None when blank."""
@@ -62,3 +64,21 @@ def get_closed_courses(courses):
 		for row in timed
 		if not is_within_hours(row.get("available_from"), row.get("available_to"), now)
 	}
+
+
+def get_closed_items(branch, items):
+	"""The `items` not served now, for price lists that carry no course themselves.
+
+	An aggregator sells from its own price list, so the course comes from the
+	branch's default menu. An item that is not on that menu has no hours.
+	"""
+	menu = get_branch_menu(branch) if items else None
+	if not menu:
+		return set()
+	rows = frappe.get_all(
+		"URY Menu Item",
+		filters={"parent": menu, "item": ["in", list(items)]},
+		fields=["item", "course"],
+	)
+	closed = get_closed_courses(row.course for row in rows)
+	return {row.item for row in rows if row.course in closed}

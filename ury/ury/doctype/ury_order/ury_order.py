@@ -27,7 +27,7 @@ from ury.ury.utils.branch_settings import (
 	get_branch_settings,
 )
 from ury.ury_pos.default_customer import get_default_customer_config, resolve_default_customer
-from ury.ury.api.course_hours import get_closed_courses
+from ury.ury.api.course_hours import get_closed_courses, get_closed_items
 from ury.ury.api.ury_kot_generate import kot_execute
 from ury.ury.api.ury_kot_generate import process_items_for_cancel_kot
 from ury.ury.api.ury_order_reservation_service import (
@@ -1412,6 +1412,10 @@ def _validate_sync_items_against_menu(
                 frappe.throw(
                     _("Item {0} is disabled and cannot be added to the order.").format(code)
                 )
+        closed = get_closed_items(branch, new_codes + increased)
+        for code in new_codes + increased:
+            if code in closed:
+                frappe.throw(_("Item {0} is not served at this time.").format(code))
         return
 
     menu = _resolve_menu_for_sync(branch, table=table, room=room, order_type=order_type)
@@ -3449,6 +3453,19 @@ def include_loyalty_in_paid_amount(doc, method=None):
 
 
 # Method for URY POS
+def _refuse_non_cash_over_payment(payments, payable, pos_profile):
+    """Change is given from cash, so card and other modes cannot exceed the bill.
+
+    Same rule as the POS screens. Skipped when the profile has no mode named Cash.
+    Under one unit passes: older clients round a discounted total differently.
+    """
+    if not any(row.mode_of_payment == "Cash" for row in pos_profile.get("payments") or []):
+        return
+    non_cash = sum(flt(row["amount"]) for row in payments if row["mode_of_payment"] != "Cash")
+    if flt(non_cash - flt(payable), 2) >= 1:
+        frappe.throw(_("Only cash can be more than the amount due."), frappe.ValidationError)
+
+
 @frappe.whitelist()
 def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDiscount=None, table=None, invoice=None, submit_invoice=1, discountType=None, loyalty_points=0):
     submit_invoice = frappe.utils.cint(submit_invoice) if submit_invoice is not None else 1
@@ -3504,6 +3521,7 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
         
         doc_req = invoice.rounded_total or invoice.grand_total
         target_req = target.rounded_total or target.grand_total
+        _refuse_non_cash_over_payment(payments, flt(doc_req) + flt(target_req), pos_prof)
         
         target.set("payments", [])
         
@@ -3534,6 +3552,10 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
             
         invoice.flags.ignore_payment_sync = True
     else:
+        payable = flt(invoice.rounded_total or invoice.grand_total)
+        if loyalty_points:
+            payable -= flt(invoice.loyalty_amount)
+        _refuse_non_cash_over_payment(payments, payable, pos_prof)
         for d in payments:
             invoice.append(
                 "payments", dict(mode_of_payment=d["mode_of_payment"], amount=d["amount"])

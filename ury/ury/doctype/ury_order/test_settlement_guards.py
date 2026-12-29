@@ -14,6 +14,7 @@ import frappe
 
 from ury.ury.doctype.ury_order.ury_order import (
 	_enforce_billing_role,
+	_refuse_non_cash_over_payment,
 	make_invoice,
 	submit_order_invoice,
 )
@@ -127,3 +128,25 @@ class TestMergedPartnerFailure(unittest.TestCase):
 		) as doc_log, patch(f"{HOOKS}.frappe.publish_realtime"):
 			sync_merged_invoice(doc)
 		doc_log.assert_called_once()
+
+
+class TestNonCashOverPayment(unittest.TestCase):
+	def check(self, payments, modes=("Cash", "Card")):
+		profile = {"payments": [frappe._dict(mode_of_payment=mode) for mode in modes]}
+		rows = [{"mode_of_payment": mode, "amount": amount} for mode, amount in payments]
+		_refuse_non_cash_over_payment(rows, 100, profile)
+
+	def test_card_above_the_bill_is_refused(self):
+		self.assertRaises(frappe.ValidationError, self.check, [("Card", 101)])
+		self.assertRaises(frappe.ValidationError, self.check, [("Cash", 50), ("Card", "120")])
+
+	def test_cash_may_exceed_and_exact_card_is_fine(self):
+		self.check([("Cash", 500)])
+		self.check([("Card", 100)])
+		self.check([("Cash", 50), ("Card", 60)])
+
+	def test_rounding_difference_of_older_clients_is_allowed(self):
+		self.check([("Card", 100.8)])
+
+	def test_profile_without_a_cash_mode_is_left_alone(self):
+		self.check([("Card", 120)], modes=("Card", "UPI"))

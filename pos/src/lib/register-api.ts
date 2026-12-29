@@ -104,6 +104,12 @@ export const getDeliveryRiders = async (): Promise<DeliveryRider[]> => {
   return res.message;
 };
 
+/** Riders who have an open bill. */
+export const getOpenBillRiders = async (): Promise<DeliveryRider[]> => {
+  const res = await call.get<{ message: DeliveryRider[] }>(`${BASE}.get_open_bill_riders`);
+  return res.message;
+};
+
 /** `invoiceTotal` caps the redeemable points at what the bill can take. */
 export const getLoyaltyInfo = async (
   customer: string,

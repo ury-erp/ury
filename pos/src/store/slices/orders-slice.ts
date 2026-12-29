@@ -46,6 +46,8 @@ export interface OrdersState {
     itemsPerPage: number;
   };
   selectedStatus: OrderStatusType;
+  /** Outstanding bills of one delivery rider; null shows all. */
+  riderFilter: string | null;
   /** False until a tab is picked, so the role's default tab can still apply. */
   statusChosen: boolean;
   selectedOrder: POSInvoice | null;
@@ -62,6 +64,7 @@ export interface OrdersActions {
   goToNextPage: () => Promise<void>;
   goToPreviousPage: () => Promise<void>;
   setSelectedStatus: (status: OrderStatusType) => Promise<void>;
+  setRiderFilter: (rider: string | null) => Promise<void>;
   selectOrder: (order: POSInvoice) => Promise<void>;
   clearSelectedOrder: () => void;
   setOrderSearchQuery: (query: string) => void;
@@ -89,6 +92,7 @@ export const createOrdersSlice: StateCreator<
     itemsPerPage: ITEMS_PER_PAGE,
   },
   selectedStatus: 'Draft',
+  riderFilter: null,
   statusChosen: false,
   selectedOrder: null,
   selectedOrderItems: [],
@@ -102,7 +106,7 @@ export const createOrdersSlice: StateCreator<
     const request = ++latestFetch;
     try {
       set({ orderLoading: true, error: null });
-      const { orderSearchQuery, selectedStatus } = get();
+      const { orderSearchQuery, selectedStatus, riderFilter } = get();
       
       // Get POS profile to access paid_limit
       const posProfile = sessionStorage.getItem('posProfile');
@@ -131,7 +135,8 @@ export const createOrdersSlice: StateCreator<
         status,
         limit: ITEMS_PER_PAGE,
         limit_start: limitStart,
-        paid_limit: paidLimit
+        paid_limit: paidLimit,
+        ...(status === 'Outstanding' && riderFilter ? { rider: riderFilter } : {})
       });
       if (request !== latestFetch) return;
       set({ 
@@ -166,8 +171,13 @@ export const createOrdersSlice: StateCreator<
     }
   },
 
+  setRiderFilter: async (rider) => {
+    set({ riderFilter: rider });
+    await get().fetchOrders(1);
+  },
+
   setSelectedStatus: async (status) => {
-    set({ selectedStatus: status, statusChosen: true });
+    set({ selectedStatus: status, statusChosen: true, riderFilter: null });
     // Clear selected order when status changes
     get().clearSelectedOrder();
     await get().fetchOrders(1); // Reset to first page when status changes

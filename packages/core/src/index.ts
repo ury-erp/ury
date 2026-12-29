@@ -42,7 +42,7 @@ export {
   MIXED_CURRENCY,
 } from './format';
 export type { CurrencyInfo } from './format';
-export { initPrinting, loadQzPrinter, disconnectQzPrinter, printWithQz } from './print/qz';
+export { initPrinting, loadQzPrinter, disconnectQzPrinter, printWithQz, setUpQzSigning } from './print/qz';
 export { resolveDefaultCustomer, profileLacksDefaultCustomerConfig } from './utils/defaultCustomer';
 export type {
   DefaultCustomerEntry,

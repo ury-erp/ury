@@ -84,6 +84,12 @@ class TestOutstandingInvoices(unittest.TestCase):
 		getPosInvoice("Outstanding", 2, 0, newest_first="0")
 		self.assertIn("order by creation asc", self.frappe.db.sql.call_args.args[0].lower())
 
+	def test_rider_filter_is_applied_before_paging(self):
+		getPosInvoice("Outstanding", 2, 4, rider="sam@example.com")
+		sql, values = self.frappe.db.sql.call_args.args
+		self.assertIn("custom_delivery_rider = %s order by", " ".join(sql.lower().split()))
+		self.assertEqual(values, ("Branch A", "Draft", "sam@example.com", 3, 4))
+
 	def test_age_and_items_come_from_one_batched_read_of_the_page(self):
 		data = getPosInvoice("Outstanding", 2, 0)["data"]
 		self.assertEqual([row["age_minutes"] for row in data], [780, 2])

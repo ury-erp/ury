@@ -259,7 +259,8 @@ This guide takes you step-by-step through setting up URY on top of ERPNext
 
 - QZ Printer
 	-  Add your certificate file is at `ury/public/files/cert.pem`.
-	- Update the `pos/privateKey.js` for v2 and `urypos/privateKey.js` for v1.
+	- For v2, create `pos/privateKey.js` with `export const privateKey = "..."` (or set `VITE_QZ_SIGN_KEY`) and rebuild. Do not commit it. For v1, update `urypos/privateKey.js`.
+	- Without a key, bills still print, but QZ Tray asks the cashier to allow each job.
 - Network Printer
 	- Set up CUPS (Common Unix Printing System) for network printing.
 	- In Network Printer Settings, add your printers and note their and enter the corresponding printer in the URY Room for invoice printing from POS.

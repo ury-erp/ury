@@ -36,7 +36,7 @@ import {
 import { orderTypeLabel } from '../data/order-types';
 import BillRequestStrip from '../components/BillRequestStrip';
 import { canBill } from '../register/engine/billing-role';
-import { getDeliveryRiders, type DeliveryRider } from '../lib/register-api';
+import { getOpenBillRiders, type DeliveryRider } from '../lib/register-api';
 
 function getOrderTableLabel(order: Pick<POSInvoice, 'restaurant_table' | 'custom_merged_tables'>) {
   if (!order.restaurant_table) return null;
@@ -79,6 +79,8 @@ export default function Orders() {
     selectedOrderError,
     fetchOrders,
     setSelectedStatus,
+    riderFilter,
+    setRiderFilter,
     goToNextPage,
     goToPreviousPage,
     selectOrder,
@@ -154,26 +156,20 @@ export default function Orders() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fetchOrders, mayBill]);
 
-  const [riderFilter, setRiderFilter] = React.useState(ALL_RIDERS);
   const [riders, setRiders] = React.useState<DeliveryRider[]>([]);
-  const billRiders = useMemo(
-    () => isOutstanding
-      ? Array.from(new Set(orders.map((o) => o.custom_delivery_rider).filter((r): r is string => !!r)))
-      : [],
-    [orders, isOutstanding]
-  );
-  const hasRiders = billRiders.length > 0;
   useEffect(() => {
-    if (!hasRiders) return;
-    getDeliveryRiders()
+    if (!isOutstanding) return;
+    getOpenBillRiders()
       .then((list) => setRiders(list || []))
       .catch((err) => console.error('Failed to fetch riders:', err));
-  }, [hasRiders]);
+    // The list changes with the bills.
+  }, [isOutstanding, orders]);
   const riderName = (id: string) => riders.find((r) => r.name === id)?.full_name || id;
-  const activeRider = billRiders.includes(riderFilter) ? riderFilter : ALL_RIDERS;
-  const visibleOrders = activeRider === ALL_RIDERS
-    ? orders
-    : orders.filter((o) => o.custom_delivery_rider === activeRider);
+  const showRiders = isOutstanding && (riders.length > 0 || !!riderFilter);
+  // A search covers all riders on the server, so it is narrowed here.
+  const visibleOrders = isOutstanding && riderFilter
+    ? orders.filter((o) => o.custom_delivery_rider === riderFilter)
+    : orders;
 
   async function openRequestedBill(order: POSInvoice) {
     if (mayBill && !isOutstanding) await setSelectedStatus('Outstanding');
@@ -370,17 +366,20 @@ export default function Orders() {
               onOpenBill={openRequestedBill}
             />
           )}
-          {hasRiders && (
+          {showRiders && (
             <div className="mb-4 max-w-xs">
               <Select
                 className="h-11"
                 aria-label={t('orders.rider_filter')}
-                value={activeRider}
-                onValueChange={setRiderFilter}
+                value={riderFilter ?? ALL_RIDERS}
+                onValueChange={(value) => void setRiderFilter(value === ALL_RIDERS ? null : value)}
               >
                 <SelectItem value={ALL_RIDERS}>{t('orders.all_riders')}</SelectItem>
-                {billRiders.map((id) => (
-                  <SelectItem key={id} value={id}>{riderName(id)}</SelectItem>
+                {riderFilter && !riders.some((r) => r.name === riderFilter) && (
+                  <SelectItem value={riderFilter}>{riderFilter}</SelectItem>
+                )}
+                {riders.map((r) => (
+                  <SelectItem key={r.name} value={r.name}>{r.full_name || r.name}</SelectItem>
                 ))}
               </Select>
             </div>
@@ -389,7 +388,7 @@ export default function Orders() {
             <div className="flex items-center justify-center h-full">
               <Spinner  message={t('common.loading')} />
             </div>
-          ) : orders.length === 0 ? (
+          ) : visibleOrders.length === 0 ? (
             <div className="text-center mt-10">
               <p className="text-gray-500">{t('orders.no_orders_found')}</p>
             </div>

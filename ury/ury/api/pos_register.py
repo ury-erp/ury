@@ -244,6 +244,21 @@ def get_delivery_riders():
 	)
 
 
+@frappe.whitelist()
+def get_open_bill_riders():
+	"""Riders who have an open bill in the caller's branch."""
+	return frappe.db.sql(
+		"""SELECT DISTINCT i.custom_delivery_rider AS name, u.full_name
+		FROM `tabPOS Invoice` AS i
+		LEFT JOIN `tabUser` AS u ON u.name = i.custom_delivery_rider
+		WHERE i.branch = %s AND i.status = 'Draft' AND i.custom_delivery_rider IS NOT NULL
+			AND i.custom_delivery_rider != ''
+		ORDER BY u.full_name""",
+		(getBranch(),),
+		as_dict=True,
+	)
+
+
 @frappe.whitelist(methods=["POST"])
 def set_delivery_rider(invoice, rider=None):
 	"""Assign or clear (blank `rider`) the rider of a draft Delivery bill."""

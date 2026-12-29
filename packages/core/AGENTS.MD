@@ -65,7 +65,7 @@ All take the shared `User` and `PosProfileCombined` types from `types.ts` (struc
 ### QZ-Tray printing (`print/qz.ts`)
 Transport + signing mechanics only; domain print orchestration (e.g. pos's `printOrder`) stays in the app.
 
-- `initPrinting({ signKey })` — **must be called once at app startup before any print**. The RSA signing key is injected; it lives in the consuming app (e.g. `pos/privateKey.ts`) and must NEVER be moved into `packages/`. `printWithQz` throws a clear error if used uninitialized.
+- `initPrinting({ signKey })` — **must be called once at app startup before any print**. The RSA signing key is injected; it lives in the consuming app (e.g. `pos/privateKey.ts`) and must NEVER be moved into `packages/`. `printWithQz` throws a clear error if used uninitialized. An empty key sends jobs unsigned, and QZ Tray asks the user to allow them.
 - `printWithQz(host, html)` — signs (SHA512withRSA via jsrsasign), connects if needed, prints HTML to the default printer.
 - `loadQzPrinter(host)` / `disconnectQzPrinter()` — explicit websocket lifecycle. The certificate is fetched from `/assets/ury/files/cert.pem`.
 

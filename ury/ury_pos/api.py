@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta
 from frappe.utils import validate_phone_number
 
 from ury.ury_pos.default_customer import get_default_customer_config
-from ury.ury.api.course_hours import get_closed_courses
+from ury.ury.api.course_hours import get_closed_courses, get_closed_items
 from ury.ury.utils.branch_settings import get_branch_menu
 
 
@@ -499,7 +499,7 @@ def getInvoiceForCashier(status, cashier, limit, limit_start):
 
 
 @frappe.whitelist()
-def getPosInvoice(status, limit, limit_start, newest_first=0):
+def getPosInvoice(status, limit, limit_start, newest_first=0, rider=None):
     branch = getBranch()
     updatedlist = []
     limit = int(limit)+1
@@ -520,11 +520,12 @@ def getPosInvoice(status, limit, limit_start, newest_first=0):
             FROM `tabPOS Invoice`
             WHERE branch = %s AND status = %s
             """
+            + ("AND custom_delivery_rider = %s " if rider else "")
             + order_by
             + """
             LIMIT %s OFFSET %s
             """,
-            (branch, "Draft", limit, limit_start),
+            (branch, "Draft", *([rider] if rider else []), limit, limit_start),
             as_dict=True,
         )
         updatedlist.extend(invoices)
@@ -1056,6 +1057,7 @@ def getAggregatorItem(aggregator):
         fields=["item_code", "item_name", "price_list_rate"],
         filters={"selling": 1, "price_list": priceList},
     )
+    closed = get_closed_items(branchName, [item.item_code for item in aggregatorItem])
     aggregatorItemList = [
         {
             "item": item.item_code,
@@ -1064,7 +1066,8 @@ def getAggregatorItem(aggregator):
             "item_image": frappe.db.get_value("Item", item.item_code, "image"),
         }
         for item in aggregatorItem
-        if not frappe.db.get_value("Item", item.item_code, "disabled")
+        if item.item_code not in closed
+        and not frappe.db.get_value("Item", item.item_code, "disabled")
     ]
     return aggregatorItemList
 

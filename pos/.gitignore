@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# QZ signing key
+privateKey.js
+privateKey.ts

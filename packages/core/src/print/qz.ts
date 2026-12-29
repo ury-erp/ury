@@ -9,7 +9,7 @@ export function initPrinting(opts: { signKey: string }) {
 }
 
 function ensureSignKey(): string {
-  if (!injectedSignKey) {
+  if (injectedSignKey === null) {
     throw new Error(
       'QZ printing has not been initialized. Call initPrinting({ signKey: ... }) before using printWithQz.'
     );
@@ -32,8 +32,10 @@ export function disconnectQzPrinter(): void {
   if (qz.websocket.isActive()) qz.websocket.disconnect();
 }
 
-export async function printWithQz(host: string, htmlToPrint: string, options?: { copies?: number }): Promise<void> {
+/** With an empty key jobs go unsigned, and QZ Tray asks the user to allow them. */
+export function setUpQzSigning(): void {
   const signKey = ensureSignKey();
+  if (!signKey) return;
 
   qz.security.setSignatureAlgorithm('SHA512');
   qz.security.setSignaturePromise((toSign: string) => (resolve: (sig: string) => void, reject: (err?: string) => void) => {
@@ -48,6 +50,10 @@ export async function printWithQz(host: string, htmlToPrint: string, options?: {
       reject(String(err));
     }
   });
+}
+
+export async function printWithQz(host: string, htmlToPrint: string, options?: { copies?: number }): Promise<void> {
+  setUpQzSigning();
 
   const printing = async () => {
     const printer = await qz.printers.getDefault();
