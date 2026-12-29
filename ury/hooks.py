@@ -27,7 +27,6 @@ app_include_js = [
     "/assets/ury/js/quick_entry.js",
     "/assets/ury/js/pos_print.js",
     "/assets/ury/js/restrict_qty_edit_pos.js",
-    "/assets/ury/js/ury_pos_kot.js",
     # Floating "Back to <App>" chip for users a URY SPA sent into the desk.
     # See ury/public/js/return_to_app.js and packages/core/src/frappe/deskLink.ts.
     "/assets/ury/js/return_to_app.js",
@@ -54,7 +53,6 @@ app_include_js = [
 # webform_include_css = {"doctype": "public/css/doctype.css"}
 
 # include js in page
-page_js = {"point-of-sale": ["public/js/pos_extend.js"]}
 
 # include js in doctype views
 doctype_js = {
@@ -857,7 +855,7 @@ fixtures = [
         "doctype": "Role",
         "or_filters": [["role_name", "like", "URY %"], ["role_name", "in", ["Self Ordering Manager"]]],
     },
-    "Client Script",
+    {"doctype": "Client Script", "filters": [["name", "in", ["Fetch Merged POS Invoice Details"]]]},
     {"doctype": "Workflow", "filters": [["name", "in", ["URY Sales Plan", "URY Wastage"]]]},
     # "Return to Draft" is a new Workflow Action introduced for "URY Sales
     # Plan" alongside its wider Supersede/Cancel reach -- unlike Desk's own

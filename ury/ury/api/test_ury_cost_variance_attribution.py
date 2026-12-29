@@ -12,9 +12,13 @@ import unittest
 from unittest.mock import patch
 
 import frappe
+from erpnext.stock.doctype.item.test_item import make_item
+from erpnext.stock.doctype.stock_entry.stock_entry_utils import make_stock_entry
 from frappe.tests.utils import FrappeTestCase
+from frappe.utils import add_days, nowdate
 
 from ury.ury.api.ury_cost_variance_attribution import (
+    _valuation_rate,
     compute_posted_cost,
     compute_theoretical_cost,
     compute_variance,
@@ -49,7 +53,7 @@ class TestComputeTheoreticalCost(unittest.TestCase):
             ]
         )
         rates = {"Bun": 2.0, "Patty": 15.0, "Cheese Slice": 3.5}
-        mock_rate.side_effect = lambda item_code, company: rates[item_code]
+        mock_rate.side_effect = lambda item_code, company, date: rates[item_code]
 
         result = compute_theoretical_cost("Burger", 10, "URY Co")
 
@@ -279,3 +283,24 @@ class TestComputeVarianceRealPermissionBoundary(FrappeTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestValuationRate(unittest.TestCase):
+    """The recipe cost follows the stock ledger, as of the sale date."""
+
+    def tearDown(self):
+        frappe.db.rollback()
+
+    def test_rate_is_the_stock_rate_at_the_end_of_that_day(self):
+        warehouse, company = frappe.db.get_value("Warehouse", {"is_group": 0, "disabled": 0}, ["name", "company"])
+        item = make_item(properties={"is_stock_item": 1}).name
+        for days_ago, rate in ((10, 5), (5, 15)):
+            make_stock_entry(
+                item_code=item, to_warehouse=warehouse, qty=10, rate=rate,
+                posting_date=add_days(nowdate(), -days_ago),
+            )
+
+        self.assertEqual(_valuation_rate(item, company, add_days(nowdate(), -7)), 5)
+        self.assertEqual(_valuation_rate(item, company), 10)
+        # nothing in stock yet on that date: ERPNext's rule, the last transaction's rate
+        self.assertEqual(_valuation_rate(item, company, add_days(nowdate(), -20)), 10)

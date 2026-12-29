@@ -128,6 +128,18 @@ describe("cancel tickets on the kitchen screen", () => {
     expect(button(wrapper, "Mark as Wasted")).toBeDefined();
   });
 
+  it("keeps an order ticket on screen when serving fails", async () => {
+    window.alert = vi.fn();
+    api.post.mockRejectedValue(new Error("Network Error"));
+    const wrapper = await mountKot([ticket("New Order", [item("R1")])]);
+
+    await button(wrapper, "Serve").trigger("click");
+    await flushPromises();
+
+    expect(window.alert).toHaveBeenCalledWith("Network Error");
+    expect(wrapper.text()).toContain("Chicken Biryani");
+  });
+
   it("still lets an order ticket be served", async () => {
     const wrapper = await mountKot([ticket("New Order", [item("R1", { cancelled_qty: 0 })])]);
     await wrapper.find(".flex.justify-between.items-start").trigger("click");
@@ -147,6 +159,18 @@ describe("live updates on the kitchen screen", () => {
     expect(Object.keys(api.listeners)).toEqual(
       expect.arrayContaining(["kot_update_URY_Kitchen", "kot_error_URY_Kitchen"])
     );
+    wrapper.unmount();
+  });
+});
+
+describe("ticket age", () => {
+  it("counts from the day the ticket was created", async () => {
+    const wrapper = await mountKot([]);
+    const created = new Date(Date.now() - 50 * 60 * 60 * 1000);
+    const pad = (n) => String(n).padStart(2, "0");
+    const creation = `${created.getFullYear()}-${pad(created.getMonth() + 1)}-${pad(created.getDate())} ${pad(created.getHours())}:${pad(created.getMinutes())}:${pad(created.getSeconds())}.123456`;
+
+    expect(wrapper.vm.calculateTimeRemaining(creation).label).toBe("50:00");
     wrapper.unmount();
   });
 });

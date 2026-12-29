@@ -118,7 +118,6 @@ def _new_wastage_doc_recorder():
 
 
 _access_patchers = [
-	patch(f"{MODULE}.require_cancel_kot_manager"),
 	patch(f"{MODULE}.require_cancel_kot_access"),
 ]
 
@@ -627,17 +626,17 @@ class TestCancelKotClosesWhenResolved(FrappeTestCase):
 
 
 class TestWhoMayResolve(FrappeTestCase):
-	"""Same rule as confirm_cancel_kot: a manager of the KOT's own branch."""
+	"""Same rule as confirm_cancel_kot: write access to the ticket, in its branch."""
 
-	def _resolve(self, roles, branch="Branch A"):
+	def _resolve(self, roles, branch="Branch A", can_write=True):
 		kot_doc = _mock_kot_doc(items=[_mock_kot_item_row(cancelled_qty=1)])
 		kot_doc.type = "Partially cancelled"
 		kot_doc.branch = "Branch A"
-		with patch(f"{MODULE}.require_cancel_kot_manager", ury_kot_display.require_cancel_kot_manager), patch(
+		with patch(
 			f"{MODULE}.require_cancel_kot_access", ury_kot_display.require_cancel_kot_access
 		), patch("ury.ury.api.ury_kot_display.getBranch", return_value=branch), patch(
 			f"{MODULE}.frappe.get_roles", return_value=roles
-		), patch(f"{MODULE}.frappe.has_permission", return_value=True), patch(
+		), patch(f"{MODULE}.frappe.has_permission", return_value=can_write), patch(
 			f"{MODULE}.frappe.db.exists", side_effect=_existence_side_effect()
 		), patch(f"{MODULE}.frappe.get_doc", return_value=kot_doc), patch(
 			f"{MODULE}.frappe.db.get_value", side_effect=_kot_scope_patches()
@@ -651,9 +650,12 @@ class TestWhoMayResolve(FrappeTestCase):
 	def test_manager_of_the_branch_may_resolve(self):
 		self.assertTrue(self._resolve(["URY Manager"])["kot_closed"])
 
-	def test_cashier_is_refused_and_nothing_is_saved(self):
-		with self.assertRaisesRegex(frappe.PermissionError, "Only a manager"):
-			self._resolve(["URY Cashier", "URY Captain"])
+	def test_whoever_may_update_the_ticket_may_resolve(self):
+		self.assertTrue(self._resolve(["URY Cashier", "URY Captain"])["kot_closed"])
+
+	def test_without_write_access_is_refused_and_nothing_is_saved(self):
+		with self.assertRaisesRegex(frappe.PermissionError, "do not have permission"):
+			self._resolve(["Chef"], can_write=False)
 		self.assertFalse(self.saved)
 
 	def test_manager_of_another_branch_is_refused_and_nothing_is_saved(self):
