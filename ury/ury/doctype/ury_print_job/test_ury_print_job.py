@@ -127,6 +127,13 @@ class TestURYPrintJob(FrappeTestCase):
         self.assertEqual(doc.printer_name, "Kitchen Printer")
         self.assertEqual(doc.status, SUBMITTED)
 
+    def test_only_staff_roles_can_read_print_jobs(self):
+        """Every user also holds the Guest role, so a Guest row opens the jobs to everyone."""
+        readers = {perm.role for perm in frappe.get_meta("URY Print Job").permissions if perm.read}
+        self.assertFalse(readers & {"Guest", "All"})
+        self.assertLessEqual({"URY Cashier", "URY Captain", "URY Manager", "URY Admin"}, readers)
+        self.assertFalse(frappe.has_permission("URY Print Job", "read", user="Guest"))
+
     def test_load_missing_doc_raises_does_not_exist(self):
         """Loading a non-existent job raises DoesNotExistError."""
         with self.assertRaises(frappe.DoesNotExistError):
