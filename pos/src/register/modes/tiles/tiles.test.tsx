@@ -351,3 +351,15 @@ describe('Tiles pay panel', () => {
     expect(usePOSStore.getState().savedInvoice?.name).toBe('INV-2');
   });
 });
+
+describe('Tiles details folding', () => {
+  it('folds the details again once the order is sent', async () => {
+    await renderMode();
+    addTea();
+    const toggle = screen.getByRole('button', { name: /register_tiles.order_details/ });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'register_extras.send' }));
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'false'));
+  });
+});

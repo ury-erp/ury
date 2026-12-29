@@ -97,8 +97,6 @@ export default function KeyboardMode() {
   const find = (term: string) => sellableFirst(searchItems(menu.allItems, term));
   // A typed term searches the whole menu (as a scan must); the course filter is for browsing.
   const results = command.term ? find(command.term) : sellableFirst(menu.items);
-  // A code column that repeats the name says nothing.
-  const showCodes = results.some(item => item.item !== item.name);
   const picked = pickItem(results, command.term, highlight, moved);
   const marked = picked ? results.indexOf(picked) : -1;
 
@@ -434,7 +432,7 @@ export default function KeyboardMode() {
                 {t('common.cancel')} (Esc)
               </Button>
             </div>
-            <div ref={payRef} onKeyDown={onPayKey} className="[&_button]:min-h-11 [&_input]:min-h-11">
+            <div ref={payRef} onKeyDown={onPayKey}>
               <PayPanel
                 target={payTargetFromSaved(
                   paying,
@@ -507,13 +505,12 @@ export default function KeyboardMode() {
                         )}
                         {...tap.bind(item)}
                       >
-                        {showCodes && (
-                          <span data-testid="item-code" className="w-16 shrink-0 truncate font-mono text-sm text-gray-500">
-                            {item.item === item.name ? '' : item.item}
-                          </span>
-                        )}
                         <span className="min-w-0 flex-1 text-sm font-medium text-gray-900">
                           {item.name}
+                          {/* A code that repeats the name says nothing. */}
+                          {item.item !== item.name && (
+                            <span data-testid="item-code" className="ms-2 font-mono text-xs text-gray-500">{item.item}</span>
+                          )}
                           {unavailable && <span className="block text-xs text-red-700">{menu.unavailableReason(item)}</span>}
                         </span>
                         <span className="text-sm tabular-nums">{formatCurrency(Number(item.price))}</span>

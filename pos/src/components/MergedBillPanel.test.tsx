@@ -205,6 +205,28 @@ describe('MergedBillPanel', () => {
     });
   });
 
+  it('is one row when compact, with the items behind a tap and no combined total', async () => {
+    mockGetPOSInvoiceItems.mockResolvedValueOnce({ items: [{ name: 'ITEM-1', item_name: 'Rice', qty: 1, rate: 100 }] });
+    const onOpenSecondary = vi.fn();
+    render(
+      <MergedBillPanel
+        compact
+        onOpenSecondary={onOpenSecondary}
+        order={{ name: 'INV-001', custom_merged_pos_invoice: 'INV-002', custom_merged_total: 500, rounded_total: 1000 }}
+      />
+    );
+    await waitFor(() => expect(mockGetPOSInvoiceItems).toHaveBeenCalled());
+
+    expect(screen.queryByText('Rice')).toBeNull();
+    expect(screen.queryByText('bill_merge.combined_total')).toBeNull();
+
+    await userEvent.click(screen.getByRole('button', { expanded: false }));
+    expect(await screen.findByText('Rice')).toBeTruthy();
+
+    await userEvent.click(screen.getByText('bill_split.open_bill'));
+    expect(onOpenSecondary).toHaveBeenCalledWith('INV-002');
+  });
+
   it('handles null custom_merged_total', () => {
     mockGetPOSInvoiceItems.mockResolvedValueOnce({
       items: [],

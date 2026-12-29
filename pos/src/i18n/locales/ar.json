@@ -97,7 +97,8 @@
     "kot_sent": "أُرسل",
     "kot_preparing": "قيد التحضير",
     "kot_ready": "جاهز",
-    "kot_served": "قُدِّم"
+    "kot_served": "قُدِّم",
+    "keep_order": "الإبقاء على الطلب"
   },
   "payment": {
     "title": "الدفع",
@@ -127,7 +128,8 @@
     "amount_due": "المبلغ المستحق",
     "exact": "المبلغ بالضبط",
     "quick_cash": "مبالغ نقدية سريعة",
-    "merged_no_discount": "الخصم غير متاح على فاتورة مدمجة"
+    "merged_no_discount": "الخصم غير متاح على فاتورة مدمجة",
+    "non_cash_over": "النقد فقط يمكن أن يزيد عن المبلغ المستحق"
   },
   "pos": {
     "not_opened_title": "نقطة البيع غير مفتوحة",
@@ -536,7 +538,8 @@
     "already_merged": "هذه الفاتورة تتضمن فاتورة مدموجة بالفعل",
     "secondary_bill": "فاتورة مدموجة",
     "open_secondary": "فتح الفاتورة المدموجة",
-    "merged_items": "أصناف من الفاتورة المدموجة"
+    "merged_items": "أصناف من الفاتورة المدموجة",
+    "merged_with": "مدمجة مع {{bill}}"
   },
   "footer": {
     "dashboard": "لوحة التحكم",
@@ -930,7 +933,10 @@
       "no_open_bills": "لا توجد فواتير مفتوحة",
       "open_failed": "تعذر فتح الفاتورة",
       "load_more": "تحميل المزيد",
-      "search_bills": "ابحث عن فاتورة"
+      "search_bills": "ابحث عن فاتورة",
+      "no_match": "لا توجد فاتورة مطابقة",
+      "clear_search": "مسح",
+      "not_today": "ليس اليوم"
     },
     "keyboard": {
       "name": "لوحة المفاتيح",

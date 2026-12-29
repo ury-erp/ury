@@ -419,3 +419,39 @@ describe('PayPanel discount field', () => {
     expect(input).toHaveAttribute('aria-label', 'payment.discount');
   });
 });
+
+describe('money entry', () => {
+  it('selects the filled amount on focus, so typing replaces it', async () => {
+    const select = vi.spyOn(HTMLInputElement.prototype, 'select');
+    render(<PayPanel target={target()} />);
+
+    fireEvent.focus(screen.getByLabelText('Card'));
+
+    await waitFor(() => expect(select).toHaveBeenCalled());
+    expect(select.mock.contexts[0]).toBe(screen.getByLabelText('Card'));
+    select.mockRestore();
+  });
+
+  it('refuses non-cash above the amount due, and says so', async () => {
+    const { result } = setup();
+    act(() => result.current.setPaymentInput('Cash', ''));
+    act(() => result.current.setPaymentInput('Card', '4747'));
+
+    expect(result.current.canPay).toBe(false);
+    expect(result.current.blockedReason).toBe('payment.non_cash_over');
+    await act(() => result.current.pay());
+    expect(call.post).not.toHaveBeenCalled();
+
+    act(() => result.current.setPaymentInput('Card', '47'));
+    expect(result.current.canPay).toBe(true);
+  });
+
+  it('still gives change on cash next to another mode', () => {
+    const { result } = setup();
+    act(() => result.current.setPaymentInput('Card', '20'));
+    act(() => result.current.setPaymentInput('Cash', '50'));
+
+    expect(result.current.change).toBe(23);
+    expect(result.current.canPay).toBe(true);
+  });
+});

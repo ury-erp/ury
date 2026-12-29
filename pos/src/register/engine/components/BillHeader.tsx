@@ -11,6 +11,7 @@ import { isCartLocked, usePOSStore } from '../../../store/pos-store';
 import { HeldOrdersButton } from '../gaps/HeldOrdersButton';
 import { RiderSelect } from '../gaps/RiderSelect';
 import { useOrderTypeSwitch } from '../useOrderTypeSwitch';
+import { SELECTED_KEY } from '../selected';
 import { useSendOrder } from '../useSendOrder';
 
 const MIN_PAX = 1;
@@ -25,7 +26,7 @@ function AggregatorPicker({ value, disabled, onChange }: { value: string; disabl
   }, []);
   return (
     <Select
-      className="h-11"
+      className="h-11 [&>select]:h-11"
       aria-label={t('bill_header.aggregator')}
       placeholder={t('bill_header.aggregator')}
       value={value}
@@ -96,7 +97,7 @@ export function BillHeader({ className, disabled, waiter, hideTypes, ref }: Bill
               key={value}
               variant="outline"
               aria-pressed={type === value}
-              className={cn('h-11 gap-2', type === value && 'border-primary-600 bg-primary-50 text-primary-700')}
+              className={cn('h-11 gap-2', type === value && SELECTED_KEY)}
               disabled={off}
               title={reason}
               onClick={() => void switchTo(value)}

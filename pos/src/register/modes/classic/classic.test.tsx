@@ -284,3 +284,104 @@ describe('Classic mode', () => {
     expect(keys[1]).toHaveAttribute('aria-disabled', 'true');
   });
 });
+
+describe('Classic mode review fixes', () => {
+  it('keeps the bill open after Send, from the bill column and from a type key', async () => {
+    render(<ClassicMode />);
+    addTea();
+    fireEvent.click(screen.getByRole('button', { name: 'register_extras.send' }));
+    await screen.findByTestId('classic-pay');
+    expect(store().savedInvoice?.name).toBe('INV-1');
+    expect(screen.getAllByTestId('classic-line')).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'cart.new_order' }));
+    // A new order starts from an empty store; put back what the next one needs.
+    act(() => usePOSStore.setState({
+      menuItems: [{ id: 'tea', item: 'tea', name: 'Tea', price: 5, image: null, course: 'Drinks' }] as never,
+      selectedOrderType: 'Take Away',
+      selectedCustomer: { id: 'C1', name: 'Cust', phone: '1' },
+    }));
+    addTea();
+    h.syncOrder.mockResolvedValue({ message: invoice({ name: 'INV-2' }) });
+    fireEvent.click(typeKey('order_types.take_away'));
+    await waitFor(() => expect(store().savedInvoice?.name).toBe('INV-2'));
+    expect(screen.getAllByTestId('classic-line')).toHaveLength(1);
+  });
+
+  it('tells open bills apart by number and customer', async () => {
+    h.openBills.mockResolvedValue({
+      invoices: [{ name: 'URY-02801', restaurant_table: null, order_type: 'Delivery', customer: 'Asha', grand_total: 7, rounded_total: 7 }],
+      hasMore: false,
+    });
+    render(<ClassicMode />);
+    const chip = await screen.findByRole('button', { name: /order_types\.delivery #02801/ });
+    expect(chip).toHaveTextContent('Asha');
+    expect(h.openBills).toHaveBeenCalledWith(expect.objectContaining({ newest_first: 1 }));
+  });
+
+  it('offers to clear a bill search that matches nothing', async () => {
+    h.searchBills.mockResolvedValue({ data: [] });
+    render(<ClassicMode />);
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'zzz' } });
+    expect(await screen.findByText('pos_mode.classic.no_match')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'pos_mode.classic.clear_search' }));
+    expect(search).toHaveValue('');
+    expect(await screen.findByRole('button', { name: /T4/ })).toBeInTheDocument();
+  });
+
+  it('clears the bill search once a bill is opened', async () => {
+    h.searchBills.mockResolvedValue({
+      data: [{ name: 'INV-9', restaurant_table: 'T7', order_type: 'Dine In', customer: 'C9', grand_total: 9 }],
+    });
+    render(<ClassicMode />);
+    const search = screen.getByRole('searchbox');
+    fireEvent.change(search, { target: { value: 'INV' } });
+    fireEvent.click(await screen.findByRole('button', { name: /T7/ }));
+    await waitFor(() => expect(search).toHaveValue(''));
+  });
+
+  it('gives a discount key before the order is sent', async () => {
+    usePOSStore.setState({ posProfile: { name: 'P', cashier: 'u1', enable_discount: 1 } as never });
+    render(<ClassicMode />);
+    addTea();
+    fireEvent.click(strip().getByRole('button', { name: 'payment.discount' }));
+    await screen.findByTestId('classic-pay');
+    expect(h.syncOrder).toHaveBeenCalledTimes(1);
+    expect(strip().getByRole('spinbutton', { name: 'payment.discount' })).toHaveFocus();
+  });
+
+  it('selects a payment amount on focus so typing replaces it', async () => {
+    const select = vi.spyOn(HTMLInputElement.prototype, 'select');
+    render(<ClassicMode />);
+    act(() => store().loadSavedInvoice(invoice({ invoice_printed: 1 })));
+    const card = await screen.findByRole('spinbutton', { name: 'Card' });
+    fireEvent.focus(card);
+    await waitFor(() => expect(select.mock.contexts).toContain(card));
+    select.mockRestore();
+  });
+
+  it('shows why card or UPI above the amount due cannot be paid', async () => {
+    render(<ClassicMode />);
+    act(() => store().loadSavedInvoice(invoice({ invoice_printed: 1 })));
+    fireEvent.change(await screen.findByRole('spinbutton', { name: 'Card' }), { target: { value: '50' } });
+    expect(strip().getByRole('alert')).not.toBeEmptyDOMElement();
+    expect(screen.getByTestId('classic-pay')).toBeDisabled();
+  });
+
+  it('says Send only on the type keys that can be used', () => {
+    render(<ClassicMode />);
+    addTea();
+    expect(typeKey('order_types.delivery')).toHaveTextContent('register_extras.send');
+    act(() => usePOSStore.setState({ isPaying: true }));
+    expect(typeKey('order_types.delivery')).not.toHaveTextContent('register_extras.send');
+  });
+
+  it('shortens why an item is unavailable and keeps the full reason as a tooltip', () => {
+    h.availability = { tea: { sellable: false, reason_code: 'BLOCKING_COMPONENT' } } as never;
+    render(<ClassicMode />);
+    const key = screen.getByTestId('item-key');
+    expect(key).toHaveTextContent('menu.unavailable');
+    expect(key).toHaveAttribute('title', 'Tea: menu.availability.temporarily');
+  });
+});

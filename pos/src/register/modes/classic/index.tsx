@@ -20,7 +20,7 @@ export default function ClassicMode() {
   const { isSending } = useSendOrder();
   // One preview for the bill total and the payment strip.
   const preview = useTotalsPreview({ enabled: bill.isEstimate });
-  const bills = useOpenBills({ paused: isSending });
+  const bills = useOpenBills({ paused: isSending, newestFirst: true });
   // Nothing may replace or close the bill while it is being paid.
   const isPaying = usePOSStore(s => s.isPaying);
   const fetchPaymentModes = usePOSStore(s => s.fetchPaymentModes);
@@ -39,7 +39,11 @@ export default function ClassicMode() {
       const result = await bill.openBill(name, { discard });
       if (result === 'dirty') setRecall(name);
       else if (result === 'failed') showToast.error(t('pos_mode.classic.open_failed'));
-      else setChange(0);
+      else {
+        setChange(0);
+        // A leftover search would hide the other open bills.
+        if (bills.search) bills.setSearch('');
+      }
     } finally {
       opening.current = false;
     }
@@ -53,7 +57,7 @@ export default function ClassicMode() {
       <BillHeader
         hideTypes
         disabled={isPaying}
-        className="shrink-0 flex-row flex-wrap items-center gap-3 border-b border-border bg-white px-2 py-1 [&>div:first-of-type]:w-64"
+        className="shrink-0 flex-row flex-wrap items-center min-h-[4.5rem] gap-3 border-b border-border bg-white px-2 py-1 [&>div:first-of-type]:w-64"
       />
 
       <div className="flex min-h-0 flex-1">

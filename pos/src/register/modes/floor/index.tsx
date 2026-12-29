@@ -9,6 +9,7 @@ import { isCartDirty, usePOSStore } from '../../../store/pos-store';
 import { useRootStore } from '../../../store/root-store';
 import type { POSInvoice } from '../../../store/slices/orders-slice';
 import { TableActionDialogs } from '../../engine/components/BillActionDialogs';
+import { SELECTED_KEY } from '../../engine/selected';
 import { newBill, useBill } from '../../engine/useBill';
 import { useMenu } from '../../engine/useMenu';
 import { openTableBills } from '../../engine/useOpenBills';
@@ -221,7 +222,7 @@ export default function FloorMode() {
                     aria-pressed={floor.selectedRoom === room.name}
                     className={cn(
                       'h-11 shrink-0 gap-2',
-                      floor.selectedRoom === room.name && 'border-primary-600 bg-primary-50 text-primary-700',
+                      floor.selectedRoom === room.name && SELECTED_KEY,
                     )}
                     onClick={() => floor.selectRoom(room.name)}
                   >
@@ -234,7 +235,7 @@ export default function FloorMode() {
               </div>
               <Button
                 variant="outline"
-                className={cn('h-11', picking && 'border-primary-600 bg-primary-50 text-primary-700')}
+                className={cn('h-11', picking && SELECTED_KEY)}
                 aria-pressed={picking}
                 disabled={paying}
                 onClick={() => setPicking(!picking)}

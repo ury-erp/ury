@@ -4,8 +4,8 @@ import { t } from '../../../i18n';
 import { getOrderKotStatus, type KotItemState } from '../../../lib/kot-status-api';
 import { usePOSStore } from '../../../store/pos-store';
 
-const KOT_BADGE: Record<KotItemState, { label: string; variant: 'cancelled' | 'warning' | 'info' | 'success' }> = {
-  QUEUED: { label: 'order.kot_sent', variant: 'cancelled' },
+const KOT_BADGE: Record<KotItemState, { label: string; variant: 'secondary' | 'warning' | 'info' | 'success' }> = {
+  QUEUED: { label: 'order.kot_sent', variant: 'secondary' },
   IN_PREPARATION: { label: 'order.kot_preparing', variant: 'warning' },
   READY: { label: 'order.kot_ready', variant: 'info' },
   SERVED: { label: 'order.kot_served', variant: 'success' },

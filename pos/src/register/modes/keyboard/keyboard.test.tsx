@@ -389,3 +389,13 @@ describe('Keyboard pay panel buttons', () => {
     expect(screen.queryByRole('spinbutton', { name: 'Cash' })).not.toBeInTheDocument();
   });
 });
+
+describe('Keyboard item codes', () => {
+  it('shows a code after the name only where it differs', () => {
+    usePOSStore.setState({ menuItems: [entry('101', 'Tea'), entry('Cake', 'Cake')] as unknown as MenuItem[] });
+    render(<KeyboardMode />);
+    const codes = screen.getAllByTestId('item-code');
+    expect(codes.map(code => code.textContent)).toEqual(['101']);
+    expect(codes[0].parentElement).toHaveTextContent(/^Tea101$/);
+  });
+});

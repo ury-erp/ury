@@ -5,6 +5,7 @@ import ProductDialog from '../../../components/ProductDialog';
 import { t } from '../../../i18n';
 import { cartQtyForItem } from '../../../lib/cart-capacity';
 import { usePOSStore } from '../../../store/pos-store';
+import { SELECTED_KEY } from '../../engine/selected';
 import { useItemTap } from '../../engine/useItemTap';
 import type { UseMenu } from '../../engine/useMenu';
 
@@ -66,7 +67,7 @@ export function FloorMenu({ menu, onBack }: { menu: UseMenu; onBack: () => void 
   };
 
   const chip = (selected: boolean) =>
-    cn('h-11 shrink-0', selected && 'border-primary-600 bg-primary-50 text-primary-700');
+    cn('h-11 shrink-0', selected && SELECTED_KEY);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 p-3">

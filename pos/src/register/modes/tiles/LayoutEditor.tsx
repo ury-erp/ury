@@ -6,6 +6,7 @@ import { saveTileLayout } from '../../../lib/register-api';
 import type { LayoutTile, TileColor, TileLayout } from '../../../lib/register-api';
 import { usePOSStore } from '../../../store/pos-store';
 import type { UseMenu } from '../../engine/useMenu';
+import { SELECTED_KEY } from '../../engine/selected';
 import { ACTION_TILES, COLORS, COLOR_CLASSES, MAX_TILES, SIZES, buildLayout, courseColor, defaultTiles, moveTile, tileKey } from './layout';
 import { Tile } from './Tile';
 
@@ -107,7 +108,7 @@ export function LayoutEditor({ menu, tileLabel, onDone }: LayoutEditorProps) {
             <ArrowRight className="h-4 w-4 rtl:rotate-180" />
           </Button>
           {SIZES.map((size) => (
-            <Button key={size} variant="outline" className={cn('h-11', current.size === size && 'border-primary-600 bg-primary-50')} aria-pressed={current.size === size} onClick={() => patch({ size })}>
+            <Button key={size} variant="outline" className={cn('h-11', current.size === size && SELECTED_KEY)} aria-pressed={current.size === size} onClick={() => patch({ size })}>
               {t(SIZE_LABELS[size])}
             </Button>
           ))}

@@ -29,7 +29,7 @@ export function TypeKeys() {
       showToast.info(t('pos_mode.classic.nothing_to_send'));
       return;
     }
-    await send();
+    await send({ keepOpen: true });
   };
 
   const tap = (next: OrderType) => {
@@ -51,16 +51,16 @@ export function TypeKeys() {
             disabled={disabled}
             title={reason}
             className={cn(
-              'flex min-h-14 min-w-0 flex-col items-center justify-center gap-0.5 break-words rounded-md px-0.5 text-center text-xs font-bold xl:text-sm leading-tight text-white',
-              'focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-gray-900 disabled:opacity-40',
+              'flex min-h-16 min-w-0 flex-col items-center justify-center gap-0.5 break-words rounded-md px-0.5 py-1 text-center text-xs font-bold leading-tight text-white',
+              'focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-gray-900 disabled:opacity-40',
               COLOURS[value],
-              type === value && 'ring-4 ring-inset ring-gray-900',
+              type === value && 'ring-[3px] ring-inset ring-gray-900',
             )}
             onClick={() => tap(value)}
           >
-            <Icon className="h-5 w-5" />
+            <Icon className="h-4 w-4 shrink-0" />
             {label}
-            {hasLines && <span className="text-xs font-normal">{t('register_extras.send')}</span>}
+            {hasLines && !disabled && <span className="text-xs font-normal">{t('register_extras.send')}</span>}
           </button>
         ))}
       </div>

@@ -35,7 +35,7 @@ const Header = () => {
   const [orderSearchInput, setOrderSearchInput] = useState(orderSearchQuery);
 
   // These modes have their own menu search, so the header's would be a second one.
-  const modeHasSearch = location.pathname === '/register' && (mode === 'Tiles' || mode === 'Keyboard');
+  const modeHasSearch = location.pathname === '/register' && (mode === 'Tiles' || mode === 'Keyboard' || mode === 'Floor');
 
   // Determine placeholder and handlers based on route
   let searchPlaceholder = t('header.search_placeholder_default');
@@ -91,7 +91,8 @@ const Header = () => {
         e.preventDefault();
         // Without a header search, the mode's own field takes the shortcut.
         (searchInputRef.current ?? document.querySelector<HTMLInputElement>(
-          '[data-testid="mode-tiles"] input[type="search"], [data-testid="mode-keyboard"] [role="combobox"]'
+          '[data-testid="mode-tiles"] input[type="search"], [data-testid="mode-floor"] input[type="search"], '
+          + '[data-testid="mode-keyboard"] [role="combobox"]'
         ))?.focus();
       }
     };
@@ -107,7 +108,7 @@ const Header = () => {
     try {
       await logout();
       window.location.href = '/login?redirect-to=%2Fpos';
-    } catch (error) {
+    } catch {
       showToast.error(t('errors.failed_logout'));
     }
   };
@@ -148,7 +149,7 @@ const Header = () => {
                     label: 'POS',
                   })
                 );
-              } catch (e) {
+              } catch {
                 /* ignore */
               }
             }}
@@ -250,7 +251,7 @@ const Header = () => {
                           path: window.location.pathname + window.location.search,
                           label: 'POS',
                         }));
-                      } catch (e) {
+                      } catch {
                         /* ignore */
                       }
                       // Cashier-only users cannot open the URY workspace; send them to their dashboard.

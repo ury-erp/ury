@@ -23,7 +23,7 @@ const show = () => render(
 );
 
 describe('Header menu search', () => {
-  it.each(['Tiles', 'Keyboard'])('is hidden in %s mode', mode => {
+  it.each(['Tiles', 'Keyboard', 'Floor'])('is hidden in %s mode', mode => {
     register.mode = mode;
     show();
     expect(screen.queryByPlaceholderText('header.search_placeholder_menu')).toBeNull();
@@ -34,6 +34,18 @@ describe('Header menu search', () => {
     show();
     fireEvent.keyDown(document, { key: 'k', metaKey: true });
     expect(screen.getByLabelText('tiles')).toHaveFocus();
+  });
+
+  it('sends Cmd+K to the Floor menu search', () => {
+    register.mode = 'Floor';
+    render(
+      <BrowserRouter>
+        <Header />
+        <div data-testid="mode-floor"><input type="search" aria-label="floor" /></div>
+      </BrowserRouter>,
+    );
+    fireEvent.keyDown(document, { key: 'k', metaKey: true });
+    expect(screen.getByLabelText('floor')).toHaveFocus();
   });
 
   it('stays in other modes', () => {

@@ -71,7 +71,8 @@
     "enter_cancel_reason": "Ingresa el motivo de cancelación",
     "print": "Imprimir",
     "payment": "Pago",
-    "order_actions": "Acciones del pedido"
+    "order_actions": "Acciones del pedido",
+    "keep_order": "Conservar pedido"
   },
   "payment": {
     "title": "Pago",
@@ -99,7 +100,8 @@
     "amount_due": "Importe a pagar",
     "exact": "Exacto",
     "quick_cash": "Efectivo rápido",
-    "merged_no_discount": "El descuento no está disponible en una cuenta unida"
+    "merged_no_discount": "El descuento no está disponible en una cuenta unida",
+    "non_cash_over": "Solo el efectivo puede superar el importe a pagar"
   },
   "pos": {
     "not_opened_title": "POS no abierto",
@@ -492,7 +494,8 @@
     "already_merged": "Esta cuenta ya incluye otra cuenta unida",
     "secondary_bill": "Cuenta unida",
     "open_secondary": "Abrir cuenta unida",
-    "merged_items": "Artículos de la cuenta unida"
+    "merged_items": "Artículos de la cuenta unida",
+    "merged_with": "Unida con {{bill}}"
   },
   "footer": {
     "dashboard": "Panel",
@@ -738,7 +741,10 @@
       "no_open_bills": "No hay cuentas abiertas",
       "open_failed": "No se pudo abrir la cuenta",
       "load_more": "Cargar más",
-      "search_bills": "Buscar una cuenta"
+      "search_bills": "Buscar una cuenta",
+      "no_match": "Ninguna cuenta coincide",
+      "clear_search": "Borrar",
+      "not_today": "Hoy no"
     },
     "keyboard": {
       "name": "Teclado",

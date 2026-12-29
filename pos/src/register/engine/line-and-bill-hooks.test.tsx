@@ -108,6 +108,16 @@ describe('open bills', () => {
     expect(searchPosInvoice).toHaveBeenCalledWith('z', 'Outstanding');
   });
 
+  it('asks the server for the newest first on every page', async () => {
+    vi.mocked(getPOSInvoices).mockResolvedValue(page(['B', 'A'], true));
+    const { result } = renderHook(() => useOpenBills({ pageSize: 2, newestFirst: true }));
+    await waitFor(() => expect(result.current.bills.map(b => b.name)).toEqual(['B', 'A']));
+    expect(getPOSInvoices).toHaveBeenCalledWith({ status: 'Outstanding', limit: 2, limit_start: 0, newest_first: 1 });
+
+    act(() => result.current.loadMore());
+    await waitFor(() => expect(getPOSInvoices).toHaveBeenLastCalledWith({ status: 'Outstanding', limit: 2, limit_start: 2, newest_first: 1 }));
+  });
+
   it('returns the open bills of a table', async () => {
     vi.mocked(getOpenBillsForTable).mockResolvedValue([{ name: 'P', invoice_printed: 1 }] as never);
     await expect(openTableBills('T1')).resolves.toEqual([{ name: 'P', invoice_printed: 1 }]);

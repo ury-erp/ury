@@ -93,7 +93,7 @@ export function BillTable({ menu, reduce }: { menu: UseMenu; reduce: BillActions
                         {line.comment && <span className="text-xs italic text-gray-600">{line.comment}</span>}
                         {line.fireLater
                           ? <span className="text-xs font-semibold text-amber-800">{t('register_extras.later')}</span>
-                          : <KotBadge state={kot[line.item]} />}
+                          : <KotBadge state={kot[line.item]} className="self-start" />}
                       </button>
                     </td>
                     <td className="px-1 text-end tabular-nums">{line.quantity}</td>

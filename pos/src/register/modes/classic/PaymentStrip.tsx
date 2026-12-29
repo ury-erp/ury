@@ -11,9 +11,11 @@ import { useRegisterActions } from '../../engine/components/RegisterActions';
 
 /** A key tapped before the order was sent; applied once the saved bill is on screen. */
 interface Intent {
-  mode: string;
+  /** Omitted for the Discount key. */
+  mode?: string;
   /** Omitted: the whole amount due. */
   amount?: number;
+  discount?: boolean;
 }
 
 export interface PaymentStripProps {
@@ -26,7 +28,7 @@ export interface PaymentStripProps {
   onPaid: (change: number) => void;
 }
 
-const STRIP = 'flex max-h-44 shrink-0 flex-wrap items-center gap-3 overflow-y-auto border-t-2 border-gray-900 bg-white px-2 py-1';
+const STRIP = 'flex max-h-44 min-h-[6.5rem] shrink-0 flex-wrap items-center gap-3 overflow-y-auto border-t-2 border-gray-900 bg-white px-2 py-1';
 
 const cashModeOf = (modes: string[]) => (modes.includes(DEFAULT_PAYMENT_MODE) ? DEFAULT_PAYMENT_MODE : modes[0]);
 
@@ -53,6 +55,7 @@ function LivePayment({ target, intent, onStart, onPaid }: Pick<PaymentStripProps
     },
   });
   const payKey = useRef<HTMLButtonElement>(null);
+  const discountInput = useRef<HTMLInputElement>(null);
   const modes: string[] = payment.paymentModes;
   const cash = cashModeOf(modes);
   const otherTotal = payment.payments
@@ -65,6 +68,11 @@ function LivePayment({ target, intent, onStart, onPaid }: Pick<PaymentStripProps
     const wanted = intent.current;
     intent.current = null;
     if (!wanted) return;
+    if (wanted.discount) {
+      discountInput.current?.focus();
+      return;
+    }
+    if (!wanted.mode) return;
     if (wanted.amount === undefined) payment.payWith(wanted.mode);
     else payment.setPaymentInput(wanted.mode, String(wanted.amount));
     payKey.current?.focus();
@@ -93,7 +101,12 @@ function LivePayment({ target, intent, onStart, onPaid }: Pick<PaymentStripProps
                 value={payment.paymentInputs[mode] || ''}
                 disabled={payment.isProcessing}
                 onChange={event => payment.setPaymentInput(mode, event.target.value)}
-                onFocus={() => payment.focusPaymentInput(mode)}
+                onFocus={event => {
+                  const input = event.currentTarget;
+                  payment.focusPaymentInput(mode);
+                  // Selected, so typing replaces the filled amount instead of adding to it.
+                  requestAnimationFrame(() => input.select());
+                }}
               />
             </div>
           ))}
@@ -142,8 +155,9 @@ function LivePayment({ target, intent, onStart, onPaid }: Pick<PaymentStripProps
               </Button>
             ))}
             <Input
+              ref={discountInput}
               type="number"
-              className="h-11 w-20"
+              className="h-11 w-28"
               aria-label={t('payment.discount')}
               placeholder={t('payment.discount')}
               value={payment.discountValue}
@@ -216,6 +230,7 @@ function ReadyKeys({ amount, beforeTax, change, intent }: Pick<PaymentStripProps
   intent: { current: Intent | null };
 }) {
   const actions = useRegisterActions({ onPay: () => {} });
+  const discountEnabled = usePOSStore(s => s.posProfile?.enable_discount === 1);
   const modes: string[] = usePOSStore(s => s.paymentModes);
   const cash = cashModeOf(modes);
 
@@ -248,6 +263,11 @@ function ReadyKeys({ amount, beforeTax, change, intent }: Pick<PaymentStripProps
             </Button>
           ))}
         </div>
+      )}
+      {discountEnabled && (
+        <Button variant="outline" className="h-11" disabled={!actions.canPay} onClick={() => void start({ discount: true })}>
+          {t('payment.discount')}
+        </Button>
       )}
       <p role="status" className="ms-auto text-sm text-gray-600">
         {actions.payBlockedReason ?? (actions.canPay ? t('pos_mode.classic.send_hint') : t('errors.empty_order'))}

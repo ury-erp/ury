@@ -71,7 +71,8 @@
     "enter_cancel_reason": "Saisir le motif d'annulation",
     "print": "Imprimer",
     "payment": "Paiement",
-    "order_actions": "Actions sur la commande"
+    "order_actions": "Actions sur la commande",
+    "keep_order": "Garder la commande"
   },
   "payment": {
     "title": "Paiement",
@@ -101,7 +102,8 @@
     "amount_due": "Montant dû",
     "exact": "Montant exact",
     "quick_cash": "Espèces rapides",
-    "merged_no_discount": "La remise n'est pas disponible sur une addition fusionnée"
+    "merged_no_discount": "La remise n'est pas disponible sur une addition fusionnée",
+    "non_cash_over": "Seules les espèces peuvent dépasser le montant dû"
   },
   "pos": {
     "not_opened_title": "PDV non ouvert",
@@ -441,7 +443,8 @@
     "already_merged": "Cette addition inclut déjà une addition fusionnée",
     "secondary_bill": "Addition fusionnée",
     "open_secondary": "Ouvrir l'addition fusionnée",
-    "merged_items": "Articles de l'addition fusionnée"
+    "merged_items": "Articles de l'addition fusionnée",
+    "merged_with": "Fusionnée avec {{bill}}"
   },
   "footer": {
     "dashboard": "Tableau de bord",
@@ -731,7 +734,10 @@
       "no_open_bills": "Aucune addition ouverte",
       "open_failed": "Impossible d'ouvrir l'addition",
       "load_more": "Charger plus",
-      "search_bills": "Chercher une addition"
+      "search_bills": "Chercher une addition",
+      "no_match": "Aucune addition trouvée",
+      "clear_search": "Effacer",
+      "not_today": "Pas ce jour"
     },
     "keyboard": {
       "name": "Clavier",

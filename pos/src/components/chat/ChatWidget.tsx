@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { MessageCircle, X, Send, Sparkles, Maximize2, Minimize2 } from 'lucide-react';
+import { useInRouterContext, useLocation } from 'react-router-dom';
 import { cn, buttonVariants, ChatMarkdown } from '@ury/ui';
 import { useActiveReportContext } from './ActiveReportContext';
 import { resolveReportNavigation, navigateToReportSlug } from './reportNavigation';
@@ -90,6 +91,19 @@ interface ChatMessage {
 export interface ChatWidgetHandle {
   /** Opens the panel and focuses the input — used by the ⌘K ask bar. */
   openAndFocus: () => void;
+}
+
+type RegisterAwareChildren = (onRegister: boolean) => ReactNode;
+
+function RoutedRegisterAware({ children }: { children: RegisterAwareChildren }) {
+  return <>{children(useLocation().pathname === '/register')}</>;
+}
+
+/** Tells the widget whether it floats over the register screen. */
+function RegisterAware({ children }: { children: RegisterAwareChildren }) {
+  return useInRouterContext()
+    ? <RoutedRegisterAware>{children}</RoutedRegisterAware>
+    : <>{children(false)}</>;
 }
 
 /**
@@ -265,148 +279,159 @@ const ChatWidget = forwardRef<ChatWidgetHandle>(function ChatWidget(_props, ref)
   const isDisabled = available === false;
 
   return (
-    <div className="fixed bottom-5 right-5 z-50 flex flex-col items-end gap-3">
-      {open && (
+    <RegisterAware>
+      {onRegister => (
         <div
           className={cn(
-            'flex max-w-[calc(100vw-2.5rem)] flex-col overflow-hidden rounded-lg',
-            'border border-border bg-card shadow-lg',
-            expanded ? 'w-[640px]' : 'w-[420px]'
+            'fixed z-50 flex flex-col items-end gap-3',
+            onRegister ? 'bottom-1 end-3' : 'bottom-5 right-5'
           )}
-          style={{ height: expanded ? 'min(720px, calc(100vh - 2.5rem))' : 520 }}
         >
-          {/* Header — mirrors the mockup's HUF-branded "ask" chrome */}
-          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="rounded border border-chat-accent/30 bg-chat-accent/6 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-chat-accent">
-                HUF
-              </span>
-              <span className="truncate text-sm font-medium text-foreground">
-                {activeReport ? activeReport.label : t('ai.ask_about_tonight_short')}
-              </span>
-            </div>
-            <div className="flex items-center gap-1">
-              <button
-                type="button"
-                onClick={() => setExpanded((v) => !v)}
-                className="rounded p-1 text-muted-foreground hover:bg-muted"
-                aria-label={expanded ? 'Shrink chat' : 'Expand chat'}
-              >
-                {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => setOpen(false)}
-                className="rounded p-1 text-muted-foreground hover:bg-muted"
-                aria-label={t('ai.close_chat')}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          </div>
-
-          {/* Body */}
-          <div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-3">
-            {available === false ? (
-              <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
-                <Sparkles className="h-5 w-5 text-muted-foreground" />
-                <p className="text-sm text-muted-foreground">
-                  {t('ai.unavailable')}
-                </p>
-                {unavailableReason && (
-                  <p className="text-xs text-muted-foreground/70">
-                    {t('ai.unavailable_note')}
-                  </p>
-                )}
-              </div>
-            ) : messages.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted-foreground">
-                {initializing ? (
-                  <p className="text-sm">{t('ai.connecting')}</p>
-                ) : (
-                  <p className="text-sm">
-                    {t('ai.ask_about_example', { subject: activeReport ? activeReport.label.toLowerCase() : t('ai.tonight') })}
-                  </p>
-                )}
-              </div>
-            ) : (
-              <div className="flex flex-col gap-3">
-                {messages.map((m) => (
-                  <div
-                    key={m.id}
-                    className={cn(
-                      'min-w-0 rounded-lg px-3 py-2 text-sm leading-relaxed',
-                      m.role === 'user'
-                        ? 'ms-auto max-w-[85%] whitespace-pre-wrap break-words bg-primary text-primary-foreground [overflow-wrap:anywhere]'
-                        : 'me-auto max-w-[95%] bg-muted text-foreground'
-                    )}
-                  >
-                    {m.role === 'assistant' ? <ChatMarkdown>{m.text}</ChatMarkdown> : m.text}
-                  </div>
-                ))}
-                {sending && (
-                  <div
-                    className="mr-auto flex items-center gap-1 rounded-lg bg-muted px-3 py-2.5"
-                    aria-label={t('ai.typing')}
-                    role="status"
-                  >
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.3s]" />
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.15s]" />
-                    <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground" />
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Input */}
-          <div className="border-t border-border p-3">
+          {open && (
             <div
               className={cn(
-                'flex items-center gap-2 rounded-md border border-input bg-background px-3 py-2',
-                isDisabled && 'opacity-60'
+                'flex max-w-[calc(100vw-2.5rem)] flex-col overflow-hidden rounded-lg',
+                'border border-border bg-card shadow-lg',
+                expanded ? 'w-[640px]' : 'w-[420px]'
               )}
+              style={{ height: expanded ? 'min(720px, calc(100vh - 2.5rem))' : 520 }}
             >
-              <input
-                ref={inputRef}
-                type="text"
-                value={draft}
-                onChange={(e) => setDraft(e.target.value)}
-                onKeyDown={handleKeyDown}
-                disabled={isDisabled || sending}
-                placeholder={
-                  isDisabled ? 'Assistant unavailable' : 'Ask HUF about tonight…'
-                }
-                className="flex-1 min-w-0 border-0 bg-transparent text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
-              />
-              <button
-                type="button"
-                onClick={handleSend}
-                disabled={isDisabled || sending || !draft.trim() || !conversationId}
-                className="text-primary disabled:text-muted-foreground disabled:cursor-not-allowed"
-                aria-label={t('ai.send')}
-              >
-                <Send className="h-4 w-4" />
-              </button>
+              {/* Header — mirrors the mockup's HUF-branded "ask" chrome */}
+              <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="rounded border border-chat-accent/30 bg-chat-accent/6 px-1.5 py-0.5 text-[10px] font-semibold tracking-wider text-chat-accent">
+                    HUF
+                  </span>
+                  <span className="truncate text-sm font-medium text-foreground">
+                    {activeReport ? activeReport.label : t('ai.ask_about_tonight_short')}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setExpanded((v) => !v)}
+                    className="rounded p-1 text-muted-foreground hover:bg-muted"
+                    aria-label={expanded ? 'Shrink chat' : 'Expand chat'}
+                  >
+                    {expanded ? <Minimize2 className="h-4 w-4" /> : <Maximize2 className="h-4 w-4" />}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOpen(false)}
+                    className="rounded p-1 text-muted-foreground hover:bg-muted"
+                    aria-label={t('ai.close_chat')}
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
+
+              {/* Body */}
+              <div ref={scrollRef} className="min-w-0 flex-1 overflow-y-auto overflow-x-hidden px-4 py-3">
+                {available === false ? (
+                  <div className="flex h-full flex-col items-center justify-center gap-2 text-center">
+                    <Sparkles className="h-5 w-5 text-muted-foreground" />
+                    <p className="text-sm text-muted-foreground">
+                      {t('ai.unavailable')}
+                    </p>
+                    {unavailableReason && (
+                      <p className="text-xs text-muted-foreground/70">
+                        {t('ai.unavailable_note')}
+                      </p>
+                    )}
+                  </div>
+                ) : messages.length === 0 ? (
+                  <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-muted-foreground">
+                    {initializing ? (
+                      <p className="text-sm">{t('ai.connecting')}</p>
+                    ) : (
+                      <p className="text-sm">
+                        {t('ai.ask_about_example', { subject: activeReport ? activeReport.label.toLowerCase() : t('ai.tonight') })}
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <div className="flex flex-col gap-3">
+                    {messages.map((m) => (
+                      <div
+                        key={m.id}
+                        className={cn(
+                          'min-w-0 rounded-lg px-3 py-2 text-sm leading-relaxed',
+                          m.role === 'user'
+                            ? 'ms-auto max-w-[85%] whitespace-pre-wrap break-words bg-primary text-primary-foreground [overflow-wrap:anywhere]'
+                            : 'me-auto max-w-[95%] bg-muted text-foreground'
+                        )}
+                      >
+                        {m.role === 'assistant' ? <ChatMarkdown>{m.text}</ChatMarkdown> : m.text}
+                      </div>
+                    ))}
+                    {sending && (
+                      <div
+                        className="mr-auto flex items-center gap-1 rounded-lg bg-muted px-3 py-2.5"
+                        aria-label={t('ai.typing')}
+                        role="status"
+                      >
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.3s]" />
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground [animation-delay:-0.15s]" />
+                        <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground" />
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {/* Input */}
+              <div className="border-t border-border p-3">
+                <div
+                  className={cn(
+                    'flex items-center gap-2 rounded-md border border-input bg-background px-3 py-2',
+                    isDisabled && 'opacity-60'
+                  )}
+                >
+                  <input
+                    ref={inputRef}
+                    type="text"
+                    value={draft}
+                    onChange={(e) => setDraft(e.target.value)}
+                    onKeyDown={handleKeyDown}
+                    disabled={isDisabled || sending}
+                    placeholder={
+                      isDisabled ? 'Assistant unavailable' : 'Ask HUF about tonight…'
+                    }
+                    className="flex-1 min-w-0 border-0 bg-transparent text-sm outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleSend}
+                    disabled={isDisabled || sending || !draft.trim() || !conversationId}
+                    className="text-primary disabled:text-muted-foreground disabled:cursor-not-allowed"
+                    aria-label={t('ai.send')}
+                  >
+                    <Send className="h-4 w-4" />
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
+          )}
+
+          {!open && (
+            <button
+              type="button"
+              onClick={handleOpen}
+              className={cn(
+                buttonVariants({ variant: onRegister ? 'outline' : 'default' }),
+                'rounded-full p-0',
+                // Small and quiet on the register, so it is not taken for the pay button below it.
+                onRegister ? 'h-11 w-11 bg-white' : 'h-14 w-14 shadow-lg transition-transform hover:scale-105'
+              )}
+              aria-label={t('ai.open')}
+            >
+              <MessageCircle className={onRegister ? 'h-5 w-5' : 'h-6 w-6'} />
+            </button>
+          )}
         </div>
       )}
-
-      {!open && (
-        <button
-          type="button"
-          onClick={handleOpen}
-          className={cn(
-            buttonVariants({ variant: 'default' }),
-            'h-14 w-14 rounded-full p-0 shadow-lg transition-transform hover:scale-105'
-          )}
-          aria-label={t('ai.open')}
-        >
-          <MessageCircle className="h-6 w-6" />
-        </button>
-      )}
-    </div>
+    </RegisterAware>
   );
 });
 

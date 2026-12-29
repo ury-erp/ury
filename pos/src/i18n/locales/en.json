@@ -90,7 +90,8 @@
     "kot_sent": "Sent",
     "kot_preparing": "Preparing",
     "kot_ready": "Ready",
-    "kot_served": "Served"
+    "kot_served": "Served",
+    "keep_order": "Keep order"
   },
   "payment": {
     "title": "Payment",
@@ -120,7 +121,8 @@
     "amount_due": "Amount due",
     "exact": "Exact",
     "quick_cash": "Quick cash",
-    "merged_no_discount": "Discount is not available on a merged bill"
+    "merged_no_discount": "Discount is not available on a merged bill",
+    "non_cash_over": "Only cash can be more than the amount due"
   },
   "pos": {
     "not_opened_title": "POS Not Opened",
@@ -529,7 +531,8 @@
     "already_merged": "This bill already includes a merged bill",
     "secondary_bill": "Merged bill",
     "open_secondary": "Open merged bill",
-    "merged_items": "Items from merged bill"
+    "merged_items": "Items from merged bill",
+    "merged_with": "Merged with {{bill}}"
   },
   "footer": {
     "dashboard": "Dashboard",
@@ -923,7 +926,10 @@
       "no_open_bills": "No open bills",
       "open_failed": "Could not open the bill",
       "load_more": "Load more",
-      "search_bills": "Find a bill"
+      "search_bills": "Find a bill",
+      "no_match": "No bill matches",
+      "clear_search": "Clear",
+      "not_today": "Not today"
     },
     "keyboard": {
       "name": "Keyboard",

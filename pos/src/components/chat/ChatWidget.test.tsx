@@ -1,9 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { ReactNode, useRef, forwardRef } from "react";
+import { useRef } from "react";
 import ChatWidget, { ChatWidgetRefProvider, AiEnabledProvider } from "./ChatWidget";
 import { ActiveReportProvider } from "./ActiveReportContext";
+import { MemoryRouter } from "react-router-dom";
 
 // Mock lucide-react
 vi.mock("lucide-react", () => ({
@@ -29,7 +30,7 @@ vi.mock("lucide-react", () => ({
 
 // Mock @ury/ui
 vi.mock("@ury/ui", () => ({
-  cn: (...args: any[]) => args.filter(Boolean).join(" "),
+  cn: (...args: unknown[]) => args.filter(Boolean).join(" "),
   buttonVariants: () => "button-variant",
   ChatMarkdown: ({ children }: { children: string }) => (
     <div data-testid="chat-markdown">{children}</div>
@@ -62,7 +63,7 @@ describe("ChatWidget", () => {
     });
   });
 
-  const ChatWidgetTestWrapper = forwardRef((props: { aiEnabled: boolean }, ref: any) => {
+  const ChatWidgetTestWrapper = (props: { aiEnabled: boolean }) => {
     const chatRef = useRef(null);
     
     return (
@@ -74,6 +75,19 @@ describe("ChatWidget", () => {
         </ChatWidgetRefProvider>
       </ActiveReportProvider>
     );
+  };
+
+  it.each([
+    ["/register", "bottom-1", "end-3"],
+    ["/orders", "bottom-5", "right-5"],
+  ])("places the button for %s", (path, ...classes) => {
+    render(
+      <MemoryRouter initialEntries={[path]}>
+        <ChatWidgetTestWrapper aiEnabled={true} />
+      </MemoryRouter>
+    );
+    const dock = screen.getByRole("button", { name: /open/i }).parentElement!;
+    classes.forEach((name) => expect(dock.className).toContain(name));
   });
 
   it("renders floating button when AI is enabled", () => {

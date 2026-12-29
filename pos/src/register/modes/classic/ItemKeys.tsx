@@ -42,13 +42,19 @@ export function ItemKeys({ menu }: { menu: UseMenu }) {
               {menu.items.map(item => {
                 const reason = menu.unavailableReason(item);
                 const count = inCart(item.item);
+                // The key is small: the full reason stays in the tooltip.
+                const shortReason = reason === t('menu.availability.sold_out')
+                  ? reason
+                  : reason === t('menu.availability.not_today')
+                    ? t('pos_mode.classic.not_today')
+                    : reason && t('menu.unavailable');
                 return (
                   <button
                     key={item.id}
                     type="button"
                     data-testid="item-key"
                     aria-disabled={menu.isUnavailable(item) || menu.disabled}
-                    title={item.name}
+                    title={reason ? `${item.name}: ${reason}` : item.name}
                     className={cn(
                       'relative flex h-16 select-none flex-col justify-between overflow-hidden rounded-md border-2 border-s-4 border-gray-300 bg-white px-1.5 py-1 text-start',
                       'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-900 active:bg-amber-100',
@@ -63,9 +69,9 @@ export function ItemKeys({ menu }: { menu: UseMenu }) {
                     </span>
                     <span className="flex w-full items-center justify-between gap-1">
                       {reason
-                        ? <span className="truncate text-xs font-medium text-red-700">{reason}</span>
+                        ? <span className="truncate text-xs font-medium text-red-700">{shortReason}</span>
                         : <span className="text-xs tabular-nums">{formatCurrency(item.price)}</span>}
-                      {menu.showImage && item.image && (
+                      {menu.showImage && item.image && !reason && (
                         <img src={item.image} alt="" className="h-5 w-5 shrink-0 rounded object-cover" />
                       )}
                     </span>

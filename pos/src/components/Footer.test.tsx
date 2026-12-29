@@ -65,4 +65,16 @@ describe("Footer", () => {
       expect(link.tagName).toBe("A");
     });
   });
+
+  it("is lower on the register screen only", () => {
+    window.history.pushState({}, "", "/register");
+    const { unmount } = renderWithRouter(<Footer />);
+    expect(screen.getAllByRole("link")[0]).toHaveClass("min-h-11", "flex-row");
+    unmount();
+
+    window.history.pushState({}, "", "/tables");
+    renderWithRouter(<Footer />);
+    expect(screen.getAllByRole("link")[0]).toHaveClass("flex-col");
+    window.history.pushState({}, "", "/");
+  });
 });

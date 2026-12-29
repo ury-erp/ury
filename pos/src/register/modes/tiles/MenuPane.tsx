@@ -9,6 +9,7 @@ import { cartQtyForItem } from '../../../lib/cart-capacity';
 import { usePOSStore, type MenuItem } from '../../../store/pos-store';
 import { useRootStore } from '../../../store/root-store';
 import { useRegisterActions } from '../../engine/components/RegisterActions';
+import { SELECTED_KEY } from '../../engine/selected';
 import { useItemTap } from '../../engine/useItemTap';
 import type { UseMenu } from '../../engine/useMenu';
 import { LayoutEditor } from './LayoutEditor';
@@ -121,7 +122,7 @@ export function MenuPane({ menu, onAdded }: { menu: UseMenu; onAdded: () => void
       key={key}
       variant="outline"
       aria-pressed={active}
-      className={cn('h-11 shrink-0', active && 'border-primary-600 bg-primary-50 text-primary-700')}
+      className={cn('h-11 shrink-0', active && SELECTED_KEY)}
       onClick={onClick}
     >
       {label}
@@ -199,7 +200,7 @@ export function MenuPane({ menu, onAdded }: { menu: UseMenu; onAdded: () => void
         <Button
           variant="outline"
           aria-pressed={filter === 'special'}
-          className={cn('h-11 shrink-0 gap-2', filter === 'special' && 'border-primary-600 bg-primary-50 text-primary-700')}
+          className={cn('h-11 shrink-0 gap-2', filter === 'special' && SELECTED_KEY)}
           onClick={() => show('', filter === 'special' ? 'all' : 'special')}
         >
           <Star className="h-4 w-4" />

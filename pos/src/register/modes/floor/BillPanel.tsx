@@ -39,7 +39,8 @@ export function BillPanel({ menu, onClose, onAddItems, onTableActions, notice }:
   const { selectedTable, selectedOrderType, selectedCustomer, noOfPax, savedInvoice } = store;
   // Table bills start with the details folded so the lines have room.
   const [details, setDetails] = useState<boolean | null>(null);
-  const showDetails = details ?? !selectedTable;
+  const showDetails = details ?? (!selectedTable && !savedInvoice);
+  useEffect(() => setDetails(null), [savedInvoice?.name]);
 
   // The pay dialog is the floor's own, so the bill's pay button can give way to it.
   const [payName, setPayName] = useState<string | null>(null);

@@ -80,6 +80,8 @@ interface GetPOSInvoicesParams {
   limit?: number;
   limit_start?: number;
   paid_limit?: number;
+  /** Outstanding bills only: newest first instead of oldest first. */
+  newest_first?: 1;
 }
 
 interface GetPOSInvoiceItemsResponse {
@@ -90,7 +92,8 @@ export async function getPOSInvoices({
   status,
   limit,
   limit_start,
-  paid_limit
+  paid_limit,
+  newest_first
 }: GetPOSInvoicesParams) {
   try {
     // Use paid_limit as the limit for Recently Paid status
@@ -101,7 +104,8 @@ export async function getPOSInvoices({
       {
         status,
         limit: actualLimit,
-        limit_start
+        limit_start,
+        ...(newest_first ? { newest_first } : {})
       }
     );
 
@@ -404,7 +408,7 @@ export async function getLinkedMergeSecondaries(): Promise<string[]> {
   } as unknown as Parameters<typeof db.getDocList>[1]);
 
   return rows
-    .map((row: any) => row.custom_merged_pos_invoice as string | undefined)
+    .map((row: { custom_merged_pos_invoice?: string }) => row.custom_merged_pos_invoice)
     .filter((name): name is string => Boolean(name));
 }
 

@@ -24,7 +24,7 @@ const Panel: React.FC<PayPanelProps> = ({ target, ...options }) => {
   const cashKeys = quickCashAmounts(Math.max(0, Math.round((payment.amountDue - otherTotal) * 100) / 100));
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-3 [&_button]:min-h-11 [&_input]:min-h-11 [&_input[type=checkbox]]:min-h-0">
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-sm font-medium text-gray-600">{t('payment.amount_due')}</span>
         <span className="text-2xl font-bold text-gray-900" data-testid="pay-amount-due">
@@ -40,6 +40,7 @@ const Panel: React.FC<PayPanelProps> = ({ target, ...options }) => {
                 key={type}
                 type="button"
                 size="sm"
+                className="min-w-11"
                 variant={payment.discountType === type ? 'default' : 'outline'}
                 aria-pressed={payment.discountType === type}
                 aria-label={t(`payment.discount_type_${type}`)}
@@ -117,7 +118,14 @@ const Panel: React.FC<PayPanelProps> = ({ target, ...options }) => {
               value={payment.paymentInputs[mode] || ''}
               disabled={payment.isProcessing}
               onChange={event => payment.setPaymentInput(mode, event.target.value)}
-              onFocus={() => payment.focusPaymentInput(mode)}
+              onFocus={event => {
+                const field = event.currentTarget;
+                payment.focusPaymentInput(mode);
+                // Selected, so typing replaces the filled amount instead of adding digits to it.
+                requestAnimationFrame(() => field.select());
+              }}
+              // The release of the focusing click must not drop the selection.
+              onMouseUp={event => event.preventDefault()}
             />
           </div>
         ))}
@@ -169,7 +177,7 @@ const Panel: React.FC<PayPanelProps> = ({ target, ...options }) => {
 
       <Button
         type="button"
-        className="w-full"
+        className="h-14 w-full text-lg"
         data-testid="pay-button"
         disabled={!payment.canPay}
         onClick={() => payment.pay()}

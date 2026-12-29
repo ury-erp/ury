@@ -13,7 +13,7 @@ export interface OpenBillsProps {
   onOpen: (name: string) => void;
 }
 
-/** Outstanding bills, oldest first; one tap recalls one. */
+/** Outstanding bills, newest first; one tap recalls one. */
 export function OpenBills({ bills, current, disabled, onOpen }: OpenBillsProps) {
   const noRounding = usePOSStore(s => Boolean(s.posProfile?.disable_rounded_total));
   return (
@@ -36,8 +36,15 @@ export function OpenBills({ bills, current, disabled, onOpen }: OpenBillsProps) 
         )}
         {bills.bills.length === 0 && !bills.error && (
           <p role="status" className="self-center text-sm text-gray-500">
-            {t(bills.loading ? 'common.loading' : 'pos_mode.classic.no_open_bills')}
+            {t(bills.loading
+              ? 'common.loading'
+              : bills.search.trim() ? 'pos_mode.classic.no_match' : 'pos_mode.classic.no_open_bills')}
           </p>
+        )}
+        {bills.bills.length === 0 && !bills.loading && bills.search.trim() && (
+          <Button variant="outline" className="h-11 shrink-0" onClick={() => bills.setSearch('')}>
+            {t('pos_mode.classic.clear_search')}
+          </Button>
         )}
         {bills.bills.map(order => (
           <Button
@@ -52,9 +59,12 @@ export function OpenBills({ bills, current, disabled, onOpen }: OpenBillsProps) 
             )}
             onClick={() => onOpen(order.name)}
           >
-            <span className="text-sm font-semibold">{order.restaurant_table || orderTypeLabel(order.order_type)}</span>
-            <span className="text-xs tabular-nums text-gray-600">
-              {formatCurrency(billTotal(order, noRounding))}
+            <span className="text-sm font-semibold">
+              {order.restaurant_table || orderTypeLabel(order.order_type)} #{order.name.slice(-5)}
+            </span>
+            <span className="flex gap-2 text-xs text-gray-600">
+              <span className="max-w-32 truncate">{order.customer}</span>
+              <span className="tabular-nums">{formatCurrency(billTotal(order, noRounding))}</span>
             </span>
           </Button>
         ))}

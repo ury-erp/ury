@@ -76,6 +76,14 @@ class TestOutstandingInvoices(unittest.TestCase):
 		self.assertEqual([row["name"] for row in result["data"]], ["INV-OLD", "INV-NEW"])
 		self.assertTrue(result["next"])
 
+	def test_newest_first_orders_by_creation_descending(self):
+		for value in (1, "1"):
+			getPosInvoice("Outstanding", 2, 0, newest_first=value)
+			sql = " ".join(self.frappe.db.sql.call_args.args[0].lower().split())
+			self.assertIn("order by creation desc limit", sql)
+		getPosInvoice("Outstanding", 2, 0, newest_first="0")
+		self.assertIn("order by creation asc", self.frappe.db.sql.call_args.args[0].lower())
+
 	def test_age_and_items_come_from_one_batched_read_of_the_page(self):
 		data = getPosInvoice("Outstanding", 2, 0)["data"]
 		self.assertEqual([row["age_minutes"] for row in data], [780, 2])
@@ -1712,3 +1720,22 @@ class TestGetPosProfileFull(unittest.TestCase):
 
 		result = getPosProfileFull("POS-A")
 		self.assertEqual(result["show_image"], 1)
+
+
+class TestOpenShiftProfile(unittest.TestCase):
+    def _find(self, shifts, branches):
+        from ury.ury_pos import api
+
+        with patch.object(api.frappe, "get_all", return_value=shifts), patch.object(
+            api.frappe, "db", MagicMock(get_value=lambda dt, name, field: branches.get(name))
+        ):
+            return api._open_shift_profile("Main")
+
+    def test_uses_the_profile_of_the_open_shift(self):
+        self.assertEqual(self._find(["Second"], {"First": "Main", "Second": "Main"}), "Second")
+
+    def test_ignores_a_shift_in_another_branch(self):
+        self.assertIsNone(self._find(["Other"], {"Other": "Airport"}))
+
+    def test_no_open_shift(self):
+        self.assertIsNone(self._find([], {}))

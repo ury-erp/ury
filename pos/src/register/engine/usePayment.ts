@@ -22,7 +22,7 @@ const CASH_STEPS = [5, 10, 20, 50, 100, 500, 1000];
 const inFlight = new Set<string>();
 
 export type DiscountType = 'percentage' | 'amount';
-export type PaymentBlock = 'role' | 'dirty' | 'not_draft' | 'later';
+export type PaymentBlock = 'role' | 'dirty' | 'not_draft' | 'later' | 'over_tender';
 
 export interface PaymentOptions {
   /** Default to the POS Profile's name and cashier. */
@@ -177,6 +177,13 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
     (posProfile as { allow_partial_payment?: number } | null)?.allow_partial_payment
   ) === 1;
   const shortBlocked = isShort && !allowPartial;
+  // Change can only be handed back from cash, so nothing else may exceed the amount due.
+  const cashMode = modeIds.includes(DEFAULT_PAYMENT_MODE) ? DEFAULT_PAYMENT_MODE : modeIds[0];
+  // Only a mode really named Cash is known to be cash; without one nothing is refused as over-tendered.
+  const nonCashTotal = modeIds.includes(DEFAULT_PAYMENT_MODE)
+    ? payments.reduce((sum, p) => (p.mode_of_payment === DEFAULT_PAYMENT_MODE ? sum : sum + p.amount), 0)
+    : 0;
+  const overTender = nonCashTotal > amountDue + 0.005;
 
   const remainingFor = (inputs: { [mode: string]: string }, currentId: string) => {
     const entered = Object.entries(inputs)
@@ -298,12 +305,15 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
         ? 'not_draft'
         : hasLater
           ? 'later'
-          : null;
+          : overTender
+            ? 'over_tender'
+            : null;
   const blockedReason = blocked && {
     role: t('errors.billing_role_required'),
     dirty: t('errors.unsent_changes'),
     not_draft: t('errors.bill_not_draft'),
     later: t('register_extras.pay_later'),
+    over_tender: t('payment.non_cash_over'),
   }[blocked];
 
   // The server refuses a POS Invoice without a payment row, so nothing due sends a zero one.

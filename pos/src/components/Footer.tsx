@@ -1,4 +1,4 @@
-import { NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { useEffect, useState } from 'react';
 import {
   Gauge,
@@ -27,6 +27,8 @@ import { getBranchReservationSettings } from '../lib/table-api';
  */
 const Footer = () => {
   const { posProfile } = usePOSStore();
+  // The register screen needs the height for the bill.
+  const low = useLocation().pathname === '/register';
   const branch = posProfile?.branch ?? null;
   const [reservationEnabled, setReservationEnabled] = useState(false);
 
@@ -67,7 +69,7 @@ const Footer = () => {
   ];
 
   return (
-    <div className="bg-white border-t border-border py-1.5 relative">
+    <div className={cn('bg-white border-t border-border relative', low ? 'py-1' : 'py-1.5')}>
       <nav className="max-w-screen-xl mx-auto px-4">
         <div className="flex justify-center items-center gap-1">
           {navItems.map((item) => (
@@ -78,7 +80,8 @@ const Footer = () => {
                 cn(
                   // Same rhythm as the Reports rail: a 28px icon chip carrying
                   // the active state, a 13px medium label, rounded-md hit area.
-                  'flex min-w-[4.5rem] flex-col items-center gap-1 rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors',
+                  'flex min-w-[4.5rem] items-center rounded-md px-3 text-[13px] font-medium transition-colors',
+                  low ? 'min-h-11 flex-row gap-2 py-0' : 'flex-col gap-1 py-1.5',
                   isActive
                     ? 'text-primary font-semibold'
                     : 'text-gray-600 hover:bg-primary-50 hover:text-primary'

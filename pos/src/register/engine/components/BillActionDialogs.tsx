@@ -45,11 +45,11 @@ export function BillActionDialogs({ actions }: { actions: BillActions }) {
           />
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => cancel.setOpen(false)} disabled={cancel.isSubmitting}>
-              {t('common.cancel')}
+            <Button variant="outline" className="h-11" onClick={() => cancel.setOpen(false)} disabled={cancel.isSubmitting}>
+              {t('order.keep_order')}
             </Button>
-            <Button variant="danger" onClick={cancel.confirm} disabled={cancel.isSubmitting}>
-              {cancel.isSubmitting ? t('common.cancelling') : t('common.confirm_cancel')}
+            <Button variant="danger" className="h-11" onClick={cancel.confirm} disabled={cancel.isSubmitting}>
+              {cancel.isSubmitting ? t('common.cancelling') : t('order.cancel_order')}
             </Button>
           </DialogFooter>
         </DialogContent>

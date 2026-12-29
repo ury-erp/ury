@@ -36,10 +36,12 @@ export interface OpenBillsOptions {
   pageSize?: number;
   /** No fetching while true (an order is being sent); reloads when it clears. */
   paused?: boolean;
+  /** Newest bill first instead of oldest first. Paging is ordered by the server; search results are not. */
+  newestFirst?: boolean;
 }
 
-/** Outstanding bills, oldest first, apart from the Orders screen's own list and filters. */
-export function useOpenBills({ pageSize = 10, paused = false }: OpenBillsOptions = {}) {
+/** Outstanding bills, oldest first unless asked otherwise, apart from the Orders screen's own list and filters. */
+export function useOpenBills({ pageSize = 10, paused = false, newestFirst = false }: OpenBillsOptions = {}) {
   const [list, setList] = useState<{ bills: POSInvoice[]; hasMore: boolean }>({ bills: [], hasMore: false });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
@@ -60,7 +62,12 @@ export function useOpenBills({ pageSize = 10, paused = false }: OpenBillsOptions
         // The search has no paging.
         rows = (await searchPosInvoice(query, 'Outstanding'))?.data ?? [];
       } else {
-        const page = await getPOSInvoices({ status: 'Outstanding', limit, limit_start: start });
+        const page = await getPOSInvoices({
+          status: 'Outstanding',
+          limit,
+          limit_start: start,
+          ...(newestFirst ? { newest_first: 1 as const } : {}),
+        });
         rows = page.invoices as unknown as POSInvoice[];
         hasMore = page.hasMore;
       }
@@ -79,7 +86,7 @@ export function useOpenBills({ pageSize = 10, paused = false }: OpenBillsOptions
       setError(true);
     }
     setLoading(false);
-  }, []);
+  }, [newestFirst]);
 
   useEffect(() => {
     if (paused) return;

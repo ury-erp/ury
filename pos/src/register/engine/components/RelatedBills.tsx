@@ -66,6 +66,7 @@ export function RelatedBills({ className }: { className?: string }) {
       {warn && <PrintWarning invoice={invoice} minutes={minutes} />}
       {split && (
         <SplitGroupPanel
+          compact
           key={`${invoice.name}:${invoice.modified}`}
           invoiceName={invoice.name}
           onOpenInvoice={sibling => {
@@ -77,6 +78,7 @@ export function RelatedBills({ className }: { className?: string }) {
       )}
       {invoice.mergedInvoice && (
         <MergedBillPanel
+          compact
           order={{
             name: invoice.name,
             custom_merged_pos_invoice: invoice.mergedInvoice,

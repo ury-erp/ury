@@ -37,11 +37,11 @@ export default function TilesMode() {
             aria-label={t('payment.title')}
             className="absolute inset-0 z-20 overflow-y-auto bg-white p-3 animate-overlay-in"
           >
-            <div className="mx-auto flex max-w-lg flex-col gap-3 [&_button]:min-h-11 [&_input]:min-h-11">
+            <div className="mx-auto flex max-w-lg flex-col gap-3">
               <Button
                 autoFocus
                 variant="outline"
-                className="self-start gap-2"
+                className="h-11 self-start gap-2"
                 disabled={isPaying}
                 onClick={() => setPayingName(null)}
               >

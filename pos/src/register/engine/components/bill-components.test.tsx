@@ -4,6 +4,7 @@ import { usePOSStore, type OrderItem } from '../../../store/pos-store';
 import { BillHeader } from './BillHeader';
 import { BillLines } from './BillLines';
 import { MoreActions } from './MoreActions';
+import { BillActionDialogs } from './BillActionDialogs';
 import type { BillActions } from '../useBillActions';
 
 vi.mock('../../../i18n', () => ({ t: (key: string) => key }));
@@ -81,5 +82,28 @@ describe('MoreActions', () => {
     expect(screen.getAllByText('why-not')).toHaveLength(6);
     fireEvent.click(screen.getByRole('button', { name: /order.print/ }));
     expect(run).toHaveBeenCalled();
+  });
+});
+
+describe('cancel dialog', () => {
+  it('offers to keep or to cancel the order', () => {
+    const setOpen = vi.fn();
+    const confirm = vi.fn();
+    const actions = {
+      bill: { name: 'INV-1' },
+      items: [],
+      dialogs: {
+        cancel: { open: true, reason: '', setReason: vi.fn(), isSubmitting: false, setOpen, confirm },
+        split: { open: false },
+        merge: { open: false },
+        transfers: {},
+      },
+    } as unknown as BillActions;
+    render(<BillActionDialogs actions={actions} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'order.keep_order' }));
+    expect(setOpen).toHaveBeenCalledWith(false);
+    fireEvent.click(screen.getByRole('button', { name: 'order.cancel_order' }));
+    expect(confirm).toHaveBeenCalled();
   });
 });

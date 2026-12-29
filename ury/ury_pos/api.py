@@ -499,12 +499,14 @@ def getInvoiceForCashier(status, cashier, limit, limit_start):
 
 
 @frappe.whitelist()
-def getPosInvoice(status, limit, limit_start):
+def getPosInvoice(status, limit, limit_start, newest_first=0):
     branch = getBranch()
     updatedlist = []
     limit = int(limit)+1
     limit_start = int(limit_start)
     if status == "Outstanding":
+        # One of two fixed strings: nothing from the request reaches the SQL.
+        order_by = "ORDER BY creation DESC" if int(newest_first or 0) else "ORDER BY creation ASC"
         invoices = frappe.db.sql(
             """
             SELECT
@@ -517,7 +519,9 @@ def getPosInvoice(status, limit, limit_start):
                 additional_discount_percentage, discount_amount
             FROM `tabPOS Invoice`
             WHERE branch = %s AND status = %s
-            ORDER BY creation ASC
+            """
+            + order_by
+            + """
             LIMIT %s OFFSET %s
             """,
             (branch, "Draft", limit, limit_start),
@@ -780,6 +784,23 @@ def _pos_mode_config(profile):
     }
 
 
+def _open_shift_profile(branch):
+    """POS Profile of the session user's open shift in this branch, if any.
+
+    A branch can have several profiles; the shift decides which one is in use.
+    """
+    profiles = frappe.get_all(
+        "POS Opening Entry",
+        filters={"user": frappe.session.user, "status": "Open", "docstatus": 1},
+        order_by="period_start_date desc",
+        pluck="pos_profile",
+    )
+    for profile in profiles:
+        if frappe.db.get_value("POS Profile", profile, "branch") == branch:
+            return profile
+    return None
+
+
 @frappe.whitelist()
 def getPosProfile():
     branchName = getBranch()
@@ -789,7 +810,7 @@ def getPosProfile():
     printer = None
     cashier = None
     owner = None
-    posProfile = frappe.db.exists("POS Profile", {"branch": branchName})
+    posProfile = _open_shift_profile(branchName) or frappe.db.exists("POS Profile", {"branch": branchName})
     pos_profiles = frappe.get_doc("POS Profile", posProfile)
     global_defaults = frappe.get_single('Global Defaults')
     disable_rounded_total = global_defaults.disable_rounded_total

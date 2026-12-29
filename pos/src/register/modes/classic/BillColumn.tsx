@@ -37,7 +37,7 @@ export function BillColumn({ menu, preview, onChanged }: BillColumnProps) {
   });
 
   // Send and New only: the payment strip is the one place to pay.
-  const register = useRegisterActions();
+  const register = useRegisterActions({ keepOpenOnSend: true });
   const confirmNew = useRegisterDialogs(s => s.confirmNew);
   const isPaying = usePOSStore(s => s.isPaying);
   useEffect(() => () => useRegisterDialogs.setState({ confirmNew: false }), []);
@@ -51,10 +51,12 @@ export function BillColumn({ menu, preview, onChanged }: BillColumnProps) {
       className="flex w-[24rem] shrink-0 flex-col gap-1 overflow-y-auto border-e border-border xl:w-[28rem]"
     >
       <div className="flex items-center gap-2 px-2 pt-1">
-        <p className="min-w-0 flex-1 truncate text-sm font-semibold">
-          {bill.invoice?.name ?? t('pos_mode.classic.new_bill')}
-          {bill.isDirty && bill.isSaved && <span className="ms-2 text-amber-800">{t('pos_mode.classic.unsent')}</span>}
-        </p>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold">{bill.invoice?.name ?? t('pos_mode.classic.new_bill')}</p>
+          {bill.isDirty && bill.isSaved && (
+            <span className="block text-xs font-bold text-amber-800">{t('pos_mode.classic.unsent')}</span>
+          )}
+        </div>
         <Button variant="outline" className="h-11 shrink-0 gap-2" disabled={isPaying} onClick={register.newOrder}>
           <FilePlus className="h-4 w-4" />
           {t('cart.new_order')}
@@ -64,7 +66,7 @@ export function BillColumn({ menu, preview, onChanged }: BillColumnProps) {
         </fieldset>
       </div>
 
-      {!isPaying && <RelatedBills className="max-h-40 shrink-0 overflow-y-auto px-2" />}
+      {!isPaying && <RelatedBills className="shrink-0 px-2" />}
 
       <BillTable menu={menu} reduce={actions} />
 

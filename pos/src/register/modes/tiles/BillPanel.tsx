@@ -11,6 +11,7 @@ import { BillLines } from '../../engine/components/BillLines';
 import { MoreActions } from '../../engine/components/MoreActions';
 import { RegisterActions } from '../../engine/components/RegisterActions';
 import { RelatedBills } from '../../engine/components/RelatedBills';
+import { SELECTED_KEY } from '../../engine/selected';
 import { useBill } from '../../engine/useBill';
 import { useBillActions, useCartBill } from '../../engine/useBillActions';
 import type { UseMenu } from '../../engine/useMenu';
@@ -84,6 +85,12 @@ export function BillPanel({ menu, detailsOpen, onDetailsOpenChange, onPay, onBac
     previousCount.current = lineCount;
   }, [lineCount, onDetailsOpenChange]);
 
+  // A sent or opened bill needs the room for its lines.
+  const savedName = usePOSStore((s) => s.savedInvoice?.name);
+  useEffect(() => {
+    if (savedName) onDetailsOpenChange(false);
+  }, [savedName, onDetailsOpenChange]);
+
   // Focus only once the header is shown.
   useEffect(() => {
     if (!wantCustomer || !detailsOpen) return;
@@ -141,7 +148,7 @@ export function BillPanel({ menu, detailsOpen, onDetailsOpenChange, onPay, onBac
                 aria-pressed={current === value}
                 className={cn(
                   'h-14 min-w-0 flex-1 flex-col gap-1 px-0.5 text-[11px] leading-tight',
-                  current === value && 'border-primary-600 bg-primary-50 text-primary-700',
+                  current === value && SELECTED_KEY,
                 )}
                 disabled={disabled}
                 title={reason ?? label}

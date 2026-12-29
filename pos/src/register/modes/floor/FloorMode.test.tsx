@@ -311,3 +311,22 @@ describe('FloorMode payment and lookup', () => {
     expect(lines()[0].quantity).toBe(2);
   });
 });
+
+describe('FloorMode details folding', () => {
+  it('folds the details of a counter bill once it is sent', async () => {
+    h.syncOrder.mockResolvedValue({ message: invoice({ order_type: 'Take Away', restaurant_table: null }) });
+    await renderMode();
+    click('floor.counter_order');
+    const toggle = screen.getByRole('button', { name: 'floor.details' });
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const tile = await screen.findByRole('button', { name: /Tea/ });
+    await waitFor(() => expect(usePOSStore.getState().menuLoading).toBe(false));
+    act(() => usePOSStore.getState().setSelectedCustomer({ id: 'C1', name: 'Guest', phone: '' }));
+    fireEvent.click(tile);
+    click('register_extras.send');
+    await waitFor(() => expect(usePOSStore.getState().savedInvoice?.name).toBe('INV-1'));
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-expanded', 'false'));
+  });
+});
