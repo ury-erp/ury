@@ -702,7 +702,7 @@ export default {
     updateTimeRemaining() {
       // console.log("update time", this.kot_channel);
       this.kot.forEach((kot) => {
-        const { totalMinutes, label } = this.calculateTimeRemaining(kot.time);
+        const { totalMinutes, label } = this.calculateTimeRemaining(kot.creation);
         kot.timeRemaining = label;
 
         if (
@@ -719,40 +719,15 @@ export default {
         }
       });
     },
-    // `targetTime` is the KOT's creation time ("HH:MM:SS"), always in the
-    // past. This returns how long ago that was ("elapsed"), never a
-    // countdown — the KDS shows how long an order has been sitting, and
-    // flips to red once that elapsed time reaches `kot_alert_time` minutes.
-    calculateTimeRemaining(targetTime) {
-      if (!targetTime) return { totalMinutes: 0, label: "0:00" };
-      const currentTime = new Date();
-      const cleanTime = String(targetTime).split(".")[0];
-      const [targetHours, targetMinutes, targetSeconds] = cleanTime
-        .split(":")
-        .map((num) => Number(num) || 0);
-      let targetDate = new Date(
-        currentTime.getFullYear(),
-        currentTime.getMonth(),
-        currentTime.getDate(),
-        targetHours,
-        targetMinutes,
-        targetSeconds
-      );
+    // How long ago the ticket was created ("elapsed", never a countdown).
+    // `creation` is "YYYY-MM-DD HH:MM:SS.ffffff"; the date matters because an
+    // unserved ticket can stay on screen for days.
+    calculateTimeRemaining(creation) {
+      if (!creation) return { totalMinutes: 0, label: "0:00" };
+      const created = new Date(String(creation).split(".")[0].replace(" ", "T"));
 
-      // The creation time is always in the past. If placing it on today's
-      // date makes it look more than 12 hours in the future, the KOT was
-      // actually created yesterday (e.g. just before midnight) — roll the
-      // date back a day so elapsed time stays correct across the boundary.
-      if (targetDate.getTime() - currentTime.getTime() > 12 * 60 * 60 * 1000) {
-        targetDate.setDate(targetDate.getDate() - 1);
-      }
-
-      // Elapsed time since creation. Clamp at 0 defensively (e.g. clock
-      // skew) so a not-yet-overdue KOT never renders a negative value.
-      const elapsedMs = Math.max(
-        0,
-        currentTime.getTime() - targetDate.getTime()
-      );
+      // Clamp at 0 (e.g. clock skew) so a ticket never shows a negative age.
+      const elapsedMs = Math.max(0, Date.now() - created.getTime());
       const totalMinutes = Math.floor(elapsedMs / 60000);
       const hoursElapsed = Math.floor(totalMinutes / 60);
       const minutesElapsed = totalMinutes % 60;

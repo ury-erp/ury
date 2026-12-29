@@ -227,6 +227,18 @@ KOT_DISPLAY_TYPES = [
 ]
 
 
+def _kot_display_since(order_status, branch=None):
+    """Oldest ticket to show. An unserved ticket stays until its shift closes."""
+    since = frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-KOT_DISPLAY_WINDOW_HOURS)
+    if order_status != "Ready For Prepare" or not branch:
+        return since
+    shift = {"status": "Open", "docstatus": 1, "branch": branch}
+    opened = frappe.db.get_value(
+        "POS Opening Entry", shift, "period_start_date", order_by="period_start_date asc"
+    )
+    return min(since, frappe.utils.get_datetime(opened)) if opened else since
+
+
 def _kot_display_filters(order_status, branch=None):
     """Single definition of which KOTs the Mosaic KDS shows.
 
@@ -238,12 +250,7 @@ def _kot_display_filters(order_status, branch=None):
         "type": ["in", KOT_DISPLAY_TYPES],
         "docstatus": 1,
         "verified": 0,
-        "creation": (
-            ">=",
-            frappe.utils.add_to_date(
-                frappe.utils.now(), hours=-KOT_DISPLAY_WINDOW_HOURS
-            ),
-        ),
+        "creation": (">=", _kot_display_since(order_status, branch)),
     }
     if branch:
         filters["branch"] = branch
@@ -260,13 +267,23 @@ def production_unit_counts(units=None):
     if not (user == "Administrator" or "URY Admin" in frappe.get_roles(user)):
         branch = getBranch()
 
+    # An admin sees several branches, and each follows its own shift.
+    branches = [branch] if branch else frappe.get_all(
+        "URY Production Unit",
+        filters={"name": ["in", units]} if units else {},
+        pluck="branch",
+        distinct=True,
+    )
+
     def count(order_status):
-        rows = frappe.get_list(
-            "URY KOT",
-            fields=["name", "production", "invoice", "type"],
-            filters=_kot_display_filters(order_status, branch),
-            limit_page_length=0,
-        )
+        rows = []
+        for b in branches:
+            rows += frappe.get_list(
+                "URY KOT",
+                fields=["name", "production", "invoice", "type"],
+                filters=_kot_display_filters(order_status, b),
+                limit_page_length=0,
+            )
         orders = [r for r in rows if r.type not in CANCEL_KOT_TYPES]
         hidden = get_fully_cancelled_kots(
             [r.name for r in orders], get_reduced_quantities(r.invoice for r in orders)
@@ -326,6 +343,8 @@ def kot_list(production: str | None = None):
     )
 
     filters = _kot_display_filters("Ready For Prepare", branch)
+    # The screen shows one unit's tickets, so that unit's shift sets the window.
+    filters["creation"] = (">=", _kot_display_since("Ready For Prepare", display_branch))
 
     kotList = frappe.get_list(
         "URY KOT",
