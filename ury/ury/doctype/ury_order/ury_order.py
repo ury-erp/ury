@@ -10,7 +10,11 @@ from contextlib import contextmanager
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt, get_datetime
+from frappe.utils import cint, flt, get_datetime, nowdate
+from erpnext.accounts.doctype.loyalty_point_entry.loyalty_point_entry import (
+	get_loyalty_point_entries,
+	get_redemption_details,
+)
 from erpnext.accounts.doctype.loyalty_program.loyalty_program import (
 	get_loyalty_program_details_with_points,
 )
@@ -3376,6 +3380,30 @@ def _clear_loyalty_redemption(invoice):
     invoice.loyalty_redemption_cost_center = None
 
 
+def get_redeemable_loyalty_points(customer, program, company):
+    """Points a till bill can really take from this customer.
+
+    ERPNext deducts a POS Invoice's points only from entries that were earned on
+    POS Invoices, but its balance counts every entry. Points from elsewhere
+    would be accepted, never deducted, and could be spent again on each bill.
+    """
+    redeemed = get_redemption_details(customer, program, company)
+    left = sum(
+        max(flt(entry.loyalty_points) + flt(redeemed.get(entry.name)), 0)
+        for entry in get_loyalty_point_entries(customer, program, company, nowdate())
+        if entry.invoice_type == "POS Invoice"
+    )
+    return cint(left)
+
+
+def validate_loyalty_points_left(doc, method=None):
+    """Two open bills can hold the same points: check again when one is submitted."""
+    if not cint(doc.redeem_loyalty_points) or cint(doc.is_return) or doc.flags.ury_cancel_order:
+        return
+    if cint(doc.loyalty_points) > get_redeemable_loyalty_points(doc.customer, doc.loyalty_program, doc.company):
+        frappe.throw(_("You don't have enough Loyalty Points to redeem"))
+
+
 def _apply_loyalty_redemption(invoice, points, pos_profile):
     """Set ERPNext's redemption fields on a bill whose totals are already calculated."""
     program = frappe.db.get_value("Customer", invoice.customer, "loyalty_program")
@@ -3387,7 +3415,10 @@ def _apply_loyalty_redemption(invoice, points, pos_profile):
     )
     if details.company and details.company != invoice.company:
         frappe.throw(_("The Loyalty Program isn't valid for the selected company"))
-    if points > cint(details.loyalty_points):
+    if points > min(
+        cint(details.loyalty_points),
+        get_redeemable_loyalty_points(invoice.customer, program, invoice.company),
+    ):
         frappe.throw(_("You don't have enough Loyalty Points to redeem"))
     if flt(details.conversion_factor) <= 0 or not details.expense_account:
         frappe.throw(_("Loyalty Program {0} is not set up for redemption.").format(program))

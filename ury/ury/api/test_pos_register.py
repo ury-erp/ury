@@ -250,6 +250,8 @@ class TestLoyaltyInfo(_PosRegisterTest):
 			),
 		)
 
+		self.redeemable = self.start_patch("get_redeemable_loyalty_points", return_value=100)
+
 	def info(self, total=None):
 		return pos_register.get_loyalty_info("Cust", "Company A", total)
 
@@ -259,6 +261,11 @@ class TestLoyaltyInfo(_PosRegisterTest):
 		self.assertEqual(capped["max_redeemable_points"], 40)
 		self.assertEqual(capped["max_redeemable_amount"], 20)
 		self.assertEqual(capped["points"], 100)
+
+	def test_points_the_till_cannot_deduct_are_not_offered(self):
+		self.redeemable.return_value = 0
+		answer = self.info()
+		self.assertEqual((answer["points"], answer["max_redeemable_points"]), (100, 0))
 
 	def test_customer_without_a_programme(self):
 		self.frappe.db.get_value.return_value = None

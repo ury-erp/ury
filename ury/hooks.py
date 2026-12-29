@@ -265,7 +265,10 @@ doc_events = {
         "validate": "ury.ury.hooks.ury_pos_invoice.validate",
         "before_save": "ury.ury.doctype.ury_order.ury_order.include_loyalty_in_paid_amount",
         "after_insert":"ury.ury.api.ury_kot_order_number.set_order_number",
-        "before_submit": "ury.ury.hooks.ury_pos_invoice.before_submit",
+        "before_submit": [
+            "ury.ury.hooks.ury_pos_invoice.before_submit",
+            "ury.ury.doctype.ury_order.ury_order.validate_loyalty_points_left",
+        ],
         "on_submit": [
             "ury.ury.hooks.ury_pos_invoice.on_submit",
             "ury.ury.api.ury_feature_flags.maybe_wire_fulfilment_on_submit",

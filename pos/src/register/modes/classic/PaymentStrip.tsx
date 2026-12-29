@@ -28,7 +28,8 @@ export interface PaymentStripProps {
   onPaid: (change: number) => void;
 }
 
-const STRIP = 'flex max-h-44 min-h-[6.5rem] shrink-0 flex-wrap items-center gap-3 overflow-y-auto border-t-2 border-gray-900 bg-white px-2 py-1';
+// Below xl the open payment row wraps; its height is reserved so the keys do not move on Send.
+const STRIP = 'flex max-h-44 min-h-44 xl:min-h-[6.5rem] shrink-0 flex-wrap items-center gap-3 overflow-y-auto border-t-2 border-gray-900 bg-white px-2 py-1';
 
 const cashModeOf = (modes: string[]) => (modes.includes(DEFAULT_PAYMENT_MODE) ? DEFAULT_PAYMENT_MODE : modes[0]);
 

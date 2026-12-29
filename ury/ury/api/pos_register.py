@@ -15,6 +15,7 @@ from ury.ury.doctype.ury_order.ury_order import (
 	_is_merged_bill,
 	_resolve_menu_for_sync,
 	_validate_additional_discount,
+	get_redeemable_loyalty_points,
 	price_items_for_invoice,
 )
 from ury.ury.hooks.ury_pos_invoice import apply_staff_discount_policy
@@ -285,7 +286,9 @@ def get_loyalty_info(customer, company, invoice_total=None):
 
 	points = max(cint(details.loyalty_points), 0)
 	factor = flt(details.conversion_factor)
-	redeemable = points if factor > 0 and details.expense_account else 0
+	redeemable = 0
+	if points and factor > 0 and details.expense_account:
+		redeemable = min(points, get_redeemable_loyalty_points(customer, program, company))
 	if redeemable and invoice_total not in (None, ""):
 		# The margin keeps a float quotient such as 2.9999999 from losing a point.
 		redeemable = min(redeemable, max(int(flt(invoice_total) / factor + 1e-9), 0))
