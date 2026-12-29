@@ -339,7 +339,7 @@ describe('Tiles pay panel', () => {
   });
 
   it('keeps a bill opened while the payment ran', async () => {
-    let finish = (_value: unknown) => {};
+    let finish: (value: unknown) => void = () => {};
     h.post.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
     const panel = await openPay();
     fireEvent.click(within(panel).getByRole('button', { name: 'Cash' }));

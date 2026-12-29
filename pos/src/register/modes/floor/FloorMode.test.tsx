@@ -302,7 +302,7 @@ describe('FloorMode payment and lookup', () => {
     await waitFor(() => expect(usePOSStore.getState().savedInvoice?.name).toBe('INV-1'));
     await waitFor(() => expect(usePOSStore.getState().isSending).toBe(false));
     click('floor.back_to_tables');
-    let answer = (_bills: unknown[]) => {};
+    let answer: (bills: unknown[]) => void = () => {};
     h.tableBills.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
     fireEvent.click(screen.getByTestId('table-T2'));
     click('bill_lines.increase');

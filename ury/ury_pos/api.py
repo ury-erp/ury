@@ -1040,7 +1040,7 @@ def getAggregatorItem(aggregator):
             "item": item.item_code,
             "item_name": item.item_name,
             "rate": item.price_list_rate,
-            "item_image": frappe.db.get_value("Item", item.item, "image"),
+            "item_image": frappe.db.get_value("Item", item.item_code, "image"),
         }
         for item in aggregatorItem
         if not frappe.db.get_value("Item", item.item_code, "disabled")

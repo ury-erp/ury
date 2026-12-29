@@ -19,7 +19,7 @@ export function billTotal(
     grand_total?: number;
     rounded_total?: number;
     custom_merged_pos_invoice?: string | null;
-    custom_merged_total?: number;
+    custom_merged_total?: number | null;
   },
   noRounding = false,
 ): number {
@@ -28,7 +28,7 @@ export function billTotal(
   return getCombinedOrderTotals({
     rounded_total: rounded,
     grand_total: bill.grand_total,
-    custom_merged_total: bill.custom_merged_total,
+    custom_merged_total: bill.custom_merged_total ?? undefined,
   }).roundedTotal;
 }
 
