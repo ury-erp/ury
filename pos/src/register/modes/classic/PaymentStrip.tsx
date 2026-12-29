@@ -100,7 +100,7 @@ function LivePayment({ target, intent, onStart, onPaid }: Pick<PaymentStripProps
                 type="number"
                 min="0"
                 step="0.01"
-                className="h-11 w-16 px-2 xl:w-24 xl:px-3"
+                className="h-11 w-20 px-2 xl:w-24 xl:px-3"
                 aria-label={mode}
                 placeholder={t('payment.amount_placeholder')}
                 value={payment.paymentInputs[mode] || ''}
@@ -137,7 +137,7 @@ function LivePayment({ target, intent, onStart, onPaid }: Pick<PaymentStripProps
               <Input
                 ref={discountInput}
                 type="number"
-                className="h-11 w-20 px-2 xl:w-28 xl:px-3"
+                className="h-11 w-24 px-2 xl:w-28 xl:px-3"
                 aria-label={t('payment.discount')}
                 placeholder={t('payment.discount')}
                 value={payment.discountValue}
@@ -194,23 +194,23 @@ function LivePayment({ target, intent, onStart, onPaid }: Pick<PaymentStripProps
         </div>
       </div>
 
-      <div className="ms-auto flex shrink-0 flex-col items-end gap-0.5">
+      <div className="ms-auto flex w-36 shrink-0 flex-col gap-0.5 xl:w-48">
         {payment.isShort && (
-          <p role="status" className="max-w-48 text-xs font-medium text-amber-800">
+          <p role="status" className="text-xs font-medium text-amber-800">
             {t('payment.short_by', { amount: formatCurrency(payment.shortfall) })}
           </p>
         )}
-        {payment.change > 0 && (
+        {payment.change > 0 && !payment.error && !payment.blockedReason && (
           <p role="status" className="text-base font-bold leading-tight text-gray-900">
             {t('payment.change_due', { amount: formatCurrency(payment.change) })}
           </p>
         )}
         {(payment.error || payment.blockedReason) && (
-          <p role="alert" className="line-clamp-2 max-w-48 text-xs text-red-700" title={payment.error || payment.blockedReason || undefined}>{payment.error || payment.blockedReason}</p>
+          <p role="alert" className="line-clamp-3 text-[11px] leading-tight text-red-700 xl:text-xs" title={payment.error || payment.blockedReason || undefined}>{payment.error || payment.blockedReason}</p>
         )}
         <Button
           ref={payKey}
-          className="h-14 min-w-36 text-lg font-bold xl:min-w-48"
+          className="h-12 w-full px-2 text-lg font-bold"
           data-testid="classic-pay"
           disabled={!payment.canPay}
           onClick={() => void payment.pay()}
