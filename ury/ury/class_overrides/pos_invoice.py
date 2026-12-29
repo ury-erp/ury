@@ -115,6 +115,19 @@ def set_packed_item_warehouses(doc):
 
 
 class CustomPOSInvoice(POSInvoice):
+	def set_pos_fields(self, for_validate=False):
+		"""Keep the price list a URY order was priced from.
+
+		ERPNext resets it to the POS Profile's (or customer's) list on every save.
+		With "Update Existing Price List Rate" on, it then writes the bill's rates
+		into that list, so an aggregator order would overwrite the menu prices.
+		"""
+		price_list = self.get("selling_price_list") if self.get("order_type") else None
+		profile = super().set_pos_fields(for_validate)
+		if price_list:
+			self.selling_price_list = price_list
+		return profile
+
 	def validate_pos_opening_entry(self):
 		# POS Profile "Validate Outdated POS Opening Entry" off: allow orders on an
 		# opening entry started on an earlier date (e.g. sessions running past midnight).

@@ -135,3 +135,29 @@ class TestSetPackedItemWarehouses(FrappeTestCase):
 		with patch(RESOLVER, side_effect=_resolve) as resolver:
 			set_packed_item_warehouses(doc)
 			resolver.assert_not_called()
+
+
+class TestKeepOrderPriceList(FrappeTestCase):
+	def _save(self, **fields):
+		from ury.ury.class_overrides.pos_invoice import POSInvoice
+
+		def erpnext_reset(self, for_validate=False):
+			self.selling_price_list = "Profile List"
+			return "profile"
+
+		invoice = CustomPOSInvoice.__new__(CustomPOSInvoice)
+		invoice.__dict__.update(fields)
+		with patch.object(POSInvoice, "set_pos_fields", erpnext_reset):
+			self.assertEqual(invoice.set_pos_fields(), "profile")
+		return invoice.selling_price_list
+
+	def test_order_keeps_the_list_it_was_priced_from(self):
+		self.assertEqual(
+			self._save(order_type="Aggregators", selling_price_list="Swiggy List"), "Swiggy List"
+		)
+
+	def test_order_without_a_list_takes_the_profile_list(self):
+		self.assertEqual(self._save(order_type="Take Away", selling_price_list=None), "Profile List")
+
+	def test_invoice_without_an_order_type_is_left_to_erpnext(self):
+		self.assertEqual(self._save(order_type=None, selling_price_list="Other"), "Profile List")

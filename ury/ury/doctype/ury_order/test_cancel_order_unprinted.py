@@ -58,7 +58,7 @@ class TestCancelOrderUnprinted(FrappeTestCase):
 		doc.cancel.assert_called_once()
 		doc.db_set.assert_called_once_with("cancel_reason", "guest left")
 		self.assertTrue(doc.flags.ury_cancel_order)
-		mock_release_tables.assert_called_once_with("T1", commit=False)
+		mock_release_tables.assert_called_once_with(["T1"], commit=False)
 
 	@patch(f"{ORDER}.cancel_kot", side_effect=frappe.ValidationError("kot failed"))
 	@patch(f"{ORDER}.frappe.db.commit")
@@ -103,3 +103,4 @@ class TestCancelOrderUnpaid(FrappeTestCase):
 		_fill_full_payment(doc)
 
 		self.assertEqual([(p.mode_of_payment, p.amount) for p in doc.payments], [("Cash", 450)])
+		self.assertEqual((doc.paid_amount, doc.base_paid_amount), (450, 450))

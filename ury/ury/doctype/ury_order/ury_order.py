@@ -2533,6 +2533,9 @@ def _sync_order(
         
         if not price_list:
             frappe.throw(f"Price list for customer {customer} in branch {invoice.branch} not found in Aggregator Settings.")
+        # The bill must carry the list it is priced from: ERPNext can write the
+        # rates back to it, which would overwrite the restaurant's own prices.
+        invoice.selling_price_list = price_list
     else:
         price_list = invoice.selling_price_list
 
@@ -3144,7 +3147,8 @@ def _detach_merged_bill(invoice):
 
 def _fill_full_payment(invoice):
     """Record the invoice total as paid, so the submit before cancellation passes payment checks."""
-    total = flt(invoice.rounded_total or invoice.grand_total)
+    bill_total = flt(invoice.rounded_total or invoice.grand_total)
+    total = bill_total
     if invoice.redeem_loyalty_points:
         total -= flt(invoice.loyalty_amount)
 
@@ -3157,6 +3161,10 @@ def _fill_full_payment(invoice):
 
     payment.amount = total
     invoice.set("payments", [payment])
+    # ERPNext derives paid_amount from the rows only on a Sales Invoice, so a POS
+    # Invoice left at 0 would be refused as partly paid.
+    invoice.paid_amount = bill_total
+    invoice.base_paid_amount = bill_total * flt(invoice.get("conversion_rate") or 1)
     invoice.change_amount = 0
     invoice.write_off_amount = 0
 
