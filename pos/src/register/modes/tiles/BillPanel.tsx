@@ -23,6 +23,8 @@ export interface BillPanelProps {
   detailsOpen: boolean;
   onDetailsOpenChange: (open: boolean) => void;
   onPay: (target: PaymentTarget) => void;
+  /** Set while the pay panel is open; the bill then offers only the way back. */
+  onBackToOrder?: () => void;
 }
 
 /** Server totals for the saved bill, a preview for unsent changes. */
@@ -53,7 +55,7 @@ function Totals() {
   );
 }
 
-export function BillPanel({ menu, detailsOpen, onDetailsOpenChange, onPay }: BillPanelProps) {
+export function BillPanel({ menu, detailsOpen, onDetailsOpenChange, onPay, onBackToOrder }: BillPanelProps) {
   const cartBill = useCartBill();
   const actions = useBillActions(cartBill.bill, cartBill);
   const locked = usePOSStore(isCartLocked);
@@ -176,7 +178,15 @@ export function BillPanel({ menu, detailsOpen, onDetailsOpenChange, onPay }: Bil
       <div className="flex shrink-0 flex-col gap-2 border-t border-border p-2">
         <MoreActions actions={actions} />
         <Totals />
-        <RegisterActions keepOpenOnSend onPay={onPay} />
+        {/* Hidden, not unmounted: it owns its dialogs. The pay panel has the only pay button. */}
+        <div hidden={Boolean(onBackToOrder)}>
+          <RegisterActions keepOpenOnSend onPay={onPay} />
+        </div>
+        {onBackToOrder && (
+          <Button variant="outline" className="h-11" disabled={isPaying} onClick={onBackToOrder}>
+            {t('register.back_to_order')}
+          </Button>
+        )}
       </div>
 
       <BillActionDialogs actions={actions} />

@@ -4,15 +4,12 @@ import { orderTypeLabel, type OrderType } from '../../../data/order-types';
 import { t } from '../../../i18n';
 import { usePOSStore } from '../../../store/pos-store';
 import type { POSInvoice } from '../../../store/slices/orders-slice';
-import { useOpenBills } from '../../engine/useOpenBills';
+import { billTotal, useOpenBills } from '../../engine/useOpenBills';
 import { useSendOrder } from '../../engine/useSendOrder';
 
 function BillRows({ bills, onOpen }: { bills: POSInvoice[]; onOpen: (name: string) => void }) {
   const unrounded = usePOSStore(s => Boolean(s.posProfile?.disable_rounded_total));
-  // A merged bill's amount is worked out once it is open.
-  const amount = (bill: POSInvoice) => ('custom_merged_pos_invoice' in bill && bill.custom_merged_pos_invoice
-    ? t('bill_merge.merged_bill')
-    : formatCurrency(unrounded ? bill.grand_total : bill.rounded_total || bill.grand_total));
+  const amount = (bill: POSInvoice) => formatCurrency(billTotal(bill, unrounded));
   return (
     <ul className="flex flex-col gap-2">
       {bills.map(bill => (

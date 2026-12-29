@@ -376,3 +376,16 @@ describe('Keyboard mode fixes', () => {
     expect(cart()).toEqual([['101', 1]]);
   });
 });
+
+describe('Keyboard pay panel buttons', () => {
+  it('leaves the bill side only the way back', async () => {
+    h.syncOrder.mockResolvedValue({ message: invoice() });
+    render(<KeyboardMode />);
+    enter('101');
+    press('F10');
+    await screen.findByRole('spinbutton', { name: 'Cash' });
+    expect(screen.queryByRole('button', { name: 'payment.print_and_pay', hidden: false })).toBe(screen.getByTestId('pay-button'));
+    fireEvent.click(screen.getByRole('button', { name: 'register.back_to_order' }));
+    expect(screen.queryByRole('spinbutton', { name: 'Cash' })).not.toBeInTheDocument();
+  });
+});

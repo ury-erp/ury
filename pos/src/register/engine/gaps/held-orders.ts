@@ -124,6 +124,8 @@ export function useHeldOrders() {
       usePOSStore.setState({ carryCartToTable: true });
       await usePOSStore.getState().loadTableOrder(held.table);
       const now = usePOSStore.getState();
+      // The load was overtaken or failed: the lines are not on an order, so they stay held.
+      if (now.selectedTable !== held.table || now.activeOrders.length === 0) return result('failed');
       if (isCartLocked(now)) {
         newBill({ discard: true });
         return result('failed');

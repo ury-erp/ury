@@ -412,7 +412,8 @@
     "zoom_out": "Zoom Out",
     "reset_zoom": "Reset Zoom & Pan",
     "attention_badge_label": "Needs attention",
-    "attention_badge_tooltip": "Occupied for {{minutes}} minutes or more — needs attention"
+    "attention_badge_tooltip": "Occupied for {{minutes}} minutes or more — needs attention",
+    "several_open_bills": "This table has several open bills. Print one from Orders."
   },
   "reservations": {
     "page_title": "Reservations",
@@ -877,7 +878,8 @@
     "before_tax": "before tax",
     "print_waiting": "Printed, waiting {{time}}",
     "bill_already_paid": "This bill is already paid",
-    "open_bill_failed": "Could not open the bill"
+    "open_bill_failed": "Could not open the bill",
+    "back_to_order": "Back to order"
   },
   "pos_mode": {
     "title": "POS mode",

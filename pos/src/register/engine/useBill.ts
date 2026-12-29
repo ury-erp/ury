@@ -64,12 +64,15 @@ export function newBill({ discard = false }: { discard?: boolean } = {}): 'ok' |
 /** Loads a saved invoice by name. Refuses unsent changes unless `discard` is set. */
 async function openBill(name: string, { discard = false }: { discard?: boolean } = {}): Promise<BillOpenResult> {
   const before = usePOSStore.getState();
+  // The bill being paid stays on screen until the payment is over.
+  if (before.isPaying) return 'failed';
   if (!discard && isCartDirty(before)) return 'dirty';
   const request = ++openRequest;
   try {
     const doc = await fetchInvoiceByName(name);
     if (request !== openRequest || !doc?.name) return 'failed';
     const now = usePOSStore.getState();
+    if (now.isPaying) return 'failed';
     // Lines added while the bill was loading must not be overwritten.
     if (now.activeOrders !== before.activeOrders && isCartDirty(now)) return 'dirty';
     now.cancelTableLoad?.();

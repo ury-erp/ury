@@ -54,6 +54,8 @@ vi.mock('../../lib/print', () => ({
 vi.mock('../../i18n', () => ({ t: (key: string) => key }));
 
 import { usePOSStore, type MenuItem, type OrderItem } from '../../store/pos-store';
+import { useLineActions } from './useLineActions';
+import { useHeldOrders } from './gaps/held-orders';
 import { getRestaurantMenu } from '../../lib/menu-api';
 import { newBill, useBill } from './useBill';
 import { usePayment } from './usePayment';
@@ -243,6 +245,15 @@ describe('a late table order', () => {
   });
 });
 
+describe('guests on a free table', () => {
+  it('starts at 1 when the server sends the text "0"', async () => {
+    h.table.mockResolvedValue({ message: { name: null, items: [], no_of_pax: '0' } });
+    act(() => usePOSStore.setState({ selectedOrderType: 'Dine In', activeOrders: [] }));
+    await act(() => store().loadTableOrder('T1'));
+    expect(store().noOfPax).toBe(1);
+  });
+});
+
 describe('merged bill total', () => {
   it('includes this bill when rounding is off', () => {
     usePOSStore.setState({ posProfile: { name: 'P', disable_rounded_total: 1 } as never });
@@ -278,5 +289,112 @@ describe('menu refresh and taps', () => {
     const { result } = renderHook(() => useItemTap(tapMenu));
     expect(result.current.add(item)).toBe(false);
     expect(h.error).toHaveBeenCalledWith('errors.menu_loading');
+  });
+});
+
+describe('re-check regressions', () => {
+  const tea = { item: 'TEA', item_name: 'Tea', item_image: null, rate: 10, course: 'Drinks' };
+
+  it('does not reduce a printed row on the server while a payment runs', () => {
+    const run = vi.fn();
+    const reduce = { reduceQty: { allowed: true, run }, reducingItemKey: null };
+    const row = line('TEA', { quantity: 2, invoiceItemName: 'row' });
+    usePOSStore.setState({ isPaying: true });
+    const { result } = renderHook(() => useLineActions({ reduce }));
+
+    act(() => result.current.dec(row));
+    expect(result.current.disabled).toBe(true);
+    expect(run).not.toHaveBeenCalled();
+    expect(h.error).toHaveBeenCalledWith('errors.payment_in_progress');
+  });
+
+  it('keeps the order of a take-away table saved as Dine In (captain screen)', async () => {
+    const answer = deferred();
+    h.table.mockReturnValue(answer.promise);
+    usePOSStore.setState({ selectedOrderType: 'Dine In' });
+    store().setSelectedTable('TA1', 'Hall');
+    store().setSelectedOrderType('Take Away');
+    await act(async () => answer.resolve({
+      message: { name: 'INV-T', order_type: 'Dine In', docstatus: 0, items: [{ name: 'r', item_code: 'SOUP', item_name: 'Soup', qty: 1, rate: 5 }] },
+    }));
+    expect(store().orderId).toBe('INV-T');
+    expect(store().activeOrders).toHaveLength(1);
+  });
+
+  it('drops the change of the last payment when another bill is opened', () => {
+    usePOSStore.setState({ lastPayment: { invoice: 'INV-0', change: 30 } });
+    store().loadSavedInvoice(saved());
+    expect(store().lastPayment).toBeNull();
+  });
+
+  it('puts the amount back on the chosen mode after the due passed through 0', async () => {
+    const { result, rerender } = renderHook(
+      (loyaltyAmount: number) => usePayment(target(), { loyaltyPoints: loyaltyAmount, loyaltyAmount }),
+      { initialProps: 0 },
+    );
+    await act(async () => {});
+    act(() => result.current.payWith('Card'));
+    rerender(20);
+    rerender(0);
+    expect(result.current.paymentInputs).toEqual({ Card: '20' });
+  });
+
+  it('pays a fully discounted bill with one zero row and no change', async () => {
+    const zero = { discount_amount: 20, net_total: 0, total_taxes: 0, grand_total: 0, rounded_total: 0 };
+    h.preview.mockResolvedValue(zero);
+    const { result } = renderHook(() => usePayment(target()));
+    await act(async () => {});
+    act(() => result.current.setDiscountValue('100'));
+    await act(async () => result.current.applyDiscount());
+
+    expect(result.current.change).toBe(0);
+    expect(result.current.canPay).toBe(true);
+    await act(() => result.current.pay());
+    expect(h.post.mock.calls[0][1].payments).toEqual([{ mode_of_payment: 'Cash', amount: 0 }]);
+  });
+
+  it('ignores a menu refresh that started before the order type changed', async () => {
+    const stale = deferred();
+    vi.mocked(getRestaurantMenu).mockResolvedValue([{ ...tea, rate: 20 }] as never);
+    usePOSStore.setState({ activeOrders: [line('CAKE')], menuItems: [{ id: 'CAKE', item: 'CAKE', name: 'CAKE', price: 10 } as MenuItem] });
+    const change = await store().switchOrderTypeKeepingCart('Delivery');
+    vi.mocked(getRestaurantMenu).mockReturnValue(stale.promise as never);
+    const refresh = store().fetchMenuItems({ background: true });
+    act(() => { change.confirm(); });
+    await act(async () => { stale.resolve([tea]); await refresh; });
+    expect(store().menuItems[0].price).toBe(20);
+  });
+
+  it('refuses to open a bill that answers after a payment has started', async () => {
+    const answer = deferred();
+    h.fetch.mockReturnValue(answer.promise);
+    const opening = renderHook(() => useBill()).result.current.openBill('INV-B');
+    usePOSStore.setState({ isPaying: true });
+    answer.resolve({ name: 'INV-B', docstatus: 0, items: [] });
+    await expect(opening).resolves.toBe('failed');
+    expect(store().savedInvoice).toBeNull();
+  });
+
+  it('keeps refreshing the menu after a failed type switch', async () => {
+    vi.mocked(getRestaurantMenu).mockRejectedValueOnce(new Error('offline'));
+    await store().switchOrderTypeKeepingCart('Delivery');
+    expect(store().menuError).toBeNull();
+  });
+
+  it('keeps a held order whose table load was overtaken', async () => {
+    const answer = deferred();
+    h.table.mockReturnValue(answer.promise);
+    vi.mocked(getRestaurantMenu).mockResolvedValue([tea] as never);
+    usePOSStore.setState({ selectedOrderType: 'Dine In', selectedTable: 'T1', selectedRoom: 'Hall', activeOrders: [line('TEA')] });
+    const { result } = renderHook(() => useHeldOrders());
+    act(() => { result.current.hold(); });
+    const id = result.current.orders[0].id;
+
+    let retrieving!: ReturnType<typeof result.current.retrieve>;
+    await act(async () => { retrieving = result.current.retrieve(id); });
+    act(() => { newBill({ discard: true }); });
+    await act(async () => { answer.resolve({ message: null }); });
+    expect((await retrieving).status).toBe('failed');
+    expect(result.current.orders).toHaveLength(1);
   });
 });

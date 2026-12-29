@@ -81,9 +81,10 @@ export function RegisterActions({ className, showChange = true, ...options }: Re
                   saved,
                   saved.table ? formatMergedTableLabel(saved.table, saved.mergedTables) : null,
                 )}
-                onPaid={() => {
+                onPaid={({ invoice }) => {
                   closePay();
-                  newBill({ discard: true });
+                  // Another bill may have been opened while this one was being paid.
+                  if (usePOSStore.getState().savedInvoice?.name === invoice) newBill({ discard: true });
                 }}
               />
             </div>

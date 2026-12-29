@@ -375,7 +375,8 @@
     "assigned_to": "Asignada a {{owner}}",
     "table_occupied": "Esta mesa está ocupada",
     "attention_badge_label": "Necesita atención",
-    "attention_badge_tooltip": "Ocupada durante {{minutes}} minutos o más — necesita atención"
+    "attention_badge_tooltip": "Ocupada durante {{minutes}} minutos o más — necesita atención",
+    "several_open_bills": "Esta mesa tiene varias cuentas abiertas. Imprime una desde Pedidos."
   },
   "reservations": {
     "page_title": "Reservas",
@@ -692,7 +693,8 @@
     "before_tax": "antes de impuestos",
     "print_waiting": "Impresa, esperando {{time}}",
     "bill_already_paid": "Esta cuenta ya está pagada",
-    "open_bill_failed": "No se pudo abrir la cuenta"
+    "open_bill_failed": "No se pudo abrir la cuenta",
+    "back_to_order": "Volver al pedido"
   },
   "pos_mode": {
     "title": "Modo del punto de venta",

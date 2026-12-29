@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
 import { Button, cn } from '@ury/ui';
 import { t } from '../../../i18n';
@@ -20,6 +20,10 @@ export default function TilesMode() {
   const [payingName, setPayingName] = useState<string | null>(null);
   // Follows the saved bill, and closes by itself when another bill is loaded.
   const paying = payingName !== null && saved?.name === payingName ? saved : null;
+  // Once another bill is loaded the request is dropped, so coming back does not reopen it.
+  useEffect(() => {
+    if (payingName && saved?.name !== payingName) setPayingName(null);
+  }, [saved?.name, payingName]);
 
   return (
     <div data-testid="mode-tiles" className="flex min-h-0 w-full flex-1">
@@ -49,9 +53,10 @@ export default function TilesMode() {
                   paying,
                   paying.table ? formatMergedTableLabel(paying.table, paying.mergedTables) : null,
                 )}
-                onPaid={() => {
+                onPaid={({ invoice }) => {
                   setPayingName(null);
-                  newBill({ discard: true });
+                  // Another bill may have been opened while the payment ran.
+                  if (usePOSStore.getState().savedInvoice?.name === invoice) newBill({ discard: true });
                 }}
               />
             </div>
@@ -63,6 +68,7 @@ export default function TilesMode() {
         detailsOpen={detailsOpen}
         onDetailsOpenChange={setDetailsOpen}
         onPay={(target) => setPayingName(target.invoice)}
+        onBackToOrder={paying ? () => setPayingName(null) : undefined}
       />
     </div>
   );

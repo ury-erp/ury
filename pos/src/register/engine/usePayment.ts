@@ -153,20 +153,20 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
   const fillKey = JSON.stringify([amountDue, modeIds]);
   if (fillKey !== filledFor) {
     setFilledFor(fillKey);
-    if (amountDue || loyaltyAmount) {
-      setPaymentInputs(prev => {
-        const entered = Object.keys(prev).filter(id => prev[id] !== '');
-        const amount = amountDue ? String(amountDue) : '';
-        if (wholeMode && entered.length === 1 && entered[0] === wholeMode) return { [wholeMode]: amount };
-        // The default mode is filled only while nothing is entered on another one.
-        return modeIds.includes(DEFAULT_PAYMENT_MODE) && entered.every(id => id === DEFAULT_PAYMENT_MODE)
-          ? { ...prev, [DEFAULT_PAYMENT_MODE]: amount }
-          : prev;
-      });
-    }
+    setPaymentInputs(prev => {
+      const entered = Object.keys(prev).filter(id => prev[id] !== '');
+      const amount = amountDue ? String(amountDue) : '';
+      // Also when nothing is entered: the due may have passed through 0.
+      if (wholeMode && entered.every(id => id === wholeMode)) return { [wholeMode]: amount };
+      // The default mode is filled only while nothing is entered on another one.
+      return modeIds.includes(DEFAULT_PAYMENT_MODE) && entered.every(id => id === DEFAULT_PAYMENT_MODE)
+        ? { ...prev, [DEFAULT_PAYMENT_MODE]: amount }
+        : prev;
+    });
   }
 
-  const payments = modeIds
+  // Nothing is collected on a bill with nothing due, whatever a field still holds.
+  const payments = (amountDue > 0 ? modeIds : [])
     .map(id => ({ mode_of_payment: id, amount: parseFloat(paymentInputs[id] || '') }))
     .filter(payment => payment.amount > 0);
   const paymentsTotal = payments.reduce((sum, payment) => sum + payment.amount, 0);
@@ -306,7 +306,9 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
     later: t('register_extras.pay_later'),
   }[blocked];
 
-  const hasTender = payments.length > 0 || (loyaltyPoints > 0 && amountDue === 0);
+  // The server refuses a POS Invoice without a payment row, so nothing due sends a zero one.
+  const zeroMode = wholeMode ?? (modeIds.includes(DEFAULT_PAYMENT_MODE) ? DEFAULT_PAYMENT_MODE : modeIds[0]);
+  const hasTender = payments.length > 0 || (amountDue === 0 && Boolean(zeroMode));
   const canPay = !blocked && !isProcessing && !totalPending && !shortBlocked && hasTender;
 
   const buildInvoicePayload = (submit: 0 | 1) => ({
@@ -316,7 +318,7 @@ export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) 
     customer: target.customer,
     invoice: target.invoice,
     owner: options.owner ?? posProfile?.cashier ?? '',
-    payments,
+    payments: amountDue > 0 ? payments : [{ mode_of_payment: zeroMode, amount: 0 }],
     pos_profile: options.posProfile ?? posProfile?.name ?? '',
     table: target.table,
     submit_invoice: submit,

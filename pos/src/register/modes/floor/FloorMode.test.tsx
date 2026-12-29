@@ -286,3 +286,28 @@ describe('FloorMode', () => {
     expect(within(card).getByText('Waiting Table Long Name').className).not.toContain('truncate');
   });
 });
+
+describe('FloorMode payment and lookup', () => {
+  it('has one pay button while the pay panel is open', async () => {
+    await addTeaToT1();
+    click('payment.print_and_pay');
+    const panel = await screen.findByRole('dialog');
+    expect(screen.getAllByRole('button', { name: 'payment.print_and_pay' })).toEqual([within(panel).getByTestId('pay-button')]);
+    expect(screen.getByRole('button', { name: 'register.back_to_order' })).toBeInTheDocument();
+  });
+
+  it('keeps lines changed while another table is looked up', async () => {
+    await addTeaToT1();
+    click('register_extras.send');
+    await waitFor(() => expect(usePOSStore.getState().savedInvoice?.name).toBe('INV-1'));
+    await waitFor(() => expect(usePOSStore.getState().isSending).toBe(false));
+    click('floor.back_to_tables');
+    let answer = (_bills: unknown[]) => {};
+    h.tableBills.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    fireEvent.click(screen.getByTestId('table-T2'));
+    click('bill_lines.increase');
+    await act(async () => answer([]));
+    expect(usePOSStore.getState().selectedTable).toBe('T1');
+    expect(lines()[0].quantity).toBe(2);
+  });
+});

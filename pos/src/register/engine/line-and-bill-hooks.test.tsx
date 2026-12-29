@@ -8,7 +8,7 @@ import { usePOSStore, type OrderItem } from '../../store/pos-store';
 import { BillHeader, type BillHeaderHandle } from './components/BillHeader';
 import { RelatedBills } from './components/RelatedBills';
 import { useLineActions } from './useLineActions';
-import { openTableBills, useOpenBills } from './useOpenBills';
+import { billTotal, openTableBills, useOpenBills } from './useOpenBills';
 
 vi.mock('../../i18n', () => ({ t: (key: string) => key }));
 vi.mock('@ury/ui', async () => ({
@@ -161,5 +161,13 @@ describe('BillHeader controller', () => {
     expect(screen.getByLabelText('customer')).toHaveFocus();
     act(() => ref.current!.openTable());
     expect(screen.getByTestId('tables')).toBeInTheDocument();
+  });
+});
+
+describe('billTotal', () => {
+  it('adds the merged partner for a list row', () => {
+    const row = { grand_total: 20.5, rounded_total: 0, custom_merged_total: 10 };
+    expect(billTotal(row)).toBe(20.5);
+    expect(billTotal({ ...row, custom_merged_pos_invoice: 'INV-2' })).toBe(30.5);
   });
 });

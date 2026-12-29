@@ -749,11 +749,13 @@ export const usePOSStore = create<POSStore>((set, get) => ({
         ? { id: doc.customer, name: doc.customer_name, phone: doc.mobile_number }
         : null,
       selectedAggregator: aggregator ? { customer: aggregator } : null,
-      noOfPax: doc.no_of_pax || 1,
+      noOfPax: Number(doc.no_of_pax) || 1, // the field is text, so "0" is truthy
       orderComment: doc.custom_comments || '',
     };
 
     set({
+      // The change of another bill must not stand beside this one.
+      ...(prev.lastPayment && prev.lastPayment.invoice !== doc.name ? { lastPayment: null } : {}),
       ...cart,
       customerSource: 'order',
       originalOrderType: orderType,
@@ -832,7 +834,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     if (type !== 'Aggregators' || aggregator) {
       const profile = start.posProfile;
       if (!profile?.branch) return refused('menu_failed');
-      set({ menuLoading: true, error: null, menuError: null });
+      set({ menuLoading: true, error: null });
       try {
         menu = aggregator
           ? (await getAggregatorMenu(aggregator)).map(toAggregatorMenuItem)
@@ -840,7 +842,8 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       } catch (error) {
         console.error('Error loading menu items:', error);
         if (request !== menuRequest) return refused('superseded');
-        set({ error: 'Failed to load menu items', menuError: 'Failed to load menu items', menuLoading: false });
+        // Not `menuError`: the menu on screen is still good and must keep refreshing.
+        set({ error: 'Failed to load menu items', menuLoading: false });
         return refused('menu_failed');
       }
       if (request !== menuRequest) return refused('superseded');
@@ -863,8 +866,11 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       // A line added since the question was asked must not be dropped unseen.
       if (removed.some(line => !shown.some(s => s.uniqueId === line.uniqueId))) return false;
       typeChange++;
+      // A menu refresh started before this must not put the old type's prices back.
+      menuRequest++;
 
       set({
+        menuError: null,
         activeOrders: kept,
         menuItems: menu ?? [],
         selectedAggregator: aggregator ? { customer: aggregator } : null,
@@ -1152,11 +1158,13 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       const response = await getTableOrder(table);
       if (request !== tableRequest) return;
       const order = response.message;
-      // The type changed meanwhile: only an order of the new type may fill a still empty cart.
-      // (The captain screen sets the table's type right after selecting it.)
+      // The type changed meanwhile: the answer is dropped if the cart has lines by now, or if
+      // neither the table nor the order's type is the one on screen. (The captain screen sets
+      // the table's type right after selecting it, and the saved order may carry another type.)
       if (
         typeChange !== typeAtStart
-        && !(order?.order_type === get().selectedOrderType && get().activeOrders.length === 0)
+        && (get().activeOrders.length > 0
+          || (get().selectedTable !== table && order?.order_type !== get().selectedOrderType))
       ) return;
       // Lines carried over from another order type that still needed this table.
       const carried = get().carryCartToTable ? get().activeOrders : [];
@@ -1205,13 +1213,16 @@ export const usePOSStore = create<POSStore>((set, get) => ({
                 }),
           isUpdatingOrder: false,
           orderId: order?.name || null,
-          noOfPax: keep ? state.noOfPax : order?.no_of_pax || 1,
+          noOfPax: keep ? state.noOfPax : Number(order?.no_of_pax) || 1,
           lastModifiedTime: order?.modified || null,
           orderComment: keep ? state.orderComment : order?.custom_comments || '',
         });
       }
     } catch (error) {
-      if (request !== tableRequest || typeChange !== typeAtStart) return;
+      if (
+        request !== tableRequest
+        || (typeChange !== typeAtStart && (get().selectedTable !== table || get().activeOrders.length > 0))
+      ) return;
       const carrying = get().carryCartToTable;
       set({
         error: 'Failed to load table order',

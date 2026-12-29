@@ -76,6 +76,7 @@ const mockPosStore: {
   setSelectedCustomer: ReturnType<typeof vi.fn>;
   loadOrderItems: ReturnType<typeof vi.fn>;
   loadSavedInvoice: ReturnType<typeof vi.fn>;
+  cancelTableLoad: ReturnType<typeof vi.fn>;
 } = {
   posProfile: { name: "POS-001" },
   resetOrderState: vi.fn(),
@@ -85,6 +86,7 @@ const mockPosStore: {
   setSelectedCustomer: vi.fn(),
   loadOrderItems: vi.fn(),
   loadSavedInvoice: vi.fn(),
+  cancelTableLoad: vi.fn(),
 };
 
 vi.mock("../store/pos-store", () => ({
@@ -398,6 +400,24 @@ describe("Orders Page", () => {
         });
         expect(fetchInvoiceByName).toHaveBeenCalledWith("ACC-PSINV-0002");
         expect(mockPosStore.loadSavedInvoice).toHaveBeenCalledWith(doc);
+      } finally {
+        mockRootStoreState.selectedOrder = null;
+      }
+    });
+  });
+
+  describe("Edit order during a table load", () => {
+    it("cancels the table load before loading the bill", async () => {
+      mockRootStoreState.selectedOrder = { name: "B", status: "Unbilled", invoice_printed: 0 } as any;
+      vi.mocked(fetchInvoiceByName).mockResolvedValueOnce({ name: "B", items: [] } as any);
+      mockPosStore.cancelTableLoad.mockClear();
+      mockPosStore.loadSavedInvoice.mockClear();
+      try {
+        render(<Orders />);
+        fireEvent.click(screen.getByRole("button", { name: "orders.edit_order" }));
+        await waitFor(() => expect(mockPosStore.loadSavedInvoice).toHaveBeenCalled());
+        expect(mockPosStore.cancelTableLoad.mock.invocationCallOrder[0])
+          .toBeLessThan(mockPosStore.loadSavedInvoice.mock.invocationCallOrder[0]);
       } finally {
         mockRootStoreState.selectedOrder = null;
       }

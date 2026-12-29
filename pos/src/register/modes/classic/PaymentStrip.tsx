@@ -46,9 +46,9 @@ function LivePayment({ target, intent, onStart, onPaid }: Pick<PaymentStripProps
   const [loyalty, setLoyalty] = useState({ points: 0, amount: 0 });
   const payment = usePayment(target, {
     ...(loyalty.points ? { loyaltyPoints: loyalty.points, loyaltyAmount: loyalty.amount } : {}),
-    onPaid: ({ change }) => {
-      // The paid bill leaves the till; the next one starts empty.
-      newBill({ discard: true });
+    onPaid: ({ invoice, change }) => {
+      // The paid bill leaves the till; a bill opened while it was paid stays.
+      if (usePOSStore.getState().savedInvoice?.name === invoice) newBill({ discard: true });
       onPaid(change);
     },
   });

@@ -312,3 +312,42 @@ describe('Tiles mode', () => {
     expect(screen.getByRole('button', { name: 'related-bill' })).toBeDisabled();
   });
 });
+
+describe('Tiles pay panel', () => {
+  const openPay = async () => {
+    usePOSStore.setState({ posProfile: profile({ enable_payment_without_printing: 1 }) });
+    await renderMode();
+    addTea();
+    fireEvent.click(screen.getByRole('button', { name: 'payment.pay' }));
+    return screen.findByRole('region', { name: 'payment.title' });
+  };
+  const load = (name: string) => act(() => usePOSStore.getState().loadSavedInvoice(invoice({ name })));
+
+  it('has one pay button, and the bill leads back to the order', async () => {
+    await openPay();
+    expect(screen.getAllByRole('button', { name: 'payment.pay' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'register.back_to_order' }));
+    expect(screen.queryByRole('region', { name: 'payment.title' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'payment.pay' })).toBeInTheDocument();
+  });
+
+  it('does not reopen by itself after another bill was opened', async () => {
+    await openPay();
+    load('INV-2');
+    load('INV-1');
+    expect(screen.queryByRole('region', { name: 'payment.title' })).toBeNull();
+  });
+
+  it('keeps a bill opened while the payment ran', async () => {
+    let finish = (_value: unknown) => {};
+    h.post.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const panel = await openPay();
+    fireEvent.click(within(panel).getByRole('button', { name: 'Cash' }));
+    fireEvent.click(within(panel).getByTestId('pay-button'));
+    await waitFor(() => expect(h.post).toHaveBeenCalled());
+    load('INV-2');
+    await act(async () => finish({ message: {} }));
+    await waitFor(() => expect(usePOSStore.getState().isPaying).toBe(false));
+    expect(usePOSStore.getState().savedInvoice?.name).toBe('INV-2');
+  });
+});

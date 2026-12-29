@@ -3,7 +3,8 @@ import { formatCurrency } from '@ury/core';
 import { Button, Input, cn } from '@ury/ui';
 import { orderTypeLabel } from '../../../data/order-types';
 import { t } from '../../../i18n';
-import type { useOpenBills } from '../../engine/useOpenBills';
+import { usePOSStore } from '../../../store/pos-store';
+import { billTotal, type useOpenBills } from '../../engine/useOpenBills';
 
 export interface OpenBillsProps {
   bills: ReturnType<typeof useOpenBills>;
@@ -14,6 +15,7 @@ export interface OpenBillsProps {
 
 /** Outstanding bills, oldest first; one tap recalls one. */
 export function OpenBills({ bills, current, disabled, onOpen }: OpenBillsProps) {
+  const noRounding = usePOSStore(s => Boolean(s.posProfile?.disable_rounded_total));
   return (
     <div className="flex shrink-0 items-center gap-2 border-b border-border bg-white px-2 py-1">
       <Input
@@ -52,7 +54,7 @@ export function OpenBills({ bills, current, disabled, onOpen }: OpenBillsProps) 
           >
             <span className="text-sm font-semibold">{order.restaurant_table || orderTypeLabel(order.order_type)}</span>
             <span className="text-xs tabular-nums text-gray-600">
-              {formatCurrency(order.rounded_total || order.grand_total)}
+              {formatCurrency(billTotal(order, noRounding))}
             </span>
           </Button>
         ))}

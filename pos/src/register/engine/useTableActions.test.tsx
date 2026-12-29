@@ -25,6 +25,8 @@ const store = vi.hoisted(() => ({
 }));
 
 vi.mock('../../lib/order-api', () => api);
+const openBills = vi.hoisted(() => ({ openTableBills: vi.fn() }));
+vi.mock('./useOpenBills', () => openBills);
 vi.mock('../../lib/table-api', () => tableApi);
 vi.mock('../../lib/print', () => ({ openPrintWindow: vi.fn(), printOrder: vi.fn() }));
 vi.mock('../../store/pos-store', () => ({
@@ -42,6 +44,7 @@ vi.mock('@ury/core', () => ({
 vi.mock('@ury/ui', () => ({ showToast: toast }));
 vi.mock('../../i18n', () => ({ t: (key: string) => key }));
 
+import { printOrder } from '../../lib/print';
 import { useTableActions, useTableTransfers } from './useTableActions';
 
 const reserved = { reserved_at: '2026-12-30 12:00:00', status: 'Confirmed', is_lock_window_active: true };
@@ -71,6 +74,14 @@ describe('useTableActions', () => {
     await act(async () => { opened = await result.current.openTable('T1'); });
     expect(opened).toBe(true);
     expect(store.state.setSelectedTable).toHaveBeenCalledWith('T1', 'Hall');
+  });
+
+  it('prints the already printed bill of a table', async () => {
+    openBills.openTableBills.mockResolvedValue([{ name: 'INV-P' }]);
+    const result = actions();
+    await act(async () => { await result.current.print({ name: 'T1', restaurant_room: 'Hall' } as never); });
+    expect(printOrder).toHaveBeenCalledWith(expect.objectContaining({ orderId: 'INV-P' }));
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it('takes the new table from the invoice after transferring the bill in the cart', async () => {

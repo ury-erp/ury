@@ -1,11 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { getOpenBillsForTable, getPOSInvoices, searchPosInvoice } from '../../lib/invoice-api';
+import {
+  getCombinedOrderTotals,
+  getOpenBillsForTable,
+  getPOSInvoices,
+  isMergedBill,
+  searchPosInvoice,
+} from '../../lib/invoice-api';
 import type { POSInvoice } from '../../store/slices/orders-slice';
 
 const SEARCH_DELAY_MS = 300;
 
 /** Open bills of a table, printed ones included. */
 export const openTableBills = (table: string) => getOpenBillsForTable(table);
+
+/** What a bill list shows: a merged bill carries the combined total of both. */
+export function billTotal(
+  bill: {
+    grand_total?: number;
+    rounded_total?: number;
+    custom_merged_pos_invoice?: string | null;
+    custom_merged_total?: number;
+  },
+  noRounding = false,
+): number {
+  const rounded = noRounding ? 0 : bill.rounded_total || 0;
+  if (!isMergedBill(bill)) return rounded || bill.grand_total || 0;
+  return getCombinedOrderTotals({
+    rounded_total: rounded,
+    grand_total: bill.grand_total,
+    custom_merged_total: bill.custom_merged_total,
+  }).roundedTotal;
+}
 
 export interface OpenBillsOptions {
   pageSize?: number;

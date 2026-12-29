@@ -419,7 +419,8 @@
     "zoom_out": "تصغير",
     "reset_zoom": "إعادة ضبط التكبير والتحريك",
     "attention_badge_label": "يحتاج إلى انتباه",
-    "attention_badge_tooltip": "مشغول منذ {{minutes}} دقيقة أو أكثر — يحتاج إلى انتباه"
+    "attention_badge_tooltip": "مشغول منذ {{minutes}} دقيقة أو أكثر — يحتاج إلى انتباه",
+    "several_open_bills": "توجد عدة فواتير مفتوحة لهذه الطاولة. اطبع إحداها من شاشة الطلبات."
   },
   "reservations": {
     "page_title": "الحجوزات",
@@ -884,7 +885,8 @@
     "before_tax": "قبل الضريبة",
     "print_waiting": "تمت الطباعة، في الانتظار {{time}}",
     "bill_already_paid": "هذه الفاتورة مدفوعة بالفعل",
-    "open_bill_failed": "تعذر فتح الفاتورة"
+    "open_bill_failed": "تعذر فتح الفاتورة",
+    "back_to_order": "العودة إلى الطلب"
   },
   "pos_mode": {
     "title": "وضع نقطة البيع",

@@ -95,22 +95,22 @@ export default function FloorMode() {
 
   const openTable = async (table: Table) => {
     const request = ++lookup.current;
+    const before = usePOSStore.getState().activeOrders;
     // A printed bill is not returned as the table's order, so look the bills up first.
-    if (table.occupied === 1) {
-      const before = usePOSStore.getState().activeOrders;
-      const bills = await openTableBills(table.name).catch(failure => {
-        console.error('Failed to fetch the table bills:', failure);
-        return [] as POSInvoice[];
-      });
-      if (request !== lookup.current) return;
-      if (bills.length > 1 || Number(bills[0]?.invoice_printed) === 1) {
-        const state = usePOSStore.getState();
-        // Lines added during the lookup must not be lost.
-        if (state.isPaying || (state.activeOrders !== before && isCartDirty(state))) return;
-        if (bills.length > 1) setChoices({ table: table.name, bills });
-        else await showBill(bills[0].name);
-        return;
-      }
+    const bills = table.occupied === 1
+      ? await openTableBills(table.name).catch(failure => {
+          console.error('Failed to fetch the table bills:', failure);
+          return [] as POSInvoice[];
+        })
+      : [];
+    if (request !== lookup.current) return;
+    const state = usePOSStore.getState();
+    // Lines added or a payment started during the lookup must not be lost.
+    if (state.isPaying || (state.activeOrders !== before && isCartDirty(state))) return;
+    if (bills.length > 1 || Number(bills[0]?.invoice_printed) === 1) {
+      if (bills.length > 1) setChoices({ table: table.name, bills });
+      else await showBill(bills[0].name);
+      return;
     }
     if (!(await actions.openTable(table.name))) return;
     setCounter(false);

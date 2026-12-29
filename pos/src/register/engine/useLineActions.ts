@@ -18,10 +18,21 @@ export interface LineActionsOptions {
 export function useLineActions({ headroom, reduce, disabled: off = false }: LineActionsOptions = {}) {
   const locked = usePOSStore(isCartLocked);
   const loading = usePOSStore(s => s.orderLoading);
+  const paying = usePOSStore(s => s.isPaying);
   const { send, isSending } = useSendOrder();
 
   const setQty = (line: OrderItem, quantity: number) => {
     const state = usePOSStore.getState();
+    // Checked before the server reduce, which the store's cart guard does not cover.
+    const busy = state.isPaying
+      ? 'errors.payment_in_progress'
+      : state.isSending
+        ? 'errors.send_in_progress'
+        : state.orderLoading ? 'errors.order_loading' : null;
+    if (busy) {
+      showToast.error(t(busy));
+      return;
+    }
     const next = Math.max(0, round3(quantity));
     if (next < line.quantity && reduce?.reduceQty.allowed && line.invoiceItemName) {
       // The server takes printed rows down one step at a time.
@@ -48,7 +59,7 @@ export function useLineActions({ headroom, reduce, disabled: off = false }: Line
 
   return {
     locked,
-    disabled: off || locked || loading || isSending,
+    disabled: off || locked || loading || isSending || paying,
     setQty,
     inc: (line: OrderItem) => setQty(line, line.quantity + 1),
     dec: (line: OrderItem) => setQty(line, line.quantity - 1),

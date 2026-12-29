@@ -4,7 +4,7 @@ import { Button, Dialog, DialogContent, DialogHeader, DialogTitle, Input, Spinne
 import { orderTypeLabel } from '../../../data/order-types';
 import { t } from '../../../i18n';
 import { usePOSStore } from '../../../store/pos-store';
-import { useOpenBills } from '../../engine/useOpenBills';
+import { billTotal, useOpenBills } from '../../engine/useOpenBills';
 
 export interface OpenBillDialogProps {
   onPick: (name: string) => void;
@@ -76,7 +76,7 @@ export function OpenBillDialog({ onPick, onClose }: OpenBillDialogProps) {
                     {[entry.restaurant_table || orderTypeLabel(entry.order_type), entry.customer].filter(Boolean).join(' · ')}
                   </span>
                   <span className="font-semibold tabular-nums">
-                    {formatCurrency(noRounding ? entry.grand_total : entry.rounded_total || entry.grand_total)}
+                    {formatCurrency(billTotal(entry, noRounding))}
                   </span>
                 </button>
               </li>

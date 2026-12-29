@@ -147,6 +147,13 @@ export function useBillActions(bill: BillTarget | null | undefined, options: Bil
     onChanged: () => options.onTransferred?.(),
   });
 
+  const idle: [boolean, string] = [!posStore.isPaying, 'errors.payment_in_progress'];
+  // Asked again when an action runs: its dialog may have been opened before the payment.
+  const refusePaying = (): boolean => {
+    const paying = usePOSStore.getState().isPaying;
+    if (paying) showToast.error(t('errors.payment_in_progress'));
+    return Boolean(paying);
+  };
   const exists: [boolean, string] = [Boolean(bill), 'bill_actions.no_bill'];
   const sent: [boolean, string] = [!options.unsent, 'errors.unsent_changes'];
   const editable: [boolean, string] = [Boolean(bill && isOrderEditable(bill.status)), 'errors.bill_not_draft'];
@@ -157,7 +164,7 @@ export function useBillActions(bill: BillTarget | null | undefined, options: Bil
   const unprinted: [boolean, string] = [printed !== '1', 'tables.order_already_billed'];
 
   const printBill = async () => {
-    if (!bill || !posProfile) return;
+    if (!bill || !posProfile || refusePaying()) return;
     // Before any await, or the browser blocks it.
     const printWindow = openPrintWindow(posProfile);
     setPrinting(true);
@@ -193,6 +200,8 @@ export function useBillActions(bill: BillTarget | null | undefined, options: Bil
   // Errors are left to BillSplitDialog, which shows them.
   const confirmSplit = async (payload: { itemsToMove: Array<{ name: string; qty: number }>; customer?: string }) => {
     if (!bill) return;
+    // Thrown, so the split dialog shows it and stays open.
+    if (usePOSStore.getState().isPaying) throw new Error(t('errors.payment_in_progress'));
     const result = await splitBill(bill.name, payload.itemsToMove, payload.customer);
     showToast.success(t('bill_split.split_success', { invoice: result.new_invoice }));
     // The customer's copy no longer matches the bill.
@@ -208,7 +217,7 @@ export function useBillActions(bill: BillTarget | null | undefined, options: Bil
   };
 
   const confirmCancel = async () => {
-    if (!bill) return;
+    if (!bill || refusePaying()) return;
     if (!cancelReason.trim()) {
       showToast.error(t('errors.enter_cancel_reason'));
       return;
@@ -231,7 +240,7 @@ export function useBillActions(bill: BillTarget | null | undefined, options: Bil
   // Reduces a saved/printed order's line by 1 (or removes it at qty 1); the server
   // raises the cancel-KOT and only allows it for the profile's listed order types.
   const reduce = async (item: Pick<BillItem, 'name' | 'item_name' | 'qty'>) => {
-    if (!bill) return;
+    if (!bill || refusePaying()) return;
     setReducingItemKey(item.name);
     try {
       // `item.name` is the POS Invoice Item row name, never a locally derived key.
@@ -268,19 +277,19 @@ export function useBillActions(bill: BillTarget | null | undefined, options: Bil
     items,
 
     print: {
-      ...state(exists, sent, [Boolean(posProfile), 'errors.pos_profile_not_found']),
+      ...state(idle, exists, sent, [Boolean(posProfile), 'errors.pos_profile_not_found']),
       run: printBill,
     } as BillAction,
     isPrinting,
 
     reprintKot: {
-      ...state(exists, [Boolean(posProfile?.enable_kot_reprint), 'bill_actions.no_reprint_printer']),
+      ...state(idle, exists, [Boolean(posProfile?.enable_kot_reprint), 'bill_actions.no_reprint_printer']),
       run: reprint,
     } as BillAction,
 
     split: {
       ...state(
-        exists, sent, editable,
+        idle, exists, sent, editable,
         [splittable, 'bill_actions.nothing_to_split'],
         // The doc status of an open bill is always Draft, so the printed flag decides eligibility.
         [printed === '0' || printed === '1', 'bill_actions.nothing_to_split'],
@@ -290,7 +299,7 @@ export function useBillActions(bill: BillTarget | null | undefined, options: Bil
 
     merge: {
       ...state(
-        exists, sent, editable,
+        idle, exists, sent, editable,
         [items.length > 0, 'bill_actions.no_items'],
         [!merged && !options.isSecondaryMerged, 'bill_actions.already_merged'],
       ),
@@ -298,13 +307,13 @@ export function useBillActions(bill: BillTarget | null | undefined, options: Bil
     } as BillAction,
 
     cancel: {
-      ...state(exists, editable, [hasCancelPermission, 'bill_actions.no_cancel_permission']),
+      ...state(idle, exists, editable, [hasCancelPermission, 'bill_actions.no_cancel_permission']),
       run: () => setCancelOpen(true),
     } as BillAction,
 
     reduceQty: {
       ...state(
-        exists, sent, editable, unmerged,
+        idle, exists, sent, editable, unmerged,
         [printed === '1', 'bill_actions.reduce_after_print'],
       ),
       run: reduce,
@@ -313,7 +322,7 @@ export function useBillActions(bill: BillTarget | null | undefined, options: Bil
 
     transferTable: {
       ...state(
-        exists, sent, editable,
+        idle, exists, sent, editable,
         [canTableTransfer(user, posProfile), 'bill_actions.no_transfer_role'],
         hasTable,
         [!bill?.custom_merged_tables, 'tables.transfer_not_for_merged'],
@@ -324,7 +333,7 @@ export function useBillActions(bill: BillTarget | null | undefined, options: Bil
 
     transferCaptain: {
       ...state(
-        exists, sent, editable,
+        idle, exists, sent, editable,
         [canCaptainTransfer(user, posProfile), 'bill_actions.no_captain_role'],
         hasTable,
         unprinted,

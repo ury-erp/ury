@@ -28,6 +28,7 @@ import type { ReservationFormData } from '../../components/TableReservationDialo
 import { isCartDirty, usePOSStore } from '../../store/pos-store';
 import { useRootStore } from '../../store/root-store';
 import { markBillPrinted } from './useBill';
+import { openTableBills } from './useOpenBills';
 
 /**
  * Brings the cart up to date after a server action on the bill it holds.
@@ -552,21 +553,24 @@ export function useTableActions({
     setPrintingTable(table.name);
     try {
       const orderResponse = await getTableOrder(table.name);
-      const invoiceId = orderResponse.message?.name;
+      let bill: { name?: string; custom_merged_pos_invoice?: string | null } = orderResponse.message ?? {};
 
-      if (!invoiceId) {
-        printWindow?.close();
-        showToast.error(t('tables.no_active_order'));
-        return;
+      // A printed bill is not returned as the table's order.
+      if (!bill.name) {
+        const bills = await openTableBills(table.name);
+        if (bills.length !== 1) {
+          printWindow?.close();
+          showToast.error(t(bills.length ? 'tables.several_open_bills' : 'tables.no_active_order'));
+          return;
+        }
+        bill = bills[0];
       }
+      const invoiceId = bill.name!;
 
       await printOrder({
         orderId: invoiceId,
         posProfile,
-        printFormat: resolvePrintFormat(
-          orderResponse.message ?? {},
-          posProfile.print_format
-        ),
+        printFormat: resolvePrintFormat(bill, posProfile.print_format),
         printWindow,
       });
       markBillPrinted(invoiceId);

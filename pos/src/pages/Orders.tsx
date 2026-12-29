@@ -228,6 +228,8 @@ export default function Orders() {
     setEditLoading(true);
     try {
       const order = await fetchInvoiceByName(selectedOrder.name);
+      // A table still loading must not replace the bill opened here.
+      posStore.cancelTableLoad?.();
       posStore.loadSavedInvoice(order);
       // Redirect to POS page
       navigate('/register');

@@ -83,6 +83,10 @@ export default function KeyboardMode() {
   const register = useRegisterActions(actionOptions);
 
   const paying = payName !== null && saved?.name === payName ? saved : null;
+  // Once another bill is loaded the request is dropped, so coming back does not reopen it.
+  useEffect(() => {
+    if (payName && saved?.name !== payName) setPayName(null);
+  }, [saved?.name, payName]);
   const lines = activeOrders.filter(line => line.quantity > 0);
   const current = lines.find(line => line.uniqueId === selected) ?? lines[lines.length - 1] ?? null;
 
@@ -281,7 +285,8 @@ export default function KeyboardMode() {
     }
     switch (action) {
       case 'hold': return hold();
-      case 'new': return register.newOrder();
+      // Its question is asked beside the bill, which the open pay panel hides.
+      case 'new': closePay(); return register.newOrder();
       case 'type': return headerRef.current?.focusType();
       case 'table': return headerRef.current?.openTable();
       case 'customer': return headerRef.current?.focusCustomer();
@@ -435,9 +440,10 @@ export default function KeyboardMode() {
                   paying,
                   paying.table ? formatMergedTableLabel(paying.table, paying.mergedTables) : null,
                 )}
-                onPaid={() => {
+                onPaid={({ invoice }) => {
                   setPayName(null);
-                  newBill({ discard: true });
+                  // Another bill may have been opened while the payment ran.
+                  if (usePOSStore.getState().savedInvoice?.name === invoice) newBill({ discard: true });
                 }}
               />
             </div>
@@ -564,7 +570,15 @@ export default function KeyboardMode() {
             <div ref={moreRef}>
               <MoreActions actions={actions} className="w-full" />
             </div>
-            <RegisterActions {...actionOptions} showChange={false} className="[&>div]:flex-wrap" />
+            {/* Hidden, not unmounted: it owns its dialogs. The pay panel has the only pay button. */}
+            <div hidden={Boolean(paying)}>
+              <RegisterActions {...actionOptions} showChange={false} className="[&>div]:flex-wrap" />
+            </div>
+            {paying && (
+              <Button variant="outline" className="h-11 w-full" disabled={processing} onClick={closePay}>
+                {t('register.back_to_order')}
+              </Button>
+            )}
           </div>
         </aside>
       </div>
