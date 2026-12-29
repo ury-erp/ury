@@ -2961,6 +2961,15 @@ def cancel_order(invoice_id, reason):
             frappe.PermissionError,
         )
 
+    # cancel_kot() cancels the submitted KOTs after it has inserted the CNCL-
+    # KOT, so a user without cancel rights on URY KOT would fail half way.
+    # Check up front, before anything is created.
+    if not frappe.has_permission("URY KOT", "cancel"):
+        frappe.throw(
+            _("You do not have permission to cancel KOTs."),
+            frappe.PermissionError,
+        )
+
     # Branch scoping: the invoice must belong to the session user's branch
     # (mirrors the getBranch() pattern used across the URY APIs).
     if frappe.session.user != "Administrator":

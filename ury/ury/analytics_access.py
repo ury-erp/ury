@@ -106,7 +106,9 @@ _WRITE_PTYPES = ("write", "create", "delete", "submit", "cancel", "amend")
 # ----------------------------------------------------------------------------- helpers
 def insights_installed():
 	try:
-		return "insights" in (frappe.get_installed_apps() or [])
+		return "insights" in (frappe.get_installed_apps() or []) and bool(
+			frappe.db.exists("DocType", DASHBOARD_DOCTYPE)
+		)
 	except Exception:
 		return False
 

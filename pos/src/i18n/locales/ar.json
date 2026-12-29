@@ -653,8 +653,6 @@
     "open_sessions_empty": "جميع الجلسات مغلقة",
     "open_sessions_more": "+{{count}} أخرى",
     "open_sessions_view_all": "عرض الكل",
-    "shift_brief_title": "ملخص الوردية",
-    "shift_brief_placeholder": "سيظهر هنا ملخص الوردية الذكي بمجرد توصيله.",
     "notifications_title": "آخر الإشعارات",
     "notifications_error": "تعذّر التحميل",
     "notifications_loading": "جاري التحميل…",
