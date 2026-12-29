@@ -602,8 +602,6 @@
     "open_sessions_empty": "Toutes les sessions sont fermées",
     "open_sessions_more": "+{{count}} de plus",
     "open_sessions_view_all": "Voir tout",
-    "shift_brief_title": "Bilan du service",
-    "shift_brief_placeholder": "Le bilan IA du service s’affichera ici une fois connecté.",
     "notifications_title": "Notifications récentes",
     "notifications_error": "Impossible de charger",
     "notifications_loading": "Chargement…",
