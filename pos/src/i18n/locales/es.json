@@ -60,7 +60,8 @@
     "edit_comment": "Editar comentario",
     "pax": "Pax",
     "insufficient_capacity": "Capacidad insuficiente para agregar más de este artículo",
-    "reprint_kot": "Reimprimir KOT"
+    "reprint_kot": "Reimprimir KOT",
+    "new_order": "Nuevo pedido"
   },
   "order": {
     "select_to_view": "Selecciona un pedido para ver el detalle",
@@ -252,7 +253,11 @@
     "billing_role_required": "Su rol no permite cobrar",
     "unsent_changes": "Envíe los cambios del pedido antes del pago",
     "bill_not_draft": "Esta cuenta ya está cerrada",
-    "max_quantity_reached": "Cantidad máxima alcanzada"
+    "max_quantity_reached": "Cantidad máxima alcanzada",
+    "send_in_progress": "Se está enviando el pedido. Inténtelo de nuevo en un momento.",
+    "order_loading": "El pedido de la mesa todavía se está cargando",
+    "empty_order": "Añada un artículo antes de enviar",
+    "discount_preview_failed": "No se pudo calcular el descuento. No se ha aplicado."
   },
   "success": {
     "order_cancelled": "Pedido cancelado correctamente",
@@ -271,7 +276,17 @@
       "previous": "Anterior",
       "next": "Siguiente",
       "page": "Página {{number}}"
-    }
+    },
+    "print_bill": "Imprimir cuenta",
+    "print_receipt": "Imprimir recibo",
+    "settle_bill": "Cobrar cuenta",
+    "printed": "Impresa",
+    "not_printed": "Sin imprimir",
+    "changed_after_print": "Cambiada tras imprimir",
+    "age_minutes": "{{minutes}} min",
+    "age_hours": "{{hours}} h {{minutes}} min",
+    "rider_filter": "Filtrar por repartidor",
+    "all_riders": "Todos los repartidores"
   },
   "tables": {
     "layout_view": "Vista de plano",
@@ -511,7 +526,8 @@
     "recently_paid": "Pagado reciente",
     "paid": "Pagado",
     "consolidated": "Consolidado",
-    "return": "Devolución"
+    "return": "Devolución",
+    "outstanding": "Pendientes"
   },
   "settings": {
     "title": "Configuración",
@@ -672,5 +688,181 @@
   },
   "register": {
     "before_tax": "antes de impuestos"
+  },
+  "pos_mode": {
+    "title": "Modo del punto de venta",
+    "this_device": "Solo se aplica a este dispositivo",
+    "set_by_manager": "Definido por su gerente",
+    "load_failed": "No se pudo mostrar esta pantalla.",
+    "use_standard": "Usar la pantalla estándar",
+    "standard": {
+      "name": "Estándar",
+      "description": "La carta con el panel del pedido al lado."
+    },
+    "tiles": {
+      "name": "Mosaico",
+      "description": "Botones grandes de color que puede ordenar."
+    },
+    "classic": {
+      "name": "Clásico",
+      "description": "Cuenta a un lado, teclas de tipo de pedido y efectivo.",
+      "items": "Artículos",
+      "courses": "Categorías",
+      "hold_hint": "Toque para añadir. Mantenga para opciones.",
+      "number": "N.º",
+      "item": "Artículo",
+      "qty": "Cant.",
+      "price": "Precio",
+      "amount": "Importe",
+      "note": "Nota",
+      "options": "Opciones",
+      "void": "Quitar",
+      "already_sent": "Ya enviado",
+      "line_keys": "Línea seleccionada",
+      "send_as": "Enviar como",
+      "nothing_to_send": "No hay cambios que enviar",
+      "bill": "Cuenta",
+      "new_bill": "Cuenta nueva",
+      "unsent": "Sin enviar",
+      "tax": "Impuesto",
+      "payment": "Pago",
+      "send_hint": "Una tecla de pago envía primero el pedido",
+      "open_bills": "Cuentas abiertas",
+      "no_open_bills": "No hay cuentas abiertas",
+      "open_failed": "No se pudo abrir la cuenta"
+    },
+    "keyboard": {
+      "name": "Teclado",
+      "description": "Códigos de artículo y teclas de función."
+    },
+    "floor": {
+      "name": "Sala",
+      "description": "Empiece por el plano de mesas."
+    }
+  },
+  "register_extras": {
+    "send": "Enviar",
+    "all_later": "Todas las líneas están en espera. Lance una antes de enviar.",
+    "pay_later": "Lance o quite las líneas en espera antes de cobrar.",
+    "later": "Más tarde",
+    "fire_later": "Lanzar {{item}} más tarde",
+    "fire_now": "Lanzar ahora",
+    "seat": "Asiento {{number}}",
+    "hold": "Aparcar",
+    "held_count": "Aparcados ({{count}})",
+    "held_title": "Pedidos aparcados",
+    "this_device_only": "Solo en este dispositivo",
+    "held_saved": "Pedido aparcado en este dispositivo",
+    "held_full": "No se pueden aparcar más de {{max}} pedidos",
+    "held_failed": "Este dispositivo no pudo guardar el pedido",
+    "retrieve": "Recuperar",
+    "retrieve_failed": "No se pudo recuperar el pedido",
+    "unavailable": "Nada de este pedido está a la venta. Sigue aparcado.",
+    "delete_held": "Eliminar pedido aparcado",
+    "delete_held_description": "Nunca se envió y no se podrá recuperar.",
+    "discard_title": "¿Descartar los cambios sin enviar?",
+    "discard_description": "El pedido actual tiene cambios sin enviar.",
+    "discard_confirm": "Descartar",
+    "changes_title": "Pedido actualizado",
+    "added_to_table": "La mesa {{table}} ya tiene un pedido. Se le añadieron las líneas aparcadas.",
+    "no_longer_sold": "Ya no se venden y se quitaron: {{items}}",
+    "price_changed": "{{item}}: el precio cambió de {{from}} a {{to}}",
+    "ok": "Aceptar",
+    "rider": "Repartidor",
+    "no_rider": "Sin repartidor",
+    "rider_failed": "No se pudo asignar el repartidor",
+    "loyalty_points": "Puntos de fidelidad",
+    "loyalty_use_max": "Usar máximo",
+    "loyalty_balance": "Saldo {{points}}. Hasta {{max}} en esta cuenta.",
+    "loyalty_redeemed": "Puntos canjeados ({{points}})"
+  },
+  "register_tiles": {
+    "edit_layout": "Editar diseño",
+    "add_tile": "Añadir mosaico",
+    "reset": "Restablecer",
+    "remove": "Quitar",
+    "small": "Pequeño",
+    "wide": "Ancho",
+    "large": "Grande",
+    "colour": "Color",
+    "move_earlier": "Mover antes",
+    "move_later": "Mover después",
+    "edit_hint": "Seleccione un mosaico para moverlo, cambiar su tamaño o color, o arrástrelo.",
+    "saved": "Diseño guardado",
+    "save_failed": "No se pudo guardar el diseño",
+    "not_on_menu": "No está en este menú",
+    "type_item": "Artículo",
+    "type_course": "Categoría",
+    "type_action": "Acción",
+    "courses": "Categorías",
+    "item_count": "Artículos: {{count}}",
+    "pick_aggregator": "Seleccione un agregador para ver su menú",
+    "net": "Total neto",
+    "bill": "Cuenta",
+    "order_details": "Detalles del pedido",
+    "back_to_menu": "Volver al menú",
+    "colours": {
+      "none": "Predeterminado",
+      "slate": "Gris",
+      "red": "Rojo",
+      "orange": "Naranja",
+      "amber": "Amarillo",
+      "green": "Verde",
+      "teal": "Verde azulado",
+      "blue": "Azul",
+      "violet": "Violeta",
+      "pink": "Rosa"
+    }
+  },
+  "register_keys": {
+    "command_label": "Código o nombre del artículo",
+    "placeholder": "Código o nombre y Enter. 3*101 añade tres",
+    "results": "Artículos",
+    "bill": "Cuenta",
+    "legend": "Atajos de teclado",
+    "special": "Especiales",
+    "no_items": "No se encontraron artículos",
+    "retry": "Reintentar",
+    "empty_bill": "Todavía no hay artículos",
+    "no_match": "Ningún artículo coincide con {{term}}",
+    "no_line": "Añada primero un artículo",
+    "use_minus": "Artículo ya enviado. Redúzcalo de uno en uno con la tecla menos",
+    "nothing_to_send": "No hay nada nuevo que enviar",
+    "nothing_to_hold": "Nada que dejar en espera",
+    "discount_off": "Esta caja no permite descuentos",
+    "table_unavailable": "Las mesas no están disponibles",
+    "scan_while_paying": "Parece un escaneo. Escriba el importe",
+    "table": "Mesa",
+    "note": "Nota",
+    "customer": "Cliente",
+    "options": "Opciones",
+    "tax": "Impuestos",
+    "total": "Total"
+  },
+  "floor": {
+    "counter_order": "Pedido en mostrador",
+    "back_to_tables": "Volver a las mesas",
+    "open_bills": "Cuentas abiertas",
+    "add_items": "Añadir artículos",
+    "table_actions_hint": "Toque una mesa para elegir una acción",
+    "pick_table": "Elija una mesa o inicie un pedido en mostrador.",
+    "close_bill": "Cerrar la cuenta",
+    "details": "Detalles",
+    "transfer_role": "Su rol no permite transferir mesas",
+    "captain_role": "Su rol no permite cambiar de capitán",
+    "reservations_off": "Las reservas están desactivadas en esta sucursal",
+    "unmerge_busy": "Separe cuando la mesa esté libre",
+    "printed_bill": "La cuenta impresa de esta mesa está en Cuentas abiertas.",
+    "load_failed": "No se pudo cargar el pedido de esta mesa. Toque la mesa de nuevo."
+  },
+  "bill_requests": {
+    "title": "Cuentas solicitadas",
+    "unavailable": "Las solicitudes de cuenta no están disponibles",
+    "open_bill": "Abrir cuenta",
+    "acknowledge": "Confirmar",
+    "resolve": "Hecho",
+    "choose_bill": "Elija una cuenta de la mesa {{table}}",
+    "no_open_bill": "No hay cuenta abierta para la mesa {{table}}",
+    "lookup_failed": "No se pudo abrir la cuenta"
   }
 }

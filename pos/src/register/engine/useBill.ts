@@ -3,6 +3,8 @@ import { getCombinedOrderTotals, isMergedBill } from '../../lib/invoice-api';
 import { fetchInvoiceByName } from '../../lib/order-api';
 import { isCartDirty, usePOSStore } from '../../store/pos-store';
 import { useRootStore } from '../../store/root-store';
+import { canBill } from './billing-role';
+import { linesToSend } from './gaps/fire-later';
 
 // The server keeps `invoice_printed` set after a printed bill is edited, so the
 // till remembers which bills must be printed again. Device-local.
@@ -35,20 +37,23 @@ export const requireReprint = (name: string): void => {
 
 /** Call after the bill was printed successfully. */
 export const markBillPrinted = (name: string): void => {
+  // The server clears its mark on print; drop ours so no refetch is needed.
+  const saved = usePOSStore.getState().savedInvoice;
+  if (saved?.name === name && saved.changedAfterPrint) {
+    usePOSStore.setState({ savedInvoice: { ...saved, changedAfterPrint: false } });
+  }
   if (isReprintRequired(name)) writeReprint(useReprint.getState().names.filter(n => n !== name));
 };
 
 export type BillOpenResult = 'ok' | 'dirty' | 'failed';
 /** Why pay is unavailable. */
-export type PayBlock = 'unsaved' | 'dirty' | 'empty' | 'not_draft' | 'role';
-
-const BILLING_BYPASS = ['System Manager', 'Administrator'];
+export type PayBlock = 'unsaved' | 'dirty' | 'empty' | 'not_draft' | 'role' | 'later';
 
 // Only the latest openBill may load, so a slow one cannot replace a newer bill.
 let openRequest = 0;
 
 /** Starts an empty order. Refuses unsent changes unless `discard` is set. */
-function newBill({ discard = false }: { discard?: boolean } = {}): 'ok' | 'dirty' {
+export function newBill({ discard = false }: { discard?: boolean } = {}): 'ok' | 'dirty' {
   if (!discard && isCartDirty(usePOSStore.getState())) return 'dirty';
   openRequest++;
   usePOSStore.getState().resetOrderState();
@@ -100,14 +105,11 @@ export function useBill() {
       }).roundedTotal;
     }
   } else {
-    subtotal = items.reduce((sum, item) => sum + state.getItemPrice(item) * item.quantity, 0);
+    subtotal = linesToSend(items).reduce((sum, item) => sum + state.getItemPrice(item) * item.quantity, 0);
     total = subtotal;
   }
 
-  const billingRoles = posProfile?.role_allowed_for_billing?.map(row => row.role) || [];
-  const mayBill = billingRoles.length === 0
-    || user?.name === 'Administrator'
-    || Boolean(user?.roles?.some(role => billingRoles.includes(role) || BILLING_BYPASS.includes(role)));
+  const mayBill = canBill(posProfile, user?.roles, user?.name);
 
   const payBlocked: PayBlock | null = !invoice
     ? 'unsaved'
@@ -117,7 +119,9 @@ export function useBill() {
         ? 'not_draft'
         : items.length === 0
           ? 'empty'
-          : !mayBill
+          : linesToSend(items).length < items.length
+            ? 'later'
+            : !mayBill
             ? 'role'
             : null;
 
@@ -126,7 +130,7 @@ export function useBill() {
     Number(posProfile?.custom_enable_payment_without_printing) === 1
   );
   const needsPrint = printRequired && invoice !== null
-    && (!invoice.printed || reprintNames.includes(invoice.name));
+    && (!invoice.printed || Boolean(invoice.changedAfterPrint) || reprintNames.includes(invoice.name));
 
   return {
     invoice,
@@ -141,6 +145,7 @@ export function useBill() {
     canPay: payBlocked === null,
     payBlocked,
     needsPrint,
+    printRequired,
     newBill,
     openBill,
   };

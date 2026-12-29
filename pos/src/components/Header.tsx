@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { t, tUser } from '../i18n';
-import { useLocation } from 'react-router-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Command,
   User,
@@ -18,6 +18,8 @@ import type { RootState } from '../store/root-store';
 import { logout, withReturnContext, DESK_RETURN_STORAGE_KEY, isPrintStatusDisabled } from '@ury/core';
 import { showToast } from '@ury/ui';
 import { PrinterStatusButton } from './PrinterWatch';
+import { POS_MODES, type PosModeId } from '../register/modes';
+import { useRegisterMode } from '../register/mode-store';
 
 const Header = () => {
   const [showUserMenu, setShowUserMenu] = useState(false);
@@ -25,6 +27,8 @@ const Header = () => {
   const user = useRootStore((state: RootState) => state.user);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const location = useLocation();
+  const navigate = useNavigate();
+  const { mode, canChange, setMode } = useRegisterMode();
   const { searchQuery, setSearchQuery, setShowVoluntaryClosing, posProfile } = usePOSStore();
   const printStatusDisabled = isPrintStatusDisabled(posProfile);
   const { orderSearchQuery, setOrderSearchQuery } = useRootStore();
@@ -111,6 +115,12 @@ const Header = () => {
     window.location.reload();
   };
 
+  const handleModeChange = (next: PosModeId) => {
+    setMode(next);
+    setShowUserMenu(false);
+    if (location.pathname !== '/register') navigate('/register');
+  };
+
   const handleCloseShift = () => {
     setShowUserMenu(false);
     setShowVoluntaryClosing(true);
@@ -190,6 +200,20 @@ const Header = () => {
                   <p className="text-sm font-medium text-gray-900">{tUser(user?.full_name) || t('header.user_fallback')}</p>
                   <p className="text-sm text-gray-500">{user?.name || ''}</p>
                 </div>
+                {canChange && (
+                  <label className="flex items-center justify-between gap-3 px-4 py-2 border-b border-border text-sm text-gray-700">
+                    <span>{t('pos_mode.title')}</span>
+                    <select
+                      value={mode}
+                      onChange={(e) => handleModeChange(e.target.value as PosModeId)}
+                      className="h-8 rounded-md border border-input bg-white px-2 text-sm"
+                    >
+                      {POS_MODES.map((m) => (
+                        <option key={m.id} value={m.id}>{t(m.labelKey)}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <div className="py-2">
                   <Button
                     variant="ghost"

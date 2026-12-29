@@ -175,4 +175,26 @@ describe('useSendOrder', () => {
     await send();
     expect(isReprintRequired('INV-1')).toBe(true);
   });
+
+  it('refuses an empty cart and a table order that is still loading', async () => {
+    usePOSStore.setState({ orderLoading: true });
+    await expect(send()).resolves.toEqual({ ok: false });
+    usePOSStore.setState({ orderLoading: false, activeOrders: [] });
+    await expect(send()).resolves.toEqual({ ok: false });
+    expect(h.syncOrder).not.toHaveBeenCalled();
+    expect(h.error.mock.calls).toEqual([['errors.order_loading'], ['errors.empty_order']]);
+  });
+
+  it('blocks cart edits until the send is answered', async () => {
+    let answer!: (v: unknown) => void;
+    h.syncOrder.mockReturnValue(new Promise(resolve => { answer = resolve; }));
+    const hook = renderHook(() => useSendOrder());
+    let pending!: Promise<unknown>;
+    act(() => { pending = hook.result.current.send({ keepOpen: true }); });
+    expect(store().isSending).toBe(true);
+    await store().updateQuantity('K1', 5);
+    expect(store().activeOrders[0].quantity).toBe(1);
+    await act(async () => { answer({ message: saved() }); await pending; });
+    expect(store().isSending).toBe(false);
+  });
 });

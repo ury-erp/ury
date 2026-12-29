@@ -236,4 +236,52 @@ describe('pos-store register modes', () => {
     expect(store().activeOrders).toHaveLength(2);
     expect(isCartDirty(store())).toBe(true);
   });
+
+  it('refuses cart edits on a merged bill and during a send', async () => {
+    store().loadSavedInvoice(doc({ custom_merged_pos_invoice: 'INV-2' }));
+    const before = store().activeOrders;
+    const id = before[0].uniqueId!;
+    await store().addToOrder(line('SOUP'));
+    await store().updateQuantity(id, 5);
+    await store().removeFromOrder(id);
+    expect(store().activeOrders).toEqual(before);
+
+    usePOSStore.setState({ savedInvoice: null, isSending: true });
+    await store().addToOrder(line('SOUP'));
+    expect(store().activeOrders).toEqual(before);
+    usePOSStore.setState({ isSending: false });
+  });
+
+  it('keeps a saved line that is no longer on the menu', async () => {
+    store().loadSavedInvoice(doc());
+    vi.mocked(getRestaurantMenu).mockResolvedValueOnce([] as never);
+    const result = await store().switchOrderTypeKeepingCart('Delivery');
+    expect(result).toMatchObject({ applied: true, removed: [] });
+    expect(store().activeOrders.map(l => l.id)).toEqual(['LATTE']);
+  });
+
+  it('prices aggregator orders from the aggregator menu only', async () => {
+    usePOSStore.setState({ selectedOrderType: 'Aggregators', selectedAggregator: { customer: 'Talabat' } });
+    await store().fetchMenuItems();
+    expect(getAggregatorMenu).toHaveBeenCalledWith('Talabat');
+    expect(getRestaurantMenu).not.toHaveBeenCalled();
+
+    // The aggregator is still selected after another type showed the restaurant menu.
+    vi.mocked(getAggregatorMenu).mockClear();
+    usePOSStore.setState({ selectedOrderType: 'Take Away' });
+    store().loadSavedInvoice(doc({ order_type: 'Aggregators', customer: 'Talabat', restaurant_table: undefined }));
+    expect(getAggregatorMenu).toHaveBeenCalledWith('Talabat');
+  });
+
+  it('drops the table when its order cannot be loaded for carried lines', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.mocked(getTableOrder).mockRejectedValueOnce(new Error('offline'));
+    usePOSStore.setState({
+      selectedOrderType: 'Dine In', activeOrders: [line('LATTE')], carryCartToTable: true,
+      selectedTable: 'T1', selectedRoom: 'Hall',
+    });
+    await store().loadTableOrder('T1');
+    expect(store()).toMatchObject({ selectedTable: null, selectedRoom: null, orderLoading: false });
+    expect(store().activeOrders).toHaveLength(1);
+  });
 });

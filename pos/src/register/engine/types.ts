@@ -22,6 +22,10 @@ export interface SavedInvoice {
   table: string | null;
   room: string | null;
   printed: boolean;
+  /** Server mark: items changed since the bill was printed. */
+  changedAfterPrint?: boolean;
+  /** Delivery rider (User). */
+  rider?: string | null;
   docstatus: number;
   status: string;
   netTotal: number;

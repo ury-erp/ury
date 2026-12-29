@@ -7,6 +7,7 @@ import { t } from '../../i18n';
 import { orderCommentForSync, syncOrder, type POSInvoice } from '../../lib/order-api';
 import { isCartLocked, takeCartSnapshot, usePOSStore } from '../../store/pos-store';
 import { useRootStore } from '../../store/root-store';
+import { linesToSend, saveLater } from './gaps/fire-later';
 import { requireReprint } from './useBill';
 import type { CartSnapshot, SendResult } from './types';
 
@@ -14,6 +15,12 @@ import type { CartSnapshot, SendResult } from './types';
 // not send twice. Created lazily so importing the hook needs nothing from @ury/core.
 let sendGuard: ReturnType<typeof createSendGuard> | null = null;
 const useSending = create<{ isSending: boolean }>(() => ({ isSending: false }));
+
+// The store carries the flag too, so cart edits can be refused during a send.
+const setSending = (isSending: boolean) => {
+  useSending.setState({ isSending });
+  usePOSStore.setState({ isSending });
+};
 
 /** What the printed bill shows; a note change alone does not make it out of date. */
 const billedContent = (snapshot: CartSnapshot) =>
@@ -57,6 +64,19 @@ async function sendOrder({ keepOpen = false }: { keepOpen?: boolean } = {}): Pro
       return { ok: false };
     }
 
+    // A table's order that is still loading could otherwise be replaced by these lines.
+    if (state.orderLoading) {
+      showToast.error(t('errors.order_loading'));
+      return { ok: false };
+    }
+
+    const lines = linesToSend(activeOrders);
+    if (!lines.some(item => item.quantity > 0)) {
+      const allLater = lines.length < activeOrders.length;
+      showToast.error(t(allLater ? 'register_extras.all_later' : 'errors.empty_order'));
+      return { ok: false };
+    }
+
     // Validate customer/aggregator details
     if (selectedOrderType === 'Aggregators') {
       if (!selectedAggregator?.customer) {
@@ -74,11 +94,11 @@ async function sendOrder({ keepOpen = false }: { keepOpen?: boolean } = {}): Pro
       return { ok: false };
     }
 
-    useSending.setState({ isSending: true });
+    setSending(true);
 
     const leftDineIn = isUpdatingOrder && selectedOrderType !== 'Dine In' && selectedOrderType !== originalOrderType;
     const orderData = {
-      items: activeOrders.map(item => ({
+      items: lines.map(item => ({
         item: item.id,
         item_name: item.name,
         rate: item.selectedVariant?.price || item.price,
@@ -132,6 +152,9 @@ async function sendOrder({ keepOpen = false }: { keepOpen?: boolean } = {}): Pro
     const invoice = result?.message as POSInvoice;
     if (changedPrintedBill) requireReprint(changedPrintedBill);
 
+    // Kept before the cart is reloaded or cleared, so the later lines come back with the bill.
+    if (invoice?.name) saveLater(invoice.name, activeOrders);
+
     if (keepOpen) {
       // The table that was sent stays selected: it can be a merged partner of the invoice's table.
       usePOSStore.getState().loadSavedInvoice(
@@ -153,7 +176,7 @@ async function sendOrder({ keepOpen = false }: { keepOpen?: boolean } = {}): Pro
     return { ok: false };
   } finally {
     guard.release();
-    useSending.setState({ isSending: false });
+    setSending(false);
   }
 }
 

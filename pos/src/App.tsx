@@ -1,7 +1,8 @@
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import AppLayout from './components/AppLayout';
 import Orders from './pages/Orders';
-import POS from './pages/POS';
+import RegisterRoute from './register/RegisterRoute';
+import HomeRedirect from './register/HomeRedirect';
 import Table from './pages/Table';
 import Reservations from './pages/Reservations';
 import Dashboard from './pages/Dashboard';
@@ -97,9 +98,9 @@ function App() {
                   <ChatWidgetRefProvider chatRef={chatRef}>
                     <Routes>
                       <Route element={<AppLayout />}>
-                        <Route index element={<Navigate to="/dashboard" replace />} />
+                        <Route index element={<HomeRedirect />} />
                         <Route path="/dashboard" element={<Dashboard />} />
-                        <Route path="/register" element={<POS />} />
+                        <Route path="/register" element={<RegisterRoute />} />
                         <Route path="/tables" element={<Table />} />
                         <Route path="/table" element={<Table />} />
                         <Route path="/orders" element={<Orders />} />

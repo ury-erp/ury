@@ -146,4 +146,31 @@ describe("OrderTypeSelect", () => {
       expect(screen.getByTestId("table-dialog")).toBeInTheDocument();
     });
   });
+
+  it("keeps the cart and asks before removing lines", async () => {
+    const confirm = vi.fn(() => true);
+    const switchOrderTypeKeepingCart = vi.fn().mockResolvedValue({
+      applied: false, removed: [{ name: "Latte" }], confirm,
+    });
+    const setSelectedOrderType = vi.fn();
+    mockUsePOSStore.mockReturnValue({
+      selectedOrderType: "Take Away",
+      setSelectedOrderType,
+      switchOrderTypeKeepingCart,
+      activeOrders: [{ name: "Latte" }],
+      selectedTable: null,
+      tableOrder: null,
+      posProfile: {},
+      isUpdatingOrder: false,
+    });
+    const user = userEvent.setup();
+    render(<OrderTypeSelect />);
+
+    await user.click(screen.getAllByRole("button")[2]); // Delivery
+    expect(switchOrderTypeKeepingCart).toHaveBeenCalledWith("Delivery");
+    expect(setSelectedOrderType).not.toHaveBeenCalled();
+    expect(confirm).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "bill_header.remove_confirm" }));
+    expect(confirm).toHaveBeenCalled();
+  });
 });

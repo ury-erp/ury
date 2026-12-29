@@ -1,11 +1,11 @@
 import { useState, type ReactNode } from 'react';
-import { Edit, MessageSquare, Minus, Plus, Trash2 } from 'lucide-react';
+import { Clock, Edit, MessageSquare, Minus, Plus, Trash2 } from 'lucide-react';
 import { Button, Input, cn, showToast } from '@ury/ui';
 import { formatCurrency } from '@ury/core';
-import CommentDialog from '../../../components/CommentDialog';
 import ProductDialog from '../../../components/ProductDialog';
 import { t } from '../../../i18n';
-import { isCartLocked, usePOSStore, type OrderItem } from '../../../store/pos-store';
+import { isCartLocked, setFireLater, usePOSStore, type OrderItem } from '../../../store/pos-store';
+import { LineNoteDialog } from '../gaps/LineNoteDialog';
 import type { BillActions } from '../useBillActions';
 import { useSendOrder } from '../useSendOrder';
 import { KotBadge, useKotStatus } from './KotBadge';
@@ -66,7 +66,7 @@ export function BillLines({
   const activeOrders = usePOSStore(s => s.activeOrders);
   const locked = usePOSStore(isCartLocked);
   const loading = usePOSStore(s => s.orderLoading);
-  const { isSending } = useSendOrder();
+  const { send, isSending } = useSendOrder();
   const kot = useKotStatus();
   const [editing, setEditing] = useState<OrderItem | null>(null);
   const [noting, setNoting] = useState<OrderItem | null>(null);
@@ -106,6 +106,12 @@ export function BillLines({
     setEditing(line);
   };
 
+  const fireNow = (line: OrderItem) => {
+    setFireLater(line.uniqueId!, false);
+    // A sent order goes to the kitchen at once; a new one includes the line when it is sent.
+    if (usePOSStore.getState().isUpdatingOrder) void send({ keepOpen: true });
+  };
+
   if (lines.length === 0) return <>{empty}</>;
 
   return (
@@ -127,7 +133,9 @@ export function BillLines({
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="text-sm font-medium text-gray-900">{line.name}</span>
-                  <KotBadge state={kot[line.item]} />
+                  {line.fireLater
+                    ? <span className="rounded bg-amber-100 px-1.5 text-xs font-medium text-amber-800">{t('register_extras.later')}</span>
+                    : <KotBadge state={kot[line.item]} />}
                 </div>
                 {line.selectedVariant && <p className="text-sm text-gray-600">{line.selectedVariant.name}</p>}
                 {line.selectedAddons && line.selectedAddons.length > 0 && (
@@ -158,7 +166,24 @@ export function BillLines({
               >
                 <Plus className="h-4 w-4" />
               </Button>
+              {line.fireLater && (
+                <Button variant="outline" className="h-11" disabled={isDisabled} onClick={() => fireNow(line)}>
+                  {t('register_extras.fire_now')}
+                </Button>
+              )}
               <div className="ms-auto flex gap-1">
+                {!line.invoiceItemName && !line.fireLater && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t('register_extras.fire_later', { item: line.name })}
+                    title={t('register_extras.fire_later', { item: line.name })}
+                    disabled={isDisabled}
+                    onClick={() => setFireLater(line.uniqueId!, true)}
+                  >
+                    <Clock className="h-4 w-4" />
+                  </Button>
+                )}
                 <Button
                   variant="ghost"
                   size="icon"
@@ -182,7 +207,7 @@ export function BillLines({
                   size="icon"
                   className="text-red-500 hover:text-red-600"
                   aria-label={t('bill_lines.remove', { item: line.name })}
-                  disabled={isDisabled}
+                  disabled={isDisabled && !(locked && line.fireLater)}
                   onClick={() => usePOSStore.getState().removeFromOrder(line.uniqueId!)}
                 >
                   <Trash2 className="h-4 w-4" />
@@ -207,11 +232,10 @@ export function BillLines({
         />
       )}
       {noting && (
-        <CommentDialog
-          isOpen
+        <LineNoteDialog
+          initialNote={noting.comment || ''}
+          onSave={note => usePOSStore.getState().updateItemComment(noting.uniqueId!, note)}
           onClose={() => setNoting(null)}
-          onSave={comment => usePOSStore.getState().updateItemComment(noting.uniqueId!, comment)}
-          initialComment={noting.comment || ''}
         />
       )}
     </div>

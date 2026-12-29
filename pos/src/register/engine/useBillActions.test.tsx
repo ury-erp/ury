@@ -13,6 +13,7 @@ const api = vi.hoisted(() => ({
   tableTransfer: vi.fn(),
   captainTransfer: vi.fn(),
 }));
+const bills = vi.hoisted(() => ({ markBillPrinted: vi.fn(), requireReprint: vi.fn() }));
 const print = vi.hoisted(() => ({ openPrintWindow: vi.fn(() => null), printOrder: vi.fn() }));
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn(), warning: vi.fn() }));
 const store = vi.hoisted(() => ({
@@ -29,6 +30,7 @@ const store = vi.hoisted(() => ({
 
 vi.mock('../../lib/order-api', () => api);
 vi.mock('../../lib/print', () => print);
+vi.mock('./useBill', () => bills);
 vi.mock('../../lib/invoice-api', () => ({
   isMergedBill: (b: { custom_merged_pos_invoice?: string | null }) => Boolean(b.custom_merged_pos_invoice),
   resolvePrintFormat: () => 'F',
@@ -129,5 +131,18 @@ describe('useBillActions', () => {
     const { result } = renderHook(() => useBillActions(bill, { items }));
     await act(async () => { await result.current.reduceQty.run({ name: 'row', item_name: 'Tea', qty: 1.5 }); });
     expect(api.reduceOrderItemQty).toHaveBeenCalledWith('INV-1', 'row', 0.5);
+  });
+
+  it('requires a reprint after reducing or splitting a printed bill', async () => {
+    api.splitBill.mockResolvedValue({ new_invoice: 'INV-2' });
+    const { result } = renderHook(() => useBillActions(bill, { items }));
+    await act(async () => { await result.current.reduceQty.run(items[0]); });
+    await act(async () => { await result.current.dialogs.split.confirm({ itemsToMove: [{ name: 'row', qty: 1 }] }); });
+    expect(bills.requireReprint.mock.calls).toEqual([['INV-1'], ['INV-1']]);
+
+    bills.requireReprint.mockClear();
+    const unprinted = renderHook(() => useBillActions({ ...bill, invoice_printed: 0 }, { items }));
+    await act(async () => { await unprinted.result.current.dialogs.split.confirm({ itemsToMove: [{ name: 'row', qty: 1 }] }); });
+    expect(bills.requireReprint).not.toHaveBeenCalled();
   });
 });

@@ -1,4 +1,4 @@
-import { printWithQz } from '@ury/core';
+import { loadQzPrinter, printWithQz } from '@ury/core';
 import { t } from '../i18n';
 import {
   getBillPrintCopies,
@@ -68,5 +68,24 @@ export async function printOrder({ orderId, posProfile, printFormat, printWindow
     target.location.href = url;
     await updatePrintStatus(orderId);
     return 'socket';
+  }
+}
+
+// ESC p 0: pulse the drawer connector. Hex, so no text encoding touches the bytes.
+const DRAWER_PULSE = '1B700019FA';
+
+/** Opens the drawer on the receipt printer through QZ Tray. Never throws. */
+export async function openCashDrawer(posProfile?: PosProfileCombined | null): Promise<void> {
+  const { custom_enable_cash_drawer: enabled, print_type, qz_host } = posProfile || {};
+  if (Number(enabled) !== 1 || print_type !== 'qz' || !qz_host) return;
+  try {
+    await loadQzPrinter(qz_host);
+    const { default: qz } = await import('qz-tray');
+    const printer = await qz.printers.getDefault();
+    await qz.print(qz.configs.create(printer), [
+      { type: 'raw', format: 'command', flavor: 'hex', data: DRAWER_PULSE },
+    ]);
+  } catch (error) {
+    console.error('Failed to open the cash drawer:', error);
   }
 }

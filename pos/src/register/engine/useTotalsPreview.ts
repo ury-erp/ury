@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { linesToSend } from './gaps/fire-later';
 import { usePOSStore } from '../../store/pos-store';
 import { previewOrderTotals, type PreviewRequest, type PreviewTotals } from '../../lib/register-api';
 
@@ -20,7 +21,8 @@ export interface TotalsPreview {
 /** Server totals for the cart, before any discount. */
 export function useTotalsPreview({ enabled = true }: { enabled?: boolean } = {}): TotalsPreview {
   const posProfile = usePOSStore((s) => s.posProfile);
-  const lines = usePOSStore((s) => s.activeOrders);
+  const cart = usePOSStore((s) => s.activeOrders);
+  const lines = useMemo(() => linesToSend(cart), [cart]);
   const getItemPrice = usePOSStore((s) => s.getItemPrice);
   const orderType = usePOSStore((s) => s.selectedOrderType);
   const table = usePOSStore((s) => s.selectedTable);

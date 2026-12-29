@@ -31,6 +31,10 @@ export function useItemTap(menu: ItemTapMenu) {
   const canAdd = (item: MenuItem): boolean => {
     const state = usePOSStore.getState();
     if (state.isMenuInteractionDisabled() || state.isOrderInteractionDisabled()) return false;
+    if (state.isSending) {
+      showToast.error(t('errors.send_in_progress'));
+      return false;
+    }
     if (isCartLocked(state)) {
       showToast.error(t('errors.merged_bill_locked'));
       return false;

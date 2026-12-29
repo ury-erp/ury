@@ -10,6 +10,8 @@ import { getAggregators, type Aggregator } from '../../../lib/aggregator-api';
 import { formatMergedTableLabel } from '../../../lib/table-utils';
 import { isCartLocked, usePOSStore } from '../../../store/pos-store';
 import { useRootStore } from '../../../store/root-store';
+import { HeldOrdersButton } from '../gaps/HeldOrdersButton';
+import { RiderSelect } from '../gaps/RiderSelect';
 import { useSendOrder } from '../useSendOrder';
 import type { OrderTypeSwitch } from '../types';
 
@@ -185,6 +187,9 @@ export function BillHeader({ className, disabled, waiter }: BillHeaderProps) {
           {orderWaiter}
         </p>
       )}
+
+      <RiderSelect />
+      <HeldOrdersButton disabled={Boolean(disabled) || isSending} />
 
       {showTables && <TableSelectionDialog onClose={closeTables} />}
       <ConfirmDialog

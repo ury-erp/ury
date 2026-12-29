@@ -1,13 +1,17 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { X, Coins, Printer } from 'lucide-react';
 import { formatCurrency } from '@ury/core';
 import { Button, Input, Dialog, DialogContent } from '@ury/ui';
 import { t } from '../i18n';
 import { type POSInvoice } from '../lib/invoice-api';
+import { LoyaltyRedeem } from '../register/engine/gaps/LoyaltyRedeem';
 import { usePayment } from '../register/engine/usePayment';
 
 interface PaymentDialogProps {
-  order?: (Pick<POSInvoice, 'custom_merged_pos_invoice'> & { invoice_printed?: string | number }) | null;
+  order?: (Pick<POSInvoice, 'custom_merged_pos_invoice'> & {
+    invoice_printed?: string | number;
+    custom_bill_changed_after_print?: string | number;
+  }) | null;
   onClose: () => void;
   grandTotal: number;
   roundedTotal: number;
@@ -41,6 +45,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
   discountPercentage,
   discountAmount
 }) => {
+  const [loyalty, setLoyalty] = useState({ points: 0, amount: 0 });
   const {
     paymentModes,
     currencySymbol,
@@ -52,9 +57,11 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
     setDiscountValue,
     applyDiscount,
     appliedDiscount,
+    isPreviewing,
     subtotal,
     adjustment,
     total: finalTotal,
+    amountDue,
     paymentInputs,
     setPaymentInput,
     focusPaymentInput,
@@ -81,12 +88,15 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
       discountPercentage,
       discountAmount,
       printed: order ? String(order.invoice_printed) !== '0' : false,
+      changedAfterPrint: Number(order?.custom_bill_changed_after_print) === 1,
       mergedInvoice: order?.custom_merged_pos_invoice || null,
     },
     {
       posProfile,
       cashier,
       owner,
+      loyaltyPoints: loyalty.points,
+      loyaltyAmount: loyalty.amount,
       onPaid: async () => {
         onClose();
         clearSelectedOrder();
@@ -157,7 +167,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                 />
                 <Button
                   onClick={applyDiscount}
-                  disabled={discountLocked}
+                  disabled={discountLocked || isPreviewing}
                   variant="default"
                   size="sm"
                 >
@@ -169,6 +179,16 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
               )}
             </div>
           )}
+
+          <div className="mb-6 empty:hidden">
+            <LoyaltyRedeem
+              customer={customer}
+              total={finalTotal}
+              merged={Boolean(order?.custom_merged_pos_invoice)}
+              disabled={isProcessing}
+              onChange={setLoyalty}
+            />
+          </div>
 
           {/* Payment Methods Section - Split Payment */}
           <div className="space-y-4 mb-6">
@@ -197,11 +217,11 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
             <div className="flex justify-between mt-2 text-sm">
               <span className="font-medium">{t('payment.total_entered')}</span>
               <span className={`${isShort ? 'text-amber-700' : 'text-green-600'} font-semibold flex items-center gap-1`}>
-                {formatCurrency(paymentsTotal)} / {formatCurrency(finalTotal)}
-                {paymentsTotal > finalTotal && (
+                {formatCurrency(paymentsTotal)} / {formatCurrency(amountDue)}
+                {paymentsTotal > amountDue && (
                   <span className="text-yellow-700 font-semibold">
                     <Coins className="inline w-4 h-4 ms-1 text-yellow-500" />
-                    <span className="text-yellow-500 font-bold ms-1">{formatCurrency(paymentsTotal - finalTotal)}</span>
+                    <span className="text-yellow-500 font-bold ms-1">{formatCurrency(paymentsTotal - amountDue)}</span>
                   </span>
                 )}
               </span>
@@ -211,9 +231,9 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                 {t('payment.short_by', { amount: formatCurrency(shortfall) })}
               </p>
             )}
-            {paymentsTotal > finalTotal && (
+            {paymentsTotal > amountDue && (
               <p className="text-yellow-700 text-sm font-medium">
-                {t('payment.change_due', { amount: formatCurrency(paymentsTotal - finalTotal) })}
+                {t('payment.change_due', { amount: formatCurrency(paymentsTotal - amountDue) })}
               </p>
             )}
           </div>
@@ -300,8 +320,10 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
           >
             {isProcessing
               ? t('payment.processing')
+              : isPreviewing
+              ? t('common.loading')
               : t(needsPrint ? 'payment.print_and_pay_button' : 'payment.pay_button', {
-                  amount: formatCurrency(paymentsTotal > 0 ? paymentsTotal : finalTotal),
+                  amount: formatCurrency(paymentsTotal > 0 ? paymentsTotal : amountDue),
                 })}
           </Button>
         </div>

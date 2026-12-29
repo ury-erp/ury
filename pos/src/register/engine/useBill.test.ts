@@ -112,6 +112,13 @@ describe('useBill', () => {
     expect(bill().current.needsPrint).toBe(false);
   });
 
+  it('asks for a print while the server says the bill changed after printing', () => {
+    store().loadSavedInvoice(saved({ custom_bill_changed_after_print: 1 } as never));
+    expect(bill().current.needsPrint).toBe(true);
+    act(() => markBillPrinted('INV-1'));
+    expect(bill().current.needsPrint).toBe(false);
+  });
+
   it('blocks pay for a user without the billing role', () => {
     usePOSStore.setState({ posProfile: { role_allowed_for_billing: [{ role: 'URY Cashier' }] } as never });
     store().loadSavedInvoice(saved());

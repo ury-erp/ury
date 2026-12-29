@@ -60,7 +60,8 @@
     "edit_comment": "Modifier le commentaire",
     "pax": "Couverts",
     "insufficient_capacity": "Capacité insuffisante pour ajouter cet article",
-    "reprint_kot": "Réimprimer le KOT"
+    "reprint_kot": "Réimprimer le KOT",
+    "new_order": "Nouvelle commande"
   },
   "order": {
     "select_to_view": "Sélectionnez une commande pour voir les détails",
@@ -201,7 +202,11 @@
     "billing_role_required": "Votre rôle ne permet pas d'encaisser",
     "unsent_changes": "Envoyez les modifications de la commande avant le paiement",
     "bill_not_draft": "Cette addition est déjà clôturée",
-    "max_quantity_reached": "Quantité maximale atteinte"
+    "max_quantity_reached": "Quantité maximale atteinte",
+    "send_in_progress": "Envoi de la commande en cours. Réessayez dans un instant.",
+    "order_loading": "La commande de la table est encore en cours de chargement",
+    "empty_order": "Ajoutez un article avant l'envoi",
+    "discount_preview_failed": "Impossible de calculer la remise. Elle n’a pas été appliquée."
   },
   "success": {
     "order_cancelled": "Commande annulée avec succès",
@@ -220,7 +225,17 @@
       "previous": "Précédent",
       "next": "Suivant",
       "page": "Page {{number}}"
-    }
+    },
+    "print_bill": "Imprimer l'addition",
+    "print_receipt": "Imprimer le reçu",
+    "settle_bill": "Encaisser",
+    "printed": "Imprimée",
+    "not_printed": "Non imprimée",
+    "changed_after_print": "Modifiée après impression",
+    "age_minutes": "{{minutes}} min",
+    "age_hours": "{{hours}} h {{minutes}} min",
+    "rider_filter": "Filtrer par livreur",
+    "all_riders": "Tous les livreurs"
   },
   "tables": {
     "layout_view": "Vue de mise en page",
@@ -460,7 +475,8 @@
     "recently_paid": "Payé récemment",
     "paid": "Payé",
     "consolidated": "Consolidé",
-    "return": "Retour"
+    "return": "Retour",
+    "outstanding": "À encaisser"
   },
   "settings": {
     "title": "Paramètres",
@@ -665,5 +681,181 @@
   },
   "register": {
     "before_tax": "hors taxes"
+  },
+  "pos_mode": {
+    "title": "Mode du point de vente",
+    "this_device": "S'applique à cet appareil uniquement",
+    "set_by_manager": "Défini par votre responsable",
+    "load_failed": "Impossible d'afficher cet écran.",
+    "use_standard": "Utiliser l'écran standard",
+    "standard": {
+      "name": "Standard",
+      "description": "La carte avec le panneau de commande à côté."
+    },
+    "tiles": {
+      "name": "Tuiles",
+      "description": "De grandes tuiles colorées à organiser."
+    },
+    "classic": {
+      "name": "Classique",
+      "description": "Note d'un côté, touches de type de commande et d'espèces.",
+      "items": "Articles",
+      "courses": "Catégories",
+      "hold_hint": "Touchez pour ajouter. Maintenez pour les options.",
+      "number": "N°",
+      "item": "Article",
+      "qty": "Qté",
+      "price": "Prix",
+      "amount": "Montant",
+      "note": "Note",
+      "options": "Options",
+      "void": "Retirer",
+      "already_sent": "Déjà envoyé",
+      "line_keys": "Ligne sélectionnée",
+      "send_as": "Envoyer en",
+      "nothing_to_send": "Rien à envoyer",
+      "bill": "Addition",
+      "new_bill": "Nouvelle addition",
+      "unsent": "Non envoyé",
+      "tax": "Taxe",
+      "payment": "Paiement",
+      "send_hint": "Une touche de paiement envoie d'abord la commande",
+      "open_bills": "Additions ouvertes",
+      "no_open_bills": "Aucune addition ouverte",
+      "open_failed": "Impossible d'ouvrir l'addition"
+    },
+    "keyboard": {
+      "name": "Clavier",
+      "description": "Codes d'articles et touches de fonction."
+    },
+    "floor": {
+      "name": "Salle",
+      "description": "Commencez par le plan de salle."
+    }
+  },
+  "register_extras": {
+    "send": "Envoyer",
+    "all_later": "Toutes les lignes sont différées. Lancez-en une avant d'envoyer.",
+    "pay_later": "Lancez ou retirez les lignes différées avant le paiement.",
+    "later": "Plus tard",
+    "fire_later": "Lancer {{item}} plus tard",
+    "fire_now": "Lancer maintenant",
+    "seat": "Place {{number}}",
+    "hold": "Mettre en attente",
+    "held_count": "En attente ({{count}})",
+    "held_title": "Commandes en attente",
+    "this_device_only": "Sur cet appareil uniquement",
+    "held_saved": "Commande mise en attente sur cet appareil",
+    "held_full": "{{max}} commandes au maximum peuvent être en attente",
+    "held_failed": "Cet appareil n'a pas pu enregistrer la commande",
+    "retrieve": "Reprendre",
+    "retrieve_failed": "Impossible de reprendre la commande",
+    "unavailable": "Aucun article de cette commande n'est en vente. Elle reste en attente.",
+    "delete_held": "Supprimer la commande en attente",
+    "delete_held_description": "Elle n'a jamais été envoyée et ne pourra pas être récupérée.",
+    "discard_title": "Abandonner les modifications non envoyées ?",
+    "discard_description": "La commande en cours contient des modifications non envoyées.",
+    "discard_confirm": "Abandonner",
+    "changes_title": "Commande mise à jour",
+    "added_to_table": "La table {{table}} a déjà une commande. Les lignes en attente y ont été ajoutées.",
+    "no_longer_sold": "Plus en vente, retirés : {{items}}",
+    "price_changed": "{{item}} : prix passé de {{from}} à {{to}}",
+    "ok": "OK",
+    "rider": "Livreur",
+    "no_rider": "Aucun livreur",
+    "rider_failed": "Impossible d'affecter le livreur",
+    "loyalty_points": "Points de fidélité",
+    "loyalty_use_max": "Maximum",
+    "loyalty_balance": "Solde {{points}}. Jusqu'à {{max}} sur cette addition.",
+    "loyalty_redeemed": "Points utilisés ({{points}})"
+  },
+  "register_tiles": {
+    "edit_layout": "Modifier la disposition",
+    "add_tile": "Ajouter une tuile",
+    "reset": "Réinitialiser",
+    "remove": "Retirer",
+    "small": "Petite",
+    "wide": "Large",
+    "large": "Grande",
+    "colour": "Couleur",
+    "move_earlier": "Déplacer avant",
+    "move_later": "Déplacer après",
+    "edit_hint": "Choisissez une tuile pour la déplacer, la redimensionner ou la colorer, ou faites-la glisser.",
+    "saved": "Disposition enregistrée",
+    "save_failed": "Impossible d’enregistrer la disposition",
+    "not_on_menu": "Absent de ce menu",
+    "type_item": "Article",
+    "type_course": "Catégorie",
+    "type_action": "Action",
+    "courses": "Catégories",
+    "item_count": "Articles : {{count}}",
+    "pick_aggregator": "Choisissez un agrégateur pour voir son menu",
+    "net": "Total net",
+    "bill": "Addition",
+    "order_details": "Détails de la commande",
+    "back_to_menu": "Retour au menu",
+    "colours": {
+      "none": "Par défaut",
+      "slate": "Gris",
+      "red": "Rouge",
+      "orange": "Orange",
+      "amber": "Jaune",
+      "green": "Vert",
+      "teal": "Sarcelle",
+      "blue": "Bleu",
+      "violet": "Violet",
+      "pink": "Rose"
+    }
+  },
+  "register_keys": {
+    "command_label": "Code ou nom de l'article",
+    "placeholder": "Code ou nom, puis Entrée. 3*101 en ajoute trois",
+    "results": "Articles",
+    "bill": "Addition",
+    "legend": "Raccourcis clavier",
+    "special": "Spécialités",
+    "no_items": "Aucun article trouvé",
+    "retry": "Réessayer",
+    "empty_bill": "Aucun article pour l'instant",
+    "no_match": "Aucun article ne correspond à {{term}}",
+    "no_line": "Ajoutez d'abord un article",
+    "use_minus": "Article déjà envoyé. Diminuez-le un par un avec la touche moins",
+    "nothing_to_send": "Rien de nouveau à envoyer",
+    "nothing_to_hold": "Rien à mettre en attente",
+    "discount_off": "Les remises ne sont pas autorisées sur cette caisse",
+    "table_unavailable": "Les tables ne sont pas disponibles",
+    "scan_while_paying": "Cela ressemble à un scan. Saisissez le montant",
+    "table": "Table",
+    "note": "Note",
+    "customer": "Client",
+    "options": "Options",
+    "tax": "Taxes",
+    "total": "Total"
+  },
+  "floor": {
+    "counter_order": "Commande au comptoir",
+    "back_to_tables": "Retour aux tables",
+    "open_bills": "Notes ouvertes",
+    "add_items": "Ajouter des articles",
+    "table_actions_hint": "Touchez une table pour choisir une action",
+    "pick_table": "Choisissez une table ou démarrez une commande au comptoir.",
+    "close_bill": "Fermer la note",
+    "details": "Détails",
+    "transfer_role": "Votre rôle ne permet pas de transférer des tables",
+    "captain_role": "Votre rôle ne permet pas de changer de chef de rang",
+    "reservations_off": "Les réservations sont désactivées pour cette succursale",
+    "unmerge_busy": "Dissociez quand la table est libre",
+    "printed_bill": "La note imprimée de cette table se trouve dans Notes ouvertes.",
+    "load_failed": "La commande de cette table n'a pas pu être chargée. Touchez de nouveau la table."
+  },
+  "bill_requests": {
+    "title": "Demandes d'addition",
+    "unavailable": "Les demandes d'addition sont indisponibles",
+    "open_bill": "Ouvrir l'addition",
+    "acknowledge": "Prendre en compte",
+    "resolve": "Terminé",
+    "choose_bill": "Choisissez une addition pour la table {{table}}",
+    "no_open_bill": "Aucune addition ouverte pour la table {{table}}",
+    "lookup_failed": "Impossible d'ouvrir l'addition"
   }
 }

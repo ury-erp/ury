@@ -31,6 +31,11 @@ export interface PosProfileLimited {
   custom_disable_print_status_tracking?: number | boolean;
   custom_disable_cart_kot_status?: number | boolean;
   show_image?: number;
+  custom_pos_mode?: string;
+  custom_allow_pos_mode_change?: number;
+  /** JSON string written by save_pos_tile_layout. */
+  custom_pos_tile_layout?: string | null;
+  custom_enable_cash_drawer?: number;
 }
 
 export interface PosProfileLimitedResponse {
@@ -114,6 +119,11 @@ export interface PosProfileCombined extends PosProfileFull {
   custom_disable_print_status_tracking?: number | boolean;
   custom_disable_cart_kot_status?: number | boolean;
   show_image?: number;
+  custom_pos_mode?: string;
+  custom_allow_pos_mode_change?: number;
+  /** JSON string written by save_pos_tile_layout. */
+  custom_pos_tile_layout?: string | null;
+  custom_enable_cash_drawer?: number;
 }
 
 export interface Currency {
@@ -184,6 +194,10 @@ export async function getCombinedPosProfile(): Promise<PosProfileCombined> {
     custom_disable_print_status_tracking: limitedProfile.custom_disable_print_status_tracking ?? 0,
     custom_disable_cart_kot_status: limitedProfile.custom_disable_cart_kot_status ?? 0,
     show_image: limitedProfile.show_image ?? fullProfile.show_image ?? 0,
+    custom_pos_mode: limitedProfile.custom_pos_mode || 'Standard',
+    custom_allow_pos_mode_change: Number(limitedProfile.custom_allow_pos_mode_change ?? 0),
+    custom_pos_tile_layout: limitedProfile.custom_pos_tile_layout ?? null,
+    custom_enable_cash_drawer: Number(limitedProfile.custom_enable_cash_drawer ?? 0),
   };
 
   return combinedProfile;

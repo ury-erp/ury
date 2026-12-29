@@ -1,26 +1,28 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { call, formatCurrency, parseFrappeError } from '@ury/core';
 import { showToast } from '@ury/ui';
 import { DEFAULT_PAYMENT_MODE } from '../../data/order-types';
 import { t } from '../../i18n';
 import { getCombinedOrderTotals, isMergedBill, resolvePrintFormat } from '../../lib/invoice-api';
 import { fetchInvoiceByName, type POSInvoice } from '../../lib/order-api';
-import { openPrintWindow, PrintBlockedError, printOrder } from '../../lib/print';
+import { openCashDrawer, openPrintWindow, PrintBlockedError, printOrder } from '../../lib/print';
+import { previewBillDiscount, type DiscountPreview } from '../../lib/register-api';
 import { isCartDirty, usePOSStore } from '../../store/pos-store';
 import { useRootStore } from '../../store/root-store';
+import { canBill } from './billing-role';
+import { useFireLater } from './gaps/fire-later';
 import { isReprintRequired, markBillPrinted } from './useBill';
 import type { PayTarget, SavedInvoice } from './types';
 
 const MAKE_INVOICE = 'ury.ury.doctype.ury_order.ury_order.make_invoice';
 const SUBMIT_INVOICE = 'ury.ury.doctype.ury_order.ury_order.submit_order_invoice';
-const BILLING_BYPASS = ['System Manager', 'Administrator'];
 const CASH_STEPS = [5, 10, 20, 50, 100, 500, 1000];
 
 // Bills being paid right now, shared so no second caller or tap can pay the same one.
 const inFlight = new Set<string>();
 
 export type DiscountType = 'percentage' | 'amount';
-export type PaymentBlock = 'role' | 'dirty' | 'not_draft';
+export type PaymentBlock = 'role' | 'dirty' | 'not_draft' | 'later';
 
 export interface PaymentOptions {
   /** Default to the POS Profile's name and cashier. */
@@ -36,11 +38,18 @@ export interface PaymentOptions {
   onFailed?: (result: { error: string; invoice: POSInvoice | null }) => void;
 }
 
+/** `changedAfterPrint` is the server's `custom_bill_changed_after_print`. */
+export type PaymentTarget = PayTarget & { changedAfterPrint?: boolean };
+
 /** The pay target of the bill in the cart, with the combined total for a merged bill. */
-export function payTargetFromSaved(saved: SavedInvoice, tableLabel?: string | null): PayTarget {
+export function payTargetFromSaved(saved: SavedInvoice, tableLabel?: string | null): PaymentTarget {
   const merged = isMergedBill({ custom_merged_pos_invoice: saved.mergedInvoice });
   const combined = merged
-    ? getCombinedOrderTotals({ rounded_total: saved.roundedTotal, custom_merged_total: saved.mergedTotal })
+    ? getCombinedOrderTotals({
+        rounded_total: saved.roundedTotal,
+        grand_total: saved.grandTotal,
+        custom_merged_total: saved.mergedTotal,
+      })
     : null;
   return {
     invoice: saved.name,
@@ -52,6 +61,7 @@ export function payTargetFromSaved(saved: SavedInvoice, tableLabel?: string | nu
     discountPercentage: saved.discountPercentage,
     discountAmount: saved.discountAmount,
     printed: saved.printed,
+    changedAfterPrint: saved.changedAfterPrint,
     mergedInvoice: saved.mergedInvoice,
   };
 }
@@ -65,7 +75,7 @@ export function quickCashAmounts(amount: number, count = 4): number[] {
 
 const round2 = (value: number) => Math.round(value * 100) / 100;
 
-export function usePayment(target: PayTarget, options: PaymentOptions = {}) {
+export function usePayment(target: PaymentTarget, options: PaymentOptions = {}) {
   const store = usePOSStore();
   const user = useRootStore(root => root.user);
   const { paymentModes, fetchPaymentModes, posProfile, currencySymbol } = store;
@@ -89,6 +99,11 @@ export function usePayment(target: PayTarget, options: PaymentOptions = {}) {
     !merged && initialValue ? parseFloat(initialValue) : null
   );
   const sentDiscount = merged ? null : appliedValue;
+  // Server totals for a discount that is not saved on the bill yet.
+  const [preview, setPreview] = useState<{ type: DiscountType; value: number; totals: DiscountPreview } | null>(null);
+  const [isPreviewing, setPreviewing] = useState(false);
+  const previewRequest = useRef(0);
+  const previewingValue = useRef(0);
 
   const [printInvoice, setPrintInvoice] = useState(canTogglePrint);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -103,30 +118,27 @@ export function usePayment(target: PayTarget, options: PaymentOptions = {}) {
   }, [fetchPaymentModes]);
 
   // Server totals stand while the discount is the one the server already has.
+  // A merged bill's stored discounts are never touched.
   const storedDiscount = target.discountAmount || 0;
-  const unchanged = sentDiscount === null
+  const isStored = (value: number | null) => value === null
     ? !target.discountPercentage && !storedDiscount
     : discountType === 'percentage'
-      ? sentDiscount === target.discountPercentage
-      : !target.discountPercentage && sentDiscount === storedDiscount;
-  const subtotal = target.grandTotal + storedDiscount;
-  let appliedDiscount = 0;
-  if (sentDiscount !== null) {
-    if (unchanged) appliedDiscount = storedDiscount;
-    else appliedDiscount = discountType === 'percentage' ? (subtotal * sentDiscount) / 100 : sentDiscount;
-  }
-  const discounted = Math.max(0, subtotal - appliedDiscount);
+      ? value === target.discountPercentage
+      : !target.discountPercentage && value === storedDiscount;
+  const unchanged = merged || isStored(sentDiscount);
+  const previewValue = sentDiscount ?? 0;
+  const previewed = !unchanged && preview && preview.type === discountType && preview.value === previewValue
+    ? preview.totals
+    : null;
+  const totalPending = isPreviewing || (!unchanged && !previewed);
   const noRounding = Boolean(posProfile?.disable_rounded_total);
-  let total: number;
-  if (unchanged) {
-    total = noRounding ? target.grandTotal : target.roundedTotal || target.grandTotal;
-  } else if (noRounding) {
-    total = round2(discounted);
-  } else {
-    // A preview only: if discount is applied, round up; else, round normally
-    total = appliedDiscount > 0 ? Math.ceil(discounted) : Math.round(discounted);
-  }
-  const adjustment = round2(total - discounted);
+  const serverTotal = (grand: number, rounded: number) => (noRounding ? grand : rounded || grand);
+  const subtotal = target.grandTotal + storedDiscount;
+  const appliedDiscount = previewed ? previewed.discount_amount : unchanged ? storedDiscount : 0;
+  const total = previewed
+    ? serverTotal(previewed.grand_total, previewed.rounded_total)
+    : serverTotal(target.grandTotal, target.roundedTotal);
+  const adjustment = totalPending ? 0 : round2(total - (subtotal - appliedDiscount));
 
   const loyaltyPoints = !merged && options.loyaltyPoints && options.loyaltyPoints > 0 ? options.loyaltyPoints : 0;
   const loyaltyAmount = loyaltyPoints ? options.loyaltyAmount || 0 : 0;
@@ -140,6 +152,10 @@ export function usePayment(target: PayTarget, options: PaymentOptions = {}) {
   const shortfall = amountDue - paymentsTotal;
   const isShort = shortfall > 0.005;
   const change = Math.max(0, round2(paymentsTotal - amountDue));
+  const allowPartial = Number(
+    (posProfile as { allow_partial_payment?: number } | null)?.allow_partial_payment
+  ) === 1;
+  const shortBlocked = isShort && !allowPartial;
 
   useEffect(() => {
     // Autofill the default mode while no other mode has been entered
@@ -172,6 +188,39 @@ export function usePayment(target: PayTarget, options: PaymentOptions = {}) {
   const payWith = (id: string) =>
     setPaymentInputs(amountDue > 0 ? { [id]: String(amountDue) } : {});
 
+  const cancelPreview = () => {
+    previewRequest.current++;
+    previewingValue.current = 0;
+    setPreviewing(false);
+  };
+
+  /** A value of 0 asks for the totals without the stored discount. */
+  const loadPreview = async (value: number) => {
+    const request = ++previewRequest.current;
+    previewingValue.current = value;
+    setPreviewing(true);
+    setError(null);
+    try {
+      const totals = await previewBillDiscount(target.invoice, discountType, value);
+      if (request !== previewRequest.current) return;
+      setPreview({ type: discountType, value, totals });
+      if (value) setAppliedValue(value);
+    } catch (err) {
+      if (request !== previewRequest.current) return;
+      console.error('Discount preview failed:', err);
+      setError(parseFrappeError(err, t('errors.discount_preview_failed')));
+    }
+    previewingValue.current = 0;
+    setPreviewing(false);
+  };
+
+  const removingDiscount = !unchanged && sentDiscount === null;
+  useEffect(() => {
+    if (removingDiscount && !previewed && !isPreviewing && !error) void loadPreview(0);
+    // A failed preview is not retried until the discount changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [removingDiscount, discountType, isPreviewing]);
+
   const applyDiscount = () => {
     if (merged) return;
     const value = parseFloat(discountValue);
@@ -188,18 +237,26 @@ export function usePayment(target: PayTarget, options: PaymentOptions = {}) {
       setError(t('errors.discount_amount_exceeds_total'));
       return;
     }
-    setAppliedValue(value);
-    setError(null);
+    if (isStored(value)) {
+      cancelPreview();
+      setAppliedValue(value);
+      setError(null);
+      return;
+    }
+    setAppliedValue(null);
+    void loadPreview(value);
   };
 
   // Editing the value after Apply drops the applied discount until Apply is clicked again
   const setDiscountValue = (value: string) => {
     setValue(value);
+    if (previewingValue.current && parseFloat(value) !== previewingValue.current) cancelPreview();
     if (appliedValue !== null && parseFloat(value) !== appliedValue) setAppliedValue(null);
   };
 
   const setDiscountType = (type: DiscountType) => {
     if (type === discountType) return;
+    cancelPreview();
     setType(type);
     setValue('');
     setAppliedValue(null);
@@ -207,33 +264,37 @@ export function usePayment(target: PayTarget, options: PaymentOptions = {}) {
   };
 
   const printSignature = `${target.invoice}:${discountType}:${sentDiscount}:${loyaltyPoints}`;
-  const printed = printedAs === printSignature || (target.printed && !isReprintRequired(target.invoice));
+  const printed = printedAs === printSignature || (target.printed && !target.changedAfterPrint && !isReprintRequired(target.invoice));
   const needsPrint = !canTogglePrint && !printed;
   const mode: 'pay' | 'print-and-pay' = needsPrint || (canTogglePrint && printInvoice) ? 'print-and-pay' : 'pay';
 
-  const billingRoles = posProfile?.role_allowed_for_billing?.map(row => row.role) || [];
-  const mayBill = billingRoles.length === 0
-    || user?.name === 'Administrator'
-    || Boolean(user?.roles?.some(role => billingRoles.includes(role) || BILLING_BYPASS.includes(role)));
+  // Lines held back on this till must be fired or removed before the bill is settled.
+  const hasLater = useFireLater(s =>
+    Boolean(s.byInvoice[target.invoice] || (target.mergedInvoice && s.byInvoice[target.mergedInvoice]))
+  );
+  const mayBill = canBill(posProfile, user?.roles, user?.name);
   const blocked: PaymentBlock | null = !mayBill
     ? 'role'
     : store.savedInvoice?.name === target.invoice && isCartDirty(store)
       ? 'dirty'
       : settled
         ? 'not_draft'
-        : null;
+        : hasLater
+          ? 'later'
+          : null;
   const blockedReason = blocked && {
     role: t('errors.billing_role_required'),
     dirty: t('errors.unsent_changes'),
     not_draft: t('errors.bill_not_draft'),
+    later: t('register_extras.pay_later'),
   }[blocked];
 
   const hasTender = payments.length > 0 || (loyaltyPoints > 0 && amountDue === 0);
-  const canPay = !blocked && !isProcessing && hasTender;
+  const canPay = !blocked && !isProcessing && !totalPending && !shortBlocked && hasTender;
 
   const buildInvoicePayload = (submit: 0 | 1) => ({
-    additionalDiscount: sentDiscount,
-    discountType,
+    // Omitted for a merged bill, so the server leaves the stored discounts alone.
+    ...(merged ? {} : { additionalDiscount: sentDiscount, discountType }),
     cashier: options.cashier ?? posProfile?.cashier ?? '',
     customer: target.customer,
     invoice: target.invoice,
@@ -266,7 +327,7 @@ export function usePayment(target: PayTarget, options: PaymentOptions = {}) {
   };
 
   const pay = async (): Promise<boolean> => {
-    if (blocked || !hasTender || inFlight.has(target.invoice)) return false;
+    if (blocked || totalPending || shortBlocked || !hasTender || inFlight.has(target.invoice)) return false;
     inFlight.add(target.invoice);
 
     const printing = mode === 'print-and-pay';
@@ -334,6 +395,13 @@ export function usePayment(target: PayTarget, options: PaymentOptions = {}) {
 
     if (!paid) return false;
     setSettled(true);
+    if (
+      Number(posProfile?.custom_enable_cash_drawer) === 1
+      && payments.some(payment => payment.mode_of_payment === DEFAULT_PAYMENT_MODE)
+    ) {
+      // Not awaited: the drawer must never hold up or fail a taken payment.
+      void openCashDrawer(posProfile);
+    }
     showToast.success(t('payment.success', { amount: formatCurrency(paymentsTotal) }));
     // The payment is done; an error in the follow-up must not read as a failed payment.
     try {
@@ -355,6 +423,7 @@ export function usePayment(target: PayTarget, options: PaymentOptions = {}) {
     setDiscountValue,
     applyDiscount,
     appliedDiscount,
+    isPreviewing,
     subtotal,
     adjustment,
     total,

@@ -117,6 +117,8 @@ describe("OrderPanel", () => {
     render(<OrderPanel />);
     expect(screen.getByRole("button", { name: "cart.add_new_order" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "cart.clear_cart" })).toBeDisabled();
+    expect(screen.getByText("errors.merged_bill_locked")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "cart.new_order" })).toBeEnabled();
   });
 
   describe("KOT status badge", () => {

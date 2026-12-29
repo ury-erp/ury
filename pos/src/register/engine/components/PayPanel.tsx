@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { formatCurrency } from '@ury/core';
 import { Button, Input } from '@ury/ui';
 import { DEFAULT_PAYMENT_MODE } from '../../../data/order-types';
 import { t } from '../../../i18n';
+import { LoyaltyRedeem } from '../gaps/LoyaltyRedeem';
 import { quickCashAmounts, usePayment, type PaymentOptions } from '../usePayment';
 import type { PayTarget } from '../types';
 
@@ -11,7 +12,10 @@ export interface PayPanelProps extends PaymentOptions {
 }
 
 const Panel: React.FC<PayPanelProps> = ({ target, ...options }) => {
-  const payment = usePayment(target, options);
+  const [loyalty, setLoyalty] = useState({ points: 0, amount: 0 });
+  const payment = usePayment(target, loyalty.points
+    ? { ...options, loyaltyPoints: loyalty.points, loyaltyAmount: loyalty.amount }
+    : options);
   const modes = payment.paymentModes;
   const cash = modes.includes(DEFAULT_PAYMENT_MODE) ? DEFAULT_PAYMENT_MODE : modes[0];
   const otherTotal = payment.payments
@@ -61,7 +65,7 @@ const Panel: React.FC<PayPanelProps> = ({ target, ...options }) => {
             <Button
               type="button"
               size="sm"
-              disabled={payment.discountLocked || payment.isProcessing}
+              disabled={payment.discountLocked || payment.isProcessing || payment.isPreviewing}
               onClick={payment.applyDiscount}
             >
               {t('common.apply')}
@@ -78,6 +82,14 @@ const Panel: React.FC<PayPanelProps> = ({ target, ...options }) => {
           )}
         </div>
       )}
+
+      <LoyaltyRedeem
+        customer={target.customer}
+        total={payment.total}
+        merged={Boolean(target.mergedInvoice)}
+        disabled={payment.isProcessing}
+        onChange={setLoyalty}
+      />
 
       <div className="space-y-2">
         {modes.map(mode => (
@@ -162,7 +174,9 @@ const Panel: React.FC<PayPanelProps> = ({ target, ...options }) => {
       >
         {payment.isProcessing
           ? t('payment.processing')
-          : payment.needsPrint ? t('payment.print_and_pay') : t('payment.pay')}
+          : payment.isPreviewing
+            ? t('common.loading')
+            : payment.needsPrint ? t('payment.print_and_pay') : t('payment.pay')}
       </Button>
     </div>
   );

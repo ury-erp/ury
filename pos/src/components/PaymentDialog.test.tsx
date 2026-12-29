@@ -4,11 +4,13 @@ import PaymentDialog from "./PaymentDialog";
 import { printOrder } from "../lib/print";
 import { call } from "@ury/core";
 import { showToast } from "@ury/ui";
+import { previewBillDiscount } from "../lib/register-api";
 
 const mockUsePOSStore = vi.fn();
 
 vi.mock("../store/pos-store", () => ({
-  usePOSStore: () => mockUsePOSStore(),
+  // getState is read by markBillPrinted after a print.
+  usePOSStore: Object.assign(() => mockUsePOSStore(), { getState: () => mockUsePOSStore() }),
 }));
 
 // The browser print window is now opened on the click, before any request.
@@ -36,6 +38,9 @@ vi.mock("@ury/ui", () => ({
     error: vi.fn(),
   },
 }));
+
+// Stands in for the server's discounted totals.
+vi.mock("../lib/register-api", () => ({ previewBillDiscount: vi.fn() }));
 
 vi.mock("../i18n", () => ({
   t: (key: string, params?: any) => {
@@ -484,11 +489,41 @@ describe("PaymentDialog", () => {
     expect(screen.getByText(/payment.pay_button/).closest("button")).toBeDisabled();
   });
 
-  it("enables Pay when the entered amount is short of the total and submits it", async () => {
+  it("blocks a short payment and shows the shortfall", () => {
     mockUsePOSStore.mockReturnValue({
       paymentModes: ["Cash"],
       fetchPaymentModes: vi.fn(),
-      posProfile: { enable_discount: 1, enable_payment_without_printing: 1, print_format: "Standard" },
+      posProfile: { enable_payment_without_printing: 1 },
+    });
+
+    render(
+      <PaymentDialog
+        onClose={vi.fn()}
+        grandTotal={1000}
+        roundedTotal={1000}
+        invoice="INV001"
+        customer="CUST001"
+        posProfile="POS001"
+        table={null}
+        cashier="user1"
+        owner="user1"
+        fetchOrders={vi.fn()}
+        clearSelectedOrder={vi.fn()}
+      />
+    );
+    fireEvent.change(screen.getByPlaceholderText("payment.amount_placeholder"), {
+      target: { value: "997" },
+    });
+
+    expect(screen.getByText(/payment.short_by/)).toBeInTheDocument();
+    expect(screen.getByText(/payment.pay_button/).closest("button")).toBeDisabled();
+  });
+
+  it("enables Pay for a short amount only when the profile allows partial payment, and submits it", async () => {
+    mockUsePOSStore.mockReturnValue({
+      paymentModes: ["Cash"],
+      fetchPaymentModes: vi.fn(),
+      posProfile: { enable_discount: 1, enable_payment_without_printing: 1, print_format: "Standard", allow_partial_payment: 1 },
     });
 
     render(
@@ -518,7 +553,7 @@ describe("PaymentDialog", () => {
     // Short-by status is still shown...
     expect(screen.getByText(/payment.short_by/)).toBeInTheDocument();
 
-    // ...but Pay is not blocked by the shortfall
+    // ...but Pay is not blocked, since the profile allows partial payment
     const payButton = screen.getByText(/payment.pay_button/).closest("button") as HTMLButtonElement;
     expect(payButton).not.toBeDisabled();
 
@@ -603,6 +638,15 @@ describe("discount type", () => {
     });
   });
 
+  const serverTotals = (bill: number) =>
+    vi.mocked(previewBillDiscount).mockImplementation(async (_invoice, _type, value) => ({
+      discount_amount: value,
+      net_total: bill - value,
+      total_taxes: 0,
+      grand_total: bill - value,
+      rounded_total: bill - value,
+    }));
+
   it("defaults to percentage", () => {
     renderDialog();
 
@@ -615,7 +659,8 @@ describe("discount type", () => {
     expect(screen.getByPlaceholderText("payment.discount_placeholder")).toBeInTheDocument();
   });
 
-  it("applies a fixed amount discount in amount mode", () => {
+  it("applies a fixed amount discount in amount mode", async () => {
+    serverTotals(1000);
     renderDialog({ grandTotal: 1000, roundedTotal: 1000 });
 
     fireEvent.click(screen.getByText("payment.discount_type_amount"));
@@ -624,7 +669,7 @@ describe("discount type", () => {
     });
     fireEvent.click(screen.getByText("common.apply"));
 
-    expect(screen.getByText("-Rs. 150.00")).toBeInTheDocument();
+    expect(await screen.findByText("-Rs. 150.00")).toBeInTheDocument();
   });
 
   it("rejects an amount above the bill total", () => {
@@ -641,6 +686,7 @@ describe("discount type", () => {
   });
 
   it("sends discountType with the amount in the payload", async () => {
+    serverTotals(1000);
     renderDialog({ grandTotal: 1000, roundedTotal: 1000, order: { invoice_printed: 1 } });
 
     fireEvent.click(screen.getByText("payment.discount_type_amount"));
@@ -648,6 +694,7 @@ describe("discount type", () => {
       target: { value: "100" },
     });
     fireEvent.click(screen.getByText("common.apply"));
+    await screen.findByText("-Rs. 100.00");
 
     fireEvent.change(screen.getByPlaceholderText("payment.amount_placeholder"), {
       target: { value: "900" },
@@ -695,6 +742,7 @@ describe("discount type", () => {
   });
 
   it("sends the re-applied discount with a matching payment", async () => {
+    serverTotals(20);
     mockUsePOSStore.mockReturnValue({
       paymentModes: ["Cash"],
       fetchPaymentModes: vi.fn(),
@@ -708,6 +756,7 @@ describe("discount type", () => {
     fireEvent.click(screen.getByText("common.apply"));
     fireEvent.change(input, { target: { value: "3" } });
     fireEvent.click(screen.getByText("common.apply"));
+    await screen.findByText("-Rs. 3.00");
     fireEvent.click(screen.getByText(/payment.pay_button/));
 
     await waitFor(() => {

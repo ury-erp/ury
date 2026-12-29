@@ -15,6 +15,8 @@ const h = vi.hoisted(() => ({
   reprint: false,
   marked: vi.fn(),
   fetch: vi.fn(),
+  preview: vi.fn(),
+  drawer: vi.fn(),
 }));
 
 vi.mock('../../store/pos-store', () => ({
@@ -28,8 +30,10 @@ vi.mock('./useBill', () => ({
   isReprintRequired: () => h.reprint,
   markBillPrinted: h.marked,
 }));
+vi.mock('../../lib/register-api', () => ({ previewBillDiscount: h.preview }));
 vi.mock('../../lib/order-api', () => ({ fetchInvoiceByName: h.fetch }));
 vi.mock('../../lib/print', () => ({
+  openCashDrawer: h.drawer,
   printOrder: vi.fn(),
   openPrintWindow: vi.fn(),
   PrintBlockedError: class PrintBlockedError extends Error {
@@ -116,6 +120,7 @@ describe('print rule', () => {
   it.each([
     ['printed bill, printing required', {}, { printed: true }, false, 'pay'],
     ['printed bill that needs a reprint', {}, { printed: true }, true, 'print-and-pay'],
+    ['bill changed after print on another till', {}, { printed: true, changedAfterPrint: true }, false, 'print-and-pay'],
     ['printing optional, toggle on by default', { enable_payment_without_printing: 1 }, {}, false, 'print-and-pay'],
   ])('%s', (_name, settings, over, reprint, mode) => {
     h.state.posProfile = profile(settings);
@@ -241,10 +246,13 @@ describe('guards', () => {
     act(() => result.current.applyDiscount());
 
     expect(result.current.discountLocked).toBe(true);
-    expect(result.current.appliedDiscount).toBe(0);
+    expect(result.current.amountDue).toBe(47);
     await act(() => result.current.pay());
 
-    expect(call.post).toHaveBeenCalledWith(MAKE, expect.objectContaining({ additionalDiscount: null }));
+    expect(h.preview).not.toHaveBeenCalled();
+    const payload = vi.mocked(call.post).mock.calls[0][1];
+    expect(payload).not.toHaveProperty('additionalDiscount');
+    expect(payload).not.toHaveProperty('discountType');
   });
 
   it('collects the server total for the discount already on the bill', () => {
@@ -268,6 +276,53 @@ describe('guards', () => {
   });
 });
 
+describe('discount preview', () => {
+  const totals = (over: object) => ({
+    discount_amount: 10, net_total: 90, total_taxes: 10.2, grand_total: 100.2, rounded_total: 100, ...over,
+  });
+  const apply = async (result: { current: ReturnType<typeof usePayment> }, value: string) => {
+    act(() => result.current.setDiscountValue(value));
+    await act(async () => result.current.applyDiscount());
+  };
+
+  it('takes the amount due from the server and blocks pay while it loads', async () => {
+    let resolve!: (value: unknown) => void;
+    h.preview.mockReturnValue(new Promise(done => { resolve = done; }));
+    const { result } = setup({ printed: true, grandTotal: 111, roundedTotal: 111 });
+    act(() => result.current.setDiscountValue('10'));
+    act(() => result.current.applyDiscount());
+
+    expect(h.preview).toHaveBeenCalledWith('INV-1', 'percentage', 10);
+    expect(result.current.canPay).toBe(false);
+    await act(async () => resolve(totals({})));
+
+    expect(result.current.amountDue).toBe(100);
+    expect(result.current.appliedDiscount).toBe(10);
+    expect(result.current.canPay).toBe(true);
+  });
+
+  it('does not apply a discount the server refuses', async () => {
+    h.preview.mockRejectedValue(new Error('cap'));
+    const { result } = setup({ printed: true });
+    await apply(result, '10');
+
+    expect(result.current.error).toBe('cap');
+    expect(result.current.appliedDiscount).toBe(0);
+    expect(result.current.amountDue).toBe(47);
+    await act(() => result.current.pay());
+    expect(call.post).toHaveBeenCalledWith(MAKE, expect.objectContaining({ additionalDiscount: null }));
+  });
+
+  it('asks the server for the total when a stored discount is removed', async () => {
+    h.preview.mockResolvedValue(totals({ discount_amount: 0, rounded_total: 111 }));
+    const { result } = setup({ printed: true, grandTotal: 100, roundedTotal: 100, discountPercentage: 10, discountAmount: 11 });
+    await act(async () => result.current.setDiscountValue(''));
+
+    expect(h.preview).toHaveBeenCalledWith('INV-1', 'percentage', 0);
+    expect(result.current.amountDue).toBe(111);
+  });
+});
+
 describe('amounts', () => {
   it('reports shortfall and change', async () => {
     const onPaid = vi.fn();
@@ -284,6 +339,24 @@ describe('amounts', () => {
 
     await act(() => result.current.pay());
     expect(onPaid).toHaveBeenCalledWith({ invoice: 'INV-1', change: 3 });
+  });
+
+  it('refuses a short payment unless the profile allows partial payment', async () => {
+    const { result } = setup({ printed: true });
+    act(() => result.current.setPaymentInput('Cash', '40'));
+    await act(() => result.current.pay());
+    expect(result.current.canPay).toBe(false);
+    expect(call.post).not.toHaveBeenCalled();
+
+    h.state.posProfile = profile({ allow_partial_payment: 1 });
+    const partial = setup({ invoice: 'INV-4', printed: true });
+    act(() => partial.result.current.setPaymentInput('Cash', '40'));
+    expect(partial.result.current.canPay).toBe(true);
+  });
+
+  it('uses the grand total when rounding is disabled', () => {
+    const saved = { name: 'A', customer: 'C', table: 'T', roundedTotal: 0, grandTotal: 99.6, mergedTotal: 50.3, mergedInvoice: 'B' };
+    expect(payTargetFromSaved(saved as SavedInvoice)).toMatchObject({ grandTotal: 149.9, roundedTotal: 149.9 });
   });
 
   it('offers the exact amount and larger round figures', () => {
@@ -315,5 +388,26 @@ describe('PayPanel', () => {
     render(<PayPanel target={target({ printed: true, mergedInvoice: 'INV-2' })} />);
     expect(screen.getByTestId('pay-button').textContent).toBe('payment.pay');
     expect(screen.getByPlaceholderText('payment.discount_placeholder')).toBeDisabled();
+  });
+});
+
+describe('usePayment cash drawer', () => {
+  const run = async (mode: string, over: object) => {
+    h.state.posProfile = profile({ enable_payment_without_printing: 1, ...over });
+    const { result } = setup();
+    act(() => result.current.setPrintInvoice(false));
+    act(() => result.current.payWith(mode));
+    await act(async () => { await result.current.pay(); });
+  };
+
+  it('opens only after a cash payment on a profile that enables it', async () => {
+    await run('Card', { custom_enable_cash_drawer: 1 });
+    await run('Cash', {});
+    expect(h.drawer).not.toHaveBeenCalled();
+  });
+
+  it('opens after a confirmed cash submit', async () => {
+    await run('Cash', { custom_enable_cash_drawer: 1 });
+    expect(h.drawer).toHaveBeenCalledTimes(1);
   });
 });

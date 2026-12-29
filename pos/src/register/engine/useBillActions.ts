@@ -16,7 +16,7 @@ import { openPrintWindow, printOrder } from '../../lib/print';
 import type { Table } from '../../lib/table-api';
 import { isCartDirty, usePOSStore } from '../../store/pos-store';
 import { useRootStore } from '../../store/root-store';
-import { markBillPrinted } from './useBill';
+import { markBillPrinted, requireReprint } from './useBill';
 import { refreshCartBill, useTableTransfers } from './useTableActions';
 
 export interface BillTarget {
@@ -195,6 +195,8 @@ export function useBillActions(bill: BillTarget | null | undefined, options: Bil
     if (!bill) return;
     const result = await splitBill(bill.name, payload.itemsToMove, payload.customer);
     showToast.success(t('bill_split.split_success', { invoice: result.new_invoice }));
+    // The customer's copy no longer matches the bill.
+    if (String(bill.invoice_printed) === '1') requireReprint(bill.name);
     await refreshCartBill(bill.name);
     await options.onSplit?.(result);
   };
@@ -235,6 +237,7 @@ export function useBillActions(bill: BillTarget | null | undefined, options: Bil
       // `item.name` is the POS Invoice Item row name, never a locally derived key.
       const newQty = Math.max(0, Math.round((item.qty - 1) * 1000) / 1000);
       const result = await reduceOrderItemQty(bill.name, item.name, newQty);
+      requireReprint(bill.name);
       const kotNames = result.cancel_kot_names?.length ? result.cancel_kot_names.join(', ') : null;
       showToast.success(
         newQty === 0

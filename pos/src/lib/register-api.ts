@@ -44,6 +44,14 @@ export interface PreviewTotals {
   rounded_total: number;
 }
 
+export interface DiscountPreview {
+  discount_amount: number;
+  net_total: number;
+  total_taxes: number;
+  grand_total: number;
+  rounded_total: number;
+}
+
 export interface DeliveryRider {
   name: string;
   full_name?: string;
@@ -61,6 +69,20 @@ const BASE = 'ury.ury.api.pos_register';
 
 export const previewOrderTotals = async (request: PreviewRequest): Promise<PreviewTotals> => {
   const res = await call.post<{ message: PreviewTotals }>(`${BASE}.preview_order_totals`, request);
+  return res.message;
+};
+
+/** What settlement would charge with this discount; 0 means no discount. Writes nothing. */
+export const previewBillDiscount = async (
+  invoice: string,
+  discountType: 'percentage' | 'amount',
+  discountValue: number
+): Promise<DiscountPreview> => {
+  const res = await call.post<{ message: DiscountPreview }>(`${BASE}.preview_bill_discount`, {
+    invoice,
+    discount_type: discountType,
+    discount_value: discountValue,
+  });
   return res.message;
 };
 

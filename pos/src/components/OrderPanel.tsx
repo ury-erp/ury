@@ -11,6 +11,7 @@ import { Button, Badge } from '@ury/ui';
 import { getOrderKotStatus, type KotItemState } from '../lib/kot-status-api';
 import { Spinner } from '@ury/ui';
 import { useSendOrder } from '../register/engine/useSendOrder';
+import { newBill } from '../register/engine/useBill';
 import { t } from '../i18n';
 import { useCartAvailability, cartQtyForItem, remainingHeadroom } from '../lib/cart-capacity';
 
@@ -143,7 +144,8 @@ const OrderPanel = () => {
   );
 
   // A merged bill's lines cannot be edited here.
-  const isInteractionDisabled = isOrderInteractionDisabled() || isSubmitting || Boolean(savedInvoice?.mergedInvoice);
+  const isMerged = Boolean(savedInvoice?.mergedInvoice);
+  const isInteractionDisabled = isOrderInteractionDisabled() || isSubmitting || isMerged;
 
   return (
     <div className="w-96 bg-white border-s border-border flex flex-col h-[calc(100vh-4rem)] fixed end-0 z-10">
@@ -176,6 +178,15 @@ const OrderPanel = () => {
         </div>
       </div>
       
+      {isMerged && (
+        <div role="status" className="flex items-center justify-between gap-2 px-4 py-2 bg-amber-50 border-b border-border flex-shrink-0">
+          <span className="text-sm text-amber-800">{t('errors.merged_bill_locked')}</span>
+          <Button variant="outline" size="sm" onClick={() => newBill({ discard: true })}>
+            {t('cart.new_order')}
+          </Button>
+        </div>
+      )}
+
       {orderLoading ? (
         <LoadingOrderUI />
       ) : activeOrders.length === 0 ? (
