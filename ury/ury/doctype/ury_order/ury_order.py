@@ -2501,6 +2501,7 @@ def _sync_order(
     customerdoc = frappe.get_doc("Customer", customer)
     invoice.customer_name = customerdoc.customer_name
     invoice.mobile_number = customerdoc.mobile_number
+    previous_comments = invoice.get("custom_comments")
     if comments is not None:
         invoice.custom_comments = comments
     effective_order_type = order_type or invoice.order_type
@@ -2651,7 +2652,7 @@ def _sync_order(
     # kot_execute reads this saved invoice instead of loading it again.
     remember_doc(invoice)
     try:
-        kot_execute(invoice.name, customer, table, items, past_item, comments)
+        kot_execute(invoice.name, customer, table, items, past_item, comments, previous_comments)
     except Exception as e:
         # KOT creation/routing failing is not a side detail to swallow: a
         # customer must never be charged for an item the kitchen never
