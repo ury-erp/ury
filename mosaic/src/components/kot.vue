@@ -511,15 +511,7 @@ export default {
           );
         }
       } catch (error) {
-        console.error("Failed to serve KOT via execution service", error);
-        // Race condition: the KOT was cancelled (or partially cancelled)
-        // between load and this click. The execution service rejects the
-        // serve; surface it and remove the now-stale card instead of
-        // leaving an orphaned "Serve"-able order on screen.
-        alert(error?.message || t("This KOT has been cancelled and cannot be served."));
-        kot.showDiv = true;
-        this.removeAllItemsFromLocalStorage(kot);
-        this.masonryLoading();
+        this.serveFailed(error);
         return;
       }
 
@@ -540,16 +532,15 @@ export default {
           this.removeAllItemsFromLocalStorage(kot);
           this.masonryLoading();
         })
-        .catch((error) => {
-          console.error(error);
-          // Race condition: the KOT was cancelled between load and this
-          // click. The backend rejects the serve; remove the now-stale
-          // card instead of leaving an orphaned "Serve"-able order.
-          alert(error?.message || t("This KOT has been cancelled and cannot be served."));
-          kot.showDiv = true;
-          this.removeAllItemsFromLocalStorage(kot);
-          this.masonryLoading();
-        });
+        .catch(this.serveFailed);
+    },
+
+    // The server decides what is left to serve: reload rather than hide the
+    // ticket, so only one that is really gone (e.g. cancelled) drops off.
+    serveFailed(error) {
+      console.error("Failed to serve KOT", error);
+      alert(error?.message || t("This KOT has been cancelled and cannot be served."));
+      this.fetchKOT().catch(() => {});
     },
 
     askDisposition(kotitem, disposition) {

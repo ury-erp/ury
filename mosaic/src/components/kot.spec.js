@@ -128,6 +128,18 @@ describe("cancel tickets on the kitchen screen", () => {
     expect(button(wrapper, "Mark as Wasted")).toBeDefined();
   });
 
+  it("keeps an order ticket on screen when serving fails", async () => {
+    window.alert = vi.fn();
+    api.post.mockRejectedValue(new Error("Network Error"));
+    const wrapper = await mountKot([ticket("New Order", [item("R1")])]);
+
+    await button(wrapper, "Serve").trigger("click");
+    await flushPromises();
+
+    expect(window.alert).toHaveBeenCalledWith("Network Error");
+    expect(wrapper.text()).toContain("Chicken Biryani");
+  });
+
   it("still lets an order ticket be served", async () => {
     const wrapper = await mountKot([ticket("New Order", [item("R1", { cancelled_qty: 0 })])]);
     await wrapper.find(".flex.justify-between.items-start").trigger("click");
