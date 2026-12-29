@@ -29,6 +29,7 @@ import json
 
 import frappe
 from frappe import _
+from frappe.rate_limiter import rate_limit
 from frappe.utils import add_to_date, now_datetime
 
 from ury.ury_pos.api import resolve_restaurant_menu
@@ -49,6 +50,11 @@ MAX_ITEMS_PER_REQUEST = 50
 MAX_COMMENT_LEN = 200
 # Longer than the staff screens': a guest may take a while to try again.
 SELF_ORDER_REPLAY_TTL = 60 * 60
+
+# Guest calls that create or send something are rate limited. Guests share the
+# restaurant's Wi-Fi address, so each counter also includes the QR token,
+# session or device. Menu, availability and status reads stay unlimited: one
+# menu load makes a call per dish.
 
 
 # ---------------------------------------------------------------------------
@@ -340,6 +346,7 @@ def _ordering_context_response(raw_session_token, source, profile, table, layout
 
 
 @frappe.whitelist(allow_guest=True)
+@rate_limit(key="token", limit=30, seconds=60)
 def get_ordering_context(token=None, device_id=None, device_credential=None):
     """Entry point for every customer-facing surface. Resolves a QR token
     or a device credential into a fresh ordering session and returns only
@@ -361,6 +368,7 @@ def get_ordering_context(token=None, device_id=None, device_credential=None):
 
 
 @frappe.whitelist(allow_guest=True)
+@rate_limit(key="device_id", limit=10, seconds=5 * 60)
 def assign_device_table(device_id, device_credential, staff_pin, table):
     """Bind a shared/portable tablet (`table_mode = "Selectable"`) to a
     table for the duration of a session. Used by `PortableTabletAssignment`
@@ -586,6 +594,7 @@ def _self_order_replay_key(session_name, request_id):
 
 
 @frappe.whitelist(allow_guest=True)
+@rate_limit(key="session", limit=10, seconds=60)
 def add_customer_items(session, items, request_id=None):
     """Add the items once per request.
 
@@ -872,6 +881,7 @@ def _add_customer_items(session, items):
 # ---------------------------------------------------------------------------
 
 @frappe.whitelist(allow_guest=True)
+@rate_limit(key="session", limit=10, seconds=60)
 def request_bill(session):
     session = _resolve_session(session)
     profile = frappe.get_doc("URY Self Ordering Profile", session.ordering_profile)
@@ -951,6 +961,7 @@ def get_order_status(session):
 # ---------------------------------------------------------------------------
 
 @frappe.whitelist(allow_guest=True)
+@rate_limit(key="session", limit=5, seconds=5 * 60)
 def create_payment_request(session):
     session = _resolve_session(session)
     profile = frappe.get_doc("URY Self Ordering Profile", session.ordering_profile)
@@ -1072,6 +1083,7 @@ def register_communication_provider(fn):
 
 
 @frappe.whitelist(allow_guest=True)
+@rate_limit(key="session", limit=5, seconds=5 * 60)
 def share_payment_link(session, recipient):
     """Send the current Payment Request's link to `recipient` (whatever
     format the active communication provider expects — a phone number for
