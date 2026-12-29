@@ -607,12 +607,15 @@ def sync_merged_invoice(doc):
         return
 
     frappe.flags.in_bill_merge_sync = True
+    # True while submitting this bill still has to submit its partner.
+    settles_partner = doc.docstatus == 1
 
     try:
         if not frappe.db.exists("POS Invoice", linked_invoice):
             return
 
         target = frappe.get_doc("POS Invoice", linked_invoice)
+        settles_partner = settles_partner and target.docstatus == 0
 
         # sync invoice printed
         target.invoice_printed = doc.invoice_printed
@@ -655,11 +658,15 @@ def sync_merged_invoice(doc):
         )
 
     except Exception:
+        # A merged settlement is all or nothing: let the request roll back both bills.
+        if settles_partner:
+            raise
+
         frappe.log_error(
             frappe.get_traceback(),
             "Merged Invoice Sync Failed"
         )
-        # Don't re-raise: this is an on_update/on_submit hook, and other
+        # Don't re-raise outside settlement: this is an on_update/on_submit hook, and other
         # linked-record sync hooks in this module (e.g.
         # release_merged_tables) deliberately swallow failures so a
         # secondary sync problem can't block the primary POS Invoice's own

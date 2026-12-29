@@ -91,10 +91,66 @@ def add_roles_to_administrator():
 def before_uninstall():
 	delete_custom_fields(get_custom_fields())
  
+def get_pos_mode_fields():
+	"""POS Profile fields for the register screen modes."""
+	return [
+		{
+			"fieldname": "custom_pos_mode",
+			"fieldtype": "Select",
+			"label": "POS Mode",
+			"options": "Standard\nTiles\nClassic\nKeyboard\nFloor",
+			"default": "Tiles",
+			"insert_after": "custom_disable_cart_kot_status",
+		},
+		{
+			"fieldname": "custom_allow_pos_mode_change",
+			"fieldtype": "Check",
+			"label": "Allow POS Mode Change",
+			"description": "Let POS users switch the screen mode on their device.",
+			"default": 1,
+			"insert_after": "custom_pos_mode",
+		},
+		{
+			"fieldname": "custom_pos_tile_layout",
+			"fieldtype": "Long Text",
+			"label": "POS Tile Layout",
+			"hidden": 1,
+			"insert_after": "custom_allow_pos_mode_change",
+		},
+		{
+			"fieldname": "custom_enable_cash_drawer",
+			"fieldtype": "Check",
+			"label": "Enable Cash Drawer",
+			"description": "Open the cash drawer through QZ after a payment.",
+			"default": 0,
+			"insert_after": "custom_pos_tile_layout",
+		},
+	]
+
+
+def get_rider_fields():
+	"""Optional delivery rider on the bill."""
+	return [
+		{
+			"fieldname": "custom_delivery_rider",
+			"fieldtype": "Link",
+			"options": "User",
+			"label": "Delivery Rider",
+			"depends_on": "eval:doc.order_type=='Delivery'",
+			# A User permission must not hide bills from the till.
+			"ignore_user_permissions": 1,
+			"no_copy": 1,
+			"print_hide": 1,
+			"insert_after": "custom_waiter_employee",
+		},
+	]
+
+
 def get_custom_fields():
 	"""URY specific custom fields that need to be added to the masters in ERPNext"""
 	return {
      	"POS Invoice": [
+				*get_rider_fields(),
 				{
 					"fieldname": "mobile_number",
 					"fieldtype": "Data",
@@ -459,7 +515,8 @@ def get_custom_fields():
 				"label": "Hide KOT Status in POS Cart",
 				"description": "When enabled, hides the kitchen status badge (Sent, Preparing, Ready, Served) on items in the POS order cart.",
 				"default": 0,
-			}
+			},
+			*get_pos_mode_fields(),
 		],
   
 		"POS Opening Entry": [

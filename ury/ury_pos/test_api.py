@@ -11,6 +11,99 @@ from ury.ury_pos.api import getRestaurantMenu, resolve_restaurant_menu
 from ury.ury_pos.api import submit_checklist
 import json
 from datetime import date, datetime
+from ury.ury_pos.api import getPosInvoice, _pos_mode_config
+
+
+class TestPosModeConfig(unittest.TestCase):
+	def test_unset_fields_keep_the_standard_screen(self):
+		self.assertEqual(
+			_pos_mode_config({}),
+			{
+				"custom_pos_mode": "Standard",
+				"custom_allow_pos_mode_change": 1,
+				"custom_pos_tile_layout": None,
+				"custom_enable_cash_drawer": 0,
+			},
+		)
+
+	def test_profile_choices_are_returned(self):
+		profile = {
+			"custom_pos_mode": "Floor",
+			"custom_allow_pos_mode_change": 0,
+			"custom_pos_tile_layout": '{"version":1}',
+			"custom_enable_cash_drawer": 1,
+		}
+		self.assertEqual(_pos_mode_config(profile), profile)
+
+
+class TestOutstandingInvoices(unittest.TestCase):
+	"""Query and enrichment contract of the Outstanding queue (from PR 500)."""
+
+	def setUp(self):
+		patchers = [
+			patch("ury.ury_pos.api.frappe"),
+			patch("ury.ury_pos.api.getBranch", return_value="Branch A"),
+			patch("ury.ury_pos.api._enrich_split_group_meta", side_effect=lambda rows: rows),
+		]
+		self.frappe = patchers[0].start()
+		for patcher in patchers[1:]:
+			patcher.start()
+		for patcher in patchers:
+			self.addCleanup(patcher.stop)
+
+		self.frappe.utils.now_datetime.return_value = datetime(2026, 10, 2, 12, 0, 0)
+		self.frappe.utils.get_datetime.side_effect = lambda value: value
+		self.rows = [
+			{"name": "INV-OLD", "creation": datetime(2026, 10, 1, 23, 0), "waiter": "a@example.com"},
+			{"name": "INV-NEW", "creation": datetime(2026, 10, 2, 11, 57, 30), "waiter": "b@example.com"},
+			{"name": "INV-NEXT", "creation": datetime(2026, 10, 2, 12, 0), "waiter": None},
+		]
+		self.items = [
+			{"parent": "INV-OLD", "item_name": "Soup", "qty": 2},
+			{"parent": "INV-OLD", "item_name": "Bread", "qty": 1},
+		]
+		self.frappe.db.sql.return_value = self.rows
+		self.frappe.get_all.return_value = self.items
+
+	def test_all_draft_bills_of_the_branch_oldest_first(self):
+		result = getPosInvoice("Outstanding", 2, 4)
+		sql, values = self.frappe.db.sql.call_args.args
+		sql = " ".join(sql.lower().split())
+		self.assertEqual(values, ("Branch A", "Draft", 3, 4))
+		self.assertIn("order by creation asc", sql)
+		self.assertNotIn("invoice_printed", sql.split("where")[1])
+		self.assertIn("custom_printing_time", sql)
+		self.assertEqual([row["name"] for row in result["data"]], ["INV-OLD", "INV-NEW"])
+		self.assertTrue(result["next"])
+
+	def test_age_and_items_come_from_one_batched_read_of_the_page(self):
+		data = getPosInvoice("Outstanding", 2, 0)["data"]
+		self.assertEqual([row["age_minutes"] for row in data], [780, 2])
+		self.assertEqual(
+			data[0]["items_preview"], [{"item_name": "Soup", "qty": 2}, {"item_name": "Bread", "qty": 1}]
+		)
+		self.assertEqual(data[1]["items_preview"], [])
+		self.frappe.get_all.assert_called_once()
+		self.assertEqual(
+			self.frappe.get_all.call_args.kwargs["filters"], {"parent": ["in", ["INV-OLD", "INV-NEW"]]}
+		)
+
+	def test_empty_page_does_not_query_items(self):
+		self.frappe.db.sql.return_value = []
+		self.assertEqual(getPosInvoice("Outstanding", 2, 0), {"data": [], "next": False})
+		self.frappe.get_all.assert_not_called()
+
+	def test_search_looks_at_draft_bills_oldest_first_and_enriches(self):
+		self.frappe.get_all.side_effect = lambda doctype, **kwargs: (
+			self.rows[:2] if doctype == "POS Invoice" else self.items
+		)
+		data = searchPosInvoice("INV", "Outstanding")["data"]
+		search = self.frappe.get_all.call_args_list[0].kwargs
+		self.assertEqual(search["filters"], {"status": "Draft", "branch": "Branch A"})
+		self.assertEqual(search["order_by"], "creation asc")
+		self.assertIn("creation", search["fields"])
+		self.assertEqual(data[0]["age_minutes"], 780)
+		self.assertEqual(len(self.frappe.get_all.call_args_list), 2)
 
 
 class TestGetRestaurantMenuPhase1(unittest.TestCase):

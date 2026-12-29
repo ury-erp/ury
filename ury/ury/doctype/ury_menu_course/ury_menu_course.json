@@ -10,7 +10,9 @@
  "engine": "InnoDB",
  "field_order": [
   "course",
-  "icon"
+  "icon",
+  "available_from",
+  "available_to"
  ],
  "fields": [
   {
@@ -29,11 +31,23 @@
    "fieldname": "icon",
    "fieldtype": "Data",
    "label": "Icon"
+  },
+  {
+   "description": "Serve this course only from this time (site time zone). Leave both times blank to serve it all day.",
+   "fieldname": "available_from",
+   "fieldtype": "Time",
+   "label": "Available From"
+  },
+  {
+   "description": "Stop serving at this time. An earlier time than Available From runs past midnight.",
+   "fieldname": "available_to",
+   "fieldtype": "Time",
+   "label": "Available To"
   }
  ],
  "icon": "fa fa-code-fork",
  "links": [],
- "modified": "2026-03-31 14:16:07.519200",
+ "modified": "2026-12-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Menu Course",
