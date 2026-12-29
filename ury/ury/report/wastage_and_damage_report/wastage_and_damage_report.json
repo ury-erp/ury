@@ -33,7 +33,7 @@
    "fieldname": "status",
    "fieldtype": "Select",
    "label": "Status",
-   "options": "\nDraft\nAuthorized\nRejected",
+   "options": "\nDraft\nApproved\nSubmitted\nRejected",
    "wildcard_filter": 0
   },
   {
@@ -46,7 +46,7 @@
  ],
  "idx": 0,
  "is_standard": "Yes",
- "modified": "2026-12-23 18:38:56.000000",
+ "modified": "2026-12-29 10:08:17.929482",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "Wastage and Damage Report",

@@ -341,9 +341,15 @@ export const departmentStockService = {
     return normalizeWastage((res as any)?.message ?? res);
   },
 
-  /** Approves a Draft `URY Wastage` record, flipping it to Authorized. */
+  /** Approves a Draft `URY Wastage` record; no stock moves until it is submitted. */
   async approveWastage(wastageName: string): Promise<WastageRow> {
     const res = await call<any>('ury.ury.api.ury_wastage.approve_wastage', { wastage: wastageName });
+    return normalizeWastage((res as any)?.message ?? res);
+  },
+
+  /** Submits an Approved `URY Wastage` record, writing off the stock. */
+  async submitWastage(wastageName: string): Promise<WastageRow> {
+    const res = await call<any>('ury.ury.api.ury_wastage.submit_wastage', { wastage: wastageName });
     return normalizeWastage((res as any)?.message ?? res);
   },
 

@@ -98,9 +98,9 @@ const authorizationBadgeVariant = (status: string): 'success' | 'warning' | 'pen
 /** Mirrors `WastagePage.tsx`'s badge mapping for `URY Issue
  * Wastage.status`. */
 const wastageBadgeVariant = (status: string): 'success' | 'danger' | 'pending' | 'secondary' => {
-  if (status === 'Authorized') return 'success';
+  if (status === 'Authorized' || status === 'Submitted') return 'success';
   if (status === 'Rejected') return 'danger';
-  if (status === 'Draft') return 'pending';
+  if (status === 'Draft' || status === 'Approved') return 'pending';
   return 'secondary';
 };
 
@@ -558,7 +558,7 @@ const DepartmentStockContent: React.FC = () => {
   const [showCaptureForm, setShowCaptureForm] = useState(false);
   const [showLogYieldForm, setShowLogYieldForm] = useState(false);
   const [selectedWastage, setSelectedWastage] = useState<WastageRow | null>(null);
-  const [wastageDrawerAction, setWastageDrawerAction] = useState<'approve' | 'reject' | null>(null);
+  const [wastageDrawerAction, setWastageDrawerAction] = useState<'approve' | 'reject' | 'submit' | null>(null);
   const [wastageDrawerBusy, setWastageDrawerBusy] = useState(false);
   const [selectedMovement, setSelectedMovement] = useState<StockMovementRow | null>(null);
 
@@ -679,17 +679,20 @@ const DepartmentStockContent: React.FC = () => {
     setActionError(null);
     setWastageDrawerBusy(true);
     try {
-      if (wastageDrawerAction === 'approve') {
-        await departmentStockService.approveWastage(selectedWastage.name);
-      } else {
-        await departmentStockService.rejectWastage(selectedWastage.name);
-      }
+      const act = {
+        approve: departmentStockService.approveWastage,
+        reject: departmentStockService.rejectWastage,
+        submit: departmentStockService.submitWastage,
+      }[wastageDrawerAction];
+      await act(selectedWastage.name);
       refresh();
     } catch {
       setActionError(
-        wastageDrawerAction === 'approve'
-          ? __('Unable to approve this wastage record.')
-          : __('Unable to reject this wastage record.')
+        {
+          approve: __('Unable to approve this wastage record.'),
+          reject: __('Unable to reject this wastage record.'),
+          submit: __('Unable to submit this wastage record.'),
+        }[wastageDrawerAction]
       );
       setWastageDrawerBusy(false);
     }
@@ -1048,11 +1051,11 @@ const DepartmentStockContent: React.FC = () => {
         onClose={closeWastageDrawer}
         title={selectedWastage ? selectedWastage.component_item : __('Wastage entry')}
         footer={
-          selectedWastage && canApprove && selectedWastage.status === 'Draft' ? (
+          selectedWastage && canApprove && ['Draft', 'Approved'].includes(selectedWastage.status) ? (
             wastageDrawerAction ? (
               <>
                 <span className="me-auto self-center text-xs text-muted-foreground">
-                  {wastageDrawerAction === 'approve' ? __('Approve this entry?') : __('Reject this entry?')}
+                  {{ approve: __('Approve this entry?'), reject: __('Reject this entry?'), submit: __('Submit and write off the stock?') }[wastageDrawerAction]}
                 </span>
                 <Button
                   type="button"
@@ -1066,6 +1069,10 @@ const DepartmentStockContent: React.FC = () => {
                   {__('Confirm')}
                 </Button>
               </>
+            ) : selectedWastage.status === 'Approved' ? (
+              <Button type="button" onClick={() => setWastageDrawerAction('submit')}>
+                {__('Submit')}
+              </Button>
             ) : (
               <>
                 <Button type="button" variant="outline" onClick={() => setWastageDrawerAction('reject')}>

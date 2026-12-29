@@ -30,7 +30,8 @@ interface DepartmentEntryDrawerProps {
   departments: EntryDepartment[];
   initialDepartment: string;
   draft?: EntryDraft;
-  canSubmit: boolean;
+  /** Off for wastage, which is approved and submitted from the list. */
+  canSubmit?: boolean;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -45,7 +46,7 @@ export const DepartmentEntryDrawer: React.FC<DepartmentEntryDrawerProps> = ({
   departments,
   initialDepartment,
   draft,
-  canSubmit,
+  canSubmit = false,
   onClose,
   onSaved,
 }) => {
@@ -202,7 +203,7 @@ export const DepartmentEntryDrawer: React.FC<DepartmentEntryDrawerProps> = ({
           ) : (
             <>
               <Button type="button" variant="outline" onClick={() => save(false)} disabled={!canSave}>
-                {isSaving ? __('Saving…') : __('Save draft')}
+                {isSaving ? __('Saving…') : canSubmit ? __('Save draft') : __('Save')}
               </Button>
               {canSubmit && (
                 <Button type="button" onClick={askToSubmit} disabled={!canSave}>

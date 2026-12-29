@@ -8,7 +8,7 @@ import frappe
 from ury.ury.api import ury_batch_service as svc
 from ury.ury.api.test_ury_batch_service import BatchTestCase
 from ury.ury.api.ury_expiry_wastage import run
-from ury.ury.api.ury_wastage import approve_wastage, reject_wastage
+from ury.ury.api.ury_wastage import approve_wastage, reject_wastage, submit_wastage
 from ury.ury.tests import batch_fixtures as fx
 
 
@@ -58,6 +58,7 @@ class TestExpiryWastageJob(ExpiryWastageCase):
 		run()
 		draft = self.drafts()[0]
 		approve_wastage(draft, actor="Administrator")
+		submit_wastage(draft, actor="Administrator")
 		self.assertEqual(fx.batch_qty(self.expired, self.wh), 0)
 		self.assertEqual(fx.batch_qty(self.fresh, self.wh), 4)
 		se = frappe.db.get_value("URY Wastage", draft, "stock_entry")
@@ -70,6 +71,7 @@ class TestExpiryWastageJob(ExpiryWastageCase):
 		draft.items[0].qty = 3
 		draft.save(ignore_permissions=True)
 		approve_wastage(draft.name, actor="Administrator")
+		submit_wastage(draft.name, actor="Administrator")
 		run()
 		remainder = self.drafts()
 		self.assertEqual(len(remainder), 1)
@@ -92,6 +94,7 @@ class TestExpiryWastageJob(ExpiryWastageCase):
 		run()
 		draft = self.drafts()[0]
 		approve_wastage(draft, actor="Administrator")
+		submit_wastage(draft, actor="Administrator")
 		frappe.get_doc("URY Wastage", draft).cancel()
 		self.assertEqual(fx.batch_qty(self.expired, self.wh), 5)
 		run()
