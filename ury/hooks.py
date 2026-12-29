@@ -27,7 +27,6 @@ app_include_js = [
     "/assets/ury/js/quick_entry.js",
     "/assets/ury/js/pos_print.js",
     "/assets/ury/js/restrict_qty_edit_pos.js",
-    "/assets/ury/js/ury_pos_kot.js",
     # Floating "Back to <App>" chip for users a URY SPA sent into the desk.
     # See ury/public/js/return_to_app.js and packages/core/src/frappe/deskLink.ts.
     "/assets/ury/js/return_to_app.js",
@@ -54,7 +53,6 @@ app_include_js = [
 # webform_include_css = {"doctype": "public/css/doctype.css"}
 
 # include js in page
-page_js = {"point-of-sale": ["public/js/pos_extend.js"]}
 
 # include js in doctype views
 doctype_js = {
