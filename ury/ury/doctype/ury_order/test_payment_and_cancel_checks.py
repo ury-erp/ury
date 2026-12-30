@@ -88,13 +88,27 @@ class TestCancelPaidBill(FrappeTestCase):
 	def test_bill_in_a_closed_shift_cannot_be_cancelled(self, *_):
 		self.assert_refused(_bill(), ["URY Manager"], in_closing=True)
 
-	def test_screens_are_told_the_same(self, *_):
-		with patch(f"{ORDER}.frappe.get_doc", return_value=_bill()), patch(
-			f"{ORDER}.frappe.db.exists", return_value=False
+	def offered(self, bill, role, has_branch=True):
+		exists = lambda doctype, *a, **k: has_branch if doctype == "URY User" else False
+		with patch(f"{ORDER}.frappe.get_doc", return_value=bill), patch(
+			f"{ORDER}.frappe.db.exists", side_effect=exists
+		), patch(f"{ORDER}.frappe.get_roles", return_value=[role]), patch(
+			f"{ORDER}.frappe.session", frappe._dict(user="staff@example.com")
 		):
-			for roles, allowed in ((["URY Cashier"], False), (["URY Manager"], True)):
-				with patch(f"{ORDER}.frappe.get_roles", return_value=roles):
-					self.assertIs(can_cancel_order("POS-INV-001"), allowed)
+			return can_cancel_order(bill.name)
+
+	def test_screens_are_told_the_same(self, *_):
+		self.assertIs(self.offered(_bill(), "URY Cashier"), False)
+		self.assertIs(self.offered(_bill(), "URY Manager"), True)
+		self.assertIs(self.offered(_bill(docstatus=0), "URY Cashier"), True)
+		self.assertIs(self.offered(_bill(docstatus=2), "URY Manager"), False)
+
+	def test_cancel_is_not_offered_without_ticket_permission(self, has_permission, *_):
+		has_permission.side_effect = lambda doctype, *a, **k: doctype != "URY KOT"
+		self.assertIs(self.offered(_bill(), "Accounts Manager"), False)
+
+	def test_cancel_is_not_offered_to_a_user_without_a_branch(self, *_):
+		self.assertIs(self.offered(_bill(), "System Manager", has_branch=False), False)
 
 
 class TestCancelOutsideCancelOrder(FrappeTestCase):

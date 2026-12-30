@@ -3146,8 +3146,14 @@ def guard_paid_cancel(invoice):
 
 @frappe.whitelist()
 def can_cancel_order(invoice_id):
-    """Whether the screens should offer to cancel this bill."""
-    return not _cancel_refusal(frappe.get_doc("POS Invoice", invoice_id))
+    """Whether cancel_order() would let the session user cancel this bill, for the screens."""
+    pos_invoice = frappe.get_doc("POS Invoice", invoice_id)
+    if pos_invoice.docstatus == 2 or not frappe.has_permission("URY KOT", "cancel"):
+        return False
+    # getBranch() raises for a user without a branch; the screens need a plain no.
+    if frappe.session.user != "Administrator" and not frappe.db.exists("URY User", {"user": frappe.session.user}):
+        return False
+    return not _cancel_refusal(pos_invoice)
 
 
 @frappe.whitelist()
