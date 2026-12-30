@@ -960,6 +960,43 @@ def get_order_status(session):
 # without live gateway credentials.
 # ---------------------------------------------------------------------------
 
+def _get_reusable_payment_request(invoice):
+    """Return the bill's open Payment Request if a new one would only repeat it.
+
+    Not reused for a "Phone" gateway, where a new request is what sends the
+    guest another prompt, once the default gateway account has changed, or once
+    the gateway has recorded a payment, so that ERPNext still refuses a second one.
+    """
+    from erpnext.accounts.doctype.payment_request.payment_request import (
+        get_amount,
+        get_gateway_details,
+        get_irequest_status,
+    )
+
+    open_request = frappe.db.get_value(
+        "Payment Request",
+        {
+            "reference_doctype": "POS Invoice",
+            "reference_name": invoice.name,
+            "docstatus": 1,
+            "status": "Requested",
+        },
+        ["name", "grand_total", "payment_gateway_account", "payment_account", "payment_channel"],
+        as_dict=True,
+    )
+    if not open_request or open_request.payment_channel == "Phone":
+        return None
+    gateway_account = get_gateway_details(frappe._dict(company=invoice.company))
+    if not gateway_account or gateway_account.name != open_request.payment_gateway_account:
+        return None
+    if open_request.grand_total != get_amount(invoice, open_request.payment_account):
+        return None
+    if get_irequest_status([open_request.name]):
+        return None
+
+    return frappe.get_doc("Payment Request", open_request.name)
+
+
 @frappe.whitelist(allow_guest=True)
 @rate_limit(key="session", limit=5, seconds=5 * 60)
 def create_payment_request(session):
@@ -997,7 +1034,7 @@ def create_payment_request(session):
         # honest "not configured yet" rather than ERPNext's confusing
         # raw message.
         try:
-            pr = make_payment_request(
+            pr = _get_reusable_payment_request(invoice) or make_payment_request(
                 dt="POS Invoice",
                 dn=invoice.name,
                 submit_doc=1,
