@@ -269,7 +269,7 @@ export default function Orders() {
       }
       posStore.setSelectedCustomer({ id: order.customer, name: order.customer_name, phone: order.mobile_number });
       // Saving sends both, so the edit must start from the saved values.
-      posStore.setNoOfPax(order.no_of_pax || 1);
+      posStore.setNoOfPax(Number(order.no_of_pax) || 1);
       posStore.setOrderComment(order.custom_comments || '');
       // Fill cart
       const items = (order.items || []).map((item: any) => ({

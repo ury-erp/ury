@@ -373,7 +373,8 @@ describe("Orders Page", () => {
             customer_name: "Walk-in",
             mobile_number: "",
             restaurant_table: null,
-            no_of_pax: 4,
+            // no_of_pax is a Data field, so the server sends text
+            no_of_pax: "4",
             custom_comments: "Birthday",
             items: rows,
           },
