@@ -11,7 +11,7 @@ def execute(filters=None):
     branch = filters.get('branch')
     
     # Define the start and end dates
-    end_date = datetime.now().date() - timedelta(days=1)  # This is equivalent to CURDATE()
+    end_date = getdate() - timedelta(days=1)
     start_date = end_date - timedelta(days=29)
 
     # Generate the list of dates

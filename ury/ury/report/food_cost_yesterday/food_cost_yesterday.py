@@ -18,7 +18,7 @@ def execute(filters=None):
     report_settings = frappe.get_doc("URY Report Settings", branch)
 
 	# Get today's date
-    today = datetime.today().date()
+    today = getdate()
 
 	# Calculate yesterday's date
     yesterday = today - timedelta(days=1)

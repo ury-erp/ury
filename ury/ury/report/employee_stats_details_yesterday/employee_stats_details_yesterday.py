@@ -11,7 +11,7 @@ def execute(filters=None):
     branch = filters.get('branch')
 
 	# Get today's date
-    today = datetime.today().date()
+    today = getdate()
 
 	# Calculate yesterday's date
     yesterday = today - timedelta(days=1)
