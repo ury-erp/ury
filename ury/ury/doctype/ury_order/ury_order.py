@@ -1225,6 +1225,36 @@ def _reduces_sent_items(previous_items, items):
     return any(requested_qty[item] < qty for item, qty in previous_qty.items())
 
 
+def _adds_items(previous_items, items):
+    """Whether `items` holds more of any item than the order already has."""
+    requested_qty = defaultdict(float)
+    for row in items:
+        requested_qty[row.get("item")] += flt(row.get("qty"))
+
+    previous_qty = defaultdict(float)
+    for row in previous_items:
+        previous_qty[row["item_code"]] += flt(row["qty"])
+
+    return any(qty > previous_qty[item] for item, qty in requested_qty.items())
+
+
+def _reopen_printed_bill(invoice, previous_items, items):
+    """Mark a printed table bill as not printed when dishes are added to it.
+
+    The guests are still at the table and the paper bill is out of date. Left
+    printed, the bill does not hold its table and a second one can be opened.
+    """
+    if invoice.invoice_printed != 1 or not invoice.restaurant_table:
+        return
+    if not _adds_items(previous_items, items):
+        return
+    # A new party already has an open order there: two would compete for it.
+    tables = _get_table_group(invoice.restaurant_table, invoice.custom_merged_tables)
+    if any(_invoices_holding_table(t, exclude=[invoice.name], unprinted_only=True) for t in tables):
+        return
+    invoice.db_set("invoice_printed", 0, update_modified=False)
+
+
 def _changes_order_details(invoice, customer, no_of_pax, comments):
     """Whether saving would replace the customer, guest count or note of an order that has items.
 
@@ -2684,6 +2714,9 @@ def _sync_order(
         invoice.save()
     except Exception as e:
         frappe.throw(f"Error while updating order: {e}")   
+
+    # After save, so checks on a printed bill still run for this change.
+    _reopen_printed_bill(invoice, past_item, items)
 
     # kot_execute reads this saved invoice instead of loading it again.
     remember_doc(invoice)

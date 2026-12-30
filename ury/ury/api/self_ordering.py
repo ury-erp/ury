@@ -589,6 +589,22 @@ def get_customer_order(session):
     return _sanitize_invoice_for_customer(invoice)
 
 
+def _guest_quantity(value, item_code):
+    """Guests order whole plates. A smaller value is stored as 0 on the bill,
+    which then can be neither paid nor cancelled."""
+    try:
+        qty = float(value)
+    except (TypeError, ValueError):
+        qty = 0
+    # `is_integer` is also False for "nan" and "inf".
+    if not qty.is_integer() or qty < 1:
+        frappe.throw(
+            _("Quantity for item {0} must be a whole number of 1 or more").format(item_code),
+            frappe.ValidationError,
+        )
+    return qty
+
+
 def _self_order_replay_key(session_name, request_id):
     return f"ury_self_order_request:{frappe.local.site}:{session_name}:{request_id}"
 
@@ -686,18 +702,11 @@ def _add_customer_items(session, items):
     clean_items = []
     for raw in items:
         item_code = raw.get("item")
-        qty = raw.get("qty")
         comment = (raw.get("comment") or "")[:MAX_COMMENT_LEN]
 
         if not item_code or item_code not in menu_names:
             frappe.throw(_("Item {0} is not available on this menu").format(item_code), frappe.ValidationError)
-        try:
-            qty = float(qty)
-        except (TypeError, ValueError):
-            qty = 0
-        if qty <= 0:
-            frappe.throw(_("Invalid quantity for item {0}").format(item_code), frappe.ValidationError)
-
+        qty = _guest_quantity(raw.get("qty"), item_code)
         clean_items.append({"item": item_code, "item_name": item_code, "qty": qty, "comment": comment})
 
     order_type = "Dine In" if session.table else "Take Away"
@@ -960,6 +969,43 @@ def get_order_status(session):
 # without live gateway credentials.
 # ---------------------------------------------------------------------------
 
+def _get_reusable_payment_request(invoice):
+    """Return the bill's open Payment Request if a new one would only repeat it.
+
+    Not reused for a "Phone" gateway, where a new request is what sends the
+    guest another prompt, once the default gateway account has changed, or once
+    the gateway has recorded a payment, so that ERPNext still refuses a second one.
+    """
+    from erpnext.accounts.doctype.payment_request.payment_request import (
+        get_amount,
+        get_gateway_details,
+        get_irequest_status,
+    )
+
+    open_request = frappe.db.get_value(
+        "Payment Request",
+        {
+            "reference_doctype": "POS Invoice",
+            "reference_name": invoice.name,
+            "docstatus": 1,
+            "status": "Requested",
+        },
+        ["name", "grand_total", "payment_gateway_account", "payment_account", "payment_channel"],
+        as_dict=True,
+    )
+    if not open_request or open_request.payment_channel == "Phone":
+        return None
+    gateway_account = get_gateway_details(frappe._dict(company=invoice.company))
+    if not gateway_account or gateway_account.name != open_request.payment_gateway_account:
+        return None
+    if open_request.grand_total != get_amount(invoice, open_request.payment_account):
+        return None
+    if get_irequest_status([open_request.name]):
+        return None
+
+    return frappe.get_doc("Payment Request", open_request.name)
+
+
 @frappe.whitelist(allow_guest=True)
 @rate_limit(key="session", limit=5, seconds=5 * 60)
 def create_payment_request(session):
@@ -997,7 +1043,7 @@ def create_payment_request(session):
         # honest "not configured yet" rather than ERPNext's confusing
         # raw message.
         try:
-            pr = make_payment_request(
+            pr = _get_reusable_payment_request(invoice) or make_payment_request(
                 dt="POS Invoice",
                 dn=invoice.name,
                 submit_doc=1,
