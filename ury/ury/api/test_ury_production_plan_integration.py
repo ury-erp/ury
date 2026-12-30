@@ -1224,6 +1224,150 @@ class TestMaterialRequestsRealRecords(FrappeTestCase):
 # ---------------------------------------------------------------------------
 
 
+class TestPurchasePacketRealRecords(FrappeTestCase):
+	"""Purchase UOM (packet) rounding through real Material Requests.
+
+	RAW is stocked in Kg and bought in Packets (5 Kg each, whole-number UOM).
+	One ITEM unit needs 5.75 Kg of RAW, so 4 units need 23 Kg = 5 Packets (25 Kg).
+	Everything is created in ``setUpClass`` and rolled back with the class.
+	"""
+
+	PACKET_SIZE = 5
+
+	@classmethod
+	def setUpClass(cls):
+		super().setUpClass()
+		cls.suffix = _uniq("AGT10P")
+		if not frappe.db.exists("UOM", "Packet"):
+			frappe.get_doc({"doctype": "UOM", "uom_name": "Packet", "must_be_whole_number": 1}).insert(
+				ignore_permissions=True
+			)
+		elif not frappe.db.get_value("UOM", "Packet", "must_be_whole_number"):
+			frappe.db.set_value("UOM", "Packet", "must_be_whole_number", 1)
+		cls.store = make_warehouse(f"{cls.suffix} Store")
+		cls.warehouse = make_warehouse(f"{cls.suffix} Dept WH")
+		cls.department = make_department(f"{cls.suffix} Dept", cls.warehouse)
+		cls.unit = make_production_unit(f"{cls.suffix} Unit", cls.department)
+		cls.raw = make_item(f"{cls.suffix}-RAW")
+		raw_doc = frappe.get_doc("Item", cls.raw)
+		raw_doc.purchase_uom = "Packet"
+		raw_doc.append("uoms", {"uom": "Packet", "conversion_factor": cls.PACKET_SIZE})
+		raw_doc.save(ignore_permissions=True)
+		cls.item = make_item(f"{cls.suffix}-ITEM")
+		cls.bom = make_bom(cls.item, [(cls.raw, 5.75, "Kg")])
+		make_config(cls.item, cls.department, cls.unit, cls.bom)
+
+	def setUp(self):
+		self._store_before = frappe.db.get_single_value("URY Production Settings", "store_warehouse")
+		self._menu_gate_before = frappe.db.get_single_value("URY Production Settings", "require_active_menu_for_planning")
+		frappe.db.set_single_value("URY Production Settings", "store_warehouse", self.store)
+		# Fixture items are not on a URY Menu; the plan's menu gate is not under test here.
+		frappe.db.set_single_value("URY Production Settings", "require_active_menu_for_planning", 0)
+
+	def tearDown(self):
+		frappe.db.set_single_value("URY Production Settings", "store_warehouse", self._store_before)
+		frappe.db.set_single_value(
+			"URY Production Settings", "require_active_menu_for_planning", self._menu_gate_before
+		)
+
+	def _locked_plan(self, qty):
+		doc = make_real_sales_plan(
+			[{"item_code": self.item, "qty": qty, "production_policy": "PRE_PRODUCED", "department": self.department, "bom": self.bom}]
+		)
+		doc = advance_plan_to_approved(doc)
+		result = create_or_get_department_production_plans(doc, submit=True)
+		return doc, frappe.get_doc("Production Plan", result["production_plans"][0]["production_plan"])
+
+	def _purchase_mrs(self, plan_name):
+		names = frappe.db.sql(
+			"""
+			select distinct mri.parent
+			from `tabMaterial Request Item` mri
+			inner join `tabMaterial Request` mr on mr.name = mri.parent
+			where mri.production_plan = %s and mr.material_request_type = 'Purchase' and mr.docstatus = 1
+			order by mri.parent
+			""",
+			(plan_name,),
+		)
+		return [frappe.get_doc("Material Request", row[0]) for row in names]
+
+	def test_purchase_request_is_whole_packets_with_exact_stock_equivalent(self):
+		sales_plan, plan = self._locked_plan(qty=4)  # 4 * 5.75 = 23 Kg
+
+		mrs = self._purchase_mrs(plan.name)
+		self.assertEqual(len(mrs), 1)
+		rows = [row for row in mrs[0].items if row.item_code == self.raw]
+		self.assertEqual(len(rows), 1)
+		row = rows[0]
+		self.assertEqual((flt(row.qty), row.uom, flt(row.conversion_factor)), (5.0, "Packet", 5.0))
+		self.assertEqual((flt(row.stock_qty), row.stock_uom), (25.0, "Kg"))
+
+		plan.reload()
+		plan_rows = [r for r in plan.mr_items if r.item_code == self.raw and r.material_request_type == "Purchase"]
+		self.assertEqual(len(plan_rows), 1)
+		self.assertEqual((flt(plan_rows[0].quantity), plan_rows[0].uom, flt(plan_rows[0].conversion_factor)), (5.0, "Packet", 5.0))
+		self.assertEqual(flt(plan_rows[0].requested_qty), 5.0)
+
+		# Idempotent: Packet rows net as 25 Kg, not 5 Kg.
+		self.assertEqual(generate_purchase_material_request_for_sales_plan(sales_plan.name)["material_requests"], [])
+		self.assertEqual(len(self._purchase_mrs(plan.name)), 1)
+
+	def test_purchase_order_maps_packets_and_keeps_stock_quantity(self):
+		from erpnext.stock.doctype.material_request.material_request import make_purchase_order
+
+		sales_plan, plan = self._locked_plan(qty=4)
+		mr = self._purchase_mrs(plan.name)[0]
+		po = make_purchase_order(mr.name)
+		rows = [row for row in po.items if row.item_code == self.raw]
+		self.assertEqual(len(rows), 1)
+		self.assertEqual((flt(rows[0].qty), rows[0].uom, flt(rows[0].conversion_factor)), (5.0, "Packet", 5.0))
+		self.assertEqual((flt(rows[0].stock_qty), rows[0].stock_uom), (25.0, "Kg"))
+
+	def test_raised_requirement_requests_only_the_extra_packet(self):
+		sales_plan, plan = self._locked_plan(qty=4)  # 23 Kg -> 5 Packets (25 Kg)
+
+		plan.reload()
+		for row in plan.po_items:
+			if row.item_code == self.item:
+				row.planned_qty = 5  # 5 * 5.75 = 28.75 Kg; 25 Kg already requested
+		plan.flags.ignore_validate_update_after_submit = True
+		plan.save(ignore_permissions=True)
+
+		result = generate_purchase_material_request_for_sales_plan(sales_plan.name)
+		rows = [row for row in result["rows"] if row["item_code"] == self.raw]
+		self.assertEqual(len(rows), 1)
+		self.assertEqual((rows[0]["purchase_qty"], rows[0]["purchase_uom"], rows[0]["qty"]), (1.0, "Packet", 5.0))
+
+		mrs = self._purchase_mrs(plan.name)
+		self.assertEqual(len(mrs), 2)
+		first = [row for row in mrs[0].items if row.item_code == self.raw][0]
+		self.assertEqual(flt(first.qty), 5.0)  # earlier request never amended
+
+		# 30 Kg requested now covers 28.75 Kg: nothing more is owed.
+		self.assertEqual(generate_purchase_material_request_for_sales_plan(sales_plan.name)["material_requests"], [])
+
+	def test_missing_conversion_falls_back_to_stock_uom_with_blocker(self):
+		raw = make_item(f"{self.suffix}-NOCONV")
+		item = make_item(f"{self.suffix}-NOCONVITEM")
+		bom = make_bom(item, [(raw, 5.75, "Kg")])
+		make_config(item, self.department, self.unit, bom)
+		# Purchase UOM set but no UOM Conversion Detail and no global factor.
+		frappe.db.set_value("Item", raw, "purchase_uom", "Packet", update_modified=False)
+		frappe.get_doc("Item", raw).clear_cache()
+
+		doc = make_real_sales_plan(
+			[{"item_code": item, "qty": 4, "production_policy": "PRE_PRODUCED", "department": self.department, "bom": bom}]
+		)
+		doc = advance_plan_to_approved(doc)
+		result = create_or_get_department_production_plans(doc, submit=True)
+		plan_name = result["production_plans"][0]["production_plan"]
+
+		mrs = self._purchase_mrs(plan_name)
+		self.assertEqual(len(mrs), 1)
+		row = [r for r in mrs[0].items if r.item_code == raw][0]
+		self.assertEqual((row.uom, flt(row.qty), flt(row.conversion_factor)), ("Kg", 23.0, 1.0))
+
+
 class TestFullHappyPathEndToEnd(FrappeTestCase):
 	"""Scenario 1, run through the *actual* whitelisted entry points a
 	manager's click would invoke, including the real background job body

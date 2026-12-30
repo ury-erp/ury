@@ -83,6 +83,14 @@ Transfer qty. Store therefore transfers only what is not being purchased into
 the department. In bypass mode the Purchase rows cover the whole
 ``department_shortage``, so no Transfer MR is created. Store mode is unchanged.
 
+## Item Buffer Stock %
+
+An item's ``custom_ury_buffer_stock_percent`` adds ``buffer = required_qty * pct / 100``
+to the department demand: transfer requirement is
+``max(0, required_qty + buffer - department_stock)`` (unchanged
+``department_shortage`` when no buffer), before netting outstanding qty.
+Readiness itself is not changed.
+
 ## Reuse / skip already-transferred quantity
 
 Deliberately **not** hand-tracked. ``erpnext...material_request.make_stock_entry``
@@ -109,6 +117,8 @@ native mapper, and it is what keeps Material Request progress
 (``per_ordered``, status) updating for free.
 """
 
+from math import ceil
+
 import frappe
 from frappe import _
 from frappe.utils import flt, nowdate
@@ -118,6 +128,11 @@ from erpnext.stock.doctype.material_request.material_request import (
 )
 from frappe.query_builder.functions import Sum
 
+from ury.ury.api.ury_buffer_stock import (
+	buffered_department_shortage,
+	get_item_buffer_percents,
+	with_buffered_rows,
+)
 from ury.ury.api.ury_production_readiness import compute_readiness, store_shortage_blocker
 from ury.ury.api.ury_production_settings import (
 	PURCHASE_WAREHOUSE_DEPARTMENT,
@@ -196,19 +211,38 @@ def generate_transfer_material_request_for_production_plan(production_plan):
 			for item_code in set(outstanding_by_item) | set(purchase_by_item)
 		}
 
+	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in readiness["rows"]})
+	whole_uoms = _whole_number_uoms({row["stock_uom"] for row in readiness["rows"]})
 	allocations = []
 	for row in readiness["rows"]:
-		requirement = max(0.0, flt(row["department_shortage"]) - outstanding_by_item.get(row["item_code"], 0.0))
-		if requirement <= 0:
-			continue
+		shortage, buffer_qty = buffered_department_shortage(row, buffer_pcts.get(row["item_code"]))
 		allocations.append({
 			"item_code": row["item_code"],
 			"stock_uom": row["stock_uom"],
-			"qty": requirement,
+			"qty": shortage,
+			"base_demand_qty": flt(row.get("required_qty")),
+			"buffer_qty": buffer_qty,
 		})
 	# Same raw material shared by multiple finished goods in this department
 	# must become one Transfer MR row with summed qty (e.g. lemon 0.1 + 0.1 → 0.2).
+	# Consolidate before netting and rounding: per-row rounding would turn two
+	# 0.1 Nos rows into 2 Nos instead of 1, and per-row netting would
+	# under-transfer when one row's shortage is below the outstanding qty.
 	allocations = _consolidate_allocations_by_item_code(allocations)
+	netted = []
+	for allocation in allocations:
+		remaining = max(0.0, flt(allocation["qty"]) - flt(outstanding_by_item.get(allocation["item_code"], 0.0)))
+		if remaining <= 0:
+			continue
+		# Base demand stays the gross collected demand; only qty is netted, and
+		# the buffer is capped by what is still owed (docs/features/buffer_stock.md).
+		allocation["qty"] = remaining
+		allocation["buffer_qty"] = min(flt(allocation["buffer_qty"]), remaining)
+		netted.append(allocation)
+	allocations = netted
+	for allocation in allocations:
+		if allocation["stock_uom"] in whole_uoms:
+			_round_whole_stock_allocation(allocation)
 
 	if not allocations:
 		return {"production_plan": production_plan, "material_request": None, "rows": [], "blockers": blockers}
@@ -289,6 +323,62 @@ def _existing_transfer_qty_by_item(production_plan_names):
 	return {row["item_code"]: flt(row["qty"]) for row in rows}
 
 
+def _whole_number_uoms(uoms):
+	"""Subset of ``uoms`` whose UOM has ``must_be_whole_number`` set.
+
+	One batched ORM read per call. Non-whole UOMs and unknown names are left out.
+	"""
+	uoms = {uom for uom in uoms if uom}
+	if not uoms:
+		return set()
+	rows = frappe.get_all(
+		"UOM",
+		filters={"name": ["in", list(uoms)]},
+		fields=["name", "must_be_whole_number"],
+	)
+	return {row["name"] for row in rows if row["must_be_whole_number"]}
+
+
+def _round_whole_stock_allocation(allocation):
+	"""Round one consolidated allocation up to a whole stock qty, in place.
+
+	A whole-number stock UOM cannot take a fractional Material Request qty
+	(ERPNext raises UOMMustBeIntegerError), with or without a buffer. The
+	rounding goes to the buffer when the row carries one, so the buffer shows
+	what the MR qty includes. Otherwise only qty changes and base demand stays
+	the collected demand (docs/features/buffer_stock.md).
+	"""
+	requirement = flt(allocation["qty"])
+	rounded = ceil(flt(requirement, 9))
+	if flt(allocation.get("buffer_qty")) > 0:
+		allocation["buffer_qty"] = flt(allocation["buffer_qty"]) + rounded - requirement
+	allocation["qty"] = rounded
+
+
+def _with_whole_stock_rounded_rows(rows, buffer_pcts):
+	"""``with_buffered_rows`` plus the whole-number rounding the Transfer MR
+	generator applies, so the executor's store check sees the same qty the
+	Material Request carries. Non-whole UOMs are left as
+	``with_buffered_rows`` returns them.
+
+	The store shortage of a whole-number item is rounded once after summing
+	its department rows, matching the consolidated Transfer MR row.
+	"""
+	rows = with_buffered_rows(rows, buffer_pcts)
+	whole_uoms = _whole_number_uoms({row["stock_uom"] for row in rows})
+	by_item = {}
+	for row in rows:
+		by_item.setdefault(row["item_code"], []).append(row)
+	for item_rows in by_item.values():
+		if item_rows[0]["stock_uom"] not in whole_uoms:
+			continue
+		total_demand = ceil(flt(sum(flt(row["department_shortage"]) for row in item_rows), 9))
+		store_shortage = max(0.0, total_demand - flt(item_rows[0].get("store_available")))
+		for row in item_rows:
+			row["store_shortage"] = store_shortage
+	return rows
+
+
 def _consolidate_allocations_by_item_code(allocations):
 	"""Merge allocations that share ``item_code`` by summing ``qty``.
 
@@ -304,6 +394,8 @@ def _consolidate_allocations_by_item_code(allocations):
 		existing = merged.get(item_code)
 		if existing:
 			existing["qty"] = flt(existing["qty"]) + flt(allocation["qty"])
+			existing["base_demand_qty"] = flt(existing.get("base_demand_qty")) + flt(allocation.get("base_demand_qty"))
+			existing["buffer_qty"] = flt(existing.get("buffer_qty")) + flt(allocation.get("buffer_qty"))
 			continue
 		merged[item_code] = dict(allocation)
 		order.append(item_code)
@@ -325,6 +417,8 @@ def _append_mr_items_and_assign_names(plan_doc, allocations, department_warehous
 				"quantity": allocation["qty"],
 				"uom": allocation["stock_uom"],
 				"schedule_date": nowdate(),
+				"custom_ury_base_demand_qty": flt(allocation.get("base_demand_qty")),
+				"custom_ury_buffer_qty": flt(allocation.get("buffer_qty")),
 			},
 		)
 		for allocation in allocations
@@ -348,6 +442,7 @@ def _create_and_submit_transfer_material_request(company, store_warehouse, depar
 			"schedule_date": nowdate(),
 			"production_plan": production_plan,
 			"material_request_plan_item": allocation["material_request_plan_item"],
+			"custom_ury_buffer_qty": flt(allocation.get("buffer_qty")),
 		}
 		for allocation in allocations
 	]
@@ -430,6 +525,8 @@ def execute_store_to_department_transfer(production_plan):
 	# its own, but still worth doing first so an already-known shortage never
 	# pays for a lock it will not use).
 	blockers, rows = _run_readiness(sales_plan_doc, department, store_warehouse, production_plan)
+	buffer_pcts = get_item_buffer_percents({row["item_code"] for row in rows})
+	rows = _with_whole_stock_rounded_rows(rows, buffer_pcts)
 	shortage_rows = [row for row in rows if row["store_shortage"] > 0]
 	if shortage_rows:
 		return {
@@ -449,6 +546,7 @@ def execute_store_to_department_transfer(production_plan):
 	# 3. Revalidate under the locks (D17). A picture that changed since step 1
 	# aborts here, still before any write.
 	blockers, rows = _run_readiness(sales_plan_doc, department, store_warehouse, production_plan)
+	rows = _with_whole_stock_rounded_rows(rows, buffer_pcts)
 	shortage_rows = [row for row in rows if row["store_shortage"] > 0]
 	if shortage_rows:
 		return {

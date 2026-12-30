@@ -152,7 +152,7 @@ class TestGenerateTransferMaterialRequest(FrappeTestCase):
 		self.plan_doc = _FakeProductionPlanDoc("MFG-PP-0001")
 
 	def _run(self, departments, outstanding_by_item=None, store_warehouse="Store WH - U", bin_qty=None,
-			 mode="Store", purchase_by_item=None):
+			 mode="Store", purchase_by_item=None, buffer_pcts=None):
 		outstanding_by_item = outstanding_by_item or {}
 		bin_qty = bin_qty or {}
 		purchase_by_item = purchase_by_item or {}
@@ -176,6 +176,7 @@ class TestGenerateTransferMaterialRequest(FrappeTestCase):
 				patch("ury.ury.api.ury_production_readiness.get_store_warehouse", return_value=store_warehouse), \
 				patch(f"{MOD}._existing_transfer_qty_by_item", return_value=outstanding_by_item), \
 				patch(f"{MOD}.purchase_request_warehouse_mode", return_value=mode), \
+				patch(f"{MOD}.get_item_buffer_percents", return_value=buffer_pcts or {}), \
 				patch(
 					"ury.ury.api.ury_production_plan_material_request.department_purchase_qty_by_item",
 					return_value=purchase_by_item,
@@ -318,6 +319,210 @@ class TestTransferDepartmentPurchaseModes(FrappeTestCase):
 		self.assertEqual(self.plan_doc.mr_items, [])
 
 
+class TestTransferBufferStock(FrappeTestCase):
+	"""Item Buffer Stock % on the department Transfer Material Request."""
+
+	_run = TestGenerateTransferMaterialRequest._run
+
+	def setUp(self):
+		_FakeMaterialRequestDoc._created = []
+		self.plan_doc = _FakeProductionPlanDoc("MFG-PP-0001")
+
+	def _departments(self, required_qty=20.0):
+		return {
+			"Main Kitchen": _department(
+				"Main Kitchen", "Main Kitchen - WH",
+				targets=[_target("X", [_component("RICE", required_qty)])],
+			)
+		}
+
+	def test_transfer_quantity_includes_buffer(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 5.0, ("RICE", "Store WH - U"): 100.0}
+		result = self._run(self._departments(), bin_qty=bin_qty, buffer_pcts={"RICE": 10.0})
+		# 20 demand + 2 buffer - 5 department stock = 17.
+		self.assertEqual(result["rows"][0]["qty"], 17.0)
+		mr_item = _FakeMaterialRequestDoc._created[0].fields["items"][0]
+		self.assertEqual(mr_item["qty"], 17.0)
+		self.assertEqual(mr_item["custom_ury_buffer_qty"], 2.0)
+		plan_row = self.plan_doc.mr_items[0].fields
+		self.assertEqual(plan_row["custom_ury_base_demand_qty"], 20.0)
+		self.assertEqual(plan_row["custom_ury_buffer_qty"], 2.0)
+
+	def test_department_stock_covering_demand_plus_buffer_creates_nothing(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 22.0}
+		result = self._run(self._departments(), bin_qty=bin_qty, buffer_pcts={"RICE": 10.0})
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(_FakeMaterialRequestDoc._created, [])
+
+	def test_department_surplus_covering_buffer_creates_no_transfer(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 12.0, ("RICE", "Store WH - U"): 50.0}
+		result = self._run(self._departments(10.0), bin_qty=bin_qty, buffer_pcts={"RICE": 20.0})
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(_FakeMaterialRequestDoc._created, [])
+
+	def test_zero_percent_is_unchanged(self):
+		result = self._run(self._departments(), buffer_pcts={"RICE": 0.0})
+		self.assertEqual(result["rows"][0]["qty"], 20.0)
+		self.assertEqual(_FakeMaterialRequestDoc._created[0].fields["items"][0]["custom_ury_buffer_qty"], 0.0)
+
+	def test_rerun_is_idempotent(self):
+		result = self._run(self._departments(), outstanding_by_item={"RICE": 22.0}, buffer_pcts={"RICE": 10.0})
+		self.assertEqual(result["rows"], [])
+		self.assertEqual(_FakeMaterialRequestDoc._created, [])
+
+	def test_department_mode_nets_purchase_qty_against_demand_plus_buffer(self):
+		result = self._run(
+			self._departments(), mode="Department", purchase_by_item={"RICE": 12.0}, buffer_pcts={"RICE": 10.0}
+		)
+		self.assertEqual(result["rows"][0]["qty"], 10.0)
+
+	def _whole_uoms(self, *whole_uoms):
+		return patch(
+			f"{MOD}._whole_number_uoms",
+			side_effect=lambda uoms: set(uoms) & set(whole_uoms),
+		)
+
+	def _nos_departments(self, required_qty=14.0):
+		return {
+			"Main Kitchen": _department(
+				"Main Kitchen", "Main Kitchen - WH",
+				targets=[_target("X", [_component("RICE", required_qty, stock_uom="Nos")])],
+			)
+		}
+
+	def test_whole_number_stock_uom_rounds_buffered_qty_up(self):
+		# 14 x 1.2 = 16.8 Nos is not a valid Material Request qty; it becomes 17.
+		with self._whole_uoms("Nos"):
+			result = self._run(self._nos_departments(), buffer_pcts={"RICE": 20.0})
+		self.assertEqual(result["rows"][0]["qty"], 17.0)
+		mr_item = _FakeMaterialRequestDoc._created[0].fields["items"][0]
+		self.assertEqual(mr_item["qty"], 17.0)
+		self.assertTrue(_FakeMaterialRequestDoc._created[0].submitted)
+		# The rounding is absorbed by the buffer so base + buffer = qty.
+		self.assertAlmostEqual(mr_item["custom_ury_buffer_qty"], 3.0)
+		plan_row = self.plan_doc.mr_items[0].fields
+		self.assertEqual(plan_row["custom_ury_base_demand_qty"], 14.0)
+		self.assertAlmostEqual(plan_row["custom_ury_buffer_qty"], 3.0)
+
+	def test_non_whole_stock_uom_keeps_fractional_buffered_qty(self):
+		# Kg is not whole-number: 14 x 1.2 stays 16.8.
+		with self._whole_uoms():
+			result = self._run(self._nos_departments(), buffer_pcts={"RICE": 20.0})
+		self.assertAlmostEqual(result["rows"][0]["qty"], 16.8)
+
+	def test_whole_number_stock_uom_zero_buffer_unchanged(self):
+		with self._whole_uoms("Nos"):
+			result = self._run(self._nos_departments(), buffer_pcts={"RICE": 0.0})
+		self.assertEqual(result["rows"][0]["qty"], 14.0)
+		self.assertEqual(_FakeMaterialRequestDoc._created[0].fields["items"][0]["custom_ury_buffer_qty"], 0.0)
+
+	def test_unbuffered_whole_number_stock_uom_rounds_base_up(self):
+		# BOM 0.5 Nos x 23 = 11.5 Nos is refused by ERPNext without a buffer too.
+		departments = {
+			"Main Kitchen": _department(
+				"Main Kitchen", "Main Kitchen - WH",
+				targets=[_target("X", [_component("RICE", 11.5, stock_uom="Nos")])],
+			)
+		}
+		with self._whole_uoms("Nos"):
+			result = self._run(departments)
+		self.assertEqual(result["rows"][0]["qty"], 12.0)
+		self.assertTrue(_FakeMaterialRequestDoc._created[0].submitted)
+		mr_item = _FakeMaterialRequestDoc._created[0].fields["items"][0]
+		self.assertEqual(mr_item["qty"], 12.0)
+		self.assertEqual(mr_item["custom_ury_buffer_qty"], 0.0)
+		plan_row = self.plan_doc.mr_items[0].fields
+		# Base stays the collected demand (docs/features/buffer_stock.md); only qty rounds up.
+		self.assertAlmostEqual(plan_row["custom_ury_base_demand_qty"], 11.5)
+		self.assertEqual(plan_row["custom_ury_buffer_qty"], 0.0)
+
+	def test_unbuffered_non_whole_stock_uom_unchanged(self):
+		departments = {
+			"Main Kitchen": _department(
+				"Main Kitchen", "Main Kitchen - WH",
+				targets=[_target("X", [_component("RICE", 11.5, stock_uom="Kg")])],
+			)
+		}
+		with self._whole_uoms("Nos"):
+			result = self._run(departments)
+		self.assertEqual(result["rows"][0]["qty"], 11.5)
+		self.assertEqual(_FakeMaterialRequestDoc._created[0].fields["items"][0]["qty"], 11.5)
+
+	def _readiness_rows(self, stock_uom, required_qty, count):
+		return [
+			{
+				"item_code": "NUT",
+				"stock_uom": stock_uom,
+				"required_qty": required_qty,
+				"department_available": 0.0,
+				"department_shortage": required_qty,
+				"store_available": 0.0,
+				"store_shortage": required_qty,
+			}
+			for _ in range(count)
+		]
+
+	def _run_with_readiness_rows(self, rows, **kwargs):
+		departments = self._departments()
+		with patch(f"{MOD}.compute_readiness", return_value={"rows": rows, "blockers": []}):
+			return self._run(departments, **kwargs)
+
+	def test_same_whole_uom_item_from_two_rows_rounds_once_after_summing(self):
+		# Two finished goods each need 0.1 Nos of NUT. Rounding each row first
+		# gives 1 + 1 = 2; rounding the summed 0.2 once gives 1.
+		with self._whole_uoms("Nos"):
+			result = self._run_with_readiness_rows(self._readiness_rows("Nos", 0.1, 2))
+		self.assertEqual(len(result["rows"]), 1)
+		self.assertEqual(result["rows"][0]["qty"], 1.0)
+		mr_items = _FakeMaterialRequestDoc._created[0].fields["items"]
+		self.assertEqual(len(mr_items), 1)
+		self.assertEqual(mr_items[0]["qty"], 1.0)
+		plan_row = self.plan_doc.mr_items[0].fields
+		# Base is the summed collected demand; only qty is rounded.
+		self.assertAlmostEqual(plan_row["custom_ury_base_demand_qty"], 0.2)
+		self.assertAlmostEqual(plan_row["custom_ury_buffer_qty"], 0.0)
+
+	def test_same_whole_uom_item_from_two_rows_with_buffer_rounds_once(self):
+		# Each row: 0.1 x 1.2 = 0.12 buffered. Summed 0.24 -> one Nos, buffer absorbs 0.76.
+		with self._whole_uoms("Nos"):
+			result = self._run_with_readiness_rows(
+				self._readiness_rows("Nos", 0.1, 2), buffer_pcts={"NUT": 20.0}
+			)
+		self.assertEqual(len(result["rows"]), 1)
+		self.assertEqual(result["rows"][0]["qty"], 1.0)
+		plan_row = self.plan_doc.mr_items[0].fields
+		self.assertAlmostEqual(plan_row["custom_ury_base_demand_qty"] + plan_row["custom_ury_buffer_qty"], 1.0)
+
+	def test_same_non_whole_uom_item_from_two_rows_stays_fractional(self):
+		with self._whole_uoms("Nos"):
+			result = self._run_with_readiness_rows(self._readiness_rows("Kg", 0.1, 2))
+		self.assertAlmostEqual(result["rows"][0]["qty"], 0.2)
+
+	def test_outstanding_is_netted_once_per_item_after_summing_rows(self):
+		# Rows 6 + 6 = 12 owed; 10 already outstanding -> 2 still owed. Netting
+		# each row first would request 0.
+		with self._whole_uoms("Nos"):
+			result = self._run_with_readiness_rows(
+				self._readiness_rows("Nos", 6.0, 2), outstanding_by_item={"NUT": 10.0}
+			)
+		self.assertEqual(len(result["rows"]), 1)
+		self.assertEqual(result["rows"][0]["qty"], 2.0)
+
+	def test_outstanding_netting_keeps_gross_base_and_caps_buffer(self):
+		# Rows 6 + 6 with 20% buffer: shortage 7.2 + 7.2 = 14.4, buffer 2.4.
+		# Outstanding 10 nets qty to 4.4; buffer stays min(2.4, 4.4) = 2.4 and
+		# base stays the gross collected demand 12 (docs/features/buffer_stock.md).
+		result = self._run_with_readiness_rows(
+			self._readiness_rows("Kg", 6.0, 2),
+			outstanding_by_item={"NUT": 10.0},
+			buffer_pcts={"NUT": 20.0},
+		)
+		self.assertAlmostEqual(result["rows"][0]["qty"], 4.4)
+		plan_row = self.plan_doc.mr_items[0].fields
+		self.assertAlmostEqual(plan_row["custom_ury_base_demand_qty"], 12.0)
+		self.assertAlmostEqual(plan_row["custom_ury_buffer_qty"], 2.4)
+
+
 class TestExistingTransferQtyByItem(FrappeTestCase):
 	"""Netting helper is frappe.qb now; assert behaviour, not SQL text."""
 
@@ -370,7 +575,7 @@ class TestExecuteStoreToDepartmentTransfer(FrappeTestCase):
 		self.lock_calls = []
 
 	def _run(self, departments, bin_qty, linked_mrs=("MAT-MR-0001",), mapped_items_by_mr=None,
-			  plan_kwargs=None, store_warehouse="Store WH - U"):
+			  plan_kwargs=None, store_warehouse="Store WH - U", buffer_pcts=None):
 		mapped_items_by_mr = mapped_items_by_mr if mapped_items_by_mr is not None else {
 			mr: [{"item_code": "RICE", "qty": 1.0}] for mr in linked_mrs
 		}
@@ -402,6 +607,7 @@ class TestExecuteStoreToDepartmentTransfer(FrappeTestCase):
 				patch(f"{MOD}._linked_transfer_material_requests", return_value=list(linked_mrs)), \
 				patch(f"{MOD}.erpnext_make_stock_entry", side_effect=fake_make_stock_entry), \
 				patch(f"{MOD}._lock_store_bins", side_effect=fake_lock), \
+				patch(f"{MOD}.get_item_buffer_percents", return_value=buffer_pcts or {}), \
 				patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", side_effect=_bin_fake(bin_qty)):
 			return execute_store_to_department_transfer("MFG-PP-0001"), plan_doc
 
@@ -562,6 +768,7 @@ class TestRevalidationUnderLock(FrappeTestCase):
 				patch(f"{MOD}._lock_store_bins", side_effect=fake_lock), \
 				patch(f"{MOD}._linked_transfer_material_requests") as mock_linked, \
 				patch(f"{MOD}.erpnext_make_stock_entry") as mock_make_stock_entry, \
+				patch(f"{MOD}.get_item_buffer_percents", return_value={}), \
 				patch("ury.ury.api.ury_production_readiness.frappe.db.get_value", side_effect=sequenced_get_value):
 			result = execute_store_to_department_transfer("MFG-PP-0001")
 
@@ -571,6 +778,92 @@ class TestRevalidationUnderLock(FrappeTestCase):
 		# any Material Request lookup or Stock Entry creation.
 		mock_linked.assert_not_called()
 		mock_make_stock_entry.assert_not_called()
+
+
+class TestExecutorBufferStock(FrappeTestCase):
+	"""Executor readiness passes use the buffered numbers."""
+
+	_run = TestExecuteStoreToDepartmentTransfer._run
+
+	def setUp(self):
+		_FakeStockEntryDoc._created = []
+		self.lock_calls = []
+
+	def _departments(self, required_qty=10.0):
+		return {
+			"Main Kitchen": _department(
+				"Main Kitchen", "Main Kitchen - WH",
+				targets=[_target("X", [_component("RICE", required_qty)])],
+			)
+		}
+
+	def test_buffer_only_item_is_locked(self):
+		# Department stock covers demand (10) but not demand + 20% buffer (12).
+		bin_qty = {("RICE", "Main Kitchen - WH"): 11.0, ("RICE", "Store WH - U"): 50.0}
+		result, _plan = self._run(self._departments(), bin_qty, buffer_pcts={"RICE": 20.0})
+		self.assertEqual(self.lock_calls, [("RICE", "Store WH - U")])
+		self.assertEqual(len(result["stock_entries"]), 1)
+
+	def test_without_buffer_the_same_item_is_not_locked(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 11.0, ("RICE", "Store WH - U"): 50.0}
+		result, _plan = self._run(self._departments(), bin_qty)
+		self.assertEqual(self.lock_calls, [])
+		self.assertEqual(result["stock_entries"], [])
+
+	def test_store_that_cannot_cover_demand_plus_buffer_blocks_before_any_write(self):
+		# Demand 10 + buffer 2 = 12 needed; Store has 11.
+		bin_qty = {("RICE", "Main Kitchen - WH"): 0.0, ("RICE", "Store WH - U"): 11.0}
+		result, _plan = self._run(self._departments(), bin_qty, buffer_pcts={"RICE": 20.0})
+		blockers = [b for b in result["blockers"] if b["type"] == "store_shortage"]
+		self.assertEqual(len(blockers), 1)
+		self.assertEqual(result["locked_bins"], [])
+		self.assertEqual(self.lock_calls, [])
+		self.assertEqual(_FakeStockEntryDoc._created, [])
+
+	def test_zero_percent_behaviour_unchanged(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 0.0, ("RICE", "Store WH - U"): 10.0}
+		result, _plan = self._run(self._departments(), bin_qty, buffer_pcts={"RICE": 0.0})
+		self.assertFalse(any(b["type"] == "store_shortage" for b in result["blockers"]))
+		self.assertEqual(self.lock_calls, [("RICE", "Store WH - U")])
+		self.assertEqual(len(result["stock_entries"]), 1)
+
+	def _nos_departments(self):
+		return {
+			"Main Kitchen": _department(
+				"Main Kitchen", "Main Kitchen - WH",
+				targets=[_target("X", [_component("RICE", 14.0, stock_uom="Nos")])],
+			)
+		}
+
+	def test_whole_number_stock_check_uses_rounded_qty(self):
+		# 14 x 1.2 rounds to 17 Nos; Store with 16 cannot cover it.
+		bin_qty = {("RICE", "Main Kitchen - WH"): 0.0, ("RICE", "Store WH - U"): 16.0}
+		with patch(f"{MOD}._whole_number_uoms", side_effect=lambda uoms: set(uoms) & {"Nos"}):
+			result, _plan = self._run(self._nos_departments(), bin_qty, buffer_pcts={"RICE": 20.0})
+		self.assertTrue(any(b["type"] == "store_shortage" for b in result["blockers"]))
+		self.assertEqual(self.lock_calls, [])
+		self.assertEqual(_FakeStockEntryDoc._created, [])
+
+	def test_unbuffered_whole_number_stock_check_uses_rounded_qty(self):
+		departments = {
+			"Main Kitchen": _department(
+				"Main Kitchen", "Main Kitchen - WH",
+				targets=[_target("X", [_component("RICE", 11.5, stock_uom="Nos")])],
+			)
+		}
+		# 11.5 rounds to 12 Nos; Store with 11 cannot cover it.
+		bin_qty = {("RICE", "Main Kitchen - WH"): 0.0, ("RICE", "Store WH - U"): 11.0}
+		with patch(f"{MOD}._whole_number_uoms", side_effect=lambda uoms: set(uoms) & {"Nos"}):
+			result, _plan = self._run(departments, bin_qty)
+		self.assertTrue(any(b["type"] == "store_shortage" for b in result["blockers"]))
+		self.assertEqual(self.lock_calls, [])
+
+	def test_whole_number_stock_check_passes_when_rounded_qty_covered(self):
+		bin_qty = {("RICE", "Main Kitchen - WH"): 0.0, ("RICE", "Store WH - U"): 17.0}
+		with patch(f"{MOD}._whole_number_uoms", side_effect=lambda uoms: set(uoms) & {"Nos"}):
+			result, _plan = self._run(self._nos_departments(), bin_qty, buffer_pcts={"RICE": 20.0})
+		self.assertFalse(any(b["type"] == "store_shortage" for b in result["blockers"]))
+		self.assertEqual(self.lock_calls, [("RICE", "Store WH - U")])
 
 
 if __name__ == "__main__":
