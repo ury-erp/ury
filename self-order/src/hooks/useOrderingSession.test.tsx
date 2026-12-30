@@ -266,7 +266,53 @@ describe('useOrderingSession', () => {
       expect(addItemsMock).toHaveBeenCalledWith('SESSION-1', [
         { item: 'COFFEE', qty: 1, comment: undefined },
         { item: 'TEA', qty: 1, comment: undefined },
-      ])
+      ], expect.any(String))
+    })
+
+    const readyWithCoffee = async () => {
+      const view = await renderReady()
+      getItemAvailabilityMock.mockResolvedValue({ sellable: true, reason_code: 'AVAILABLE' })
+      act(() => view.result.current.addToCart(buildMenuItem()))
+      return view
+    }
+    const submit = async (view: Awaited<ReturnType<typeof readyWithCoffee>>) => {
+      await act(async () => {
+        await view.result.current.submitCart()
+      })
+    }
+    const sentIds = () => addItemsMock.mock.calls.map((call) => call[2])
+
+    it('sends the same request id again when the reply was lost, and reloads the order', async () => {
+      const view = await readyWithCoffee()
+      addItemsMock.mockRejectedValueOnce({ httpStatus: 0 }).mockResolvedValueOnce(buildOrder({ invoice: 'INV-1' }))
+      const loadsBefore = getCurrentOrderMock.mock.calls.length
+
+      await submit(view)
+      expect(getCurrentOrderMock.mock.calls.length).toBe(loadsBefore + 1)
+      await submit(view)
+
+      expect(sentIds()[0]).toBe(sentIds()[1])
+    })
+
+    it('uses a new request id after the server refused the order', async () => {
+      const view = await readyWithCoffee()
+      addItemsMock.mockRejectedValueOnce({ httpStatus: 417 }).mockResolvedValueOnce(buildOrder({ invoice: 'INV-1' }))
+
+      await submit(view)
+      await submit(view)
+
+      expect(sentIds()[0]).not.toBe(sentIds()[1])
+    })
+
+    it('sends once when submit is pressed twice before the first finishes', async () => {
+      const view = await readyWithCoffee()
+      addItemsMock.mockResolvedValue(buildOrder({ invoice: 'INV-1' }))
+
+      await act(async () => {
+        await Promise.all([view.result.current.submitCart(), view.result.current.submitCart()])
+      })
+
+      expect(addItemsMock).toHaveBeenCalledTimes(1)
     })
 
     it('blocks submission and surfaces a message when live availability says not sellable, without calling addItems', async () => {

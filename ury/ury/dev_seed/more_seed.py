@@ -13,7 +13,7 @@ below, not guessed):
 
 - `URY Wastage` — `ury/ury/doctype/ury_wastage/ury_wastage.json` (renamed from
   `URY Issue Wastage` by the V3-31 restructure).
-  `status` Select options are literally `Draft\nAuthorized\nRejected`.
+  `status` Select options are literally `Draft\nSubmitted\nRejected`.
   `reason_category` Select options are literally
   `Spoilage\nPreparation Error\nDropped/Damaged\nExpired\nOther`.
   Quantities live in the `items` (`Wastage Item`) child table; links:
@@ -91,7 +91,7 @@ from frappe.utils import add_days, now_datetime, nowdate
 # ---------------------------------------------------------------------------
 
 WASTAGE_REASON_CATEGORIES = ["Spoilage", "Preparation Error", "Dropped/Damaged", "Expired", "Other"]
-WASTAGE_STATUSES = ["Draft", "Authorized", "Rejected"]
+WASTAGE_STATUSES = ["Draft", "Submitted", "Rejected"]
 WASTAGE_ROW_COUNT = 7
 
 RESERVATION_STATUSES = ["Reserved", "Reserved", "Reserved", "Fulfilled"]  # weighted toward "active"
@@ -323,7 +323,7 @@ def _seed_wastage(branch_name, company_name, departments, items, actor):
                     "company": company_name,
                     "department": department,
                     "warehouse": warehouse,
-                    "status": status,
+                    "status": "Draft",
                     "reason_category": reason_category,
                     "reason_notes": f"Dev-seed demo wastage ({reason_category.lower()})",
                     "captured_by": actor,
@@ -339,14 +339,16 @@ def _seed_wastage(branch_name, company_name, departments, items, actor):
                     ],
                 }
             )
-            if status in ("Authorized", "Rejected"):
+            if status in ("Submitted", "Rejected"):
                 doc.approved_by = actor
                 doc.approved_on = now_datetime()
-                doc.approval_permission_basis = "Stock Manager" if status == "Authorized" else "System Manager"
+                doc.approval_permission_basis = "Stock Manager" if status == "Submitted" else "System Manager"
             doc.audit_log = json.dumps(
                 [{"event": "dev_seed", "actor": actor, "status": status}], sort_keys=True, default=str
             )
             doc.insert(ignore_permissions=True, ignore_mandatory=True)
+            # The workflow only accepts new records as Draft.
+            doc.db_set("status", status)
             created += 1
             print(f"Created URY Wastage: {doc.name} ({department}/{component_item}, status={status})")
         except Exception as e:

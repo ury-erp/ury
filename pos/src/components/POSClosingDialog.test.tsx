@@ -429,4 +429,40 @@ describe("POSClosingDialog", () => {
       ).toBeInTheDocument();
     });
   });
+
+  const submitAndFail = async () => {
+    createPosClosingEntryMock.mockResolvedValue({ name: "PCE-1" });
+    submitPosClosingEntryMock.mockRejectedValue(new Error("refused"));
+    render(<POSClosingDialog open={true} onOpenChange={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("Cash")).toBeInTheDocument());
+    await userEvent.type(screen.getByTestId("Cash"), "1000");
+  };
+
+  const submit = async () => {
+    await userEvent.click(await screen.findByRole("button", { name: "pos_closing.submit" }));
+    await userEvent.click(await screen.findByRole("button", { name: "pos_closing.confirm_submit" }));
+  };
+
+  it("drops the draft when a bill was paid after it, keeping the counted cash", async () => {
+    await submitAndFail();
+    getMainCashierPosInvoicesMock.mockResolvedValue([...mockInvoices, mockInvoices[0]]);
+
+    await submit();
+    await waitFor(() => expect(getMainCashierPosInvoicesMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByTestId("Cash")).toHaveValue(1000));
+    await submit();
+
+    await waitFor(() => expect(createPosClosingEntryMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("submits the same draft again when no bill was paid since", async () => {
+    await submitAndFail();
+
+    await submit();
+    await waitFor(() => expect(getMainCashierPosInvoicesMock).toHaveBeenCalledTimes(2));
+    await submit();
+
+    await waitFor(() => expect(submitPosClosingEntryMock).toHaveBeenCalledTimes(2));
+    expect(createPosClosingEntryMock).toHaveBeenCalledTimes(1);
+  });
 });

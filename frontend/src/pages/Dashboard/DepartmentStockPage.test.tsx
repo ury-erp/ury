@@ -24,6 +24,7 @@ vi.mock('../../services/departmentStock', async (importOriginal) => {
       listWastage: vi.fn(),
       captureWastage: vi.fn(),
       approveWastage: vi.fn(),
+      submitWastage: vi.fn(),
       rejectWastage: vi.fn(),
       createIssueAuthorization: vi.fn(),
     },
@@ -205,6 +206,21 @@ describe('DepartmentStockPage', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
 
     await waitFor(() => expect(departmentStockService.approveWastage).toHaveBeenCalledWith('IW-0001'));
+  });
+
+  it('submits an approved wastage entry', async () => {
+    grantAccess(['Stock Manager']);
+    vi.mocked(departmentStockService.listWastage).mockResolvedValue([{ ...wastageRows[0], status: 'Approved' }] as any);
+    vi.mocked(departmentStockService.submitWastage).mockResolvedValue(wastageRows[0] as any);
+    render(<DepartmentStockPage />);
+
+    await screen.findByRole('option', { name: 'Indian' });
+    await userEvent.selectOptions(screen.getByLabelText('Department'), 'Indian');
+    await userEvent.click(await screen.findByText('Approved'));
+    await userEvent.click(await screen.findByRole('button', { name: 'Submit' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(departmentStockService.submitWastage).toHaveBeenCalledWith('IW-0001'));
   });
 
   it('submits a capture wastage form calling captureWastage with the expected params', async () => {

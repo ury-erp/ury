@@ -17,6 +17,7 @@ cannot run the side effects more than once.
 
 import frappe
 import redis.exceptions
+from frappe import _
 
 from ury.ury.doctype.ury_order.ury_order import _get_table_group, release_tables_without_open_order
 from ury.ury.printing.notifications import notify_print_failure
@@ -34,6 +35,26 @@ def _publish_print_result(invoice, job_owner, event, payload):
         frappe.publish_realtime(event, payload, user=job_owner)
     else:
         publish_to_invoice_branch(invoice, event, payload)
+
+
+def publish_kot_print_failed(job_owner, kot, production, invoice, table, reason=None, print_job_id=None):
+    """Tell the person whose order it is that the kitchen has no ticket."""
+    target = _("table {0}").format(table) if table else invoice
+    if production:
+        target = f"{target} ({production})"
+    frappe.publish_realtime(
+        "kot_print_failed",
+        {
+            "message": _("Kitchen ticket for {0} did not print.").format(target),
+            "kot": kot,
+            "production": production,
+            "invoice": invoice,
+            "print_job_id": print_job_id,
+            "reason": reason,
+            "job_owner": job_owner,
+        },
+        user=job_owner,
+    )
 
 
 def _redis():
@@ -297,17 +318,8 @@ def _finalize_kot(print_job_id, final_state, metadata, failure_reason):
             or "Administrator"
         )
 
-        frappe.publish_realtime(
-            "kot_print_failed",
-            {
-                "kot": kot_name,
-                "production": production,
-                "invoice": invoice,
-                "print_job_id": print_job_id,
-                "reason": failure_reason,
-                "job_owner": job_owner,
-            },
-            user=job_owner,
+        publish_kot_print_failed(
+            job_owner, kot_name, production, invoice, metadata.get("restaurant_table"), failure_reason, print_job_id
         )
         frappe.logger("printing").info(
             {

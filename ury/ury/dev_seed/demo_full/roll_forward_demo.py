@@ -794,7 +794,7 @@ def _fill_wastage(branch, company):
 	if not (items and depts and plan):
 		return f"skipped: items={len(items)} depts={len(depts)} plan={plan}"
 	reasons = more.WASTAGE_REASON_CATEGORIES
-	statuses = ["Authorized", "Draft", "Authorized", "Rejected", "Draft", "Authorized"]
+	statuses = ["Submitted", "Draft", "Submitted", "Rejected", "Draft", "Submitted"]
 	made = []
 	for i in range(5 - have if have < 5 else 0):
 		offset = (6, 4, 3, 1, 0)[i % 5]
@@ -835,10 +835,10 @@ def _fill_wastage(branch, company):
 					}
 				],
 			}
-			if status in ("Authorized", "Rejected"):
+			if status in ("Submitted", "Rejected"):
 				wd["approved_by"] = "Administrator"
 				wd["approved_on"] = captured + timedelta(hours=1)
-				wd["approval_permission_basis"] = "Stock Manager" if status == "Authorized" else "System Manager"
+				wd["approval_permission_basis"] = "Stock Manager" if status == "Submitted" else "System Manager"
 			wd["audit_log"] = json.dumps([{"event": MARK, "actor": "Administrator", "status": status}], sort_keys=True)
 			doc = frappe.get_doc(wd)
 			doc.insert(ignore_permissions=True, ignore_mandatory=True)
