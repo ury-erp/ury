@@ -16,7 +16,7 @@ from frappe.utils import add_days, today
 
 from ury.patches.v3_63 import grant_department_stock_entry_permissions
 from ury.ury.api import ury_department_stock_entry as api
-from ury.ury.api.ury_wastage import approve_wastage, list_wastage, reject_wastage
+from ury.ury.api.ury_wastage import approve_wastage, list_wastage, reject_wastage, submit_wastage
 from ury.ury.doctype.stock_correction import stock_correction as correction_module
 from ury.ury.tests.factories import make_user
 from ury.ury.utils.department_scope import (
@@ -137,9 +137,12 @@ class TestDepartmentStockEntry(unittest.TestCase):
 		return get_stock_balance(item, warehouse or self.kitchen_warehouse)
 
 	def _wastage(self, qty=1, submit=0, **kwargs):
-		return api.save_wastage(
-			self.kitchen, [{"item_code": self.rice, "qty": qty}], "Spoilage", submit=submit, **kwargs
-		)
+		result = api.save_wastage(self.kitchen, [{"item_code": self.rice, "qty": qty}], "Spoilage", **kwargs)
+		return self._submit(result["name"]) if submit else result
+
+	def _submit(self, name):
+		approve_wastage(name)
+		return submit_wastage(name).as_dict()
 
 	def _correction(self, qty, submit=0, item=None, **kwargs):
 		return api.save_stock_correction(
@@ -222,10 +225,14 @@ class TestDepartmentStockEntry(unittest.TestCase):
 
 	# --- wastage
 
-	def test_head_submits_and_cancels_wastage(self):
+	def test_head_cannot_submit_wastage(self):
 		frappe.set_user(self.head)
+		self.assertRaises(frappe.PermissionError, self._wastage, qty=0.5, submit=1)
+
+	def test_approver_submits_and_cancels_wastage(self):
+		frappe.set_user(self.manager)
 		result = self._wastage(qty=0.5, submit=1)
-		self.assertEqual((result["docstatus"], result["status"]), (1, "Authorized"))
+		self.assertEqual((result["docstatus"], result["status"]), (1, "Submitted"))
 		self.assertEqual(self._balance(self.rice), 9.5)
 		self.assertEqual(api.cancel_entry(WASTAGE, result["name"])["docstatus"], 2)
 		self.assertEqual(self._balance(self.rice), 10)
@@ -243,13 +250,13 @@ class TestDepartmentStockEntry(unittest.TestCase):
 					"branch": self.branch,
 				}
 			).insert(ignore_permissions=True)
-		frappe.set_user(self.head)
+		frappe.set_user(self.manager)
 		wastage = frappe.get_doc(WASTAGE, self._wastage(submit=1)["name"])
 		entry = frappe.get_doc("Stock Entry", wastage.stock_entry)
 		self.assertEqual(entry.items[0].cost_center, self.cost_center)
 
 	def test_draft_wastage_can_be_updated_but_submitted_cannot(self):
-		frappe.set_user(self.head)
+		frappe.set_user(self.manager)
 		draft = self._wastage(qty=1)
 		self.assertEqual(self._balance(self.rice), 10)
 		self._wastage(qty=3, name=draft["name"], submit=1)
@@ -257,7 +264,7 @@ class TestDepartmentStockEntry(unittest.TestCase):
 		self.assertRaises(frappe.ValidationError, self._wastage, qty=5, name=draft["name"])
 
 	def test_insufficient_stock_is_refused(self):
-		frappe.set_user(self.head)
+		frappe.set_user(self.manager)
 		self.assertRaises(frappe.ValidationError, self._wastage, qty=999, submit=1)
 
 	def test_invalid_input_is_refused(self):
@@ -433,7 +440,8 @@ class TestDepartmentStockEntry(unittest.TestCase):
 		frappe.set_user(self.manager)
 		for department, item in ((self.kitchen, self.rice), (self.bar, self.gin)):
 			with self.subTest(department=department):
-				result = api.save_wastage(department, [{"item_code": item, "qty": 1}], "Expired", submit=1)
+				draft = api.save_wastage(department, [{"item_code": item, "qty": 1}], "Expired")
+				result = self._submit(draft["name"])
 				self.assertEqual(result["docstatus"], 1)
 				api.cancel_entry(WASTAGE, result["name"])
 

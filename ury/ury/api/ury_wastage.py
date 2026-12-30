@@ -12,20 +12,21 @@ changing V3-31, which is out of scope for this task):
         filters = {
             "plan": plan, "department": department, "branch": branch,
             "company": company, "component_item": component_item,
-            "status": "Authorized",
+            "status": "Submitted",
         }
         wasted_qty = _sum_live_if_exists("URY Wastage", dict(filters), "wasted_qty")
 
     So V3-31 only counts a "URY Wastage" row toward `wasted_qty` when
-    that row's `status` field is literally the string "Authorized" and it
+    that row's `status` field is literally the string "Submitted" and it
     carries matching plan/department/branch/company/component_item fields
     plus a `wasted_qty` field. Everything else (issue_authorization link,
     reason, valuation, audit log, capture/approval actor fields) is free.
 
 No hidden/automatic adjustment: a wastage row is created with status
-"Draft" and does NOT reduce entitlement (V3-31 only sums status="Authorized"
+"Draft" and does NOT reduce entitlement (V3-31 only sums status="Submitted"
 rows). It only starts counting once `approve_wastage()` is explicitly
-called by a distinct authorized role and flips status to "Authorized".
+called by a distinct authorized role and marks it "Approved"; `submit_wastage()` then
+submits it and it becomes "Submitted".
 """
 
 import json
@@ -126,8 +127,8 @@ def capture_wastage(
 def approve_wastage(wastage, actor=None):
     """Explicitly approve a Draft wastage record so it starts counting.
 
-    Only after this call does the record's `status` become "Authorized",
-    the value V3-31's `prior_quantities()` filters on. Re-validates the
+    Marks the record "Approved". It moves no stock and does not count until
+    `submit_wastage` makes it "Submitted". Re-validates the
     held-quantity bound at approval time (defense in depth against
     concurrent captures) and computes the valuation-hook stub.
     """
@@ -138,6 +139,25 @@ def approve_wastage(wastage, actor=None):
 def reject_wastage(wastage, actor=None):
     """Explicitly reject a Draft wastage record. Never counts toward wasted_qty."""
     return _resolve_wastage(wastage, actor, approve=False)
+
+
+@frappe.whitelist()
+def submit_wastage(wastage, actor=None):
+    """Submit an approved record. The stock is written off now, and the record
+    becomes "Submitted"."""
+    actor = resolve_actor(actor)
+    _require_role(actor, APPROVE_ROLES, "submit wastage")
+    if not frappe.has_permission(WASTAGE_DOCTYPE, "submit", user=actor):
+        frappe.throw(_("Not permitted to submit Issue Wastage"), frappe.PermissionError)
+
+    doc = frappe.get_doc(WASTAGE_DOCTYPE, wastage)
+    if doc.get("status") != "Approved" or doc.get("docstatus"):
+        frappe.throw(_("Only approved wastage records can be submitted"), frappe.ValidationError)
+
+    append_audit(doc, "submitted", actor, {})
+    doc.flags.ignore_permissions = True
+    doc.submit()
+    return doc
 
 
 def _resolve_wastage(wastage, actor, approve):
@@ -172,7 +192,7 @@ def _resolve_wastage(wastage, actor, approve):
                     frappe.ValidationError,
                 )
         compute_wastage_valuation(doc)
-        doc.status = "Authorized"
+        doc.status = "Approved"
     else:
         doc.status = "Rejected"
 
@@ -186,13 +206,7 @@ def _resolve_wastage(wastage, actor, approve):
         actor,
         {"wasted_qty": qty if approve else 0, "permission_basis": permission_basis, "rows": rows_audit},
     )
-    if approve:
-        if getattr(doc, "flags", None) is None:
-            doc.flags = frappe._dict()
-        doc.flags.ignore_permissions = True
-        doc.submit()
-    else:
-        doc.save(ignore_permissions=False)
+    doc.save(ignore_permissions=False)
     return doc
 
 
@@ -218,13 +232,13 @@ def compute_wastage_valuation(wastage_doc, valuation_rate=None):
 def held_quantity(auth_doc, exclude_wastage=None):
     """Currently-held qty = authorized_qty - approved wastage - approved returns.
 
-    Only status="Authorized" rows count (mirrors V3-31's prior_quantities
+    Only status="Submitted" rows count (mirrors V3-31's prior_quantities
     live-aggregation pattern); Draft/Rejected wastage never reduces this.
     """
     authorized_qty = auth_doc.get("authorized_qty") or 0
     already_wasted = _sum_authorized(
         WASTAGE_DOCTYPE,
-        {"issue_authorization": auth_doc.get("name"), "status": "Authorized"},
+        {"issue_authorization": auth_doc.get("name"), "status": "Submitted"},
         "wasted_qty",
         exclude_name=exclude_wastage,
     )

@@ -4,6 +4,7 @@ export {
   getGlobalSiteName,
   subscribeTableOccupancy,
   subscribeInvoicePrintResult,
+  subscribeKotPrintFailed,
   INVOICE_PRINT_COMPLETED_EVENT,
   INVOICE_PRINT_FAILED_EVENT,
 } from './realtime';
