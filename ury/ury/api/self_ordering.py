@@ -964,10 +964,14 @@ def _get_reusable_payment_request(invoice):
     """Return the bill's open Payment Request if a new one would only repeat it.
 
     Not reused for a "Phone" gateway, where a new request is what sends the
-    guest another prompt, or once the gateway has recorded a payment, so that
-    ERPNext still refuses a second one.
+    guest another prompt, once the default gateway account has changed, or once
+    the gateway has recorded a payment, so that ERPNext still refuses a second one.
     """
-    from erpnext.accounts.doctype.payment_request.payment_request import get_amount, get_irequest_status
+    from erpnext.accounts.doctype.payment_request.payment_request import (
+        get_amount,
+        get_gateway_details,
+        get_irequest_status,
+    )
 
     open_request = frappe.db.get_value(
         "Payment Request",
@@ -977,10 +981,13 @@ def _get_reusable_payment_request(invoice):
             "docstatus": 1,
             "status": "Requested",
         },
-        ["name", "grand_total", "payment_account", "payment_channel"],
+        ["name", "grand_total", "payment_gateway_account", "payment_account", "payment_channel"],
         as_dict=True,
     )
     if not open_request or open_request.payment_channel == "Phone":
+        return None
+    gateway_account = get_gateway_details(frappe._dict(company=invoice.company))
+    if not gateway_account or gateway_account.name != open_request.payment_gateway_account:
         return None
     if open_request.grand_total != get_amount(invoice, open_request.payment_account):
         return None

@@ -1143,7 +1143,7 @@ class TestCreatePaymentRequest(unittest.TestCase):
 class TestReuseOpenPaymentRequest(unittest.TestCase):
     """A second "Pay Online" on an unchanged bill must not create another request."""
 
-    def pay_online(self, open_request, bill_amount=500, payments_recorded=()):
+    def pay_online(self, open_request, bill_amount=500, payments_recorded=(), default_gateway="Gateway A"):
         """Return the name of the request the guest gets."""
         session = MagicMock(invoice="POS-INV-100", ordering_profile="Profile A")
         docs = {
@@ -1163,6 +1163,7 @@ class TestReuseOpenPaymentRequest(unittest.TestCase):
             patch(f"{MOD}.frappe.get_doc", side_effect=lambda doctype, name=None: docs[doctype]),
             patch(f"{MOD}.frappe.db.get_value", return_value=open_request),
             patch(f"{payment_request}.get_amount", return_value=bill_amount),
+            patch(f"{payment_request}.get_gateway_details", return_value=frappe._dict(name=default_gateway)),
             patch(f"{payment_request}.get_irequest_status", return_value=list(payments_recorded)),
             patch(f"{payment_request}.make_payment_request", return_value=new_request),
         ):
@@ -1170,7 +1171,11 @@ class TestReuseOpenPaymentRequest(unittest.TestCase):
 
     def open_request(self, channel="Email"):
         return frappe._dict(
-            name="PR-OPEN", grand_total=500, payment_account="Bank - U", payment_channel=channel
+            name="PR-OPEN",
+            grand_total=500,
+            payment_gateway_account="Gateway A",
+            payment_account="Bank - U",
+            payment_channel=channel,
         )
 
     def test_same_amount_reuses_the_open_request(self):
@@ -1181,6 +1186,9 @@ class TestReuseOpenPaymentRequest(unittest.TestCase):
 
     def test_new_request_when_the_bill_changed(self):
         self.assertEqual(self.pay_online(self.open_request(), bill_amount=700), "PR-NEW")
+
+    def test_new_request_when_the_default_gateway_changed(self):
+        self.assertEqual(self.pay_online(self.open_request(), default_gateway="Gateway B"), "PR-NEW")
 
     def test_phone_gateway_still_sends_a_new_prompt(self):
         self.assertEqual(self.pay_online(self.open_request(channel="Phone")), "PR-NEW")
