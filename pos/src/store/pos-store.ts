@@ -576,7 +576,9 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       }
       if (!fitsStock(current, availability, item.item, item.quantity, replaceUniqueId)) return false;
 
-      const uniqueId = generateUniqueId(item);
+      // An edited line keeps its id: another line may already hold the same dish.
+      const replaced = current.activeOrders.find((line) => line.uniqueId === replaceUniqueId);
+      const uniqueId = replaced?.item === item.item ? replaced.uniqueId : generateUniqueId(item);
       const cartLines = current.activeOrders.filter((line) => line.uniqueId !== replaceUniqueId);
       const existingItemIndex = cartLines.findIndex(orderItem => orderItem.uniqueId === uniqueId);
 
