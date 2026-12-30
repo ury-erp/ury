@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { parseFrappeError } from '@ury/core'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { createSendGuard, isServerAnswer, parseFrappeError } from '@ury/core'
 import {
   addItems,
   bootstrap,
@@ -75,6 +75,7 @@ export function useOrderingSession(initialContext?: OrderingContext) {
   // cleared whenever navigation leaves `detail` so a stale item never
   // lingers into the next detail visit.
   const [detailItemCode, setDetailItemCode] = useState<string | null>(null)
+  const sendGuard = useRef(createSendGuard())
 
   const loadOrder = useCallback(async (session: string) => {
     const current = await getCurrentOrder(session)
@@ -238,7 +239,7 @@ export function useOrderingSession(initialContext?: OrderingContext) {
   // without checking this return value would navigate to "Order confirmed"
   // even when submission failed.
   async function submitCart(): Promise<boolean> {
-    if (!context || cartItems.length === 0) return false
+    if (!context || cartItems.length === 0 || !sendGuard.current.tryAcquire()) return false
     setSubmitting(true)
     setError(null)
     try {
@@ -267,7 +268,11 @@ export function useOrderingSession(initialContext?: OrderingContext) {
         qty: entry.qty,
         comment: entry.comment,
       }))
-      const updated = await addItems(context.session, payload)
+      // The same cart keeps the same id until the server answers, so sending it
+      // again after a lost reply does not add it twice.
+      const requestId = sendGuard.current.requestIdFor({ session: context.session, items: payload })
+      const updated = await addItems(context.session, payload, requestId)
+      sendGuard.current.settle()
       setOrder(updated)
       setCart({})
       return true
@@ -280,8 +285,15 @@ export function useOrderingSession(initialContext?: OrderingContext) {
           ? err.message
           : parseFrappeError({ _server_messages }, 'Could not place the order. Please try again.'),
       )
+      if (isServerAnswer(err)) {
+        sendGuard.current.settle()
+      } else {
+        // The order may have arrived: show the guest what is already on it.
+        await loadOrder(context.session).catch(() => undefined)
+      }
       return false
     } finally {
+      sendGuard.current.release()
       setSubmitting(false)
     }
   }

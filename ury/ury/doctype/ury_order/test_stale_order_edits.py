@@ -15,15 +15,15 @@ class _Accepted(Exception):
     """Raised by the first step after the order checks."""
 
 
-def _line(item, qty):
-    return frappe._dict(item_code=item, item_name=item, qty=qty, reservation_line_key=item)
+def _line(item, qty, comment=None):
+    return frappe._dict(item_code=item, item_name=item, qty=qty, reservation_line_key=item, comment=comment)
 
 
 def _send(open_items, items, billing=True, printed=0, remove_items=1, **kwargs):
     """Send `items` for a table whose open order INV-1 holds `open_items`."""
     invoice = MagicMock(
         invoice_printed=printed, items=open_items, waiter="waiter@example.com", modified=MODIFIED,
-        invoice_created=1, order_type="Dine In",
+        invoice_created=1, order_type="Dine In", customer="Guest", no_of_pax=2, custom_comments="No onion",
     )
     invoice.name = "INV-1"
     profile = MagicMock(
@@ -51,10 +51,13 @@ def _send(open_items, items, billing=True, printed=0, remove_items=1, **kwargs):
         patch(f"{MODULE}.frappe.msgprint"),
     ):
         return sync_order(
-            items=[{"item": item, "qty": qty, "reservation_line_key": item} for item, qty in items],
-            cashier="", owner="", mode_of_payment="Cash", customer="Guest", no_of_pax=1,
+            items=[
+                {"item": item, "qty": qty, "reservation_line_key": item, "comment": "".join(note)}
+                for item, qty, *note in items
+            ],
+            cashier="", owner="", mode_of_payment="Cash",
             waiter="", pos_profile="Profile", order_type="Dine In",
-            **{"last_invoice": None, **kwargs},
+            **{"last_invoice": None, "customer": "Guest", "no_of_pax": 2, **kwargs},
         )
 
 
@@ -102,6 +105,41 @@ class TestEditWithoutLastSeenTime(FrappeTestCase):
     def test_removal_permission_is_still_checked_first(self):
         with self.assertRaisesRegex(frappe.PermissionError, "reduce or remove"):
             _send(self.OPEN, [("TEA", 1)], remove_items=0, **self.EDIT)
+
+
+class TestDetailsWithoutLastSeenTime(FrappeTestCase):
+    """The customer, guest count and notes another screen saved are not replaced either."""
+
+    EDIT = {"invoice": "INV-1", "last_invoice": "INV-1"}
+    DETAILS = {"customer": "Ann", "no_of_pax": 4, "comments": "Extra spicy"}
+
+    def test_each_changed_detail_is_refused(self):
+        for field, value in {**self.DETAILS, "comments": ""}.items():
+            with self.subTest(field), self.assertRaisesRegex(frappe.ValidationError, "another screen"):
+                _send([_line("TEA", 1)], [("TEA", 1)], **self.EDIT, **{field: value})
+
+    def test_same_details_are_accepted(self):
+        with self.assertRaises(_Accepted):
+            _send([_line("TEA", 1)], [("TEA", 2)], no_of_pax="2", comments="No onion", **self.EDIT)
+
+    def test_order_without_items_may_take_new_details(self):
+        with self.assertRaises(_Accepted):
+            _send([], [("TEA", 1)], **self.DETAILS)
+
+    def test_missing_or_changed_item_note_is_refused(self):
+        for item in (("TEA", 1), ("TEA", 1, "hot")):
+            with self.subTest(item), self.assertRaisesRegex(frappe.ValidationError, "item note"):
+                _send([_line("TEA", 1, "no sugar")], [item], **self.EDIT)
+
+    def test_kept_and_added_item_notes_are_accepted(self):
+        with self.assertRaises(_Accepted):
+            _send([_line("TEA", 1, "no sugar"), _line("CAKE", 1)], [("TEA", 1, "no sugar"), ("CAKE", 1, "warm")], **self.EDIT)
+
+    def test_current_copy_may_change_details(self):
+        with self.assertRaises(_Accepted):
+            _send(
+                [_line("TEA", 1, "no sugar")], [("TEA", 1)], last_modified_time=MODIFIED, **self.EDIT, **self.DETAILS
+            )
 
 
 class TestEditWithLastSeenTime(FrappeTestCase):

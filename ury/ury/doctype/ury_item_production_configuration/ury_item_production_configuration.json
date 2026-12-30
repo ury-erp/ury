@@ -21,13 +21,13 @@
   "policy_section",
   "production_policy",
   "bom",
+  "production_blocks",
   "policy_column",
   "sourcing_mode",
   "product_bundle",
   "minimum_production_qty",
   "batch_size",
   "production_cut",
-  "production_blocks",
   "warehouses_section",
   "direct_retail_warehouse",
   "warehouses_column",
@@ -109,6 +109,7 @@
    "options": "PRE_PRODUCED\nMADE_TO_ORDER\nDIRECT_RETAIL\nBUNDLE"
   },
   {
+   "depends_on": "eval:['PRE_PRODUCED', 'MADE_TO_ORDER'].includes(doc.production_policy)",
    "description": "The recipe used to check, reserve and produce this item. Required for an active MADE_TO_ORDER configuration. Must be a submitted, active BOM.",
    "fieldname": "bom",
    "fieldtype": "Link",
@@ -229,8 +230,9 @@
    "options": "Plan Available\nAlways Available\nStock Available"
   }
  ],
+ "link_display_mode": "Search",
  "links": [],
- "modified": "2026-12-28 12:00:00.000000",
+ "modified": "2026-12-29 18:01:37.457442",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Item Production Configuration",
@@ -259,9 +261,9 @@
    "share": 1
   },
   {
-   "role": "URY Admin",
    "read": 1,
-   "report": 1
+   "report": 1,
+   "role": "URY Admin"
   }
  ],
  "row_format": "Dynamic",

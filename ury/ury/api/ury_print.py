@@ -321,6 +321,8 @@ def get_print_job_status(print_job_id):
     if not print_job_id:
         return {"status": "Failure", "message": "print_job_id is required"}
 
+    frappe.has_permission("URY Print Job", "read", throw=True)
+
     try:
         doc = frappe.get_doc("URY Print Job", print_job_id)
         return {
