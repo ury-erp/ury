@@ -131,3 +131,27 @@ export function subscribeInvoicePrintResult(
     activeSocket?.off(INVOICE_PRINT_FAILED_EVENT, onFailed);
   };
 }
+
+/**
+ * Kitchen ticket print jobs that failed, sent only to the user whose order it
+ * is. `message` is ready to show.
+ */
+export function subscribeKotPrintFailed(onFailed: (payload: { message: string }) => void): () => void {
+  let cancelled = false;
+  let activeSocket: Socket | null = null;
+
+  getRealtimeSocket()
+    .then((value) => {
+      if (cancelled) return;
+      activeSocket = value;
+      value.on('kot_print_failed', onFailed);
+    })
+    .catch((error) => {
+      console.error('Failed to subscribe to kitchen ticket print results:', error);
+    });
+
+  return () => {
+    cancelled = true;
+    activeSocket?.off('kot_print_failed', onFailed);
+  };
+}

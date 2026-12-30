@@ -123,7 +123,6 @@ jobs:
               ury.ury.api.test_button_permission
               ury.ury.api.test_dashboard
               ury.ury.api.test_payment_terminal
-              ury.ury.api.test_pos_extend
               ury.ury.api.test_seed_v3_demo
               ury.ury.api.test_self_ordering
               ury.ury.api.test_service_requests

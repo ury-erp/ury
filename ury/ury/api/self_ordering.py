@@ -29,6 +29,7 @@ import json
 
 import frappe
 from frappe import _
+from frappe.rate_limiter import rate_limit
 from frappe.utils import add_to_date, now_datetime
 
 from ury.ury_pos.api import resolve_restaurant_menu
@@ -47,6 +48,13 @@ from ury.ury.utils.menu_price import get_selling_rates
 SESSION_TOKEN_BYTES_HASH_LEN = 64  # frappe.generate_hash(length=..)
 MAX_ITEMS_PER_REQUEST = 50
 MAX_COMMENT_LEN = 200
+# Longer than the staff screens': a guest may take a while to try again.
+SELF_ORDER_REPLAY_TTL = 60 * 60
+
+# Guest calls that create or send something are rate limited. Guests share the
+# restaurant's Wi-Fi address, so each counter also includes the QR token,
+# session or device. Menu, availability and status reads stay unlimited: one
+# menu load makes a call per dish.
 
 
 # ---------------------------------------------------------------------------
@@ -338,6 +346,7 @@ def _ordering_context_response(raw_session_token, source, profile, table, layout
 
 
 @frappe.whitelist(allow_guest=True)
+@rate_limit(key="token", limit=30, seconds=60)
 def get_ordering_context(token=None, device_id=None, device_credential=None):
     """Entry point for every customer-facing surface. Resolves a QR token
     or a device credential into a fresh ordering session and returns only
@@ -359,6 +368,7 @@ def get_ordering_context(token=None, device_id=None, device_credential=None):
 
 
 @frappe.whitelist(allow_guest=True)
+@rate_limit(key="device_id", limit=10, seconds=5 * 60)
 def assign_device_table(device_id, device_credential, staff_pin, table):
     """Bind a shared/portable tablet (`table_mode = "Selectable"`) to a
     table for the duration of a session. Used by `PortableTabletAssignment`
@@ -579,8 +589,57 @@ def get_customer_order(session):
     return _sanitize_invoice_for_customer(invoice)
 
 
+def _self_order_replay_key(session_name, request_id):
+    return f"ury_self_order_request:{frappe.local.site}:{session_name}:{request_id}"
+
+
 @frappe.whitelist(allow_guest=True)
-def add_customer_items(session, items):
+@rate_limit(key="session", limit=10, seconds=60)
+def add_customer_items(session, items, request_id=None):
+    """Add the items once per request.
+
+    A repeat of a `request_id` this session already sent, after a lost response,
+    returns the saved order and adds nothing.
+    """
+    from ury.ury.doctype.ury_order.ury_order import (
+        _recorded_invoice,
+        _serialized_order_sync,
+        _sync_order_lock_name,
+    )
+
+    if request_id is not None and (not isinstance(request_id, str) or len(request_id) > 64):
+        frappe.throw(_("Invalid request id."), frappe.ValidationError)
+
+    token = session
+    # Read only: the session is written once the lock is held, so that two sends
+    # of one session cannot collide on it.
+    peek = _resolve_session(token, touch=False)
+
+    # A table shares its lock with staff orders. Without one, lock the session.
+    order_type = "Dine In" if peek.table else "Take Away"
+    with _serialized_order_sync(_sync_order_lock_name(peek.table, peek.name, order_type)):
+        session = _resolve_session(token)
+        replay_key = _self_order_replay_key(session.name, request_id) if request_id else None
+        if replay_key:
+            with _elevated():
+                earlier = _recorded_invoice(replay_key, open_only=False)
+            if earlier:
+                return _sanitize_invoice_for_customer(earlier)
+
+        invoice = _add_customer_items(session, items)
+
+        # Save the order before the lock is released so the next send sees it.
+        if not frappe.flags.in_test:
+            frappe.db.commit()
+            # Ticket printing runs on commit; its messages are not for guests.
+            frappe.clear_messages()
+        if replay_key:
+            frappe.cache.set_value(replay_key, invoice.name, expires_in_sec=SELF_ORDER_REPLAY_TTL)
+
+    return _sanitize_invoice_for_customer(invoice)
+
+
+def _add_customer_items(session, items):
     """Append-only customer order mutation. `items` is a list of
     {"item": <item_code>, "qty": <number>, "comment": <optional str>} —
     same shape sync_order()/price_items_for_invoice() already expect.
@@ -589,7 +648,6 @@ def add_customer_items(session, items):
     price_items_for_invoice() re-derives price server-side from Item Price,
     exactly as it does for staff orders.
     """
-    session = _resolve_session(session)
     profile = frappe.get_doc("URY Self Ordering Profile", session.ordering_profile)
 
     if not profile.enabled:
@@ -815,7 +873,7 @@ def add_customer_items(session, items):
             # Guests see this text, so the cause stays in the log.
             frappe.throw(_("Your order could not be sent to the kitchen. Please try again or ask staff for help."))
 
-    return _sanitize_invoice_for_customer(invoice)
+    return invoice
 
 
 # ---------------------------------------------------------------------------
@@ -823,6 +881,7 @@ def add_customer_items(session, items):
 # ---------------------------------------------------------------------------
 
 @frappe.whitelist(allow_guest=True)
+@rate_limit(key="session", limit=10, seconds=60)
 def request_bill(session):
     session = _resolve_session(session)
     profile = frappe.get_doc("URY Self Ordering Profile", session.ordering_profile)
@@ -902,6 +961,7 @@ def get_order_status(session):
 # ---------------------------------------------------------------------------
 
 @frappe.whitelist(allow_guest=True)
+@rate_limit(key="session", limit=5, seconds=5 * 60)
 def create_payment_request(session):
     session = _resolve_session(session)
     profile = frappe.get_doc("URY Self Ordering Profile", session.ordering_profile)
@@ -1023,6 +1083,7 @@ def register_communication_provider(fn):
 
 
 @frappe.whitelist(allow_guest=True)
+@rate_limit(key="session", limit=5, seconds=5 * 60)
 def share_payment_link(session, recipient):
     """Send the current Payment Request's link to `recipient` (whatever
     format the active communication provider expects — a phone number for

@@ -6,6 +6,7 @@ from frappe.tests.utils import FrappeTestCase
 
 from ury.ury.api.ury_wastage import (
     approve_wastage,
+    submit_wastage,
     capture_wastage,
     compute_wastage_valuation,
     held_quantity,
@@ -251,8 +252,8 @@ class TestApproveWastage(FrappeTestCase):
         return doc
 
     def test_draft_wastage_does_not_count_until_approved(self):
-        # held_quantity only sums status="Authorized" wastage rows; a Draft
-        # row (status != Authorized) must not appear in what get_all returns
+        # held_quantity only sums status="Submitted" wastage rows; a Draft
+        # row (status != Submitted) must not appear in what get_all returns
         # for that filter, so it never reduces held qty / entitlement.
         auth_doc = _auth_doc()
         with patch(f"{MODULE}.frappe.get_all", return_value=[]) as mocked_get_all, patch(
@@ -261,7 +262,7 @@ class TestApproveWastage(FrappeTestCase):
             result = held_quantity(auth_doc)
         self.assertEqual(result, 10)
         called_filters = mocked_get_all.call_args.kwargs.get("filters") or mocked_get_all.call_args[0][1]
-        self.assertEqual(called_filters.get("status"), "Authorized")
+        self.assertEqual(called_filters.get("status"), "Submitted")
 
     def test_approval_requires_correct_permission(self):
         draft = self._draft_doc()
@@ -289,10 +290,11 @@ class TestApproveWastage(FrappeTestCase):
         ):
             result = approve_wastage("W-1", actor="stock-mgr@example.com")
 
-        self.assertEqual(result.status, "Authorized")
+        self.assertEqual(result.status, "Approved")
         self.assertEqual(result["items"][0].amount, 0)
         # Approval submits the doc (URY Wastage is submittable); reject uses save.
-        result.submit.assert_called_once()
+        result.save.assert_called_once()
+        result.submit.assert_not_called()
 
     def test_reject_wastage_leaves_status_rejected(self):
         draft = self._draft_doc()
@@ -399,11 +401,11 @@ class TestMultiRowApprovalHeldCheck(FrappeTestCase):
 
 	def test_two_rows_summing_to_five_approved_when_held_is_six(self):
 		result, draft = self._approve(authorized_qty=6)
-		self.assertEqual(result.status, "Authorized")
+		self.assertEqual(result.status, "Approved")
 		audit = json.loads(result.audit_log)
 		self.assertEqual(audit[-1]["event"], "approved")
 		self.assertEqual(audit[-1]["wasted_qty"], 5)
-		draft.submit.assert_called_once()
+		draft.submit.assert_not_called()
 
 
 class TestUryManagerWastageAccess(FrappeTestCase):
@@ -473,7 +475,7 @@ class TestUryManagerWastageAccess(FrappeTestCase):
 		):
 			result = approve_wastage("W-3", actor="ury-mgr@example.com")
 
-		self.assertEqual(result.status, "Authorized")
+		self.assertEqual(result.status, "Approved")
 
 	def test_doctype_grants_ury_manager_capture_and_approve_rights(self):
 		import os
@@ -490,3 +492,27 @@ class TestUryManagerWastageAccess(FrappeTestCase):
 		self.assertEqual(len(rows), 1)
 		for ptype in ("create", "write", "submit", "read"):
 			self.assertEqual(rows[0].get(ptype), 1, ptype)
+
+class TestSubmitWastage(FrappeTestCase):
+    """Approved records are submitted as a second step, by an approver."""
+
+    def _submit(self, status, roles):
+        doc = frappe._dict(name="W-4", status=status, docstatus=0, audit_log=None, flags=frappe._dict())
+        doc.submit = MagicMock()
+        with patch(f"{MODULE}.frappe.get_roles", return_value=roles), patch(
+            f"{MODULE}.frappe.has_permission", return_value=True
+        ), patch(f"{MODULE}.frappe.get_doc", return_value=doc):
+            submit_wastage("W-4", actor="mgr@example.com")
+        return doc
+
+    def test_approved_record_is_submitted(self):
+        self._submit("Approved", ["URY Manager"]).submit.assert_called_once()
+
+    def test_draft_is_refused(self):
+        with self.assertRaises(frappe.ValidationError):
+            self._submit("Draft", ["URY Manager"])
+
+    def test_production_manager_is_refused(self):
+        with self.assertRaises(frappe.PermissionError):
+            self._submit("Approved", ["Production Manager"])
+

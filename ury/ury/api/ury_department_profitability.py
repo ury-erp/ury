@@ -149,7 +149,9 @@ def get_department_profitability(company, branch, service_date_or_period, depart
             row.update({"posted_cost": evidence_cost, "posted_gross_profit": line["net_revenue"] - evidence_cost})
 
         try:
-            variance = compute_variance(line["item_code"], line["qty"], company)
+            variance = compute_variance(
+                line["item_code"], line["qty"], company, posting_date=service_date_or_period
+            )
         except frappe.ValidationError:
             row["reason"] = MISSING_COST_ATTRIBUTION
             row["provisional"] = True

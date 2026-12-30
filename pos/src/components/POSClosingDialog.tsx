@@ -331,7 +331,8 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
   // actually fires (Fix 6).
   const [showConfirm, setShowConfirm] = useState(false);
 
-  const loadClosingDetails = useCallback(async () => {
+  // Returns the number of bills read. `keepCounts` leaves the typed amounts alone.
+  const loadClosingDetails = useCallback(async (keepCounts = false) => {
     if (!posProfile || !user) return;
 
     setIsLoading(true);
@@ -400,8 +401,19 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
       setInvoiceCount(invoices.length);
       const { totals: aggregatedTotals, expectedByMode } = aggregateInvoices(invoices, payments);
       setTotals(aggregatedTotals);
-      setRows(buildRows(openingDoc?.balance_details ?? [], expectedByMode));
-      setTouchedModes(new Set());
+      const fresh = buildRows(openingDoc?.balance_details ?? [], expectedByMode);
+      setRows((prev) =>
+        keepCounts
+          ? fresh.map((row) => ({
+              ...row,
+              closing_amount:
+                prev.find((old) => old.mode_of_payment === row.mode_of_payment)?.closing_amount ??
+                row.closing_amount,
+            }))
+          : fresh
+      );
+      if (!keepCounts) setTouchedModes(new Set());
+      return invoices.length;
     } catch (error) {
       console.error('Failed to load POS closing details:', error);
       setLoadError(extractServerErrorMessage(error, t('pos_closing.load_failed')));
@@ -581,6 +593,10 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
       }
     } catch (error) {
       console.error('Failed to submit POS closing:', error);
+      // A bill paid after the figures were read is not in the saved draft, so that
+      // draft can never be submitted: drop it and show the new totals.
+      const count = await loadClosingDetails(true);
+      if (count !== undefined && count !== invoiceCount) setPendingCloseDoc(null);
       setSubmitError(extractServerErrorMessage(error, t('pos_closing.submit_failed')));
     } finally {
       setIsSubmitting(false);

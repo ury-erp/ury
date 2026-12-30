@@ -115,7 +115,7 @@ from ury.ury.api.ury_kot_execution_service import (
 )
 from ury.ury.api import ury_reservation_service
 from ury.ury.api.ury_actor import resolve_actor
-from ury.ury.api.ury_kot_display import require_cancel_kot_access, require_cancel_kot_manager
+from ury.ury.api.ury_kot_display import require_cancel_kot_access
 from ury.ury.api.ury_kot_remaining_quantity import CANCEL_KOT_TYPES, is_cancellation_resolved
 
 
@@ -593,9 +593,8 @@ def resolve_cancellation_disposition(kot, item_row_name, disposition, qty, actor
 	raises `CancellationError(ALREADY_RESOLVED)` rather than silently
 	double-processing (e.g. double-counting a wastage qty).
 
-	Managers of the KOT's branch only: resolving the last row clears the ticket.
+	Needs write access to the KOT in its branch: resolving the last row clears it.
 	"""
-	require_cancel_kot_manager()
 	_require_kot(kot)
 	actor = resolve_actor(actor)
 
@@ -694,7 +693,8 @@ def resolve_cancellation_disposition(kot, item_row_name, disposition, qty, actor
 		# issue_authorization/plan/stock_uom are mandatory on this doctype for
 		# its OWN capture_wastage() flow (ury_wastage.py) but have no
 		# equivalent here -- see docstring above.
-		wastage_doc.insert(ignore_permissions=False, ignore_mandatory=True)
+		# A Draft that still needs approval, so whoever may clear the ticket may record it.
+		wastage_doc.insert(ignore_permissions=True, ignore_mandatory=True)
 
 		row.disposition = DISPOSITION_WASTED
 		kot_doc.save(ignore_permissions=False)
@@ -705,7 +705,7 @@ def resolve_cancellation_disposition(kot, item_row_name, disposition, qty, actor
 			"Draft URY Wastage {0} created (status=Draft, does not "
 			"reduce any entitlement until separately approved via "
 			"ury_wastage.approve_wastage, per that module's own documented "
-			"Draft-vs-Authorized semantics)."
+			"Draft-vs-Submitted semantics)."
 		).format(wastage_doc.name)
 
 	result["kot_closed"] = _close_cancel_kot_if_resolved(kot_doc)

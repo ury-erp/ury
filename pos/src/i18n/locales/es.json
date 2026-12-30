@@ -614,8 +614,6 @@
     "open_sessions_empty": "Todas las sesiones cerradas",
     "open_sessions_more": "+{{count}} más",
     "open_sessions_view_all": "Ver todas",
-    "shift_brief_title": "Resumen del turno",
-    "shift_brief_placeholder": "Los resúmenes de turno con IA aparecerán aquí una vez conectados.",
     "notifications_title": "Notificaciones recientes",
     "notifications_error": "No se pudo cargar",
     "notifications_loading": "Cargando…",

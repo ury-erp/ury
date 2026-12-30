@@ -37,8 +37,8 @@ import { __ } from '../../i18n';
  * `ury.ury.api.ury_wastage.APPROVE_ROLES`. */
 const APPROVE_ROLES = ['URY Manager', 'Stock Manager', 'System Manager'];
 
-/** Approve, reject and cancel each ask for a second click in the drawer. */
-type DrawerAction = 'approve' | 'reject' | 'cancel';
+/** Each drawer action asks for a second click. */
+type DrawerAction = 'approve' | 'reject' | 'submit' | 'cancel';
 
 const drawerActionText: Record<DrawerAction, { question: string; confirm: string; failure: string }> = {
   approve: {
@@ -50,6 +50,11 @@ const drawerActionText: Record<DrawerAction, { question: string; confirm: string
     question: __('Reject this entry?'),
     confirm: __('Confirm'),
     failure: __('Unable to reject this wastage record.'),
+  },
+  submit: {
+    question: __('Submit and write off the stock?'),
+    confirm: __('Confirm'),
+    failure: __('Unable to submit this wastage record.'),
   },
   cancel: {
     question: __('Cancel this entry and return its stock?'),
@@ -64,7 +69,7 @@ const wastageStatus = (row: WastageRow) => (row.docstatus === 2 ? 'Cancelled' : 
 const countsAsWastage = (row: WastageRow) => !['Rejected', 'Cancelled'].includes(wastageStatus(row));
 
 const statusBadgeVariant = (status: string): 'success' | 'danger' | 'pending' | 'secondary' => {
-  if (status === 'Authorized') return 'success';
+  if (status === 'Submitted') return 'success';
   if (status === 'Rejected') return 'danger';
   if (status === 'Draft') return 'pending';
   return 'secondary';
@@ -156,6 +161,8 @@ export const WastagePage: React.FC = () => {
         await departmentStockService.approveWastage(selectedRow.name);
       } else if (drawerAction === 'reject') {
         await departmentStockService.rejectWastage(selectedRow.name);
+      } else if (drawerAction === 'submit') {
+        await departmentStockService.submitWastage(selectedRow.name);
       } else {
         await departmentStockEntryService.cancelEntry(WASTAGE_DOCTYPE, selectedRow.name);
         showToast.success(__('{0} cancelled. Its stock was returned.', [selectedRow.name]));
@@ -319,6 +326,12 @@ export const WastagePage: React.FC = () => {
         )}
       </>
     );
+  } else if (selectedRow?.docstatus === 0 && selectedRow.status === 'Approved' && canApprove) {
+    footer = (
+      <Button type="button" onClick={() => setDrawerAction('submit')}>
+        {__('Submit')}
+      </Button>
+    );
   } else if (selectedRow?.docstatus === 1 && allowed?.cancel) {
     footer = (
       <Button type="button" variant="outline" onClick={() => setDrawerAction('cancel')}>
@@ -334,7 +347,7 @@ export const WastagePage: React.FC = () => {
           <div>
             <h1 className="text-xl font-semibold text-foreground">{__('Wastage')}</h1>
             <p className="mt-1 text-sm text-text-tertiary">
-              {__('Record wasted items for a department. Submitting an entry takes them out of stock.')}
+              {__('Record wasted items for a department. An entry is approved, then submitted to take it out of stock.')}
             </p>
           </div>
           {!notice && !isLoadingDepartments && allowed?.create && (
@@ -452,7 +465,6 @@ export const WastagePage: React.FC = () => {
           departments={departments}
           initialDepartment={department}
           draft={form.draft}
-          canSubmit={Boolean(allowed?.submit)}
           onClose={() => setForm(null)}
           onSaved={() => {
             setForm(null);

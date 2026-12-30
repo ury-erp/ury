@@ -23,7 +23,7 @@ def get_close_day_checklist(branch, service_date):
 	    ury/doctype/sub_pos_closing/sub_pos_closing.py and
 	    ury/api/ury_kot_validation.py).
 	  - wastage_unsigned: count of URY Wastage records still in
-	    Draft (not yet Authorized/Rejected) for this branch.
+	    Draft or Approved (not yet Submitted/Rejected) for this branch.
 
 	Each item reports a boolean `blocking` the frontend can render as a
 	checklist state; nothing here infers or enforces an actual close-day
@@ -59,7 +59,7 @@ def get_close_day_checklist(branch, service_date):
 
 	wastage_unsigned = frappe.db.count(
 		"URY Wastage",
-		{"branch": branch, "status": "Draft"},
+		{"branch": branch, "status": ["in", ["Draft", "Approved"]]},
 	)
 
 	fulfilment_rows = frappe.get_all(

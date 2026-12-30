@@ -651,8 +651,6 @@
     "open_sessions_empty": "All sessions closed",
     "open_sessions_more": "+{{count}} more",
     "open_sessions_view_all": "View all",
-    "shift_brief_title": "Shift Brief",
-    "shift_brief_placeholder": "AI shift summaries will appear here once connected.",
     "notifications_title": "Recent Notifications",
     "notifications_error": "Could not load",
     "notifications_loading": "Loading…",

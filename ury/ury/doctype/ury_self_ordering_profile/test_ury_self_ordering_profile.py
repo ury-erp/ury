@@ -69,3 +69,9 @@ class TestURYSelfOrderingProfile(FrappeTestCase):
 		profile.save()
 		profile.reload()
 		self.assertEqual(profile.qr_signing_secret, original_secret)
+
+	def test_cashier_cannot_read_the_profile(self):
+		# The profile holds the QR signing key and the staff PIN.
+		readers = {perm.role for perm in frappe.get_meta("URY Self Ordering Profile").permissions if perm.read}
+		self.assertFalse(readers & {"URY Cashier", "URY Captain", "All", "Guest"})
+		self.assertLessEqual({"System Manager", "URY Manager", "Self Ordering Manager"}, readers)

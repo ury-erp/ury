@@ -1,14 +1,15 @@
 import { render } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { subscribeInvoicePrintResult, unsubscribe, showToastError, showToastSuccess } = vi.hoisted(() => ({
+const { subscribeInvoicePrintResult, subscribeKotPrintFailed, unsubscribe, showToastError, showToastSuccess } = vi.hoisted(() => ({
   subscribeInvoicePrintResult: vi.fn(),
+  subscribeKotPrintFailed: vi.fn(),
   unsubscribe: vi.fn(),
   showToastError: vi.fn(),
   showToastSuccess: vi.fn(),
 }))
 
-vi.mock('@ury/core', () => ({ subscribeInvoicePrintResult }))
+vi.mock('@ury/core', () => ({ subscribeInvoicePrintResult, subscribeKotPrintFailed }))
 vi.mock('@ury/ui', () => ({ showToast: { error: showToastError, success: showToastSuccess } }))
 
 import PrintResultListener, { billPrintFailedMessage } from './PrintResultListener'
@@ -66,6 +67,15 @@ describe('PrintResultListener', () => {
 
     view.unmount()
     expect(unsubscribe).toHaveBeenCalledTimes(1)
+  })
+
+  it('tells the user when a kitchen ticket did not print', () => {
+    mountListener()
+    const [onKotFailed] = subscribeKotPrintFailed.mock.calls[0] as [Handler]
+
+    onKotFailed({ message: 'Kitchen ticket for table F1 did not print.' })
+
+    expect(showToastError).toHaveBeenCalledWith('Kitchen ticket for table F1 did not print.', { autoClose: 10000 })
   })
 
   it('omits the reason when the server sends none', () => {

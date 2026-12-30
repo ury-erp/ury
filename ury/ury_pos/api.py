@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta
 from frappe.utils import flt, validate_phone_number
 
 from ury.ury_pos.default_customer import get_default_customer_config
+from ury.ury.api.ury_business_day import get_business_day_hours
 from ury.ury.utils.branch_settings import get_branch_menu
 
 
@@ -1173,36 +1174,24 @@ def get_open_pos_opening_entries(pos_profile):
 
 @frappe.whitelist()
 def validate_pos_close(pos_profile):
-    enable_unclosed_pos_check = frappe.db.get_value("POS Profile",pos_profile,"custom_daily_pos_close")
-    
-    if enable_unclosed_pos_check:
-        current_datetime = frappe.utils.now_datetime()
-        start_of_day = current_datetime.replace(hour=5, minute=0, second=0, microsecond=0)
-        
-        if current_datetime > start_of_day:
-            previous_day = start_of_day - timedelta(days=1)
-            
-        else:
-            previous_day = start_of_day
-    
-        # A session left open for 2+ days (missed close, not just yesterday's)
-        # must still be caught, not just one opened exactly on `previous_day`.
-        unclosed_pos_opening = frappe.db.exists(
-            "POS Opening Entry",
-            {
-                "posting_date": ["<=", previous_day.date()],
-                "status": "Open",
-                "pos_profile": pos_profile,
-                "docstatus": 1
-            }
-        )
-    
-        if unclosed_pos_opening:
-            return "Failed"
-        
+    if not frappe.db.get_value("POS Profile", pos_profile, "custom_daily_pos_close"):
         return "Success"
-    
-    return "Success"
+
+    branch = frappe.db.get_value("POS Profile", pos_profile, "branch")
+    business_date = (frappe.utils.now_datetime() - timedelta(hours=get_business_day_hours(branch))).date()
+
+    # A shift from any earlier business day, not only yesterday's, must still be closed.
+    unclosed_pos_opening = frappe.db.exists(
+        "POS Opening Entry",
+        {
+            "posting_date": ["<", business_date],
+            "status": "Open",
+            "pos_profile": pos_profile,
+            "docstatus": 1,
+        },
+    )
+
+    return "Failed" if unclosed_pos_opening else "Success"
 
 
 def _get_allowed_pos_profiles(company: str, user: str) -> list:

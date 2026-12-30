@@ -7,6 +7,7 @@ import json
 from frappe.model.document import Document
 from rq.timeouts import BaseTimeoutException
 from ury.ury.api.realtime import publish_to_branch
+from ury.ury.printing.finalizer import publish_kot_print_failed
 
 
 class URYKOT(Document):
@@ -45,7 +46,7 @@ class URYKOT(Document):
     def print_kot_on_printer(self, printer, kot_print_format):
         try:
             printer_doc = frappe.get_doc("Network Printer Settings", printer)
-            printer_doc.print_doc(
+            result = printer_doc.print_doc(
                 doctype="URY KOT",
                 name=self.name,
                 print_format=kot_print_format,
@@ -60,10 +61,16 @@ class URYKOT(Document):
         except BaseTimeoutException:
             # The job timeout must end the job, not be logged as a failed print.
             raise
-        except Exception:
+        except Exception as e:
+            result = {"status": "Failure", "message": str(e)}
             frappe.logger("printing").warning(
                 {"event": "kot_print_submission_failed", "kot": self.name, "printer": printer},
                 exc_info=True,
+            )
+        # A failure with a "failure_stage" has a print job, so the finalizer reports it.
+        if result and result.get("status") == "Failure" and not result.get("failure_stage"):
+            publish_kot_print_failed(
+                self.owner, self.name, self.production, self.invoice, self.restaurant_table, result.get("message")
             )
 
     # Ordered (printer, print_format) pairs this KOT prints on. Routing only,

@@ -56,7 +56,8 @@ vi.mock("@ury/ui", () => ({
   showToast: { success: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock("@ury/core", () => ({
+vi.mock("@ury/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@ury/core")>()),
   formatCurrency: () => "amount",
 }));
 
@@ -120,6 +121,14 @@ describe("OrderPanel", () => {
       render(<OrderPanel />);
       expect(await screen.findByTestId("kot-status-badge")).toHaveTextContent("order.kot_sent");
       expect(h.getOrderKotStatus).toHaveBeenCalledWith("INV-1");
+    });
+
+    it("shows each line's note, and no badge on a line not yet sent", async () => {
+      open(0);
+      h.state.activeOrders = [cartItem, { ...cartItem, uniqueId: "u2", comment: "no nuts", unsent: true }];
+      render(<OrderPanel />);
+      expect(await screen.findAllByTestId("kot-status-badge")).toHaveLength(1);
+      expect(screen.getByText("no nuts")).toBeInTheDocument();
     });
 
     it("hides the badge and skips the status call when the profile hides it", async () => {

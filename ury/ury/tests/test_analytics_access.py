@@ -302,7 +302,7 @@ class TestPerms(Base):
 		self.assertNotIn(["URY Admin", "POS Invoice"], self.m._load_marker()["perms"])
 
 	def test_missing_doctype_skipped(self):
-		self.fk.doctypes = {"POS Invoice"}
+		self.fk.doctypes = {"POS Invoice", "Insights Dashboard v3"}
 		self.m.apply()
 		self.assertEqual([k for k in self.fk.perms if k[1] == "URY Owner"], [("POS Invoice", "URY Owner")])
 
@@ -381,6 +381,15 @@ class TestUserHooks(Base):
 		self.m.revert()
 		self.assertNotIn("Insights User", self.fk.users["n@x"]["roles"])
 		self.assertFalse([k for k in self.fk.shares if k[2] == "n@x"])
+
+	def test_insights_without_v3_dashboard_doctype_is_noop(self):
+		self.fk.doctypes = {"Insights Dashboard"}  # Insights 2.x: no "Insights Dashboard v3"
+		self.assertFalse(self.m.insights_installed())
+		self.fk.users["n@x"] = user({"URY Owner", "Insights User"})
+		d = self.make("n@x", ["URY Owner"])
+		self.m.on_user_update(d)
+		self.assertFalse(self.fk.shares)
+		self.assertFalse(self.fk.errors)
 
 	def test_update_skips_admin(self):
 		d = self.make("Administrator", ["URY Owner"])
