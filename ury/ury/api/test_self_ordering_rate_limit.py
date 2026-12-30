@@ -3,6 +3,9 @@
 
 """Guest calls that create or send something are rate limited; reads are not."""
 
+import base64
+from unittest.mock import patch
+
 import frappe
 from frappe.tests.utils import FrappeTestCase
 
@@ -54,11 +57,67 @@ class TestSelfOrderingRateLimit(FrappeTestCase):
                 other = self._call(method, session=frappe.generate_hash(length=20), **extra)
                 self.assertIsNot(other, frappe.RateLimitExceededError)
 
-    def test_staff_pin_attempts_are_limited_per_device(self):
-        self._assert_limit(
-            10, self_ordering.assign_device_table,
-            device_id=frappe.generate_hash(length=10), device_credential="x", staff_pin="0000", table="x",
+    def test_each_device_has_its_own_start_limit(self):
+        first = {"device_id": frappe.generate_hash(length=10), "device_credential": "x"}
+        self._assert_limit(30, self_ordering.get_ordering_context, **first)
+        other = self._call(
+            self_ordering.get_ordering_context,
+            device_id=frappe.generate_hash(length=10),
+            device_credential="x",
         )
+        self.assertIsNot(other, frappe.RateLimitExceededError)
+
+    def test_an_altered_link_is_refused(self):
+        raw = "Profile|T1|signature"
+        issued = base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=")
+        with patch.object(self_ordering, "_get_profile_secret") as secret:
+            for altered in (issued + ".", issued + "=", issued[:4] + "!" + issued[4:]):
+                self.assertIs(
+                    self._call(self_ordering._verify_qr_token, token=altered), frappe.PermissionError
+                )
+            secret.assert_not_called()
+
+    def _assign(self, device, pin):
+        return self._call(
+            self_ordering.assign_device_table,
+            device_id=device,
+            device_credential="x",
+            staff_pin=pin,
+            table="T1",
+        )
+
+    def _assignable_devices(self):
+        """Any device id is accepted, with PIN 4321 and table T1 in the branch."""
+        profile = frappe._dict(name="P", branch="B")
+        values = {"table_mode": "Selectable", "staff_pin": "4321", "branch": "B"}
+        for patcher in (
+            patch.object(
+                self_ordering,
+                "_resolve_device",
+                lambda device_id, credential: (profile, None, "Table Tablet", device_id, "Tablet"),
+            ),
+            patch.object(frappe.db, "get_value", lambda dt, name, field, *a, **k: values[field]),
+            patch.object(frappe.db, "exists", lambda *a, **k: True),
+            patch.object(self_ordering, "_open_session", lambda *a, **k: ("session", None)),
+            patch.object(self_ordering, "_ordering_context_response", lambda *a: {}),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_correct_pins_are_never_limited(self):
+        self._assignable_devices()
+        device = frappe.generate_hash(length=10)
+        self.assertEqual({self._assign(device, "4321") for _ in range(30)}, {None})
+
+    def test_wrong_pins_are_limited_per_device(self):
+        self._assignable_devices()
+        device = frappe.generate_hash(length=10)
+        for _ in range(10):
+            self.assertIs(self._assign(device, "0000"), frappe.PermissionError)
+        self.assertIs(self._assign(device, "0000"), frappe.RateLimitExceededError)
+        # a correct guess does not get through once the device is held
+        self.assertIs(self._assign(device, "4321"), frappe.RateLimitExceededError)
+        self.assertIsNone(self._assign(frappe.generate_hash(length=10), "4321"))
 
     def test_reads_are_not_limited(self):
         session = frappe.generate_hash(length=20)

@@ -55,6 +55,8 @@ SELF_ORDER_REPLAY_TTL = 60 * 60
 # restaurant's Wi-Fi address, so each counter also includes the QR token,
 # session or device. Menu, availability and status reads stay unlimited: one
 # menu load makes a call per dish.
+WRONG_PIN_LIMIT = 10
+WRONG_PIN_WINDOW = 5 * 60
 
 
 # ---------------------------------------------------------------------------
@@ -148,6 +150,10 @@ def _verify_qr_token(token):
         raw = base64.urlsafe_b64decode(padded.encode()).decode()
         profile, table, signature = raw.rsplit("|", 2)
     except Exception:
+        frappe.throw(_("Invalid ordering link"), frappe.PermissionError)
+    # The decoder ignores extra characters. Accept only the issued spelling, or
+    # one link could be altered endlessly to get a fresh rate limit each time.
+    if base64.urlsafe_b64encode(raw.encode()).decode().rstrip("=") != token:
         frappe.throw(_("Invalid ordering link"), frappe.PermissionError)
 
     secret = _get_profile_secret(profile)
@@ -346,29 +352,50 @@ def _ordering_context_response(raw_session_token, source, profile, table, layout
 
 
 @frappe.whitelist(allow_guest=True)
-@rate_limit(key="token", limit=30, seconds=60)
 def get_ordering_context(token=None, device_id=None, device_credential=None):
     """Entry point for every customer-facing surface. Resolves a QR token
     or a device credential into a fresh ordering session and returns only
     customer-safe channel configuration — never raw branch/table names the
     client didn't already have a right to see."""
 
-    layout = "Mobile"
     if token:
-        profile, table, source = _verify_qr_token(token)
-        device_name = None
-    elif device_id and device_credential:
-        profile, table, source, device_name, layout = _resolve_device(device_id, device_credential)
-    else:
-        frappe.throw(_("Missing ordering token or device credentials"), frappe.PermissionError)
+        return _context_from_link(token)
+    if device_id and device_credential:
+        return _context_from_device(device_id, device_credential)
+    frappe.throw(_("Missing ordering token or device credentials"), frappe.PermissionError)
 
+
+# Counted apart: a device sends no token, so one shared counter would put every
+# kiosk and tablet in the restaurant on the same limit.
+@rate_limit(key="token", limit=30, seconds=60)
+def _context_from_link(token):
+    profile, table, source = _verify_qr_token(token)
+    raw_session_token, session = _open_session(profile, source, table)
+    return _ordering_context_response(raw_session_token, source, profile, table, "Mobile")
+
+
+@rate_limit(key="device_id", limit=30, seconds=60)
+def _context_from_device(device_id, device_credential):
+    profile, table, source, device_name, layout = _resolve_device(device_id, device_credential)
     raw_session_token, session = _open_session(profile, source, table, device_name)
-
     return _ordering_context_response(raw_session_token, source, profile, table, layout)
 
 
+def _count_pin_attempt(device_name):
+    key = frappe.cache.make_key(f"ury_staff_pin_attempts:{device_name}")
+    attempts = frappe.cache.incrby(key, 1)
+    # also repairs a counter that lost its expiry, which would never unlock
+    if frappe.cache.ttl(key) < 0:
+        frappe.cache.expire(key, WRONG_PIN_WINDOW)
+    if attempts > WRONG_PIN_LIMIT:
+        frappe.throw(
+            _("Too many wrong PIN attempts. Please wait a few minutes and try again."),
+            frappe.RateLimitExceededError,
+        )
+    return key
+
+
 @frappe.whitelist(allow_guest=True)
-@rate_limit(key="device_id", limit=10, seconds=5 * 60)
 def assign_device_table(device_id, device_credential, staff_pin, table):
     """Bind a shared/portable tablet (`table_mode = "Selectable"`) to a
     table for the duration of a session. Used by `PortableTabletAssignment`
@@ -388,12 +415,17 @@ def assign_device_table(device_id, device_credential, staff_pin, table):
         frappe.throw(_("This device is not configured for table selection"), frappe.ValidationError)
 
     configured_pin = frappe.db.get_value("URY Self Ordering Profile", profile.name, "staff_pin")
+    # Only wrong PINs count, so staff moving a tablet are never held up. The
+    # attempt is counted first and given back on success, so that guesses sent
+    # together cannot all slip under the limit.
+    attempts_key = _count_pin_attempt(device_name)
     # Shared-secret equality check, not a password hash — acceptable for
     # this MVP (see class/module docstring conventions elsewhere in this
     # file for the same "don't over-engineer" bar). hmac.compare_digest
     # avoids trivial short-circuit timing leaks at negligible cost.
     if not configured_pin or not hmac.compare_digest(str(configured_pin), str(staff_pin or "")):
         frappe.throw(_("Incorrect staff PIN"), frappe.PermissionError)
+    frappe.cache.decrby(attempts_key, 1)
 
     if not frappe.db.exists("URY Table", table):
         frappe.throw(_("Invalid table"), frappe.ValidationError)
