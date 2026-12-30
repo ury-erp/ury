@@ -5,7 +5,7 @@ app_title = "URY"
 app_publisher = "Tridz Technologies Pvt. Ltd"
 app_description = "A Complete Restaurant Order Taking Software"
 app_email = "info@tridz.com"
-app_license = "MIT"
+app_license = "agpl-3.0"
 app_logo_url = "/assets/ury/Images/ury-logo.jpg"
 app_icon_title = "URY"
 required_apps = ["erpnext"]
@@ -689,6 +689,7 @@ fixtures = [
                     "POS Profile-restaurant_prefix",
                     "POS Profile-show_image",
                     "POS Profile-custom_daily_pos_close",
+                    "POS Profile-custom_block_closing_with_unpaid_bills",
                     "POS Profile-validate_outdated_pos_opening",
                     "POS Profile-section_break_wp1tv",
                     "POS Profile-dependent_checklist",

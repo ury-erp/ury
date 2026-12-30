@@ -132,6 +132,14 @@
               <div v-show="kot.comments" class="font-medium" style="color: var(--t2); font-family: var(--s)">
                 ( {{ kot.comments }} )
               </div>
+              <div
+                v-if="kot.order_note_changed"
+                data-testid="order-note-changed"
+                class="font-semibold"
+                style="color: var(--rd); font-family: var(--s)"
+              >
+                {{ kot.comments ? __("Order note changed") : __("Order note removed") }}
+              </div>
               <div></div>
               <div>
                 <div
@@ -184,6 +192,14 @@
                       style="color: var(--t2)"
                     >
                       {{ kotitem.comments }}
+                    </p>
+                    <p
+                      v-if="kotitem.note_changed"
+                      data-testid="note-changed"
+                      class="ms-2 font-semibold"
+                      style="color: var(--rd)"
+                    >
+                      {{ kotitem.comments ? __("Note changed") : __("Note removed") }}
                     </p>
                     <!-- Cancellation disposition: return-to-stock vs waste -->
                     <div
@@ -816,6 +832,10 @@ export default {
           socket.on(this.kot_channel, (doc) => {
             // Events without a ticket (e.g. table change) only need a reload
             if (!doc.kot) {
+              // A changed note sounds the alert like a new ticket does.
+              if (doc.audio_file && this.audio_alert === 1) {
+                this.playAlertSound(doc.audio_file);
+              }
               this.fetchKOT().then(() => this.masonryLoading());
               return;
             }

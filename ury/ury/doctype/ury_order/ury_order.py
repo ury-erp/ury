@@ -1225,6 +1225,63 @@ def _reduces_sent_items(previous_items, items):
     return any(requested_qty[item] < qty for item, qty in previous_qty.items())
 
 
+def _adds_items(previous_items, items):
+    """Whether `items` holds more of any item than the order already has."""
+    requested_qty = defaultdict(float)
+    for row in items:
+        requested_qty[row.get("item")] += flt(row.get("qty"))
+
+    previous_qty = defaultdict(float)
+    for row in previous_items:
+        previous_qty[row["item_code"]] += flt(row["qty"])
+
+    return any(qty > previous_qty[item] for item, qty in requested_qty.items())
+
+
+def _reopen_printed_bill(invoice, previous_items, items):
+    """Mark a printed table bill as not printed when dishes are added to it.
+
+    The guests are still at the table and the paper bill is out of date. Left
+    printed, the bill does not hold its table and a second one can be opened.
+    """
+    if invoice.invoice_printed != 1 or not invoice.restaurant_table:
+        return
+    if not _adds_items(previous_items, items):
+        return
+    # A new party already has an open order there: two would compete for it.
+    tables = _get_table_group(invoice.restaurant_table, invoice.custom_merged_tables)
+    if any(_invoices_holding_table(t, exclude=[invoice.name], unprinted_only=True) for t in tables):
+        return
+    invoice.db_set("invoice_printed", 0, update_modified=False)
+
+
+def _changes_order_details(invoice, customer, no_of_pax, comments):
+    """Whether saving would replace the customer, guest count or note of an order that has items.
+
+    `None` means the client did not send the value, so nothing is replaced by it.
+    """
+    if not (invoice.name and invoice.items):
+        return False
+    return bool(
+        (customer and customer != invoice.customer)
+        or (no_of_pax is not None and cint(no_of_pax) != cint(invoice.no_of_pax))
+        or (comments is not None and comments != (invoice.custom_comments or ""))
+    )
+
+
+def _drops_saved_notes(previous_items, items):
+    """Whether a note saved on an item of the order is missing from `items`."""
+    sent_notes = {(row.get("item"), _client_comment(row)) for row in items}
+    return any(
+        _saved_comment(row) and (row["item_code"], _saved_comment(row)) not in sent_notes
+        for row in previous_items
+    )
+
+
+def _throw_order_needs_reload(message):
+    frappe.throw(message, title=_("Order Needs Reload"))
+
+
 def _can_remove_sent_items(pos_profile, invoice=None, pos_profile_name=None):
     """Whether the acting user may reduce or remove an already-sent line.
 
@@ -2465,6 +2522,11 @@ def _sync_order(
             )
             return {"status": "Failure"}
 
+        if _changes_order_details(invoice, customer, no_of_pax, comments):
+            _throw_order_needs_reload(
+                _("The customer, guest count or note of this order would be replaced, but it may have changed on another screen. Please reload the page and open the order again.")
+            )
+
     # New order with no customer from the client (older cached client, offline
     # replay, legacy POS, kiosk): fall back to the POS Profile's configured
     # default for this order type. Never overrides a customer the client sent,
@@ -2501,6 +2563,7 @@ def _sync_order(
     customerdoc = frappe.get_doc("Customer", customer)
     invoice.customer_name = customerdoc.customer_name
     invoice.mobile_number = customerdoc.mobile_number
+    previous_comments = invoice.get("custom_comments")
     if comments is not None:
         invoice.custom_comments = comments
     effective_order_type = order_type or invoice.order_type
@@ -2602,10 +2665,14 @@ def _sync_order(
         # Without the time the client last saw the order, a missing item may be
         # one that another screen added since, not one this user removed.
         if not version_checked:
-            frappe.throw(
-                _("Items on this order would be removed, but it may have changed on another screen. Please reload the page and open the order again."),
-                title=_("Order Needs Reload"),
+            _throw_order_needs_reload(
+                _("Items on this order would be removed, but it may have changed on another screen. Please reload the page and open the order again.")
             )
+
+    if not version_checked and _drops_saved_notes(past_item, items):
+        _throw_order_needs_reload(
+            _("An item note on this order would be removed, but it may have changed on another screen. Please reload the page and open the order again.")
+        )
 
     # Reject newly-added lines that are disabled or off the active menu
     # before pricing runs; historic lines already on the invoice are exempt
@@ -2648,10 +2715,13 @@ def _sync_order(
     except Exception as e:
         frappe.throw(f"Error while updating order: {e}")   
 
+    # After save, so checks on a printed bill still run for this change.
+    _reopen_printed_bill(invoice, past_item, items)
+
     # kot_execute reads this saved invoice instead of loading it again.
     remember_doc(invoice)
     try:
-        kot_execute(invoice.name, customer, table, items, past_item, comments)
+        kot_execute(invoice.name, customer, table, items, past_item, comments, previous_comments)
     except Exception as e:
         # KOT creation/routing failing is not a side detail to swallow: a
         # customer must never be charged for an item the kitchen never
@@ -3046,6 +3116,15 @@ def cancel_order(invoice_id, reason):
             frappe.PermissionError,
         )
 
+    # cancel_kot() cancels the submitted KOTs after it has inserted the CNCL-
+    # KOT, so a user without cancel rights on URY KOT would fail half way.
+    # Check up front, before anything is created.
+    if not frappe.has_permission("URY KOT", "cancel"):
+        frappe.throw(
+            _("You do not have permission to cancel KOTs."),
+            frappe.PermissionError,
+        )
+
     # Branch scoping: the invoice must belong to the session user's branch
     # (mirrors the getBranch() pattern used across the URY APIs).
     if frappe.session.user != "Administrator":
@@ -3055,6 +3134,10 @@ def cancel_order(invoice_id, reason):
                 _("You are not allowed to cancel an invoice from another branch."),
                 frappe.PermissionError,
             )
+
+    # Refuse before anything below starts changing tables, tickets or stock.
+    if pos_invoice.docstatus == 2:
+        frappe.throw(_("Invoice {0} is already cancelled.").format(invoice_id))
 
     # Release the full merge cluster, not only the primary table and CSV partners.
     # commit=False: the release must roll back with the rest of the cancellation
@@ -3111,10 +3194,6 @@ def cancel_order(invoice_id, reason):
             title="Delayed cancellation alert notification failed",
             message=f"Failed to send fraud alert for invoice {invoice_id}: {str(e)}"
         )
-
-    # Ensure invoice is not already cancelled
-    if pos_invoice.docstatus == 2:
-        frappe.throw(_("Invoice {0} is already cancelled.").format(invoice_id))
 
     # A merged pair link each other, which would block cancelling a paid one.
     _detach_merged_bill(pos_invoice)
@@ -3344,6 +3423,14 @@ def _split_merged_payments(invoice, target, payments):
         invoice.append("payments", dict(mode_of_payment=payments[0]["mode_of_payment"], amount=0))
 
 
+def _refuse_settled(invoice, docstatus):
+    """Refuse to settle a bill that is already submitted or cancelled."""
+    if docstatus == 1:
+        frappe.throw(_("Invoice {0} is already submitted and cannot be settled again.").format(invoice))
+    if docstatus == 2:
+        frappe.throw(_("Invoice {0} is already cancelled and cannot be settled again.").format(invoice))
+
+
 def _prepare_invoice_for_payment(pos_profile, additionalDiscount=None, table=None, invoice=None, discountType=None):
     """Load the bill and calculate it with the discount, without saving it.
 
@@ -3353,7 +3440,12 @@ def _prepare_invoice_for_payment(pos_profile, additionalDiscount=None, table=Non
     discount_type = (discountType or "percentage").strip().lower()
     additionalDiscount = _validate_additional_discount(additionalDiscount, pos_profile, discount_type)
 
-    order_type =  invoice_name = frappe.get_value("POS Invoice",invoice , "order_type")
+    order_type, docstatus = frappe.get_value("POS Invoice", invoice, ["order_type", "docstatus"]) or (None, 0)
+
+    # get_order_invoice only finds drafts; settled bills would fail with a TypeError.
+    if invoice:
+        _refuse_settled(invoice, docstatus)
+
     invoice = get_order_invoice(table, invoice, order_type, "Payments")
 
     invoice.pos_profile = pos_profile
@@ -3509,6 +3601,7 @@ def submit_order_invoice(invoice):
     doc = frappe.get_doc("POS Invoice", invoice)
     if doc.docstatus == 1:
         return {"name": doc.name, "status": "Submitted"}
+    _refuse_settled(doc.name, doc.docstatus)
 
     if doc.custom_merged_pos_invoice:
         # make_invoice already split payments across both merged bills when the draft was saved; skip re-sync on submit.

@@ -127,14 +127,18 @@ const ProductDialog: React.FC<ProductDialogProps> = ({
 
   const handleAddToOrder = async () => {
     if (isNaN(numericQuantity) || numericQuantity <= 0) return;
+    // Opened from the menu for a dish already in the cart, the dialog shows that
+    // line's quantity, so saving sets the line to it instead of adding to it.
+    const cartLine = editMode ? null : existingCartItem;
     const added = await addToOrder(
       {
         ...selectedItem,
+        ...cartLine,
         quantity: numericQuantity,
-        price: basePrice,
+        price: cartLine ? cartLine.price : basePrice,
         comment: comments || undefined,
       },
-      editMode ? itemToReplace?.uniqueId : undefined,
+      editMode ? itemToReplace?.uniqueId : cartLine?.uniqueId,
     );
     // Refused for stock: keep the dialog open so the quantity can be lowered.
     if (!added) return;

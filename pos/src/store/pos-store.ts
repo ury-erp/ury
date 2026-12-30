@@ -90,6 +90,11 @@ export interface OrderItem extends MenuItem {
    * and must never be sent to that API as the row selector.
    */
   invoiceItemName?: string;
+  /** Quantity and note of the saved row, which the kitchen already has. */
+  sentQty?: number;
+  sentComment?: string;
+  /** Split off a sent line and not yet sent itself. */
+  unsent?: boolean;
 }
 
 export interface PaymentMode {
@@ -244,6 +249,22 @@ const generateUniqueId = (item: OrderItem): string => {
   return `${item.id}-${variantId}-${addonIds}`;
 };
 
+/**
+ * Plates added to a sent line with a different note get their own line, so the
+ * kitchen keeps cooking the sent ones as ordered. Returns the two lines, or null
+ * if `edited` stays one line.
+ */
+const splitNotedPlates = (saved: OrderItem, edited: OrderItem): [OrderItem, OrderItem] | null => {
+  const { sentQty, sentComment } = saved;
+  if (!sentQty || edited.quantity <= sentQty || (edited.comment || '') === sentComment) return null;
+  const key = `${edited.uniqueId}-${Date.now()}`;
+  const { invoiceItemName: _row, sentQty: _qty, sentComment: _note, ...plate } = edited;
+  return [
+    { ...saved, quantity: sentQty, comment: sentComment },
+    { ...plate, quantity: edited.quantity - sentQty, uniqueId: key, reservationLineKey: key, unsent: true },
+  ];
+};
+
 const calculateItemPrice = (item: OrderItem): number => {
   const basePrice = item.selectedVariant?.price || item.price;
   const addonsTotal = item.selectedAddons?.reduce((sum, addon) => sum + addon.price, 0) || 0;
@@ -276,6 +297,8 @@ export const invoiceRowsToCartItems = (rows: POSInvoiceItem[]): OrderItem[] => {
       tax_rate: 0,
       comment: item.comment || '',
       invoiceItemName: item.name,
+      sentQty: item.qty,
+      sentComment: item.comment || '',
     };
     const generatedId = generateUniqueId(orderItem as OrderItem);
     let uniqueId = generatedId;
@@ -576,7 +599,17 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       }
       if (!fitsStock(current, availability, item.item, item.quantity, replaceUniqueId)) return false;
 
-      const uniqueId = generateUniqueId(item);
+      // An edited line keeps its id: another line may already hold the same dish.
+      const replaced = current.activeOrders.find((line) => line.uniqueId === replaceUniqueId);
+      const uniqueId = replaced?.item === item.item ? replaced.uniqueId : generateUniqueId(item);
+      const split = replaced && splitNotedPlates(replaced, { ...item, uniqueId });
+      if (split) {
+        set({
+          activeOrders: current.activeOrders.flatMap((line) => (line === replaced ? split : [line])),
+        });
+        return true;
+      }
+
       const cartLines = current.activeOrders.filter((line) => line.uniqueId !== replaceUniqueId);
       const existingItemIndex = cartLines.findIndex(orderItem => orderItem.uniqueId === uniqueId);
 
@@ -658,9 +691,11 @@ export const usePOSStore = create<POSStore>((set, get) => ({
   },
 
   updateItemComment: (uniqueId: string, comment: string) => {
-    const newOrders = get().activeOrders.map(item =>
-      item.uniqueId === uniqueId ? { ...item, comment } : item
-    );
+    const newOrders = get().activeOrders.flatMap(item => {
+      if (item.uniqueId !== uniqueId) return [item];
+      const edited = { ...item, comment };
+      return splitNotedPlates(item, edited) ?? [edited];
+    });
     set({ activeOrders: newOrders });
   },
 

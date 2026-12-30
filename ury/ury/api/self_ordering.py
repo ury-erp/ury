@@ -48,6 +48,8 @@ from ury.ury.utils.menu_price import get_selling_rates
 SESSION_TOKEN_BYTES_HASH_LEN = 64  # frappe.generate_hash(length=..)
 MAX_ITEMS_PER_REQUEST = 50
 MAX_COMMENT_LEN = 200
+# Longer than the staff screens': a guest may take a while to try again.
+SELF_ORDER_REPLAY_TTL = 60 * 60
 
 # Guest calls that create or send something are rate limited. Guests share the
 # restaurant's Wi-Fi address, so each counter also includes the QR token,
@@ -619,9 +621,73 @@ def get_customer_order(session):
     return _sanitize_invoice_for_customer(invoice)
 
 
+def _guest_quantity(value, item_code):
+    """Guests order whole plates. A smaller value is stored as 0 on the bill,
+    which then can be neither paid nor cancelled."""
+    try:
+        qty = float(value)
+    except (TypeError, ValueError):
+        qty = 0
+    # `is_integer` is also False for "nan" and "inf".
+    if not qty.is_integer() or qty < 1:
+        frappe.throw(
+            _("Quantity for item {0} must be a whole number of 1 or more").format(item_code),
+            frappe.ValidationError,
+        )
+    return qty
+
+
+def _self_order_replay_key(session_name, request_id):
+    return f"ury_self_order_request:{frappe.local.site}:{session_name}:{request_id}"
+
+
 @frappe.whitelist(allow_guest=True)
 @rate_limit(key="session", limit=10, seconds=60)
-def add_customer_items(session, items):
+def add_customer_items(session, items, request_id=None):
+    """Add the items once per request.
+
+    A repeat of a `request_id` this session already sent, after a lost response,
+    returns the saved order and adds nothing.
+    """
+    from ury.ury.doctype.ury_order.ury_order import (
+        _recorded_invoice,
+        _serialized_order_sync,
+        _sync_order_lock_name,
+    )
+
+    if request_id is not None and (not isinstance(request_id, str) or len(request_id) > 64):
+        frappe.throw(_("Invalid request id."), frappe.ValidationError)
+
+    token = session
+    # Read only: the session is written once the lock is held, so that two sends
+    # of one session cannot collide on it.
+    peek = _resolve_session(token, touch=False)
+
+    # A table shares its lock with staff orders. Without one, lock the session.
+    order_type = "Dine In" if peek.table else "Take Away"
+    with _serialized_order_sync(_sync_order_lock_name(peek.table, peek.name, order_type)):
+        session = _resolve_session(token)
+        replay_key = _self_order_replay_key(session.name, request_id) if request_id else None
+        if replay_key:
+            with _elevated():
+                earlier = _recorded_invoice(replay_key, open_only=False)
+            if earlier:
+                return _sanitize_invoice_for_customer(earlier)
+
+        invoice = _add_customer_items(session, items)
+
+        # Save the order before the lock is released so the next send sees it.
+        if not frappe.flags.in_test:
+            frappe.db.commit()
+            # Ticket printing runs on commit; its messages are not for guests.
+            frappe.clear_messages()
+        if replay_key:
+            frappe.cache.set_value(replay_key, invoice.name, expires_in_sec=SELF_ORDER_REPLAY_TTL)
+
+    return _sanitize_invoice_for_customer(invoice)
+
+
+def _add_customer_items(session, items):
     """Append-only customer order mutation. `items` is a list of
     {"item": <item_code>, "qty": <number>, "comment": <optional str>} —
     same shape sync_order()/price_items_for_invoice() already expect.
@@ -630,7 +696,6 @@ def add_customer_items(session, items):
     price_items_for_invoice() re-derives price server-side from Item Price,
     exactly as it does for staff orders.
     """
-    session = _resolve_session(session)
     profile = frappe.get_doc("URY Self Ordering Profile", session.ordering_profile)
 
     if not profile.enabled:
@@ -669,18 +734,11 @@ def add_customer_items(session, items):
     clean_items = []
     for raw in items:
         item_code = raw.get("item")
-        qty = raw.get("qty")
         comment = (raw.get("comment") or "")[:MAX_COMMENT_LEN]
 
         if not item_code or item_code not in menu_names:
             frappe.throw(_("Item {0} is not available on this menu").format(item_code), frappe.ValidationError)
-        try:
-            qty = float(qty)
-        except (TypeError, ValueError):
-            qty = 0
-        if qty <= 0:
-            frappe.throw(_("Invalid quantity for item {0}").format(item_code), frappe.ValidationError)
-
+        qty = _guest_quantity(raw.get("qty"), item_code)
         clean_items.append({"item": item_code, "item_name": item_code, "qty": qty, "comment": comment})
 
     order_type = "Dine In" if session.table else "Take Away"
@@ -856,7 +914,7 @@ def add_customer_items(session, items):
             # Guests see this text, so the cause stays in the log.
             frappe.throw(_("Your order could not be sent to the kitchen. Please try again or ask staff for help."))
 
-    return _sanitize_invoice_for_customer(invoice)
+    return invoice
 
 
 # ---------------------------------------------------------------------------
@@ -943,6 +1001,43 @@ def get_order_status(session):
 # without live gateway credentials.
 # ---------------------------------------------------------------------------
 
+def _get_reusable_payment_request(invoice):
+    """Return the bill's open Payment Request if a new one would only repeat it.
+
+    Not reused for a "Phone" gateway, where a new request is what sends the
+    guest another prompt, once the default gateway account has changed, or once
+    the gateway has recorded a payment, so that ERPNext still refuses a second one.
+    """
+    from erpnext.accounts.doctype.payment_request.payment_request import (
+        get_amount,
+        get_gateway_details,
+        get_irequest_status,
+    )
+
+    open_request = frappe.db.get_value(
+        "Payment Request",
+        {
+            "reference_doctype": "POS Invoice",
+            "reference_name": invoice.name,
+            "docstatus": 1,
+            "status": "Requested",
+        },
+        ["name", "grand_total", "payment_gateway_account", "payment_account", "payment_channel"],
+        as_dict=True,
+    )
+    if not open_request or open_request.payment_channel == "Phone":
+        return None
+    gateway_account = get_gateway_details(frappe._dict(company=invoice.company))
+    if not gateway_account or gateway_account.name != open_request.payment_gateway_account:
+        return None
+    if open_request.grand_total != get_amount(invoice, open_request.payment_account):
+        return None
+    if get_irequest_status([open_request.name]):
+        return None
+
+    return frappe.get_doc("Payment Request", open_request.name)
+
+
 @frappe.whitelist(allow_guest=True)
 @rate_limit(key="session", limit=5, seconds=5 * 60)
 def create_payment_request(session):
@@ -980,7 +1075,7 @@ def create_payment_request(session):
         # honest "not configured yet" rather than ERPNext's confusing
         # raw message.
         try:
-            pr = make_payment_request(
+            pr = _get_reusable_payment_request(invoice) or make_payment_request(
                 dt="POS Invoice",
                 dn=invoice.name,
                 submit_doc=1,

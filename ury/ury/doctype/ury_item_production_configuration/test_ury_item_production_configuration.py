@@ -316,6 +316,13 @@ class TestURYItemProductionConfiguration(FrappeTestCase):
                         with self.assertRaises(frappe.ValidationError):
                             doc.insert(ignore_permissions=True)
 
+    def test_bom_is_cleared_for_policies_without_a_recipe(self):
+        for policy in ("DIRECT_RETAIL", "BUNDLE"):
+            doc = self._make_doc(production_policy=policy, bom="BOM-Test-001")
+            with patch.object(doc, "validate_link_ownership"), patch.object(doc, "_validate_bundle_config"):
+                doc.run_method("validate")
+            self.assertIsNone(doc.bom)
+
     def test_insert_and_save_accept_matching_ownership(self):
         with self._patch_link_checks():
             with self._patch_get_value(

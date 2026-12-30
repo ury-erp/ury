@@ -19,6 +19,7 @@ import frappe
 
 from ury.ury.api.ury_stock_policy import StockPolicy
 from ury.ury.api.self_ordering import (
+    _guest_quantity,
     _linked_item_options,
     get_customer_availability,
     _verify_qr_token,
@@ -1140,6 +1141,63 @@ class TestCreatePaymentRequest(unittest.TestCase):
         mock_clear_messages.assert_called_once()
 
 
+class TestReuseOpenPaymentRequest(unittest.TestCase):
+    """A second "Pay Online" on an unchanged bill must not create another request."""
+
+    def pay_online(self, open_request, bill_amount=500, payments_recorded=(), default_gateway="Gateway A"):
+        """Return the name of the request the guest gets."""
+        session = MagicMock(invoice="POS-INV-100", ordering_profile="Profile A")
+        docs = {
+            "URY Self Ordering Profile": MagicMock(enable_customer_payment=1),
+            "POS Invoice": MagicMock(docstatus=0),
+            "Payment Request": MagicMock(),
+        }
+        docs["POS Invoice"].name = "POS-INV-100"
+        docs["Payment Request"].name = "PR-OPEN"
+        new_request = MagicMock()
+        new_request.name = "PR-NEW"
+        payment_request = "erpnext.accounts.doctype.payment_request.payment_request"
+
+        with (
+            patch(f"{MOD}._resolve_session", return_value=session),
+            patch(f"{MOD}.frappe.set_user"),
+            patch(f"{MOD}.frappe.get_doc", side_effect=lambda doctype, name=None: docs[doctype]),
+            patch(f"{MOD}.frappe.db.get_value", return_value=open_request),
+            patch(f"{payment_request}.get_amount", return_value=bill_amount),
+            patch(f"{payment_request}.get_gateway_details", return_value=frappe._dict(name=default_gateway)),
+            patch(f"{payment_request}.get_irequest_status", return_value=list(payments_recorded)),
+            patch(f"{payment_request}.make_payment_request", return_value=new_request),
+        ):
+            return create_payment_request("session-token")["payment_request"]
+
+    def open_request(self, channel="Email"):
+        return frappe._dict(
+            name="PR-OPEN",
+            grand_total=500,
+            payment_gateway_account="Gateway A",
+            payment_account="Bank - U",
+            payment_channel=channel,
+        )
+
+    def test_same_amount_reuses_the_open_request(self):
+        self.assertEqual(self.pay_online(self.open_request()), "PR-OPEN")
+
+    def test_new_request_when_none_is_open(self):
+        self.assertEqual(self.pay_online(None), "PR-NEW")
+
+    def test_new_request_when_the_bill_changed(self):
+        self.assertEqual(self.pay_online(self.open_request(), bill_amount=700), "PR-NEW")
+
+    def test_new_request_when_the_default_gateway_changed(self):
+        self.assertEqual(self.pay_online(self.open_request(), default_gateway="Gateway B"), "PR-NEW")
+
+    def test_phone_gateway_still_sends_a_new_prompt(self):
+        self.assertEqual(self.pay_online(self.open_request(channel="Phone")), "PR-NEW")
+
+    def test_recorded_payment_is_left_to_erpnext_to_refuse(self):
+        self.assertEqual(self.pay_online(self.open_request(), payments_recorded=[{"name": "IR-1"}]), "PR-NEW")
+
+
 class TestSharePaymentLink(unittest.TestCase):
     def tearDown(self):
         # Restore the default provider so other tests aren't affected by a
@@ -1604,3 +1662,14 @@ class TestGetPaymentStatus(unittest.TestCase):
         result = get_payment_status("session-token")
         self.assertIsNone(result["status"])
         mock_db_get_value.assert_not_called()
+
+
+class TestGuestQuantity(unittest.TestCase):
+    def test_whole_numbers_are_accepted(self):
+        for value in (1, 2, 3.0, "4"):
+            self.assertEqual(_guest_quantity(value, "Sandwich"), float(value))
+
+    def test_other_values_are_refused(self):
+        for value in (0, -1, 0.001, 0.5, 2.5, "nan", "inf", "-inf", "two", None):
+            with self.subTest(value=value), self.assertRaises(frappe.ValidationError):
+                _guest_quantity(value, "Sandwich")
