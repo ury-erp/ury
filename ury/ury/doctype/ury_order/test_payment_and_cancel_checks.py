@@ -14,6 +14,7 @@ from ury.ury.doctype.ury_order.ury_order import (
 	can_cancel_order,
 	cancel_kot,
 	cancel_order,
+	guard_paid_cancel,
 )
 
 ORDER = "ury.ury.doctype.ury_order.ury_order"
@@ -94,6 +95,34 @@ class TestCancelPaidBill(FrappeTestCase):
 			for roles, allowed in ((["URY Cashier"], False), (["URY Manager"], True)):
 				with patch(f"{ORDER}.frappe.get_roles", return_value=roles):
 					self.assertIs(can_cancel_order("POS-INV-001"), allowed)
+
+
+class TestCancelOutsideCancelOrder(FrappeTestCase):
+	"""frappe.client.cancel and the Desk cancel call skip cancel_order()."""
+
+	def guard(self, roles, bill):
+		with patch(f"{ORDER}.frappe.get_roles", return_value=roles), patch(
+			f"{ORDER}.frappe.db.exists", return_value=None
+		):
+			guard_paid_cancel(bill)
+
+	def test_cashier_is_refused(self):
+		with self.assertRaises(frappe.PermissionError):
+			self.guard(["URY Cashier"], _bill())
+
+	def test_manager_is_allowed(self):
+		self.guard(["URY Manager"], _bill())
+
+	def test_closed_shift_is_refused_for_a_manager(self):
+		with self.assertRaises(frappe.PermissionError):
+			self.guard(["URY Manager"], _bill(consolidated_invoice="SINV-1"))
+
+	def test_unpaid_order_cancelled_by_cancel_order_passes(self):
+		frappe.flags.ury_cancel_unpaid = "POS-INV-001"
+		try:
+			self.guard(["URY Cashier"], _bill())
+		finally:
+			frappe.flags.ury_cancel_unpaid = None
 
 
 class TestCancelTickets(FrappeTestCase):

@@ -3135,6 +3135,15 @@ def _paid_cancel_refusal(pos_invoice):
         return _("The shift of this bill is closed. Make a return instead.")
 
 
+def guard_paid_cancel(invoice):
+    """Hold the paid-bill rule on cancels that do not come through cancel_order()."""
+    if frappe.flags.ury_cancel_unpaid == invoice.name:
+        return
+    refusal = _paid_cancel_refusal(invoice)
+    if refusal:
+        frappe.throw(refusal, frappe.PermissionError)
+
+
 @frappe.whitelist()
 def can_cancel_order(invoice_id):
     """Whether the screens should offer to cancel this bill."""
@@ -3234,9 +3243,14 @@ def cancel_order(invoice_id, reason):
         pos_invoice.flags.ury_cancel_order = True
         _fill_full_payment(pos_invoice)
         pos_invoice.submit()
+        # Submitted only to be cancelled, so guard_paid_cancel() must not see a paid bill.
+        frappe.flags.ury_cancel_unpaid = pos_invoice.name
 
     # Cancel through standard document workflow so on_cancel hooks run and docstatus=2 is set
-    pos_invoice.cancel()
+    try:
+        pos_invoice.cancel()
+    finally:
+        frappe.flags.ury_cancel_unpaid = None
     pos_invoice.db_set("cancel_reason", reason)
 
 def _detach_merged_bill(invoice):
