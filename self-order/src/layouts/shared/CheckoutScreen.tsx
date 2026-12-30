@@ -157,7 +157,7 @@ function CheckoutScreen({
           <button
             type="button"
             onClick={onPayOnline}
-            disabled={payingOnline}
+            disabled={submitting || payingOnline}
             className="w-full rounded-md bg-primary py-3 font-medium text-primary-foreground disabled:opacity-50"
           >
             {payingOnline ? 'Starting payment…' : 'Pay Online'}

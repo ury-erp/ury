@@ -167,10 +167,12 @@ export async function getCurrentOrder(session: string): Promise<CustomerOrder> {
 export async function addItems(
   session: string,
   items: { item: string; qty: number; comment?: string }[],
+  requestId?: string,
 ): Promise<CustomerOrder> {
   const response = await call.post<FrappeResponse<CustomerOrder>>(`${M}.add_customer_items`, {
     session,
     items: JSON.stringify(items),
+    request_id: requestId,
   })
   return response.message
 }

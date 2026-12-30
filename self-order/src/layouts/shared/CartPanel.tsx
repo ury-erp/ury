@@ -114,7 +114,7 @@ function CartPanel({
         {context?.capabilities.customer_payment_enabled && order && !order.billed && (
           <button
             className="mt-2 w-full rounded-md bg-primary py-2 text-sm font-medium text-primary-foreground disabled:opacity-50"
-            disabled={payingOnline}
+            disabled={submitting || payingOnline}
             onClick={onPayOnline}
           >
             {payingOnline ? 'Starting payment…' : 'Pay Online'}
