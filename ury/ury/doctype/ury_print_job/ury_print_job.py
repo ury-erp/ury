@@ -110,6 +110,8 @@ class URYPrintJob(Document):
         Collects non-expired job records from the file store, applies filtering
         and field projection, and returns paginated results sorted newest-first.
         """
+        # Frappe's report view calls this directly for virtual DocTypes, without a permission check.
+        frappe.has_permission("URY Print Job", "read", throw=True)
         args = args or {}
         start = args.get("start") or args.get("limit_start") or 0
         try:
@@ -161,6 +163,7 @@ class URYPrintJob(Document):
     @staticmethod
     def get_count(args=None):
         """Return total count of non-expired print job records."""
+        frappe.has_permission("URY Print Job", "read", throw=True)
         args = args or {}
         jobs = list_all_jobs(max_age_seconds=7200)
         filters = _normalize_filters(args.get("filters"))

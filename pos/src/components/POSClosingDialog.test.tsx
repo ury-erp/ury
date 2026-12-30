@@ -7,6 +7,7 @@ import { shouldMaskAmounts } from "@ury/core";
 const getOpenPosOpeningEntriesMock = vi.fn();
 const getSubCashierPosInvoicesMock = vi.fn();
 const getMainCashierPosInvoicesMock = vi.fn();
+const getUnpaidBillCountMock = vi.fn(async () => 0);
 const createSubPosClosingMock = vi.fn();
 const submitSubPosClosingMock = vi.fn();
 const createPosClosingEntryMock = vi.fn();
@@ -30,6 +31,7 @@ vi.mock("../lib/pos-closing-api", () => ({
   getOpenPosOpeningEntries: (...args: any[]) => getOpenPosOpeningEntriesMock(...args),
   getSubCashierPosInvoices: (...args: any[]) => getSubCashierPosInvoicesMock(...args),
   getMainCashierPosInvoices: (...args: any[]) => getMainCashierPosInvoicesMock(...args),
+  getUnpaidBillCount: () => getUnpaidBillCountMock(),
   createSubPosClosing: (...args: any[]) => createSubPosClosingMock(...args),
   submitSubPosClosing: (...args: any[]) => submitSubPosClosingMock(...args),
   createPosClosingEntry: (...args: any[]) => createPosClosingEntryMock(...args),
@@ -185,6 +187,19 @@ describe("POSClosingDialog", () => {
     await waitFor(() => {
       expect(screen.getByText("pos_closing.no_open_entry")).toBeInTheDocument();
     });
+  });
+
+  it("warns about unpaid bills", async () => {
+    getUnpaidBillCountMock.mockResolvedValueOnce(3);
+    render(<POSClosingDialog open={true} onOpenChange={vi.fn()} />);
+    expect(await screen.findByText(/unpaid_bills|Unpaid bills: 3/)).toBeInTheDocument();
+  });
+
+  it("says so when unpaid bills cannot be checked", async () => {
+    getUnpaidBillCountMock.mockRejectedValueOnce(new Error("offline"));
+    render(<POSClosingDialog open={true} onOpenChange={vi.fn()} />);
+    expect(await screen.findByText(/unpaid_unknown|could not be checked/)).toBeInTheDocument();
+    expect(screen.queryByText(/unpaid_bills|Unpaid bills: /)).not.toBeInTheDocument();
   });
 
   it("displays payment totals", async () => {
@@ -428,5 +443,41 @@ describe("POSClosingDialog", () => {
         )
       ).toBeInTheDocument();
     });
+  });
+
+  const submitAndFail = async () => {
+    createPosClosingEntryMock.mockResolvedValue({ name: "PCE-1" });
+    submitPosClosingEntryMock.mockRejectedValue(new Error("refused"));
+    render(<POSClosingDialog open={true} onOpenChange={vi.fn()} />);
+    await waitFor(() => expect(screen.getByTestId("Cash")).toBeInTheDocument());
+    await userEvent.type(screen.getByTestId("Cash"), "1000");
+  };
+
+  const submit = async () => {
+    await userEvent.click(await screen.findByRole("button", { name: "pos_closing.submit" }));
+    await userEvent.click(await screen.findByRole("button", { name: "pos_closing.confirm_submit" }));
+  };
+
+  it("drops the draft when a bill was paid after it, keeping the counted cash", async () => {
+    await submitAndFail();
+    getMainCashierPosInvoicesMock.mockResolvedValue([...mockInvoices, mockInvoices[0]]);
+
+    await submit();
+    await waitFor(() => expect(getMainCashierPosInvoicesMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByTestId("Cash")).toHaveValue(1000));
+    await submit();
+
+    await waitFor(() => expect(createPosClosingEntryMock).toHaveBeenCalledTimes(2));
+  });
+
+  it("submits the same draft again when no bill was paid since", async () => {
+    await submitAndFail();
+
+    await submit();
+    await waitFor(() => expect(getMainCashierPosInvoicesMock).toHaveBeenCalledTimes(2));
+    await submit();
+
+    await waitFor(() => expect(submitPosClosingEntryMock).toHaveBeenCalledTimes(2));
+    expect(createPosClosingEntryMock).toHaveBeenCalledTimes(1);
   });
 });

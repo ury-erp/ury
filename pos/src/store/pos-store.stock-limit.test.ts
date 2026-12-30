@@ -72,6 +72,18 @@ describe('cart stock limit', () => {
     expect(qty()).toBe(2);
   });
 
+  it('keeps the identity of an edited line when two lines hold the same dish', async () => {
+    stock(null);
+    usePOSStore.getState().loadOrderItems([
+      { ...row, qty: 1, reservation_line_key: 'k1', comment: 'mild' },
+      { ...row, qty: 1, name: 'row-2', reservation_line_key: 'k2', comment: 'hot' },
+    ]);
+    const second = usePOSStore.getState().activeOrders[1];
+    await usePOSStore.getState().addToOrder({ ...second, quantity: 3 }, second.uniqueId);
+    expect(usePOSStore.getState().activeOrders.map((l) => [l.reservationLineKey, l.quantity]))
+      .toEqual([['k1', 1], ['k2', 3]]);
+  });
+
   it('does not limit an unconstrained item or a failed lookup', async () => {
     stock(null);
     await add(5);

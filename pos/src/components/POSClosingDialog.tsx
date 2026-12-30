@@ -21,6 +21,7 @@ import {
   getOpenPosOpeningEntries,
   getSubCashierPosInvoices,
   getMainCashierPosInvoices,
+  getUnpaidBillCount,
   createSubPosClosing,
   submitSubPosClosing,
   createPosClosingEntry,
@@ -299,6 +300,8 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
   const [isSubCashier, setIsSubCashier] = useState(false);
   const [periodEndDate, setPeriodEndDate] = useState<Date>(new Date());
   const [invoiceCount, setInvoiceCount] = useState(0);
+  // null: the count could not be read, which is not the same as none.
+  const [unpaidCount, setUnpaidCount] = useState<number | null>(0);
   const [totals, setTotals] = useState<AggregatedTotals>({ grandTotal: 0, netTotal: 0, totalQty: 0 });
   const [rows, setRows] = useState<ClosingPaymentSummary[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -329,7 +332,8 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
   // actually fires (Fix 6).
   const [showConfirm, setShowConfirm] = useState(false);
 
-  const loadClosingDetails = useCallback(async () => {
+  // Returns the number of bills read. `keepCounts` leaves the typed amounts alone.
+  const loadClosingDetails = useCallback(async (keepCounts = false) => {
     if (!posProfile || !user) return;
 
     setIsLoading(true);
@@ -375,6 +379,12 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
         }
       }
       setIsSubCashier(subCashier);
+      // Only a warning, so closing goes on if it fails; the server does any blocking.
+      setUnpaidCount(
+        subCashier
+          ? 0
+          : await getUnpaidBillCount(posProfile.name, ownEntry.period_start_date).catch(() => null)
+      );
 
       const now = await getServerNow();
       setPeriodEndDate(now);
@@ -392,8 +402,19 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
       setInvoiceCount(invoices.length);
       const { totals: aggregatedTotals, expectedByMode } = aggregateInvoices(invoices, payments);
       setTotals(aggregatedTotals);
-      setRows(buildRows(openingDoc?.balance_details ?? [], expectedByMode));
-      setTouchedModes(new Set());
+      const fresh = buildRows(openingDoc?.balance_details ?? [], expectedByMode);
+      setRows((prev) =>
+        keepCounts
+          ? fresh.map((row) => ({
+              ...row,
+              closing_amount:
+                prev.find((old) => old.mode_of_payment === row.mode_of_payment)?.closing_amount ??
+                row.closing_amount,
+            }))
+          : fresh
+      );
+      if (!keepCounts) setTouchedModes(new Set());
+      return invoices.length;
     } catch (error) {
       console.error('Failed to load POS closing details:', error);
       setLoadError(extractServerErrorMessage(error, t('pos_closing.load_failed')));
@@ -573,6 +594,10 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
       }
     } catch (error) {
       console.error('Failed to submit POS closing:', error);
+      // A bill paid after the figures were read is not in the saved draft, so that
+      // draft can never be submitted: drop it and show the new totals.
+      const count = await loadClosingDetails(true);
+      if (count !== undefined && count !== invoiceCount) setPendingCloseDoc(null);
       setSubmitError(extractServerErrorMessage(error, t('pos_closing.submit_failed')));
     } finally {
       setIsSubmitting(false);
@@ -693,6 +718,18 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
               ) : (
                 <p className="py-8 text-center text-sm text-gray-500">
                   {t('pos_closing.no_invoices')}
+                </p>
+              )}
+
+              {unpaidCount === null && (
+                <p className="mt-3 text-sm font-medium text-amber-700">
+                  {t('pos_closing.unpaid_unknown')}
+                </p>
+              )}
+
+              {unpaidCount !== null && unpaidCount > 0 && (
+                <p className="mt-3 text-sm font-medium text-amber-700">
+                  {t('pos_closing.unpaid_bills', { count: unpaidCount })}
                 </p>
               )}
 

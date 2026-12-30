@@ -8,6 +8,7 @@ from ury.ury.api import ury_kot_reprint as reprint
 from ury.ury.api.ury_kot_reprint import (
     NO_PRINTERS_MESSAGE,
     PRINT_FAILED_MESSAGE,
+    _settled_invoice,
     reprint_kot,
 )
 from ury.ury.api.ury_kot_routing import ROUTING_NOT_CONFIGURED, RoutingError
@@ -395,3 +396,17 @@ class TestReprintHelpers(FrappeTestCase):
         ok, printer_doc = self._print(printer=None)
         self.assertFalse(ok)
         printer_doc.print_doc.assert_not_called()
+
+
+class TestReprintReadsASettledBill(FrappeTestCase):
+    """A reprint waits for an unfinished change to the bill."""
+
+    def test_locks_the_bill_before_reading_it(self):
+        with patch(f"{MODULE}.frappe.get_doc", return_value=_Doc(docstatus=0)) as get_doc:
+            _settled_invoice("POS-INV-1")
+        get_doc.assert_called_once_with("POS Invoice", "POS-INV-1", for_update=True)
+
+    def test_refuses_a_bill_cancelled_meanwhile(self):
+        with patch(f"{MODULE}.frappe.get_doc", return_value=_Doc(docstatus=2)):
+            with self.assertRaises(frappe.ValidationError):
+                _settled_invoice("POS-INV-1")

@@ -329,6 +329,7 @@ class TestURYOrder(FrappeTestCase):
         mock_invoice.branch = "Test Branch"
         mock_invoice.company = "Company A"
         mock_invoice.restaurant_table = "Table 1"
+        mock_invoice.customer, mock_invoice.no_of_pax = "Test Customer", 2
         mock_invoice.invoice_printed = 0
         mock_invoice.invoice_created = 1
         previous_item = MagicMock(item_code="ITEM-1", item_name="Item 1", qty=1, name="INVITEM-1")
@@ -437,6 +438,7 @@ class TestURYOrder(FrappeTestCase):
         mock_invoice.branch = "Test Branch"
         mock_invoice.company = "Company A"
         mock_invoice.restaurant_table = "Table 1"
+        mock_invoice.customer, mock_invoice.no_of_pax = "Test Customer", 2
         mock_invoice.invoice_printed = 0
         mock_invoice.invoice_created = 1
         previous_item = MagicMock(item_code="ITEM-1", item_name="Item 1", qty=1, name="INVITEM-1")
@@ -517,6 +519,7 @@ class TestURYOrder(FrappeTestCase):
         mock_invoice.branch = "Untouched Branch"
         mock_invoice.company = "Company A"
         mock_invoice.restaurant_table = "Table 1"
+        mock_invoice.customer, mock_invoice.no_of_pax = "Test Customer", 2
         mock_invoice.invoice_printed = 0
         mock_invoice.invoice_created = 1
         previous_item = MagicMock(item_code="ITEM-1", item_name="Item 1", qty=1, name="INVITEM-1")

@@ -10,7 +10,7 @@ Rules:
 - Expired = `Batch.expiry_date` before the run date; quantity per batch and
   warehouse comes from the stock ledger, never a URY counter.
 - Quantity to raise = ledger quantity minus quantity already in open Draft
-  wastage rows for the same batch and warehouse. Authorized wastage has
+  wastage rows for the same batch and warehouse. Submitted wastage has
   already left the ledger through its Stock Entry.
 - A batch and warehouse with a Rejected Batch Expiry draft for the same
   quantity is skipped until its quantity changes (user decision 2026-11-11).
@@ -155,7 +155,7 @@ def _open_draft_qty(batch_no, warehouse):
 		.where(WI.batch_no == batch_no)
 		.where(W.warehouse == warehouse)
 		.where(W.docstatus == 0)
-		.where(W.status == "Draft")
+		.where(W.status.isin(["Draft", "Approved"]))
 	).run()
 	return flt(total[0][0])
 

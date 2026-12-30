@@ -278,6 +278,9 @@ export default function Orders() {
         posStore.setSelectedTable(order.restaurant_table, order.custom_restaurant_room || null,true);
       }
       posStore.setSelectedCustomer({ id: order.customer, name: order.customer_name, phone: order.mobile_number });
+      // Saving sends both, so the edit must start from the saved values.
+      posStore.setNoOfPax(Number(order.no_of_pax) || 1);
+      posStore.setOrderComment(order.custom_comments || '');
       // Fill cart
       const items = (order.items || []).map((item: any) => ({
         id: item.item_code,
@@ -294,6 +297,7 @@ export default function Orders() {
         description: item.description || '',
         special_dish: 0,
         tax_rate: 0,
+        comment: item.comment || '',
       }));
       for (const cartItem of items) {
         await posStore.addToOrder(cartItem);

@@ -2,8 +2,7 @@
 // cancel_order(), as the POS screens do, so the reason is recorded and the KOTs,
 // table and stock reservations are released.
 (function () {
-	// The Point of Sale page reuses these form events and has its own dialog
-	// (pos_extend.js).
+	// The Point of Sale page reuses these form events; this is for the form only.
 	const is_desk_form = () => frappe.get_route()[0] === "Form";
 
 	function prompt_cancel(frm) {

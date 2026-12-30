@@ -93,7 +93,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Status",
-   "options": "Draft\nAuthorized\nRejected",
+   "options": "Draft\nApproved\nSubmitted\nRejected",
    "read_only": 1
   },
   {
@@ -142,12 +142,14 @@
    "fieldname": "approved_by",
    "fieldtype": "Data",
    "label": "Approved/Rejected By",
+   "no_copy": 1,
    "read_only": 1
   },
   {
    "fieldname": "approved_on",
    "fieldtype": "Datetime",
    "label": "Approved/Rejected On",
+   "no_copy": 1,
    "read_only": 1
   },
   {
@@ -251,7 +253,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-23 14:00:00.000000",
+ "modified": "2026-12-29 10:08:17.929482",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Wastage",

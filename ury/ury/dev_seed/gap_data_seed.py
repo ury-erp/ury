@@ -30,7 +30,7 @@ seed_yield             URY Yield Check: fills department / checked_by on the
                        existing checks that lack them (adds missing fields
                        only) and adds new checks with both set over 60 days
                        -> DB12 "Yield by station", checker splits, DB14
-seed_wastage           Submitted + Authorized URY Wastage (+ Wastage Item) over
+seed_wastage           Submitted URY Wastage (+ Wastage Item) over
                        60 days. docstatus / status are written directly, so no
                        workflow transition and no Stock Entry is involved
                        -> DB11 wastage value / item / department / reason /
@@ -963,7 +963,7 @@ def seed_wastage(count=45):
 		rate = flt(item.valuation_rate) or flt(item.last_purchase_rate) or 60
 		qty = round(max(0.25, p["qty_factor"]), 2)
 		captured = datetime.combine(p["date"], datetime.min.time()) + timedelta(hours=p["hour"], minutes=sub.randint(0, 59))
-		status = "Authorized" if p["authorized"] else "Rejected"
+		status = "Submitted" if p["authorized"] else "Rejected"
 		who = cooks[sub.randint(0, len(cooks) - 1)][0] if cooks else "Administrator"
 		try:
 			doc = frappe.get_doc(
@@ -1003,13 +1003,13 @@ def seed_wastage(count=45):
 				"status": status,
 				"approved_by": "Administrator",
 				"approved_on": captured + timedelta(hours=1),
-				"approval_permission_basis": "Stock Manager" if status == "Authorized" else "System Manager",
+				"approval_permission_basis": "Stock Manager" if status == "Submitted" else "System Manager",
 				"captured_on": captured,
 				"posting_date": p["date"],
 				"creation": captured,
 			}
 			if frappe.get_meta("URY Wastage").has_field("workflow_state"):
-				values["workflow_state"] = "Approved" if status == "Authorized" else "Rejected"
+				values["workflow_state"] = "Approved" if status == "Submitted" else "Rejected"
 			frappe.db.set_value("URY Wastage", doc.name, values, update_modified=False)
 			frappe.db.sql("UPDATE `tabWastage Item` SET docstatus = 1 WHERE parent = %s", (doc.name,))
 			made += 1

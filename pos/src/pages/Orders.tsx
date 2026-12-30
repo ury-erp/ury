@@ -260,6 +260,9 @@ export default function Orders() {
         posStore.setSelectedTable(order.restaurant_table, order.custom_restaurant_room || null,true);
       }
       posStore.setSelectedCustomer({ id: order.customer, name: order.customer_name, phone: order.mobile_number });
+      // Saving sends both, so the edit must start from the saved values.
+      posStore.setNoOfPax(Number(order.no_of_pax) || 1);
+      posStore.setOrderComment(order.custom_comments || '');
       // Fill cart
       posStore.loadOrderItems(order.items || []);
       // Redirect to POS page

@@ -312,3 +312,11 @@ export async function submitPosClosingEntry(
 ): Promise<{ name: string }> {
   return db.updateDoc('POS Closing Entry', name, { docstatus: 1 });
 }
+
+export async function getUnpaidBillCount(posProfile: string, periodStartDate: string): Promise<number> {
+  const response = await call.get<{ message: number }>(
+    'ury.ury.hooks.ury_pos_closing_entry.get_unpaid_bill_count',
+    { pos_profile: posProfile, period_start_date: periodStartDate }
+  );
+  return response.message;
+}

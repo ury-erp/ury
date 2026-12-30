@@ -32,7 +32,7 @@ const access = {
 
 vi.mock('../../services/departmentStock', () => ({
   WASTAGE_REASON_CATEGORIES: ['Spoilage'],
-  departmentStockService: { listWastage: vi.fn(), approveWastage: vi.fn(), rejectWastage: vi.fn() },
+  departmentStockService: { listWastage: vi.fn(), approveWastage: vi.fn(), rejectWastage: vi.fn(), submitWastage: vi.fn() },
 }));
 vi.mock('../../services/departmentStockEntry', () => ({
   WASTAGE_DOCTYPE: 'URY Wastage',
@@ -61,11 +61,28 @@ describe('WastagePage', () => {
     vi.mocked(departmentStockService.listWastage).mockResolvedValue([
       row('W-1', 'Rice'),
       row('W-1', 'Oil'),
-      row('W-2', 'Gin', { status: 'Authorized', docstatus: 1 }),
-      row('W-3', 'Salt', { status: 'Authorized', docstatus: 2 }),
+      row('W-2', 'Gin', { status: 'Submitted', docstatus: 1 }),
+      row('W-3', 'Salt', { status: 'Submitted', docstatus: 2 }),
     ]);
   });
   afterEach(cleanup);
+
+  it('lets an approver submit an approved entry', async () => {
+    auth.roles = ['URY Manager'];
+    vi.mocked(departmentStockService.listWastage).mockResolvedValue([row('W-4', 'Milk', { status: 'Approved' })]);
+    render(<WastagePage />);
+    fireEvent.click(await screen.findByText('Milk'));
+    fireEvent.click(await screen.findByRole('button', { name: 'Submit' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
+    await waitFor(() => expect(departmentStockService.submitWastage).toHaveBeenCalledWith('W-4'));
+  });
+
+  it('only offers Save when adding wastage', async () => {
+    render(<WastagePage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Wastage' }));
+    expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Submit' })).not.toBeInTheDocument();
+  });
 
   it('reloads the list for the chosen department', async () => {
     render(<WastagePage />);

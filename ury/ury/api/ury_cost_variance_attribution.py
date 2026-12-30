@@ -3,13 +3,12 @@
 Depends on V3-71/V3-72 (`URY Fulfilment Record`, read-only source of posted
 quantities) and V3-41 (`ury.ury.api.ury_bom_compiler.compile_bom_vector`, the
 BOM-exploded theoretical cost source). This module is a pure, read-only
-reporting/attribution layer over those two data sources plus `Item.valuation_rate`.
+reporting/attribution layer over those two data sources plus ERPNext's stock rates.
 
 It NEVER creates, updates, cancels, or reads for the purpose of mutating any
 real ERPNext accounting/ledger document -- no ``GL Entry``, no ``Journal
 Entry``, no ``Stock Entry``, no ``Stock Ledger Entry`` write, no ``Bin``
-mutation. It only reads `Item.valuation_rate` via `frappe.db.get_value` (a
-plain scalar read) and, optionally, persists its own attribution result to a
+mutation. It only reads stock rates (`_valuation_rate`) and, optionally, persists its own attribution result to a
 new storage-only doctype (`URY Cost Variance Snapshot`) that this task adds.
 
 ## Three cost figures, and why they collapse today
@@ -19,7 +18,7 @@ transition checklist, "V3-74 adds cost/variance attribution") distinguishes:
 
 - **Theoretical cost**: what the BOM says a quantity of a menu item *should*
   cost -- BOM-exploded component quantities (V3-41's `compile_bom_vector`)
-  multiplied by each component's current `Item.valuation_rate`, summed.
+  multiplied by each component's stock rate on the sale date, summed.
 - **Posted cost**: what the fulfilment/accounting layer actually recorded as
   consumed. As of this task, `URY Fulfilment Record.posted_to_erpnext` is
   always False for every row (V3-71/V3-72 never post to a real ERPNext stock
@@ -52,7 +51,11 @@ and tests) never touches the database.
 """
 
 import frappe
+from erpnext.manufacturing.doctype.bom.bom import get_valuation_rate
+from erpnext.stock.stock_ledger import get_previous_sle
 from frappe import _
+from frappe.utils import nowdate
+from frappe.utils.caching import request_cache
 
 from ury.ury.api.ury_bom_compiler import compile_bom_vector
 from ury.ury.report_api.utils import require_manager
@@ -62,14 +65,12 @@ COST_VARIANCE_SNAPSHOT_DOCTYPE = "URY Cost Variance Snapshot"
 FULFILMENT_RECORD_DOCTYPE = "URY Fulfilment Record"
 
 
-def compute_theoretical_cost(item_code, qty, company):
+def compute_theoretical_cost(item_code, qty, company, posting_date=None):
 	"""Theoretical cost = sum(BOM component qty * component valuation_rate).
 
 	Pure, read-only, deterministic: explodes `item_code`'s active BOM for
-	`qty` units via `compile_bom_vector` (V3-41), then reads each
-	component's current `Item.valuation_rate` with a plain scalar
-	`frappe.db.get_value` call (no ledger read, no Stock Ledger Entry
-	involved). Fails closed the same way `compile_bom_vector` does: raises
+	`qty` units via `compile_bom_vector` (V3-41), then prices each
+	component at its stock rate on `posting_date`. Fails closed the same way `compile_bom_vector` does: raises
 	`frappe.ValidationError` if there is no active BOM or no exploded
 	components.
 
@@ -90,7 +91,7 @@ def compute_theoretical_cost(item_code, qty, company):
 	components = []
 	total_cost = 0.0
 	for component in vector["components"]:
-		valuation_rate = _valuation_rate(component["component_item"], company)
+		valuation_rate = _valuation_rate(component["component_item"], company, posting_date)
 		cost = component["qty"] * valuation_rate
 		total_cost += cost
 		components.append(
@@ -173,7 +174,7 @@ def compute_posted_cost(kot_or_fulfilment_ref, company):
 
 
 @frappe.whitelist()
-def compute_variance(item_code, qty, company, counted_qty=None, persist=False):
+def compute_variance(item_code, qty, company, counted_qty=None, persist=False, posting_date=None):
 	"""Structured cost/variance attribution for one item/qty/company.
 
 	`counted_qty` is an accepted EXTERNAL INPUT (see module docstring: no
@@ -200,7 +201,7 @@ def compute_variance(item_code, qty, company, counted_qty=None, persist=False):
 	if qty is None or qty <= 0:
 		frappe.throw(_("Quantity must be greater than zero"), frappe.ValidationError)
 
-	theoretical = compute_theoretical_cost(item_code, qty, company)
+	theoretical = compute_theoretical_cost(item_code, qty, company, posting_date)
 	theoretical_cost = theoretical["theoretical_cost"]
 
 	# No fulfilment reference is available at this item/qty grain. Do not
@@ -263,16 +264,22 @@ def _require_scope(company):
 		frappe.throw(_("Company is required"), frappe.ValidationError)
 
 
-def _valuation_rate(item_code, company):
-	"""Read-only scalar lookup of an item's current valuation rate.
-
-	Uses `frappe.db.get_value` -- no ledger read, no Stock Ledger Entry, no
-	GL Entry involved. Returns 0.0 (not None) if the item has no valuation
-	rate set, so callers can still compute a (zero) cost rather than crash
-	on a missing rate for a low-value/free component.
+@request_cache
+def _valuation_rate(item_code, company, posting_date=None):
+	"""Average stock rate across the company's warehouses at the end of
+	`posting_date` (today if not given). With no stock then, ERPNext's BOM rule
+	applies: the last transaction's rate, then the Item's.
 	"""
-	valuation_rate = frappe.db.get_value("Item", item_code, "valuation_rate")
-	return valuation_rate or 0.0
+	at = {"item_code": item_code, "posting_date": posting_date or nowdate(), "posting_time": "23:59:59"}
+	balances = [
+		get_previous_sle({**at, "warehouse": warehouse})
+		for warehouse in frappe.get_all("Warehouse", {"company": company, "is_group": 0}, pluck="name")
+	]
+	qty = sum(balance.get("qty_after_transaction", 0) for balance in balances)
+	value = sum(balance.get("stock_value", 0) for balance in balances)
+	if qty > 0 and value > 0:
+		return value / qty
+	return get_valuation_rate({"item_code": item_code, "company": company})
 
 
 def _read_posted_cost(stock_entry, company):

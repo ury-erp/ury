@@ -120,9 +120,8 @@ def save_wastage(
 	reason_category: str,
 	reason_notes: str | None = None,
 	name: str | None = None,
-	submit: int = 0,
 ):
-	"""Create or update a draft wastage, and submit it when ``submit`` is set."""
+	"""Create or update a draft wastage. It is approved and submitted later."""
 	if reason_category not in REASON_CATEGORIES:
 		frappe.throw(_("Select a wastage reason."), title=_("Reason Required"))
 	department_row = _get_department(department)
@@ -149,7 +148,7 @@ def save_wastage(
 		doc.captured_by = frappe.session.user
 		doc.captured_on = now_datetime()
 	append_audit(doc, "updated" if name else "captured", frappe.session.user, {"items": len(rows)})
-	return _save(doc, submit)
+	return _save(doc, submit=False)
 
 
 @frappe.whitelist(methods=["POST"])

@@ -81,9 +81,7 @@ ury/
 │   ├── js/               ← Client-side JS injected via hooks.py
 │   │   ├── quick_entry.js            ← POS quick entry customisation
 │   │   ├── pos_print.js              ← Standard POS print customisation
-│   │   ├── pos_extend.js             ← Injected on /point-of-sale page
 │   │   ├── restrict_qty_edit_pos.js  ← Prevents qty edit in legacy POS
-│   │   ├── ury_pos_kot.js            ← KOT related JS
 │   │   └── sign-message.js / jsrsasign-all-min.js  ← QZ Tray signing
 │   ├── pos/              ← Built React POS assets (output of `cd pos && yarn build`)
 │   ├── mosaic/        ← Built KOT display assets

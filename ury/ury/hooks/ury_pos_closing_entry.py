@@ -4,6 +4,7 @@ from frappe import _
 from datetime import datetime, timedelta
 
 from ury.ury_pos.api import (
+	_validate_checklist_branch,
 	_goal_submitted_since,
 	_phase_dependent_rows,
 	_role_rank,
@@ -49,6 +50,18 @@ def populate_draft_stock_correction(doc):
                 doc.append("draft_stock_correction", {"stock_correction": corr.stock_correction})
         else:
             frappe.msgprint("No draft stock correction found for this shift.", title="Stock Correction Missing", indicator="orange")
+
+def count_unpaid_bills(pos_profile, since):
+    return frappe.db.count("POS Invoice", {"pos_profile": pos_profile, "docstatus": 0, "creation": (">=", since)})
+
+
+@frappe.whitelist()
+def get_unpaid_bill_count(pos_profile, period_start_date):
+    """For the closing screen's warning."""
+    frappe.has_permission("POS Invoice", "read", throw=True)
+    _validate_checklist_branch(pos_profile)
+    return count_unpaid_bills(pos_profile, period_start_date)
+
 
 def validate_ported_checks(doc, method):
     pos_profile = frappe.get_doc("POS Profile", doc.pos_profile)
@@ -98,6 +111,11 @@ def validate_ported_checks(doc, method):
         wastage = frappe.db.sql(wtg_query, (branch, start_date, end_date), as_dict=True)
         if not wastage:
             errors.append("Wastage: No recording for today")
+
+    if pos_profile.get("custom_block_closing_with_unpaid_bills"):
+        unpaid = count_unpaid_bills(doc.pos_profile, start_date)
+        if unpaid:
+            errors.append(_("Unpaid bills: {0}. Settle or cancel them before closing.").format(unpaid))
 
     if errors:
         frappe.throw(errors, title="Validation Error", as_list=True)
