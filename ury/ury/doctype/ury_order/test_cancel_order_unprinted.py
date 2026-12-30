@@ -79,6 +79,25 @@ class TestCancelOrderUnprinted(FrappeTestCase):
 		mock_commit.assert_not_called()
 		doc.submit.assert_not_called()
 
+	@patch(f"{ORDER}.release_order_reservations")
+	@patch(f"{ORDER}.cancel_kot")
+	@patch(f"{ORDER}.release_merge_cluster_tables")
+	@patch(f"{ORDER}.frappe.get_doc")
+	@patch(f"{ORDER}.frappe.has_permission", return_value=True)
+	def test_cancelled_invoice_is_refused_before_anything_changes(
+		self, _perm, mock_get_doc, mock_release_tables, mock_cancel_kot, mock_release_res
+	):
+		doc = _unprinted_table_invoice()
+		doc.docstatus = 2
+		mock_get_doc.return_value = doc
+
+		with self.assertRaisesRegex(frappe.ValidationError, "already cancelled"):
+			cancel_order(doc.name, "again")
+
+		mock_release_tables.assert_not_called()
+		mock_cancel_kot.assert_not_called()
+		mock_release_res.assert_not_called()
+
 	@patch(f"{HOOK}.frappe.db.get_value", return_value=0)
 	def test_print_still_required_for_normal_submit(self, _get_value):
 		doc = _unprinted_table_invoice()
