@@ -361,5 +361,9 @@
     "start": "Démarrer la checklist",
     "recheck": "Revérifier",
     "retry": "Réessayer"
+  },
+  "captain": {
+    "which_counter": "Quelle caisse ?",
+    "other_counter": "Cette commande appartient à une autre caisse."
   }
 }

@@ -22,6 +22,7 @@ from ury.ury.doctype.ury_order.ury_order import (
     split_bill,
     sync_order,
 )
+from ury.ury.doctype.ury_order.test_ury_order import _one_counter
 
 
 def _role_rows(*roles):
@@ -40,16 +41,16 @@ def _pos_profile(*, billing=(), transfer=(), restricted=(), remove_items=1):
 
 
 class TestOpenCashierSessionB1(unittest.TestCase):
-    @patch("ury.ury.doctype.ury_order.ury_order._branch_has_open_pos", return_value=False)
-    def test_rejects_closed_branch(self, _mock_open):
+    @patch("ury.ury.doctype.ury_order.ury_order.get_open_pos_profiles", return_value=[])
+    def test_rejects_closed_counter(self, _mock_open):
         with self.assertRaises(frappe.ValidationError) as ctx:
-            _require_open_cashier_session("Branch A")
+            _require_open_cashier_session("Branch A", "Counter 2")
         self.assertIn("POS is closed", str(ctx.exception))
 
-    @patch("ury.ury.doctype.ury_order.ury_order._branch_has_open_pos", return_value=True)
-    def test_allows_open_branch(self, mock_open):
-        _require_open_cashier_session("Branch A")
-        mock_open.assert_called_once_with("Branch A")
+    @patch("ury.ury.doctype.ury_order.ury_order.get_open_pos_profiles", return_value=["Counter 2"])
+    def test_allows_open_counter(self, mock_open):
+        _require_open_cashier_session("Branch A", "Counter 2")
+        mock_open.assert_called_once_with(["Counter 2"])
 
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.get_value")
     def test_opening_room_prefers_table_restaurant_room(self, mock_get_value):
@@ -148,6 +149,9 @@ class TestCommentsAndPaxB3B4(unittest.TestCase):
 
 
 class TestSyncOrderCommentClearB3(FrappeTestCase):
+    def setUp(self):
+        _one_counter(self)
+
     @patch("ury.ury.doctype.ury_order.ury_order.price_items_for_invoice", return_value=[])
     @patch("ury.ury.doctype.ury_order.ury_order._validate_sync_items_against_menu")
     @patch("ury.ury.doctype.ury_order.ury_order._require_open_cashier_session")
@@ -271,6 +275,9 @@ class TestSyncOrderCommentClearB3(FrappeTestCase):
 
 
 class TestSplitBillOwnershipB5(FrappeTestCase):
+    def setUp(self):
+        _one_counter(self)
+
     @patch("ury.ury.doctype.ury_order.ury_order._enforce_order_access")
     @patch("ury.ury.doctype.ury_order.ury_order.getBranch", return_value="Branch A")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission", return_value=True)

@@ -25,6 +25,26 @@ from ury.ury.doctype.ury_order.ury_order import (
     table_transfer,
 )
 
+def _one_counter(case):
+    """One open counter that the session user may use, as on a single-counter branch."""
+    stubs = {
+        "_sync_pos_profile": {"side_effect": lambda pos_profile, *args: pos_profile},
+        "check_counter_access": {},
+        "is_other_counter": {"return_value": False},
+        "get_user_pos_profiles": {"return_value": ["Test POS Profile"]},
+        "get_user_pos_profile": {"side_effect": lambda branch, pos_profile=None: pos_profile or "Test POS Profile"},
+        "get_requested_pos_profile": {"return_value": "Test POS Profile"},
+        "get_settling_pos_profile": {"side_effect": lambda invoice, pos_profile: pos_profile},
+        "validate_pos_close": {"return_value": "Success"},
+        "get_open_pos_profiles": {"return_value": ["Test POS Profile"]},
+        "get_counter_cashier": {"return_value": None},
+    }
+    for name, stub in stubs.items():
+        patcher = patch(f"ury.ury.doctype.ury_order.ury_order.{name}", **stub)
+        patcher.start()
+        case.addCleanup(patcher.stop)
+
+
 def _branch_settings(**overrides):
     """Shape returned by `get_branch_settings` (one Branch `get_value(as_dict=True)`)."""
     settings = frappe._dict(
@@ -66,6 +86,7 @@ class TestURYOrderSEC11(FrappeTestCase):
         self.assertIn("outside your active branch", str(context.exception))
 class TestURYOrder(FrappeTestCase):
     def setUp(self):
+        _one_counter(self)
         # T3: reconcile_order_reservations() is now gated behind
         # get_branch_stock_policy(...).reservation_control_enabled. These
         # pre-existing tests all assert reservation-control-ON behavior, so
@@ -967,6 +988,9 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
     dict shape sync_order() used to build inline, and sync_order() must
     delegate to it rather than re-deriving prices itself."""
 
+    def setUp(self):
+        _one_counter(self)
+
     @patch("ury.ury.doctype.ury_order.ury_order._department_warehouse_for_item", return_value=None)
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_all")
     @patch("ury.ury.doctype.ury_order.ury_order.get_selling_rates")
@@ -1114,6 +1138,9 @@ class TestGetTableOrderContext(FrappeTestCase):
     """Covers the ownership/permission matrix documented in PHASE0_PERMISSION_MATRIX.md:
     free table, own order, another Captain's order (with/without elevated access),
     Cashier access, and cross-branch denial."""
+
+    def setUp(self):
+        _one_counter(self)
 
     def _table_doc(self, branch="Test Branch", room="Main Hall"):
         table_doc = MagicMock()
@@ -1421,13 +1448,14 @@ class TestGetTableOrderContext(FrappeTestCase):
 
 
 class TestGetCaptainContext(FrappeTestCase):
+    def setUp(self):
+        _one_counter(self)
+
     @patch(
         "ury.ury.doctype.ury_order.ury_order.get_default_customer_config",
         return_value={},
     )
-    @patch("ury.ury.doctype.ury_order.ury_order.posOpening")
     @patch("ury.ury.doctype.ury_order.ury_order.getRoom")
-    @patch("ury.ury.doctype.ury_order.ury_order.frappe.db.exists")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_roles")
     @patch("ury.ury.doctype.ury_order.ury_order.getBranch")
@@ -1438,17 +1466,13 @@ class TestGetCaptainContext(FrappeTestCase):
         mock_getBranch,
         mock_get_roles,
         mock_get_doc,
-        mock_db_exists,
         mock_getRoom,
-        mock_posOpening,
         _mock_default_customer_config,
     ):
         mock_session.user = "captain@example.com"
         mock_getBranch.return_value = "Test Branch"
         mock_get_roles.return_value = ["URY Captain"]
         mock_getRoom.return_value = [{"name": "Main Hall", "branch": "Test Branch"}]
-        mock_db_exists.return_value = "Test POS Profile"
-        mock_posOpening.return_value = 0  # POS is open
 
         pos_profile = _make_pos_profile(
             role_restricted_for_table_order=["URY Cashier"],
@@ -1463,6 +1487,7 @@ class TestGetCaptainContext(FrappeTestCase):
         self.assertFalse(result["role_restricted_for_table_order"])
         self.assertFalse(result["pos_profile"]["role_allowed_for_table_transfer"])
         self.assertEqual(result["opening_state"], {"pos_open": True})
+        self.assertEqual(result["counters"], ["Test POS Profile"])
         self.assertIn("pos_profile", result)
         self.assertEqual(result["pos_profile"]["name"], "Test POS Profile")
 
@@ -1472,6 +1497,9 @@ class TestSyncOrderHardening(FrappeTestCase):
     on top of the pre-existing billing-role/write-permission/stale-write
     checks — ownership, billed-state, role-restricted Dine-In, table
     branch/room, and item reduction/removal."""
+
+    def setUp(self):
+        _one_counter(self)
 
     @patch("ury.ury.doctype.ury_order.ury_order.get_order_invoice")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
@@ -1818,6 +1846,9 @@ class TestGetOrderInvoiceOwnership(FrappeTestCase):
     with only a DocType-level read-permission + branch check. These cover
     the added Captain/waiter ownership + room-access validation."""
 
+    def setUp(self):
+        _one_counter(self)
+
     @patch("ury.ury.doctype.ury_order.ury_order.getBranch")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.has_permission")
     @patch("ury.ury.doctype.ury_order.ury_order.frappe.get_doc")
@@ -1913,6 +1944,9 @@ class TestGetOrderInvoiceOwnership(FrappeTestCase):
 class TestTableTransfer(FrappeTestCase):
     """table_transfer() is authorized server-side by the POS Profile's
     role_allowed_for_table_transfer list (not transfer_role_permissions)."""
+
+    def setUp(self):
+        _one_counter(self)
 
     def _get_doc_side_effect(self, pos_profile, current_table, new_table, pos_invoice):
         def get_doc_side_effect(doctype, name=None):
@@ -2045,6 +2079,9 @@ class TestTableTransfer(FrappeTestCase):
 class TestCaptainTransfer(FrappeTestCase):
     """captain_transfer(): transfer-role authorization, invoice-write
     authorization, branch validation, and target-user eligibility."""
+
+    def setUp(self):
+        _one_counter(self)
 
     def _pos_invoice(self, pos_profile="Test POS Profile", branch="Test Branch", restaurant_table="T1"):
         inv = MagicMock()

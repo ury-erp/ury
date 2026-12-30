@@ -34,6 +34,13 @@ def _item(item_code, qty=1):
     return frappe._dict(item_code=item_code, qty=qty)
 
 
+def _own_counter(case):
+    """The bill is on a counter the user sees."""
+    patcher = patch("ury.ury.api.ury_kot_reprint.check_counter_access")
+    patcher.start()
+    case.addCleanup(patcher.stop)
+
+
 class _Doc(SimpleNamespace):
     """Stand-in for a POS Invoice: attribute access plus Document.get()."""
 
@@ -66,6 +73,9 @@ def _row(parent, printer, fmt="KOT Reprint Format", block_takeaway=0):
 class TestReprintKOTAuthorization(FrappeTestCase):
     """reprint_kot() checks invoice read permission, the active branch and
     Captain ownership/elevated access before any printing."""
+
+    def setUp(self):
+        _own_counter(self)
 
     @patch(f"{MODULE}.frappe.get_doc")
     @patch(f"{MODULE}.frappe.has_permission")
@@ -213,6 +223,9 @@ class TestReprintRouting(FrappeTestCase):
     """_reprint() splits items per production unit and sends the full order to
     Room (dine-in) or POS Profile (takeaway) rows. Only opted-in rows print."""
 
+    def setUp(self):
+        _own_counter(self)
+
     def _run(self, invoice, units, rows_by_parenttype, takeaway=False, print_result=True, room="Room A"):
         """units: item_code -> [production units]; rows_by_parenttype: parenttype -> {parent: [rows]}."""
         calls = []
@@ -342,6 +355,9 @@ class TestReprintRouting(FrappeTestCase):
 
 
 class TestReprintHelpers(FrappeTestCase):
+    def setUp(self):
+        _own_counter(self)
+
     @patch(f"{MODULE}.resolve_production_units")
     def test_unroutable_item_is_left_out_of_unit_tickets(self, mock_units):
         mock_units.side_effect = RoutingError(ROUTING_NOT_CONFIGURED)
@@ -410,3 +426,19 @@ class TestReprintReadsASettledBill(FrappeTestCase):
         with patch(f"{MODULE}.frappe.get_doc", return_value=_Doc(docstatus=2)):
             with self.assertRaises(frappe.ValidationError):
                 _settled_invoice("POS-INV-1")
+
+
+class TestReprintOfAnotherCountersBill(FrappeTestCase):
+    def test_refused_before_anything_is_printed(self):
+        invoice = frappe._dict(branch="Test Branch", pos_profile="Counter 1")
+        refused = frappe.PermissionError("This order belongs to another counter.")
+        with (
+            patch(f"{MODULE}.frappe.get_doc", return_value=invoice),
+            patch(f"{MODULE}.frappe.has_permission", return_value=True),
+            patch(f"{MODULE}.getBranch", return_value="Test Branch"),
+            patch(f"{MODULE}.check_counter_access", side_effect=refused),
+            patch(f"{MODULE}._reprint") as reprint,
+        ):
+            with self.assertRaisesRegex(frappe.PermissionError, "another counter"):
+                reprint_kot("INV-001")
+        reprint.assert_not_called()

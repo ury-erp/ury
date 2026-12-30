@@ -6,6 +6,7 @@ from ury.ury_pos.api import (
 	_goal_submitted,
 	_own_position_goals,
 	_phase_dependent_rows,
+	get_user_pos_profile,
 )
 
 
@@ -29,7 +30,7 @@ def ordertaker_checklist(branch, employee):
 
 	user = frappe.get_doc("User", employee)
 
-	pos_profile_name = frappe.db.get_value("POS Profile", {"branch": branch}, "name")
+	pos_profile_name = get_user_pos_profile(branch)
 	if not pos_profile_name:
 		return 0, frappe.conf.url
 

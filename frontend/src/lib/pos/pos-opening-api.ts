@@ -45,13 +45,14 @@ export interface ModeOfPaymentOption {
 }
 
 /**
- * Returns the list of available payment modes for the current session's POS Profile.
- * Wraps ury.ury_pos.api.getModeOfPayment (no args).
+ * Returns the list of available payment modes for a POS Profile (default: the session's).
+ * Wraps ury.ury_pos.api.getModeOfPayment.
  */
-export async function getModeOfPayment(): Promise<ModeOfPaymentOption[]> {
+export async function getModeOfPayment(posProfile?: string): Promise<ModeOfPaymentOption[]> {
   try {
     const response = await call.get<{ message: ModeOfPaymentOption[] }>(
-      'ury.ury_pos.api.getModeOfPayment'
+      'ury.ury_pos.api.getModeOfPayment',
+      posProfile ? { pos_profile: posProfile } : undefined
     );
 
     return response.message;

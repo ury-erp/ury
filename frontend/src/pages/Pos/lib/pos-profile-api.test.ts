@@ -72,7 +72,7 @@ describe('getPosProfileLimitedFields', () => {
 
     const result = await getPosProfileLimitedFields();
 
-    expect(callGetMock).toHaveBeenCalledWith('ury.ury_pos.api.getPosProfile');
+    expect(callGetMock).toHaveBeenCalledWith('ury.ury_pos.api.getPosProfile', undefined);
     expect(result).toEqual(limited);
   });
 });
@@ -133,7 +133,7 @@ describe('getCombinedPosProfile', () => {
 
     await getCombinedPosProfile();
 
-    expect(callGetMock).toHaveBeenCalledWith('ury.ury_pos.api.getPosProfile');
+    expect(callGetMock).toHaveBeenCalledWith('ury.ury_pos.api.getPosProfile', undefined);
     expect(getDocMock).toHaveBeenCalledWith('POS Profile', 'Kozhikode POS');
   });
 

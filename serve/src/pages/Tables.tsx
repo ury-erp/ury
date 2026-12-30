@@ -46,6 +46,9 @@ import { useBillPrintFailures } from '../lib/bill-print-failures'
 import { BILL_PRINT_RESULT_EVENT } from '../lib/bill-print-events'
 import CaptainTableCard, { type CaptainTableOwnership } from '../components/CaptainTableCard'
 import { OperationalTools } from '../operations'
+import CounterDialog from '../components/CounterDialog'
+import { lastCounter, rememberCounter } from '../lib/last-counter'
+import { getTableOrderContext, type TableOrderPermissions } from '../lib/table-order-context-api'
 
 export default function TablesPage() {
   const navigate = useNavigate()
@@ -58,14 +61,13 @@ export default function TablesPage() {
     error: contextError,
     refetch,
   } = useCaptainContext()
-  const { hasUnsentDraft, draftTable, discardDraft, startTakeaway, startDelivery, getDraftDestination, needsReconcile, posProfile, lastBrowsedRoom, setLastBrowsedRoom } =
+  const { hasUnsentDraft, draftTable, discardDraft, startTakeaway, startDelivery, getDraftDestination, needsReconcile, posProfile, lastBrowsedRoom, setLastBrowsedRoom, selectCounter } =
     useServeStore()
   const logoutUser = useRootStore((s) => s.logoutUser)
 
   const currentUser = context?.user ?? null
+  const counters = context?.counters ?? []
   const canAccessOther = Boolean(capabilities?.canAccessOtherCaptainsTables)
-  const canTransferCaptain = Boolean(capabilities?.canTransferCaptain)
-  const hasTableTransferRole = Boolean(capabilities?.canTransferTable)
 
   // Attention badge threshold comes from the REAL cached POS Profile in the
   // serve store (`getCombinedPosProfile()` → `tableAttention`), NOT from
@@ -88,6 +90,20 @@ export default function TablesPage() {
   const [unmergeSubmitting, setUnmergeSubmitting] = useState(false)
   const printFailures = useBillPrintFailures()
   const [menuOpenForTable, setMenuOpenForTable] = useState<string | null>(null)
+  const [menuPermissions, setMenuPermissions] = useState<TableOrderPermissions | null>(null)
+
+  // Transfer rights belong to the order's own counter, so they are read per table.
+  useEffect(() => {
+    setMenuPermissions(null)
+    if (!menuOpenForTable) return
+    let cancelled = false
+    getTableOrderContext(menuOpenForTable)
+      .then(({ permissions }) => !cancelled && setMenuPermissions(permissions))
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [menuOpenForTable])
   /** Pending navigation target after draft discard confirm (`takeaway` or table name). */
   const [pendingDestination, setPendingDestination] = useState<string | null>(null)
 
@@ -95,6 +111,8 @@ export default function TablesPage() {
   const [transferInvoiceName, setTransferInvoiceName] = useState<string | null>(null)
   const [transferDestinations, setTransferDestinations] = useState<Table[]>([])
   const [transferLoading, setTransferLoading] = useState(false)
+  /** Destination of a new order waiting for the counter question. */
+  const [counterDestination, setCounterDestination] = useState<string | null>(null)
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false)
   const [isLoggingOut, setIsLoggingOut] = useState(false)
 
@@ -329,6 +347,31 @@ export default function TablesPage() {
     navigate(`/table/${destination}`)
   }
 
+  const startOnCounter = async (destination: string, counter: string) => {
+    try {
+      await selectCounter(counter)
+    } catch (err) {
+      showToast.error(err instanceof Error ? err.message : 'Failed to load the counter')
+      return
+    }
+    rememberCounter(counter)
+    navigateToDestination(destination)
+  }
+
+  /** Asks for the counter only when a new order starts and there is more than one. */
+  const enterDestination = (destination: string) => {
+    const hasOrder = tables.some((table) => table.name === destination && table.occupied === 1)
+    const resumesDraft =
+      getDraftDestination() === destination && counters.includes(posProfile?.name ?? '')
+    if (hasOrder || resumesDraft || counters.length === 0) {
+      navigateToDestination(destination)
+    } else if (counters.length === 1) {
+      void startOnCounter(destination, counters[0])
+    } else {
+      setCounterDestination(destination)
+    }
+  }
+
   const openDestination = (destination: string) => {
     const draftDest = getDraftDestination()
 
@@ -349,7 +392,7 @@ export default function TablesPage() {
       return
     }
 
-    navigateToDestination(destination)
+    enterDestination(destination)
   }
 
   const openTable = (tableName: string) => {
@@ -517,7 +560,8 @@ export default function TablesPage() {
           </div>
         </div>
 
-        {capabilities?.canTakeawayOrder && (
+        {/* Another counter may allow takeaway; the order screen checks the chosen one. */}
+        {(capabilities?.canTakeawayOrder || counters.length > 1) && (
           <div className="mt-2 flex gap-2">
             <Button
               variant="outline"
@@ -590,8 +634,10 @@ export default function TablesPage() {
               const ownership = resolveOwnership(table, order)
               const mergePartners = getMergeGroupMembers(table, tables).filter((n) => n !== table.name)
               const { showMerge, showUnmerge } = getTableMergeActions(table, tables)
+              const permissions = menuOpenForTable === table.name ? menuPermissions : null
+              const canTransferCaptain = Boolean(permissions?.transfer_captain)
               const canTransferTable =
-                hasTableTransferRole &&
+                permissions?.transfer_table &&
                 table.occupied === 1 &&
                 getMergeGroupMembers(table, tables).length <= 1
               const printFailure =
@@ -786,8 +832,20 @@ export default function TablesPage() {
           discardDraft()
           const next = pendingDestination
           setPendingDestination(null)
-          if (next) navigateToDestination(next)
+          if (next) enterDestination(next)
         }}
+      />
+
+      <CounterDialog
+        open={counterDestination !== null}
+        counters={counters}
+        lastCounter={lastCounter()}
+        onSelect={(counter) => {
+          const destination = counterDestination
+          setCounterDestination(null)
+          if (destination) void startOnCounter(destination, counter)
+        }}
+        onClose={() => setCounterDestination(null)}
       />
 
       <ConfirmDialog

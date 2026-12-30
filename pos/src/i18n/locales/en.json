@@ -729,6 +729,8 @@
     "per_hour": "{{n}}/hr"
   },
   "captain": {
+    "which_counter": "Which counter?",
+    "other_counter": "This order belongs to another counter.",
     "loading_context": "Loading captain context...",
     "unable_load_tables": "Unable to load tables",
     "tables": "Tables",

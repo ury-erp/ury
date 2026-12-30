@@ -302,12 +302,15 @@ class TestGetRunningLow(FrappeTestCase):
         self.assertTrue(first_item["data_quality_issue"])
         self.assertEqual(first_item["remaining"], 0)
 
+    @patch("ury.ury.api.ury_service_line.get_branch_pos_profile", return_value="URY Profile")
     @patch("ury.ury.api.ury_service_line.frappe.cache")
     @patch("ury.ury.api.ury_service_line.frappe.db.get_value")
     @patch("ury.ury.api.ury_service_line.frappe.db.sql")
     @patch("ury.ury.api.ury_service_line.get_datetime")
     @patch("ury.ury.api.ury_service_line.today")
-    def test_running_low_no_items_sold(self, mock_today, mock_get_datetime, mock_sql, mock_get_value, mock_cache_obj):
+    def test_running_low_no_items_sold(
+        self, mock_today, mock_get_datetime, mock_sql, mock_get_value, mock_cache_obj, mock_profile
+    ):
         mock_cache_instance = MagicMock()
         mock_cache_obj.return_value = mock_cache_instance
         mock_cache_instance.get_value.return_value = None
@@ -326,7 +329,8 @@ class TestGetRunningLow(FrappeTestCase):
         # truthy, not on whether any items sold — it always fires once here
         # since branch="URY Branch". The per-item Bin lookup inside the sold
         # items loop is what's skipped when there's nothing sold.
-        mock_get_value.assert_called_once_with("POS Profile", {"branch": "URY Branch"}, "warehouse")
+        mock_profile.assert_called_once_with("URY Branch")
+        mock_get_value.assert_called_once_with("POS Profile", {"name": "URY Profile"}, "warehouse")
 
     @patch("ury.ury.api.ury_service_line._bin_actual_qty")
     @patch("ury.ury.api.ury_service_line.frappe.cache")

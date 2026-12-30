@@ -9,6 +9,7 @@ from cryptography.hazmat.primitives.asymmetric import padding
 from ury.ury.doctype.ury_order.ury_order import _get_table_group, release_tables_without_open_order
 from ury.ury.printing.bill_copies import get_bill_print_copies as _get_bill_print_copies
 from ury.ury.api.realtime import publish_to_branch
+from ury.ury_pos.api import check_counter_access
 
 no_cache = 1
 
@@ -60,7 +61,10 @@ def network_printing(
     doc=None,
     no_letterhead=0,
 ):
-    validate_print_permission(frappe.get_doc(doctype, name))
+    doc_to_check = frappe.get_doc(doctype, name)
+    validate_print_permission(doc_to_check)
+    if doctype == "POS Invoice":
+        check_counter_access(doc_to_check)
 
     restaurant_table = None
     if doctype == "POS Invoice":
@@ -106,6 +110,7 @@ def select_network_printer(pos_profile, invoice_id, print_format=None):
     invoice_doc = frappe.get_doc("POS Invoice", invoice_id)
     if not frappe.has_permission("POS Invoice", "write", doc=invoice_doc):
         frappe.throw(_("Not permitted to print this invoice"), frappe.PermissionError)
+    check_counter_access(invoice_doc)
 
     table = frappe.db.get_value("POS Invoice", invoice_id, "restaurant_table")
     if not print_format and pos_profile:
@@ -168,6 +173,7 @@ def get_bill_print_copies(invoice):
     """Bill copies for a QZ print of this POS Invoice; Dine In always 1."""
     invoice_doc = frappe.get_doc("POS Invoice", invoice)
     invoice_doc.check_permission("read")
+    check_counter_access(invoice_doc)
     return _get_bill_print_copies("POS Invoice", invoice)
 
 
@@ -177,6 +183,7 @@ def qz_print_update(invoice):
         invoice_doc = frappe.get_doc("POS Invoice", invoice)
         if not frappe.has_permission("POS Invoice", "write", doc=invoice_doc):
             frappe.throw(_("Not permitted to print this invoice"), frappe.PermissionError)
+        check_counter_access(invoice_doc)
 
         table = frappe.db.get_value("POS Invoice", invoice, "restaurant_table")
         
@@ -208,6 +215,8 @@ def qz_print_update(invoice):
 
         return {"status": "Success"}
         
+    except frappe.PermissionError:
+        raise
     except Exception as e:
         frappe.log_error(message=e, title="Print Fail")
         frappe.throw(_("Error while printing order",e))                   
@@ -219,6 +228,8 @@ def print_pos_page(doctype, name, print_format):
     doc_to_check = frappe.get_doc(doctype, name)
     if not frappe.has_permission(doctype, "write", doc=doc_to_check):
         frappe.throw(_("Not permitted to print this document"), frappe.PermissionError)
+    if doctype == "POS Invoice":
+        check_counter_access(doc_to_check)
 
     data = {"name": name, "doctype": doctype, "print_format": print_format}
 

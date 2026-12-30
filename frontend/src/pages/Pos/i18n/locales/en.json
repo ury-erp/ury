@@ -387,5 +387,9 @@
     "submitting": "Opening...",
     "load_failed": "Failed to load payment modes. Please try again.",
     "submit_failed": "Failed to open POS. Please try again."
+  },
+  "captain": {
+    "which_counter": "Which counter?",
+    "other_counter": "This order belongs to another counter."
   }
 }

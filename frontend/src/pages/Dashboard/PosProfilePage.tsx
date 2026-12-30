@@ -42,8 +42,10 @@ interface PosProfileRecord {
   paid_limit?: number;
   table_attention_time?: number;
   custom_reset_order_number_daily?: number;
+  custom_view_other_counters?: number;
   disabled?: number;
   applicable_for_users?: ApplicableUser[];
+  custom_captains?: CaptainUser[];
   payments?: PaymentMode[];
 }
 
@@ -56,6 +58,11 @@ interface ApplicableUser {
   name?: string;
   user?: string;
   default?: number;
+}
+
+interface CaptainUser {
+  name?: string;
+  user?: string;
 }
 
 type DetailTab = 'details' | 'print_settings' | 'users_payments';
@@ -108,7 +115,7 @@ export const PosProfilePage: React.FC = () => {
       const [companies, warehouses, users, payments] = await Promise.all([
         call<any>('frappe.client.get_list', { doctype: 'Company', fields: ['name'] }),
         call<any>('frappe.client.get_list', { doctype: 'Warehouse', fields: ['name'] }),
-        call<any>('frappe.client.get_list', { doctype: 'User', filters: [['name', 'not in', ['Administrator', 'Guest']]], fields: ['name', 'full_name'] }),
+        call<any>('frappe.client.get_list', { doctype: 'User', filters: [['name', 'not in', ['Administrator', 'Guest']]], fields: ['name', 'full_name'], limit_page_length: 0 }),
         call<any>('frappe.client.get_list', { doctype: 'Mode of Payment', fields: ['name'] }),
       ]);
       setOptions({
@@ -247,7 +254,7 @@ export const PosProfilePage: React.FC = () => {
           'custom_enable_kot_reprint', 'custom_daily_pos_close', 'validate_outdated_pos_opening',
           'custom_edit_order_type',
           'custom_enable_payment_without_printing',
-          'paid_limit', 'table_attention_time', 'custom_reset_order_number_daily', 'disabled'],
+          'paid_limit', 'table_attention_time', 'custom_reset_order_number_daily', 'custom_view_other_counters', 'disabled'],
         limit: 50,
       });
       const records = list.message || list || [];
@@ -281,7 +288,9 @@ export const PosProfilePage: React.FC = () => {
         paid_limit: profile.paid_limit || '',
         table_attention_time: profile.table_attention_time || '',
         custom_reset_order_number_daily: profile.custom_reset_order_number_daily || 0,
+        custom_view_other_counters: profile.custom_view_other_counters || 0,
         applicable_for_users: profile.applicable_for_users || [],
+        custom_captains: profile.custom_captains || [],
         payments: profile.payments || [],
       };
       setProfileForm(initialForm);
@@ -359,9 +368,13 @@ export const PosProfilePage: React.FC = () => {
         paid_limit: form.paid_limit || '',
         table_attention_time: form.table_attention_time || '',
         custom_reset_order_number_daily: form.custom_reset_order_number_daily ? 1 : 0,
+        custom_view_other_counters: form.custom_view_other_counters ? 1 : 0,
         applicable_for_users: (form.applicable_for_users || [])
           .filter((u: any) => u.user)
           .map((u: any) => ({ user: u.user, default: u.default ? 1 : 0 })),
+        custom_captains: (form.custom_captains || [])
+          .filter((u: any) => u.user)
+          .map((u: any) => ({ user: u.user })),
         payments: (form.payments || [])
           .filter((p: any) => p.mode_of_payment)
           .map((p: any) => ({ mode_of_payment: p.mode_of_payment, default: p.default ? 1 : 0 })),
@@ -441,6 +454,8 @@ export const PosProfilePage: React.FC = () => {
           paid_limit: profileForm.paid_limit,
           table_attention_time: profileForm.table_attention_time,
           custom_reset_order_number_daily: profileForm.custom_reset_order_number_daily,
+          custom_view_other_counters: profileForm.custom_view_other_counters,
+          custom_captains: (profileForm.custom_captains || []).filter((u: any) => u.user),
           write_off_account: writeOffAccount || `Write Off - ${profileForm.company}`,
           write_off_cost_center: defaultCostCenter || `Main - ${profileForm.company}`,
         },
@@ -624,6 +639,7 @@ export const PosProfilePage: React.FC = () => {
                       { key: 'validate_outdated_pos_opening', label: __('Validate Outdated POS Opening Entry') },
                       { key: 'custom_edit_order_type', label: __('Enable Order Type Edit') },
                       { key: 'custom_reset_order_number_daily', label: __('Reset Order Number Daily') },
+                      { key: 'custom_view_other_counters', label: __('Show Bills of Other Counters') },
                     ].map(({ key, label }) => (
                       <div key={key} className="flex items-center gap-2 p-3 rounded-lg border border-border bg-muted/50">
                         <Switch
@@ -765,6 +781,55 @@ export const PosProfilePage: React.FC = () => {
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>{__('Add User')}</span>
+                    </Button>
+                  )}
+                </div>
+
+                {/* Captains */}
+                <div>
+                  <h4 className="font-bold text-foreground text-xs uppercase tracking-wider mb-3 pb-2 border-b border-border">
+                    {__('Captains')}
+                  </h4>
+                  <div className="space-y-2 mb-3">
+                    {(profileForm.custom_captains || []).map((row: any, idx: number) => (
+                      <div key={idx} className="flex gap-2 items-center">
+                        <div className="flex-1">
+                          <SearchableSelect
+                            id={`captain_${idx}`}
+                            disabled={!isEditMode}
+                            value={row.user || ''}
+                            onChange={(_, val) => {
+                              const newRows = [...(profileForm.custom_captains || [])];
+                              newRows[idx].user = val;
+                              setProfileForm({ ...profileForm, custom_captains: newRows });
+                            }}
+                            options={[
+                              { value: '', label: __('Select User') },
+                              ...options.users.map((u: any) => ({ value: u.name, label: u.full_name || u.name }))
+                            ]}
+                            placeholder={__('Select User')}
+                          />
+                        </div>
+                        {isEditMode && (
+                          <button type="button" className="text-muted-foreground hover:text-red-500 p-1" onClick={() => {
+                            const newRows = (profileForm.custom_captains || []).filter((_: any, i: number) => i !== idx);
+                            setProfileForm({ ...profileForm, custom_captains: newRows });
+                          }}>
+                            <X className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  {isEditMode && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="text-primary border-primary/20 hover:bg-primary/5 text-xs flex items-center gap-1"
+                      onClick={() => setProfileForm({ ...profileForm, custom_captains: [...(profileForm.custom_captains || []), { user: '' }] })}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{__('Add Captain')}</span>
                     </Button>
                   )}
                 </div>

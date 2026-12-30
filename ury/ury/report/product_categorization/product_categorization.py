@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
+from ury.ury_pos.api import get_branch_pos_profile
 from frappe import _
 from frappe.utils import getdate
 from typing import Dict, List
@@ -29,7 +30,7 @@ def execute(filters=None):
 	end_date = getdate(filters.get("end_date"))
 
 	# Get POS Profile and validate
-	pos_profile = frappe.db.exists("POS Profile", {"branch": branch})
+	pos_profile = get_branch_pos_profile(branch)
 	if not pos_profile:
 		frappe.throw(f"No POS Profile found for branch {branch}.")
 

@@ -41,16 +41,23 @@ export interface TableOrderContext {
   order: POSInvoice | null;
   assignment: TableOrderContextAssignment | null;
   permissions: TableOrderPermissions;
+  /** The counter (POS Profile) this table's order runs on. */
+  pos_profile?: string;
+  /** Set when view is denied because the order belongs to another counter. */
+  other_counter?: boolean;
 }
 
 export interface TableOrderContextResponse {
   message: TableOrderContext;
 }
 
-export const getTableOrderContext = async (table: string): Promise<TableOrderContext> => {
+export const getTableOrderContext = async (
+  table: string,
+  posProfile?: string
+): Promise<TableOrderContext> => {
   const res = await call.get<TableOrderContextResponse>(
     'ury.ury.doctype.ury_order.ury_order.get_table_order_context',
-    { table }
+    { table, pos_profile: posProfile }
   );
   return res.message;
 };

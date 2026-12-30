@@ -10,6 +10,8 @@ import {
   POSOpeningContext,
   POSOpeningPayment,
 } from '../lib/pos-opening-api';
+import { getChecklist } from '../lib/checklist-api';
+import ChecklistGateDialog from './ChecklistGateDialog';
 import { t } from '../i18n';
 import POSOpeningPaymentTable from './POSOpeningPaymentTable';
 
@@ -42,6 +44,7 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
   const [error, setError] = useState<string | null>(null);
   const [balances, setBalances] = useState<POSOpeningPayment[]>([]);
   const [zeroBalanceConfirmed, setZeroBalanceConfirmed] = useState(false);
+  const [needsChecklist, setNeedsChecklist] = useState(false);
 
   const sessionStart = useMemo(() => {
     const timestamp = context?.session_start || new Date().toISOString();
@@ -54,6 +57,13 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
     try {
       const data = await getPOSOpeningContext(posProfile);
       setContext(data);
+      setBalances(
+        data.payment_modes.map((mode) => ({
+          mode_of_payment: mode.mode_of_payment,
+          opening_amount: mode.opening_amount ?? 0,
+        }))
+      );
+      setZeroBalanceConfirmed(false);
     } catch (err) {
       const message = parseFrappeError(err);
       setError(message || t('pos_opening.error_loading'));
@@ -70,18 +80,6 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
   useEffect(() => {
     loadContext();
   }, []);
-
-  useEffect(() => {
-    if (!context) return;
-
-    setBalances(
-      context.payment_modes.map((mode) => ({
-        mode_of_payment: mode.mode_of_payment,
-        opening_amount: mode.opening_amount ?? 0,
-      }))
-    );
-    setZeroBalanceConfirmed(false);
-  }, [context]);
 
   const handleProfileChange = async (value: string) => {
     if (value === context?.selected_profile) return;
@@ -150,6 +148,13 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
     setError(null);
 
     try {
+      // The server refuses the opening until the counter's checklist is done.
+      const { logStatus } = await getChecklist(context.selected_profile, 'Opening');
+      if (logStatus !== 'Complete') {
+        setNeedsChecklist(true);
+        return;
+      }
+
       await createPOSOpening({
         pos_profile: context.selected_profile,
         company: context.company,
@@ -212,6 +217,16 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
       <div className="fixed inset-0 bg-white flex items-center justify-center z-50">
         <Spinner message={t('pos_opening.loading')} />
       </div>
+    );
+  }
+
+  if (needsChecklist && context?.selected_profile) {
+    return (
+      <ChecklistGateDialog
+        posProfile={context.selected_profile}
+        checklistType="Opening"
+        onComplete={() => setNeedsChecklist(false)}
+      />
     );
   }
 

@@ -95,6 +95,8 @@ class TestCreatePosOpeningEntryPermissions(FrappeTestCase):
 
         with patch(f"{MODULE}.frappe.has_permission", return_value=True), \
             patch(f"{MODULE}.frappe.get_doc", side_effect=get_doc_side_effect), \
+            patch(f"{MODULE}._session_branch", return_value=None), \
+            patch(f"{MODULE}._get_allowed_pos_profiles", return_value=[{"name": "Test Profile"}]), \
             patch(f"{MODULE}.frappe.session") as mock_session, \
             patch(f"{MODULE}.frappe.utils.get_datetime", return_value="2026-01-01 00:00:00"), \
             patch(f"{MODULE}.frappe.utils.getdate", return_value="2026-01-01"):

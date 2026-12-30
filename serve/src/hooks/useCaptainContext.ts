@@ -111,7 +111,7 @@ const buildCapabilityProfileShim = (
  * This is the single source of truth `ServeRouteGuard` and Serve pages
  * should read from — do not re-fetch or re-derive capabilities elsewhere.
  */
-export const useCaptainContext = (): UseCaptainContextResult => {
+export const useCaptainContext = (counter?: string): UseCaptainContextResult => {
   const [context, setContext] = useState<CaptainContext | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -120,7 +120,7 @@ export const useCaptainContext = (): UseCaptainContextResult => {
     try {
       setIsLoading(true);
       setError(null);
-      const result = await getCaptainContext();
+      const result = await getCaptainContext(counter);
       setContext(result);
     } catch (err) {
       setError((err as Error).message || 'Failed to load captain context.');
@@ -128,7 +128,7 @@ export const useCaptainContext = (): UseCaptainContextResult => {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [counter]);
 
   useEffect(() => {
     fetchContext();

@@ -7,6 +7,7 @@ from frappe.model.document import Document
 from frappe.utils import flt, get_datetime, now_datetime
 from ury.ury.api.ury_wastage import APPROVE_ROLES, _require_role
 from ury.ury.api.ury_stock_check import get_available_stock
+from ury.ury_pos.api import get_branch_pos_profile
 from ury.ury.utils.department_scope import (
     get_incoming_rate,
     records_every_warehouse,
@@ -87,14 +88,15 @@ class URYWastage(Document):
         manual_edit = bool(getattr(self, "edit_posting_date", 0))
         if not manual_edit and getattr(self, "wastage_source", None) not in ("KOT Cancellation", "Batch Expiry"):
             if frappe.db.has_column("POS Profile", "custom_enable_opening_date"):
-                enable_opening_date = frappe.get_value("POS Profile", {"branch": self.branch}, "custom_enable_opening_date")
+                pos_profile = get_branch_pos_profile(self.branch)
+                enable_opening_date = frappe.get_value("POS Profile", {"name": pos_profile}, "custom_enable_opening_date")
                 if enable_opening_date:
                     pos_open = frappe.db.exists("POS Opening Entry", {"branch": self.branch, "status": "Open", "docstatus": 1})
                     opening_date = frappe.get_value("POS Opening Entry", {"branch": self.branch}, "posting_date")
                     
                     wastage_time = None
                     if frappe.db.has_column("POS Profile", "custom_wastage_time"):
-                        wastage_time = frappe.db.get_value("POS Profile", {"branch": self.branch}, "custom_wastage_time")
+                        wastage_time = frappe.db.get_value("POS Profile", {"name": pos_profile}, "custom_wastage_time")
 
                     if pos_open and wastage_time:
                         self.edit_posting_date = 1
@@ -140,7 +142,8 @@ class URYWastage(Document):
 
         wastage_real_time_stock = 0
         if frappe.db.has_column("POS Profile", "custom_wastage_real_time_stock"):
-            wastage_real_time_stock = frappe.get_value("POS Profile", {"branch": self.branch}, "custom_wastage_real_time_stock")
+            pos_profile = get_branch_pos_profile(self.branch)
+            wastage_real_time_stock = frappe.get_value("POS Profile", {"name": pos_profile}, "custom_wastage_real_time_stock")
             
         if wastage_real_time_stock:
             for item in self.items:

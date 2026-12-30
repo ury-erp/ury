@@ -615,5 +615,9 @@
     "eta_holds": "En attente",
     "session_ago_mins": "il y a {{m}} min",
     "session_ago_hours": "il y a {{h}} h {{m}} min"
+  },
+  "captain": {
+    "which_counter": "Quelle caisse ?",
+    "other_counter": "Cette commande appartient à une autre caisse."
   }
 }

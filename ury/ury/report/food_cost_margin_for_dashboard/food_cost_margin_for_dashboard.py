@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
+from ury.ury_pos.api import get_branch_pos_profile
 from frappe.utils import flt
 from operator import itemgetter
 
@@ -11,9 +12,7 @@ from ury.ury.utils.menu_price import get_selling_rates
 def execute(filters=None):
 	# frappe.msgprint(title='Message',indicator='red',msg=("Complete Order Taker Checklist"))
 	branch = filters.get("branch")
-	pos_profile = frappe.db.exists(
-		"POS Profile", {"branch": branch}
-	)
+	pos_profile = get_branch_pos_profile(branch)
 	pos_prof = frappe.get_doc('POS Profile' , pos_profile)
 	if pos_prof.buying_price_list == "" or pos_prof.buying_price_list == None:
 		frappe.throw("Please set a Buying Price List in the POS Profile.")

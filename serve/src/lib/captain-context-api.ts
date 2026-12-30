@@ -47,15 +47,18 @@ export interface CaptainContext {
   pos_profile: CaptainContextPosProfile | null;
   role_restricted_for_table_order: boolean;
   opening_state: CaptainContextOpeningState | null;
+  /** Names of the user's POS Profiles ("counters") that have an open shift. */
+  counters: string[];
 }
 
 export interface CaptainContextResponse {
   message: CaptainContext;
 }
 
-export const getCaptainContext = async (): Promise<CaptainContext> => {
+export const getCaptainContext = async (posProfile?: string): Promise<CaptainContext> => {
   const res = await call.get<CaptainContextResponse>(
-    'ury.ury.doctype.ury_order.ury_order.get_captain_context'
+    'ury.ury.doctype.ury_order.ury_order.get_captain_context',
+    { pos_profile: posProfile }
   );
   return res.message;
 };

@@ -159,7 +159,7 @@ const POSOpeningEntryDialog = ({ open, onOpenChange, onOpeningSubmitted }: POSOp
     setSubmitError(null);
 
     try {
-      const modes = await getModeOfPayment();
+      const modes = await getModeOfPayment(posProfile.name);
       setRows(
         modes.map((mode: ModeOfPaymentOption) => ({
           mode_of_payment: mode.mode_of_payment,

@@ -1,4 +1,5 @@
 import { call } from '@ury/core';
+import { parseFrappeError } from './pos-opening-api';
 import { invalidateAvailabilityCache } from './availability-api';
 
 /**
@@ -70,6 +71,8 @@ export interface POSInvoice {
 
 export interface TableOrder {
   message: POSInvoice | null;
+  /** The server's reason for refusing to show this table's order. */
+  error?: string;
 }
 
 /**
@@ -85,7 +88,8 @@ export async function getTableOrder(table_no: string): Promise<TableOrder> {
     return res as TableOrder;
   } catch (error) {
     console.error('Error fetching table order:', error);
-    return { message: null };
+    const refused = (error as { httpStatus?: number })?.httpStatus === 403;
+    return { message: null, error: (refused && parseFrappeError(error)) || undefined };
   }
 } 
 

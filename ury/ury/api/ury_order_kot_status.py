@@ -3,7 +3,7 @@
 import frappe
 from frappe import _
 
-from ury.ury_pos.api import getBranch
+from ury.ury_pos.api import check_counter_access, getBranch
 
 # Least-advanced first: an item split over several KOTs shows its slowest state.
 _STATE_ORDER = ("QUEUED", "IN_PREPARATION", "READY", "SERVED")
@@ -17,8 +17,8 @@ def get_order_kot_status(invoice):
 	URY KOT Item Execution (a KOT item with no execution row is implicitly
 	QUEUED; a KOT already marked Served is SERVED). Cancel-type KOTs are skipped.
 	"""
-	branch = frappe.db.get_value("POS Invoice", invoice, "branch")
-	if branch is None and not frappe.db.exists("POS Invoice", invoice):
+	order = frappe.db.get_value("POS Invoice", invoice, ["branch", "pos_profile", "waiter"], as_dict=True)
+	if not order:
 		frappe.throw(_("Order not found"), frappe.DoesNotExistError)
 	if not frappe.has_permission("POS Invoice", "read", doc=invoice):
 		frappe.throw(_("Not permitted to view this order"), frappe.PermissionError)
@@ -30,8 +30,9 @@ def get_order_kot_status(invoice):
 			user_branch = None
 		else:
 			raise
-	if user_branch and branch and branch != user_branch:
+	if user_branch and order.branch and order.branch != user_branch:
 		frappe.throw(_("Not permitted to view orders outside your active branch"), frappe.PermissionError)
+	check_counter_access(order)
 
 	kots = frappe.get_all(
 		"URY KOT",

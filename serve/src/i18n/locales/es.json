@@ -240,6 +240,9 @@
     }
   },
   "tables": {
+    "which_counter": "¿Qué mostrador?",
+    "other_counter": "Este pedido pertenece a otro mostrador.",
+    "counter_closed": "{{counter}} está cerrado. Sus artículos se conservan.",
     "layout_view": "Vista de plano",
     "grid_view": "Vista de cuadrícula",
     "edit_layout": "Editar plano",

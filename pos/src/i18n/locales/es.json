@@ -622,5 +622,9 @@
     "eta_holds": "En espera",
     "session_ago_mins": "hace {{m}} min",
     "session_ago_hours": "hace {{h}} h {{m}} min"
+  },
+  "captain": {
+    "which_counter": "¿Qué caja?",
+    "other_counter": "Este pedido pertenece a otra caja."
   }
 }

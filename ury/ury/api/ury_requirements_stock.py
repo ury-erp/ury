@@ -25,6 +25,7 @@ from frappe.utils import parse_json
 
 from ury.ury.api.ury_inventory_projection import get_allocatable_qty
 from ury.ury.report_api.utils import require_manager
+from ury.ury_pos.api import get_branch_pos_profile
 
 
 @frappe.whitelist(methods=["GET", "POST"])
@@ -78,7 +79,7 @@ def get_plan_stock_on_hand(branch=None, items=None):
 	# Resolve the central/POS-Profile warehouse for this branch
 	pos_profile_data = frappe.db.get_value(
 		"POS Profile",
-		{"branch": branch},
+		{"name": get_branch_pos_profile(branch)},
 		["warehouse", "company"],
 		as_dict=True,
 	)

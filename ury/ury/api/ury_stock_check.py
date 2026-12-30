@@ -2,6 +2,7 @@ import frappe
 from erpnext.accounts.doctype.pos_invoice.pos_invoice import get_bin_qty, get_bundle_availability
 from frappe.query_builder.functions import IfNull, Sum
 from frappe.utils import flt
+from ury.ury_pos.api import get_branch_pos_profile
 
 def get_pos_bundle_reserved_qty(item_code, warehouse):
     """Stock of the item sold inside bundles on bills that are not consolidated yet.
@@ -54,7 +55,7 @@ def get_pos_reserved_qty(item_code, warehouse):
 @frappe.whitelist()
 def get_available_stock(item_code, warehouse, branch=None, parent_item=None):
     if not warehouse and branch:
-        warehouse = frappe.get_value("POS Profile", {"branch": branch}, "warehouse")
+        warehouse = frappe.get_value("POS Profile", {"name": get_branch_pos_profile(branch)}, "warehouse")
         
     if not warehouse:
         return {"available_qty": 0}

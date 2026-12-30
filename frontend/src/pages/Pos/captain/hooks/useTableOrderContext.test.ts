@@ -21,8 +21,13 @@ let storeState = {
   clearTableOrder: clearTableOrderMock,
 };
 
+const selectCounterMock = vi.fn();
+
 vi.mock('../../store/pos-store', () => ({
-  usePOSStore: (selector: (s: typeof storeState) => unknown) => selector(storeState),
+  usePOSStore: Object.assign(
+    (selector: (s: typeof storeState) => unknown) => selector(storeState),
+    { getState: () => ({ posProfile: { name: 'C1' }, selectCounter: selectCounterMock }) }
+  ),
 }));
 
 import { useTableOrderContext } from './useTableOrderContext';
@@ -88,10 +93,19 @@ describe('useTableOrderContext', () => {
 
     await waitFor(() => expect(result.current.isContextLoading).toBe(false));
 
-    expect(getTableOrderContextMock).toHaveBeenCalledWith('T-1');
+    expect(getTableOrderContextMock).toHaveBeenCalledWith('T-1', 'C1');
     expect(result.current.context).toEqual(ctx);
     expect(result.current.permissions).toEqual(ctx.permissions);
     expect(setSelectedTableMock).toHaveBeenCalledWith('T-1', 'Main Hall');
+  });
+
+  it("runs the store on the order's own counter", async () => {
+    getTableOrderContextMock.mockResolvedValueOnce(buildContext({ pos_profile: 'C2' }));
+
+    renderHook(() => useTableOrderContext('T-1'));
+
+    await waitFor(() => expect(setSelectedTableMock).toHaveBeenCalled());
+    expect(selectCounterMock).toHaveBeenCalledWith('C2');
   });
 
   it('does not wire the table into pos-store when the permission context denies view', async () => {

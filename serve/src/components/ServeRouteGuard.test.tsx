@@ -157,6 +157,19 @@ describe('ServeRouteGuard', () => {
     ).toBeInTheDocument()
   })
 
+  it('checks the first counter offered, not the default one', async () => {
+    mockCaptain({ context: { ...baseContext, counters: ['POS-BAR'] } })
+    validatePOSCloseMock.mockResolvedValue({ message: 'Success' })
+
+    render(
+      <ServeRouteGuard>
+        <div>Protected</div>
+      </ServeRouteGuard>
+    )
+
+    await waitFor(() => expect(validatePOSCloseMock).toHaveBeenCalledWith('POS-BAR'))
+  })
+
   it('offers the opening checklist before the POS is open (checklist is part of opening)', async () => {
     // The opening hierarchy (RM -> Cashier -> Order Taker) must be submittable
     // while the POS is still closed -- the user can never reach their own

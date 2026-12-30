@@ -1,6 +1,12 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import CaptainOrder from "./CaptainOrder";
+import { syncOrder } from "../../lib/order-api";
+
+const { table, store } = vi.hoisted(() => ({
+  table: {} as Record<string, unknown>,
+  store: {} as Record<string, unknown>,
+}));
 
 vi.mock("../hooks/useTableOrderContext", () => ({
   useTableOrderContext: () => ({
@@ -12,6 +18,7 @@ vi.mock("../hooks/useTableOrderContext", () => ({
     alreadyOrderedLines: [],
     newOrChangedLines: [],
     reductionPendingLines: [],
+    ...table,
   }),
 }));
 
@@ -34,11 +41,12 @@ vi.mock("../../store/pos-store", () => ({
     selectedCustomer: null,
     clearTableOrder: vi.fn(),
     isOrderInteractionDisabled: () => false,
+    ...store,
   }),
 }));
 
 vi.mock("../../store/root-store", () => ({
-  useRootStore: () => ({ user: { name: "user1" } }),
+  useRootStore: (select: any) => select({ user: { name: "user1" } }),
 }));
 
 vi.mock("react-router-dom", () => ({
@@ -64,7 +72,12 @@ vi.mock("@ury/ui", () => ({
   showToast: { error: vi.fn(), success: vi.fn() },
 }));
 
-vi.mock("@ury/core", () => ({ formatCurrency: (amount: number) => `Rs. ${amount}` }));
+vi.mock("@ury/core", () => ({
+  formatCurrency: (amount: number) => `Rs. ${amount}`,
+  createSendGuard: () => ({ tryAcquire: () => true, release: vi.fn(), settle: vi.fn(), requestIdFor: () => "r1" }),
+  isServerAnswer: () => false,
+  itemsNotSentToKitchen: () => [],
+}));
 
 vi.mock("../components/CaptainMenu", () => ({ default: () => <div>Menu</div> }));
 vi.mock("../components/CaptainOrderLine", () => ({ default: () => <div>Line</div> }));
@@ -79,5 +92,37 @@ describe("CaptainOrder", () => {
   it("renders loading state", () => {
     render(<CaptainOrder />);
     expect(screen.getByText(/Loading table/)).toBeInTheDocument();
+  });
+
+  it("says an order of another counter is not shown", () => {
+    Object.assign(table, {
+      context: { other_counter: true },
+      permissions: { view: false },
+      isContextLoading: false,
+    });
+    render(<CaptainOrder />);
+    expect(screen.getByText("This order belongs to another counter.")).toBeInTheDocument();
+  });
+
+  it("sends the order on the counter in the store", async () => {
+    Object.assign(table, {
+      context: null,
+      permissions: { view: true, modify: true },
+      isContextLoading: false,
+      isOrderReady: true,
+    });
+    Object.assign(store, {
+      posProfile: { name: "C2" },
+      activeOrders: [{ id: "I1", uniqueId: "I1", name: "Tea", price: 10, quantity: 1 }],
+      selectedCustomer: { id: "CUST", name: "CUST" },
+    });
+    vi.mocked(syncOrder).mockResolvedValue({ message: {} as any });
+    render(<CaptainOrder />);
+
+    fireEvent.click(screen.getAllByText("Send Order")[0]);
+
+    await waitFor(() =>
+      expect(syncOrder).toHaveBeenCalledWith(expect.objectContaining({ pos_profile: "C2" }))
+    );
   });
 });

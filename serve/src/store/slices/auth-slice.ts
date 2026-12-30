@@ -1,5 +1,6 @@
 import { StateCreator } from 'zustand'
 import { getLoggedUser, getUserRoles, login, logout } from '@ury/core'
+import { forgetCounter } from '../../lib/last-counter'
 
 export interface User {
   name: string
@@ -86,6 +87,7 @@ export const createAuthSlice: StateCreator<
       console.error('Error during logout:', e)
     } finally {
       sessionStorage.removeItem('posProfile')
+      forgetCounter()
       get().clearAuth()
     }
   },

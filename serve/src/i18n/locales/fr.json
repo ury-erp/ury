@@ -195,6 +195,9 @@
     }
   },
   "tables": {
+    "which_counter": "Quel comptoir ?",
+    "other_counter": "Cette commande appartient à un autre comptoir.",
+    "counter_closed": "{{counter}} est fermé. Vos articles sont conservés.",
     "layout_view": "Vue de mise en page",
     "grid_view": "Vue en grille",
     "edit_layout": "Modifier le plan",

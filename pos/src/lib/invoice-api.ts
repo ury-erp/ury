@@ -348,18 +348,6 @@ const MERGE_CANDIDATE_FIELDS = [
   'mobile_number',
 ] as const;
 
-function getBranchFromSession(): string {
-  const raw = sessionStorage.getItem('posProfile');
-  if (!raw) {
-    throw new Error('POS profile not loaded');
-  }
-  const profile = JSON.parse(raw) as { branch?: string };
-  if (!profile.branch) {
-    throw new Error('Branch not found in POS profile');
-  }
-  return profile.branch;
-}
-
 export async function getLinkedMergeSecondaries(): Promise<string[]> {
   const rows = await db.getDocList(DOCTYPES.POS_INVOICE, {
     fields: ['custom_merged_pos_invoice'],
@@ -390,12 +378,13 @@ export async function getMergeBillCandidates({
   pageSize = MERGE_CANDIDATE_PAGE_SIZE,
   linkedSecondaries,
 }: GetMergeBillCandidatesParams): Promise<{ data: MergeBillCandidate[]; hasMore: boolean }> {
-  const branch = getBranchFromSession();
+  // Only bills of the same counter can be merged.
+  const { pos_profile } = await db.getDoc(DOCTYPES.POS_INVOICE, primaryInvoice);
   const secondaries = linkedSecondaries ?? (await getLinkedMergeSecondaries());
   const exclude = Array.from(new Set([primaryInvoice, ...secondaries]));
 
   const filters: Filter[] = [
-    ['branch', '=', branch],
+    ['pos_profile', '=', pos_profile],
     ['docstatus', '=', 0],
     ['name', 'not in', exclude],
   ];

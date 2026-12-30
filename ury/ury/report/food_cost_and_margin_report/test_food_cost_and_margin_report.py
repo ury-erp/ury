@@ -50,9 +50,10 @@ class TestFoodCostAndMarginReport(FrappeTestCase):
 			frappe.get_doc({"doctype": "Item Price", "item_code": item, "uom": "Kg", **price}).insert()
 
 		profile = SimpleNamespace(buying_price_list=buying, selling_price_list=selling)
-		with patch.object(frappe.db, "exists", return_value="PROFILE"), patch.object(
-			frappe, "get_doc", return_value=profile
-		):
+		with patch(
+			"ury.ury.report.food_cost_and_margin_report.food_cost_and_margin_report.get_branch_pos_profile",
+			return_value="PROFILE",
+		), patch.object(frappe, "get_doc", return_value=profile):
 			columns, rows = execute({"branch": "BRANCH"})
 
 		fieldnames = [column["fieldname"] for column in columns]

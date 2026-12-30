@@ -736,6 +736,8 @@
     "per_hour": "{{n}}/ساعة"
   },
   "captain": {
+    "which_counter": "أي كاونتر؟",
+    "other_counter": "هذا الطلب يخص كاونتر آخر.",
     "loading_context": "جاري تحميل بيانات الكابتن...",
     "unable_load_tables": "تعذر تحميل الطاولات",
     "tables": "الطاولات",

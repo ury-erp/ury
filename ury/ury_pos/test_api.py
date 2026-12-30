@@ -414,12 +414,7 @@ class TestGetAllowedPosProfiles(unittest.TestCase):
         mock_get_all.side_effect = [
             [{"name": "POS-Profile-1"}],
             [],
-            [{
-                "name": "POS-Profile-1",
-                "company": "Test Co",
-                "branch": "Branch A",
-                "custom_daily_pos_close": 0,
-            }],
+            [],
         ]
 
         result = _get_allowed_pos_profiles("Test Co", "cashier@example.com")
@@ -433,12 +428,7 @@ class TestGetAllowedPosProfiles(unittest.TestCase):
         mock_get_all.side_effect = [
             [{"name": "POS-Profile-1"}],
             [{"parent": "POS-Profile-1", "user": "cashier@example.com"}],
-            [{
-                "name": "POS-Profile-1",
-                "company": "Test Co",
-                "branch": "Branch A",
-                "custom_daily_pos_close": 0,
-            }],
+            [],
         ]
 
         result = _get_allowed_pos_profiles("Test Co", "cashier@example.com")
@@ -512,7 +502,8 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
                 {"name": "POS-OPE-0001", "company": "Test Co", "pos_profile": "POS-Profile-1", "status": "Open"}
             ]
 
-            result = get_pos_opening_screen_data()
+            with patch("ury.ury_pos.api.get_open_pos_profiles", return_value=[]):
+                result = get_pos_opening_screen_data()
 
         self.assertEqual(result["user"], "cashier@example.com")
         self.assertEqual(result["company"], "Test Co")

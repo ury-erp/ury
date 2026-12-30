@@ -31,10 +31,9 @@ from frappe.tests.utils import FrappeTestCase
 from frappe.utils import flt
 
 from ury.ury.api.ury_stock_policy import StockPolicy
-from ury.ury.doctype.ury_order.test_ury_order import _FakeInvoice, _FakeRow
+from ury.ury.doctype.ury_order.test_ury_order import _FakeInvoice, _FakeRow, _one_counter
 from ury.ury.doctype.ury_order.ury_order import (
     _detach_merged_bill,
-    _get_closing_user,
     _validate_additional_discount,
     get_payment_totals,
     make_invoice,
@@ -423,6 +422,9 @@ class TestReleaseTablesAfterPrint(FrappeTestCase):
     """`release_tables_after_print`: the write-permission gate and the set of
     tables it frees."""
 
+    def setUp(self):
+        _one_counter(self)
+
     def _run(self, fake, invoice_doc, permitted=True):
         with ExitStack() as stack:
             _patch_db(stack, fake)
@@ -516,6 +518,9 @@ class TestReleaseTablesAfterPrint(FrappeTestCase):
 class TestPosOpeningCheck(FrappeTestCase):
     """`pos_opening_check`: the shapes the POS shell branches on."""
 
+    def setUp(self):
+        _one_counter(self)
+
     def test_administrator_short_circuits_without_touching_the_branch_lookup(self):
         with ExitStack() as stack:
             stack.enter_context(
@@ -528,48 +533,31 @@ class TestPosOpeningCheck(FrappeTestCase):
         )
         mock_branch.assert_not_called()
 
-    def test_reports_no_opening_entry_when_the_branch_has_no_open_shift(self):
+    def _check(self, open_shift_user):
         with ExitStack() as stack:
             stack.enter_context(
                 patch(f"{MODULE}.frappe.session", MagicMock(user="cashier@example.com"))
             )
             stack.enter_context(patch(f"{MODULE}.getBranch", return_value="Test Branch"))
-            mock_get_value = stack.enter_context(
-                patch(f"{MODULE}.frappe.db.get_value", return_value=None)
+            open_user = stack.enter_context(
+                patch(f"{MODULE}.get_open_shift_user", return_value=open_shift_user)
             )
             result = pos_opening_check()
+        open_user.assert_called_once_with("Test POS Profile")
+        return result
+
+    def test_reports_no_opening_entry_when_the_users_counter_has_no_open_shift(self):
         self.assertEqual(
-            result, {"opening_exists": False, "cashier": None, "pos_profile": None}
-        )
-        mock_get_value.assert_called_once_with(
-            "POS Opening Entry",
-            {"branch": "Test Branch", "status": "Open", "docstatus": 1},
-            ["user", "pos_profile"],
-            as_dict=True,
-            order_by="period_start_date asc",
+            self._check(None), {"opening_exists": False, "cashier": None, "pos_profile": None}
         )
 
     def test_reports_the_cashier_and_profile_of_the_open_shift(self):
-        with ExitStack() as stack:
-            stack.enter_context(
-                patch(f"{MODULE}.frappe.session", MagicMock(user="cashier@example.com"))
-            )
-            stack.enter_context(patch(f"{MODULE}.getBranch", return_value="Test Branch"))
-            stack.enter_context(
-                patch(
-                    f"{MODULE}.frappe.db.get_value",
-                    return_value=frappe._dict(
-                        user="cashier@example.com", pos_profile="Test Profile"
-                    ),
-                )
-            )
-            result = pos_opening_check()
         self.assertEqual(
-            result,
+            self._check("cashier@example.com"),
             {
                 "opening_exists": True,
                 "cashier": "cashier@example.com",
-                "pos_profile": "Test Profile",
+                "pos_profile": "Test POS Profile",
             },
         )
 
@@ -659,6 +647,9 @@ class TestValidateAdditionalDiscount(unittest.TestCase):
 class TestMakeInvoice(FrappeTestCase):
     """`make_invoice`: payment application, submit, and table release."""
 
+    def setUp(self):
+        _one_counter(self)
+
     def _invoice(self, **overrides):
         fields = dict(
             name="POS-INV-SRC",
@@ -690,7 +681,7 @@ class TestMakeInvoice(FrappeTestCase):
     def _run(self, invoice, payments, stack, discount=None, table="T1", roles=None, submit_invoice=1,
              closing_user="cashier@example.com", discount_type=None, limits=None):
         stack.enter_context(patch(f"{MODULE}.get_order_invoice", return_value=invoice))
-        stack.enter_context(patch(f"{MODULE}._get_closing_user", return_value=closing_user))
+        stack.enter_context(patch(f"{MODULE}.get_open_shift_user", return_value=closing_user))
         stack.enter_context(
             patch(f"{MODULE}.frappe.get_value", return_value=("Dine In", 0))
         )
@@ -937,7 +928,7 @@ class TestMakeInvoice(FrappeTestCase):
 
     def _settle_merged(self, payments, printed_total=498, other_total=499, rounded=True, saved=None, **run_args):
         """Settle a printed bill merged with another; returns both bills."""
-        other = self._invoice(name="POS-INV-OTHER", rounded_total=other_total if rounded else 0, grand_total=other_total)
+        other = self._invoice(name="POS-INV-OTHER", pos_profile="Other Counter", rounded_total=other_total if rounded else 0, grand_total=other_total)
         printed = self._invoice(
             name="POS-INV-PRINTED",
             custom_merged_pos_invoice="POS-INV-OTHER",
@@ -970,6 +961,11 @@ class TestMakeInvoice(FrappeTestCase):
 
     def _rows(self, invoice):
         return [(row.mode_of_payment, row.amount) for row in invoice.payments]
+
+    def test_merged_bills_both_move_to_the_settling_counter(self):
+        printed, other = self._settle_merged([("Cash", 997)])
+        self.assertEqual(printed.pos_profile, "Test Profile")
+        self.assertEqual(other.pos_profile, "Test Profile")
 
     def test_merged_exact_payment_keeps_every_mode(self):
         printed, other = self._settle_merged([("Cash", 497), ("Card", 500)])
@@ -1178,9 +1174,13 @@ class _CalculatedInvoice(_FakeInvoice):
 class TestGetPaymentTotals(FrappeTestCase):
     """`get_payment_totals`: the amount the payment screen asks for."""
 
+    def setUp(self):
+        _one_counter(self)
+
     def _invoice(self, bill_total, **overrides):
         fields = dict(
             name="POS-INV-SRC",
+            branch="Test Branch",
             bill_total=bill_total,
             additional_discount_percentage=0,
             discount_amount=0,
@@ -1264,6 +1264,9 @@ class TestMakeInvoiceDiscountLimit(FrappeTestCase):
     _invoice = TestMakeInvoice._invoice
     _run = TestMakeInvoice._run
 
+    def setUp(self):
+        _one_counter(self)
+
     def _pay(self, discount, discount_type, limit=10, **saved):
         invoice = self._invoice(grand_total=500, net_total=500, **saved)
         with ExitStack() as stack:
@@ -1298,44 +1301,13 @@ class TestMakeInvoiceDiscountLimit(FrappeTestCase):
         self._pay(75, "amount", additional_discount_percentage=0, discount_amount=75)
 
 
-class TestGetClosingUser(unittest.TestCase):
-    """`_get_closing_user`: who must own a settled invoice for POS closing."""
-
-    def _single(self, open_users, session_user="captain@example.com"):
-        profile = frappe._dict(name="Test Profile")
-        with ExitStack() as stack:
-            get_all = stack.enter_context(
-                patch(f"{MODULE}.frappe.get_all", return_value=open_users)
-            )
-            stack.enter_context(
-                patch(f"{MODULE}.frappe.session", MagicMock(user=session_user))
-            )
-            user = _get_closing_user(profile)
-        self.assertEqual(
-            get_all.call_args.kwargs["filters"],
-            {"pos_profile": "Test Profile", "status": "Open", "docstatus": 1},
-        )
-        return user
-
-    def test_single_cashier_uses_the_open_session_user(self):
-        self.assertEqual(self._single(["cashier@example.com"]), "cashier@example.com")
-
-    def test_single_cashier_prefers_the_settling_users_own_session(self):
-        self.assertEqual(
-            self._single(["other@example.com", "cashier@example.com"], "cashier@example.com"),
-            "cashier@example.com",
-        )
-
-    def test_single_cashier_without_an_open_session_returns_none(self):
-        self.assertIsNone(self._single([]))
-
-
 class TestSplitBillGuards(FrappeTestCase):
     """`split_bill`'s guard clauses. `TestSplitBillReservations` in
     `test_ury_order.py` covers the happy-path reservation/KOT side; nothing
     covered the rejection paths."""
 
     def setUp(self):
+        _one_counter(self)
         patcher = patch(
             f"{MODULE}.get_branch_stock_policy",
             return_value=StockPolicy(False, False, False),

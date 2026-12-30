@@ -697,6 +697,47 @@ describe('Order page flow', () => {
     expect(syncOrder.mock.calls[0][0].no_of_pax).toBe(2)
   })
 
+  it('sends a new order to the chosen counter and checks that it is open', async () => {
+    const user = userEvent.setup()
+    resetFixtures({ withCart: true, customer: { id: 'CUST-1', name: 'Ada', phone: '999' } })
+    getCaptainContext.mockResolvedValue({ opening_state: { pos_open: true }, counters: ['POS-Main'] })
+    syncOrder.mockResolvedValue({ message: { name: 'INV-1', status: 'Draft' } })
+    render(<OrderPage />)
+
+    await user.click(screen.getByRole('button', { name: 'Review Order' }))
+    await user.click(screen.getByRole('button', { name: 'Send Order' }))
+
+    expect(getCaptainContext).toHaveBeenCalledWith('POS-Main')
+    expect(syncOrder.mock.calls[0][0].pos_profile).toBe('POS-Main')
+  })
+
+  it('keeps the items when the chosen counter was closed before sending', async () => {
+    const user = userEvent.setup()
+    resetFixtures({ withCart: true, customer: { id: 'CUST-1', name: 'Ada', phone: '999' } })
+    getCaptainContext.mockResolvedValue({ opening_state: { pos_open: true }, counters: ['C2'] })
+    store.clearTableOrder.mockClear()
+    render(<OrderPage />)
+
+    await user.click(screen.getByRole('button', { name: 'Review Order' }))
+    await user.click(screen.getByRole('button', { name: 'Send Order' }))
+
+    expect(showToastError).toHaveBeenCalledWith('tables.counter_closed')
+    expect(syncOrder).not.toHaveBeenCalled()
+    expect(store.clearTableOrder).not.toHaveBeenCalled()
+  })
+
+  it('says when the order belongs to another counter', () => {
+    resetFixtures()
+    contextState.context = {
+      ...contextState.context,
+      other_counter: true,
+    } as typeof contextState.context
+    contextState.permissions = { ...contextState.permissions, view: false }
+    render(<OrderPage />)
+
+    expect(screen.getByText('tables.other_counter')).toBeInTheDocument()
+  })
+
   it('warns until dismissed when a dish reached no kitchen unit', async () => {
     const user = userEvent.setup()
     resetFixtures({

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import PosProfilePage from "./PosProfilePage";
 import { call } from "@ury/core";
 
@@ -37,15 +37,16 @@ vi.mock("../../components/layout/SideDrawer", () => ({
 }));
 
 vi.mock("../../components/common/SearchableSelect", () => ({
-  SearchableSelect: ({ options, onChange, value }: any) => (
+  SearchableSelect: ({ id, options, onChange, value }: any) => (
     <select
+      id={id}
       value={value || ""}
-      onChange={(e) => onChange?.(e.target.value)}
+      onChange={(e) => onChange?.(id, e.target.value)}
       data-testid="searchable-select"
     >
       {options?.map((opt: any) => (
-        <option key={opt.name || opt} value={opt.name || opt}>
-          {opt.name || opt}
+        <option key={opt.value} value={opt.value}>
+          {opt.label}
         </option>
       ))}
     </select>
@@ -60,6 +61,54 @@ const posProfiles = [
     warehouse: "Central",
   },
 ];
+
+const fullProfile = {
+  name: "POSPROFILE-001",
+  branch: "Kozhikode",
+  company: "Main",
+  warehouse: "Central",
+  custom_view_other_counters: 0,
+  applicable_for_users: [{ name: "afu-row", user: "cash1", default: 1 }],
+  custom_captains: [{ name: "captain-row", user: "cap1" }],
+  payments: [{ mode_of_payment: "Cash", default: 1 }],
+};
+
+const mockBackend = () => {
+  vi.mocked(call).mockImplementation((method: string, args: any) => {
+    if (method === "frappe.client.get_list" && args?.doctype === "POS Profile") {
+      return Promise.resolve({ message: posProfiles });
+    }
+    if (method === "frappe.client.get_list" && args?.doctype === "User") {
+      return Promise.resolve({
+        message: [
+          { name: "cap1", full_name: "Captain One" },
+          { name: "cap2", full_name: "Captain Two" },
+          { name: "cash1", full_name: "Cashier One" },
+        ],
+      });
+    }
+    if (method === "frappe.client.get" && args?.doctype === "POS Profile") {
+      return Promise.resolve({ message: structuredClone(fullProfile) });
+    }
+    if (method === "frappe.client.get" && args?.doctype === "Company") {
+      return Promise.resolve({ message: { abbr: "M" } });
+    }
+    return Promise.resolve({ message: [] });
+  });
+};
+
+const setSavedFieldnames = () =>
+  vi
+    .mocked(call)
+    .mock.calls.filter(([method]) => method === "frappe.client.set_value")
+    .map(([, args]: any) => args.fieldname);
+
+const openEditor = async () => {
+  fireEvent.click(await screen.findByTitle("Edit Profile"));
+  await screen.findByText("POS Profile: POSPROFILE-001");
+};
+
+const openUsersTab = () => fireEvent.click(screen.getByText("Users & Payments"));
 
 describe("PosProfilePage", () => {
   beforeEach(() => {
@@ -114,5 +163,54 @@ describe("PosProfilePage", () => {
       expect.anything(),
       expect.objectContaining({ doctype: "POS Profile" })
     );
+  });
+
+  it("loads the other-counters toggle and captains from the profile", async () => {
+    mockBackend();
+    render(<PosProfilePage />);
+    await openEditor();
+
+    expect(document.getElementById("custom_view_other_counters")).toHaveAttribute("aria-checked", "false");
+    openUsersTab();
+    expect((document.getElementById("captain_0") as HTMLSelectElement).value).toBe("cap1");
+  });
+
+  it("sends the toggle and captains on save and leaves Applicable for Users unchanged", async () => {
+    mockBackend();
+    render(<PosProfilePage />);
+    await openEditor();
+    fireEvent.click(document.getElementById("custom_view_other_counters")!);
+    openUsersTab();
+    fireEvent.change(document.getElementById("captain_0")!, { target: { value: "cap2" } });
+    fireEvent.click(screen.getByText("Add Captain"));
+    fireEvent.change(document.getElementById("captain_1")!, { target: { value: "cap1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(setSavedFieldnames()).toContainEqual(
+        expect.objectContaining({
+          custom_view_other_counters: 1,
+          custom_captains: [{ name: "captain-row", user: "cap2" }, { user: "cap1" }],
+        }),
+      );
+    });
+
+    expect(setSavedFieldnames()).toContainEqual({
+      applicable_for_users: [{ name: "afu-row", user: "cash1", default: 1 }],
+    });
+  });
+
+  it("saves an empty captains list when the last captain is removed", async () => {
+    mockBackend();
+    render(<PosProfilePage />);
+    await openEditor();
+    openUsersTab();
+
+    fireEvent.click(document.getElementById("captain_0")!.parentElement!.parentElement!.querySelector("button")!);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => {
+      expect(setSavedFieldnames()).toContainEqual(expect.objectContaining({ custom_captains: [] }));
+    });
   });
 });

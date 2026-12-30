@@ -5,6 +5,7 @@ import {
   type TableOrderContext,
   type TableOrderPermissions,
 } from '../lib/table-order-context-api'
+import { lastCounter } from '../lib/last-counter'
 
 export interface BaselineItem {
   uniqueId: string
@@ -53,6 +54,8 @@ export const useTableOrderContext = (table: string | undefined): UseTableOrderCo
   const activeOrders = useServeStore((s) => s.activeOrders)
   const setSelectedTable = useServeStore((s) => s.setSelectedTable)
   const clearTableOrder = useServeStore((s) => s.clearTableOrder)
+  const selectCounter = useServeStore((s) => s.selectCounter)
+  const counter = useServeStore((s) => s.posProfile?.name)
 
   const prevOrderLoadingRef = useRef(true)
   const baselineCapturedForRef = useRef<string | null>(null)
@@ -62,7 +65,7 @@ export const useTableOrderContext = (table: string | undefined): UseTableOrderCo
     try {
       setIsContextLoading(true)
       setContextError(null)
-      const result = await getTableOrderContext(table)
+      const result = await getTableOrderContext(table, lastCounter() ?? counter)
       setContext(result)
     } catch (err) {
       setContextError((err as Error).message || 'Failed to load table order context.')
@@ -70,13 +73,13 @@ export const useTableOrderContext = (table: string | undefined): UseTableOrderCo
     } finally {
       setIsContextLoading(false)
     }
-  }, [table])
+  }, [table, counter])
 
   const refreshContext = useCallback(async (): Promise<TableOrderContext | null> => {
     if (!table) return null
     setIsContextRefreshing(true)
     try {
-      const result = await getTableOrderContext(table)
+      const result = await getTableOrderContext(table, lastCounter() ?? counter)
       setContext(result)
       return result
     } catch {
@@ -85,7 +88,7 @@ export const useTableOrderContext = (table: string | undefined): UseTableOrderCo
     } finally {
       setIsContextRefreshing(false)
     }
-  }, [table])
+  }, [table, counter])
 
   useEffect(() => {
     if (!table) {
@@ -104,7 +107,9 @@ export const useTableOrderContext = (table: string | undefined): UseTableOrderCo
       setIsContextLoading(true)
       setContextError(null)
       try {
-        const result = await getTableOrderContext(table)
+        const result = await getTableOrderContext(table, lastCounter() ?? counter)
+        // Load the order's counter before its items and menu.
+        if (result.permissions.view && result.pos_profile) await selectCounter(result.pos_profile)
         if (cancelled) return
         setContext(result)
         if (result.permissions.view) {

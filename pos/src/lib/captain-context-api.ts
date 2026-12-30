@@ -40,6 +40,8 @@ export interface CaptainContext {
   pos_profile: CaptainContextPosProfile | null;
   role_restricted_for_table_order: boolean;
   opening_state: CaptainContextOpeningState | null;
+  /** The user's counters (POS Profiles) that have an open shift. */
+  counters?: string[];
 }
 
 export interface CaptainContextResponse {

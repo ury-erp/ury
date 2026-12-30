@@ -107,8 +107,8 @@ export interface PosProfileFullResponse {
   message: PosProfileFull;
 }
 
-export async function getPosProfileLimitedFields(): Promise<PosProfileLimited> {
-  const res = await call.get('ury.ury_pos.api.getPosProfile');
+export async function getPosProfileLimitedFields(posProfile?: string): Promise<PosProfileLimited> {
+  const res = await call.get('ury.ury_pos.api.getPosProfile', { pos_profile: posProfile });
   return res.message;
 }
 
@@ -122,8 +122,8 @@ export async function getPosProfileFull(posProfileName: string): Promise<PosProf
   return res.message;
 }
 
-export async function getCombinedPosProfile(): Promise<PosProfileCombined> {
-  const limitedProfile = await getPosProfileLimitedFields();
+export async function getCombinedPosProfile(posProfile?: string): Promise<PosProfileCombined> {
+  const limitedProfile = await getPosProfileLimitedFields(posProfile);
   const fullProfile = await getPosProfileFull(limitedProfile.pos_profile);
 
   const combinedProfile: PosProfileCombined = {

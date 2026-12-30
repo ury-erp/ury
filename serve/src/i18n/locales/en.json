@@ -240,6 +240,9 @@
     }
   },
   "tables": {
+    "which_counter": "Which counter?",
+    "other_counter": "This order belongs to another counter.",
+    "counter_closed": "{{counter}} is closed. Your items are kept.",
     "layout_view": "Layout View",
     "grid_view": "Grid View",
     "edit_layout": "Edit Layout",

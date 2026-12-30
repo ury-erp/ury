@@ -9,6 +9,7 @@ vi.mock('../lib/table-order-context-api', () => ({
 
 const setSelectedTable = vi.fn()
 const clearTableOrder = vi.fn()
+const selectCounter = vi.fn()
 
 vi.mock('../store/serve-store', () => ({
   useServeStore: (selector: (s: Record<string, unknown>) => unknown) =>
@@ -17,6 +18,7 @@ vi.mock('../store/serve-store', () => ({
       activeOrders: [],
       setSelectedTable,
       clearTableOrder,
+      selectCounter,
     }),
 }))
 
@@ -90,5 +92,31 @@ describe('useTableOrderContext refreshContext', () => {
     expect(result.current.context).toEqual(baseContext)
     expect(result.current.isContextLoading).toBe(false)
     expect(result.current.contextError).toBeNull()
+  })
+})
+
+describe('useTableOrderContext counter', () => {
+  it('asks for the last chosen counter while the profile is not loaded yet', async () => {
+    sessionStorage.setItem('ury_serve_counter', 'C2')
+    getTableOrderContextMock.mockReset().mockResolvedValue(baseContext)
+
+    const { result } = renderHook(() => useTableOrderContext('T-101'))
+    await waitFor(() => expect(result.current.isContextLoading).toBe(false))
+    sessionStorage.clear()
+
+    expect(getTableOrderContextMock).toHaveBeenCalledWith('T-101', 'C2')
+  })
+
+  it('loads the counter of the order before the table', async () => {
+    setSelectedTable.mockReset()
+    getTableOrderContextMock.mockResolvedValue({ ...baseContext, pos_profile: 'C2' })
+
+    renderHook(() => useTableOrderContext('T-101'))
+
+    await waitFor(() => expect(setSelectedTable).toHaveBeenCalled())
+    expect(selectCounter).toHaveBeenCalledWith('C2')
+    expect(selectCounter.mock.invocationCallOrder[0]).toBeLessThan(
+      setSelectedTable.mock.invocationCallOrder[0]
+    )
   })
 })

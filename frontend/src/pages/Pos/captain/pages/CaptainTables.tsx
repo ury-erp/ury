@@ -28,6 +28,9 @@ import CaptainTableCard, {
 } from '../components/CaptainTableCard';
 import TableMergeDialog from '../../components/TableMergeDialog';
 import TableUnmergeDialog from '../../components/TableUnmergeDialog';
+import CounterDialog from '../components/CounterDialog';
+import { lastCounter, rememberCounter } from '../lib/last-counter';
+import { getErrorMessage } from '../../../../lib/errorMessage';
 
 /**
  * Captain "Tables" home screen (`/order`). See PLAN.md §5/§6 for the
@@ -55,7 +58,7 @@ export default function CaptainTables() {
   // "Table Turnaround Delay" report) via the shared pos-store's cached
   // `posProfile` — no separate API call needed. `posProfile` is populated by
   // `CaptainRouteGuard`'s `fetchPosProfile()` call, which wraps this screen.
-  const { posProfile } = usePOSStore();
+  const { posProfile, selectCounter } = usePOSStore();
   const attentionThresholdMinutes = resolveAttentionThreshold(posProfile?.tableAttention);
 
   // Attention/elapsed clock, shared with the main POS tables grid (see
@@ -77,6 +80,8 @@ export default function CaptainTables() {
   const [ownerNames, setOwnerNames] = useState<Map<string, string>>(new Map());
   const [tablesLoading, setTablesLoading] = useState(false);
   const [tablesError, setTablesError] = useState<string | null>(null);
+  // Table whose new order is waiting for a counter to be chosen.
+  const [pickingFor, setPickingFor] = useState<string | null>(null);
 
   // Table-level merge/unmerge overflow menu (sa-v3-captain-app-parity/GAPS.md
   // Gap 3) — same state shape as the main POS's Table.tsx.
@@ -271,8 +276,32 @@ export default function CaptainTables() {
     [currentUser]
   );
 
+  const openNewOrder = async (tableName: string, counter?: string) => {
+    setPickingFor(null);
+    try {
+      if (counter) {
+        await selectCounter(counter);
+        rememberCounter(counter);
+      }
+      navigate(`/pos/order/table/${tableName}`);
+    } catch (err) {
+      showToast.error(getErrorMessage(err, 'Failed to load the counter'));
+    }
+  };
+
+  const startNewOrder = (tableName: string) => {
+    const counters = context?.counters ?? [];
+    if (counters.length > 1) setPickingFor(tableName);
+    else openNewOrder(tableName, counters[0]);
+  };
+
   const handleTableTap = (table: Table, order: ActiveTableOrder | undefined) => {
     const ownership = resolveOwnership(table, order);
+
+    if (ownership === 'free' && !order) {
+      startNewOrder(table.name);
+      return;
+    }
 
     if (ownership === 'free' || ownership === 'mine') {
       navigate(`/pos/order/table/${table.name}`);
@@ -413,6 +442,14 @@ export default function CaptainTables() {
         sourceTable={unmergeSourceTable}
         groupMembers={unmergeGroupMembers}
         onConfirm={handleUnmergeConfirm}
+      />
+
+      <CounterDialog
+        open={pickingFor !== null}
+        counters={context?.counters ?? []}
+        lastCounter={lastCounter()}
+        onSelect={(counter) => pickingFor && openNewOrder(pickingFor, counter)}
+        onClose={() => setPickingFor(null)}
       />
     </div>
   );

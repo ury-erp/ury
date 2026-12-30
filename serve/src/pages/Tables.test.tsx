@@ -21,6 +21,7 @@ const {
   showToastSuccess,
   getServerTime,
   subscribeTableOccupancy,
+  getTableOrderContext,
 } = vi.hoisted(() => ({
   getRooms: vi.fn(),
   getTables: vi.fn(),
@@ -36,6 +37,7 @@ const {
   showToastSuccess: vi.fn(),
   getServerTime: vi.fn(),
   subscribeTableOccupancy: vi.fn(),
+  getTableOrderContext: vi.fn(),
 }))
 
 vi.mock('react-router-dom', () => ({
@@ -98,6 +100,10 @@ vi.mock('../lib/table-api', async () => {
   }
 })
 
+vi.mock('../lib/table-order-context-api', () => ({
+  getTableOrderContext: (...args: unknown[]) => getTableOrderContext(...args),
+}))
+
 vi.mock('../lib/order-api', () => ({
   tableTransfer: (...args: unknown[]) => tableTransfer(...args),
   captainTransfer: (...args: unknown[]) => captainTransfer(...args),
@@ -120,6 +126,7 @@ const mockedUseCaptainContext = vi.mocked(useCaptainContext)
 
 beforeEach(() => {
   subscribeTableOccupancy.mockReturnValue(vi.fn())
+  getTableOrderContext.mockResolvedValue({ permissions: {} })
 })
 
 type StubOpts = {
@@ -127,8 +134,7 @@ type StubOpts = {
   canAccessOther?: boolean
   canSettlePayment?: boolean
   canTakeawayOrder?: boolean
-  canTransferCaptain?: boolean
-  canTransferTable?: boolean
+  counters?: string[]
   contextError?: string | null
 }
 
@@ -153,6 +159,7 @@ function stubContext(opts: StubOpts = {}) {
       },
       role_restricted_for_table_order: false,
       opening_state: { pos_open: true },
+      counters: opts.counters,
     },
     user: { name: 'captain1', roles: ['URY Captain'] },
     roles: ['URY Captain'],
@@ -166,8 +173,8 @@ function stubContext(opts: StubOpts = {}) {
       canTakeawayOrder: opts.canTakeawayOrder ?? false,
       canApplyDiscount: false,
       canCancelOrder: false,
-      canTransferCaptain: opts.canTransferCaptain ?? false,
-      canTransferTable: opts.canTransferTable ?? false,
+      canTransferCaptain: false,
+      canTransferTable: false,
       canPrintBill: true,
       canReprintKot: false,
     },
@@ -653,7 +660,8 @@ describe('TablesPage actions menu', () => {
 
   it('exposes transfer table and transfer captain for an occupied table', async () => {
     const user = userEvent.setup()
-    stubContext({ canTransferCaptain: true, canTransferTable: true, canAccessOther: true })
+    stubContext({ canAccessOther: true })
+    getTableOrderContext.mockResolvedValue({ permissions: { transfer_captain: true, transfer_table: true } })
     getTables.mockResolvedValue([
       {
         name: 'T9',
@@ -688,13 +696,14 @@ describe('TablesPage actions menu', () => {
     const actions = screen.getAllByRole('button', { name: 'Table actions' })
     await user.click(actions[0])
 
-    expect(screen.getByRole('button', { name: 'Transfer table' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Transfer captain' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Transfer table' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Transfer captain' })).toBeInTheDocument()
   })
 
   it('hides captain transfer without the capability', async () => {
     const user = userEvent.setup()
-    stubContext({ canTransferCaptain: false, canTransferTable: true, canAccessOther: true })
+    stubContext({ canAccessOther: true })
+    getTableOrderContext.mockResolvedValue({ permissions: { transfer_captain: false, transfer_table: true } })
     getTables.mockResolvedValue([
       {
         name: 'T9',
@@ -728,13 +737,14 @@ describe('TablesPage actions menu', () => {
 
     await user.click(screen.getAllByRole('button', { name: 'Table actions' })[0])
 
-    expect(screen.getByRole('button', { name: 'Transfer table' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Transfer table' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Transfer captain' })).not.toBeInTheDocument()
   })
 
   it('hides transfer table without the table-transfer capability', async () => {
     const user = userEvent.setup()
-    stubContext({ canTransferCaptain: true, canTransferTable: false, canAccessOther: true })
+    stubContext({ canAccessOther: true })
+    getTableOrderContext.mockResolvedValue({ permissions: { transfer_captain: true, transfer_table: false } })
     getTables.mockResolvedValue([
       {
         name: 'T9',
@@ -768,8 +778,8 @@ describe('TablesPage actions menu', () => {
 
     await user.click(screen.getAllByRole('button', { name: 'Table actions' })[0])
 
+    expect(await screen.findByRole('button', { name: 'Transfer captain' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Transfer table' })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Transfer captain' })).toBeInTheDocument()
   })
 
   it('runs merge from the table actions menu', async () => {
@@ -1221,5 +1231,102 @@ describe('TablesPage disabled tables', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: /T7/i })).toBeInTheDocument()
     })
+  })
+})
+
+describe('TablesPage counter question', () => {
+  const fetchPosProfile = vi.fn(async (name?: string) => {
+    useServeStore.setState({ posProfile: { name } as never })
+  })
+  const freeTable = (name: string, occupied = 0) => ({
+    name,
+    occupied,
+    latest_invoice_time: null,
+    is_take_away: 0,
+    restaurant_room: 'Hall A',
+    table_shape: 'Square',
+  })
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    sessionStorage.clear()
+    useServeStore.getState().discardDraft()
+    useServeStore.setState({ posProfile: { name: 'C1' } as never, fetchPosProfile })
+    getRooms.mockResolvedValue([{ name: 'Hall A', branch: 'Main' }])
+    getTables.mockResolvedValue([freeTable('T1'), freeTable('T2', 1)])
+    getActiveTableOrders.mockResolvedValue(new Map())
+    getUserFullNames.mockResolvedValue(new Map())
+  })
+
+  async function tap(name: RegExp) {
+    const user = userEvent.setup()
+    await user.click(await screen.findByRole('button', { name }))
+    return user
+  }
+
+  it('does not ask with one counter', async () => {
+    stubContext({ counters: ['C1'] })
+    render(<TablesPage />)
+    await tap(/T1/)
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/table/T1'))
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(fetchPosProfile).not.toHaveBeenCalled()
+  })
+
+  it('silently uses the single counter over a stale choice', async () => {
+    sessionStorage.setItem('ury_serve_counter', 'C1')
+    stubContext({ counters: ['C2'] })
+    render(<TablesPage />)
+    await tap(/T1/)
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/table/T1'))
+    expect(fetchPosProfile).toHaveBeenCalledWith('C2')
+  })
+
+  it('asks with two counters, marks the last choice and loads the picked one', async () => {
+    sessionStorage.setItem('ury_serve_counter', 'C2')
+    stubContext({ counters: ['C1', 'C2'] })
+    render(<TablesPage />)
+    const user = await tap(/T1/)
+
+    expect(screen.getByText('tables.which_counter')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'C2' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'C1' })).toHaveAttribute('aria-pressed', 'false')
+    expect(navigate).not.toHaveBeenCalled()
+
+    await user.click(screen.getByRole('button', { name: 'C2' }))
+
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/table/T1'))
+    expect(fetchPosProfile).toHaveBeenCalledWith('C2')
+  })
+
+  it('starts nothing when the question is closed', async () => {
+    stubContext({ counters: ['C1', 'C2'] })
+    render(<TablesPage />)
+    const user = await tap(/T1/)
+
+    await user.keyboard('{Escape}')
+
+    expect(screen.queryByText('tables.which_counter')).not.toBeInTheDocument()
+    expect(navigate).not.toHaveBeenCalled()
+    expect(fetchPosProfile).not.toHaveBeenCalled()
+  })
+
+  it('does not ask for a table that has an order', async () => {
+    stubContext({ counters: ['C1', 'C2'], canAccessOther: true })
+    render(<TablesPage />)
+    await tap(/T2/)
+
+    expect(navigate).toHaveBeenCalledWith('/table/T2')
+    expect(screen.queryByText('tables.which_counter')).not.toBeInTheDocument()
+  })
+
+  it('asks for takeaway even when only another counter may allow it', async () => {
+    stubContext({ counters: ['C1', 'C2'], canTakeawayOrder: false })
+    render(<TablesPage />)
+    await tap(/Takeaway order/)
+
+    expect(screen.getByText('tables.which_counter')).toBeInTheDocument()
   })
 })

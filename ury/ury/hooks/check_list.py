@@ -1,6 +1,6 @@
 import frappe
 from frappe.utils import today
-from ury.ury_pos.api import getBranch
+from ury.ury_pos.api import getBranch, get_user_pos_profile
 
 
 @frappe.whitelist()
@@ -26,7 +26,7 @@ def checklist():
     user = frappe.get_doc("User", employee)
     user_roles = user.roles
 
-    pos_profile_name = frappe.get_value("POS Profile", {"branch": branchName}, "name")
+    pos_profile_name = get_user_pos_profile(branchName)
     pos_profile = frappe.get_doc("POS Profile", pos_profile_name)
     dependent_checklist = pos_profile.dependent_checklist
 
