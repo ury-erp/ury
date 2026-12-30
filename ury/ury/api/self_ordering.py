@@ -589,6 +589,22 @@ def get_customer_order(session):
     return _sanitize_invoice_for_customer(invoice)
 
 
+def _guest_quantity(value, item_code):
+    """Guests order whole plates. A smaller value is stored as 0 on the bill,
+    which then can be neither paid nor cancelled."""
+    try:
+        qty = float(value)
+    except (TypeError, ValueError):
+        qty = 0
+    # `is_integer` is also False for "nan" and "inf".
+    if not qty.is_integer() or qty < 1:
+        frappe.throw(
+            _("Quantity for item {0} must be a whole number of 1 or more").format(item_code),
+            frappe.ValidationError,
+        )
+    return qty
+
+
 def _self_order_replay_key(session_name, request_id):
     return f"ury_self_order_request:{frappe.local.site}:{session_name}:{request_id}"
 
@@ -686,18 +702,11 @@ def _add_customer_items(session, items):
     clean_items = []
     for raw in items:
         item_code = raw.get("item")
-        qty = raw.get("qty")
         comment = (raw.get("comment") or "")[:MAX_COMMENT_LEN]
 
         if not item_code or item_code not in menu_names:
             frappe.throw(_("Item {0} is not available on this menu").format(item_code), frappe.ValidationError)
-        try:
-            qty = float(qty)
-        except (TypeError, ValueError):
-            qty = 0
-        if qty <= 0:
-            frappe.throw(_("Invalid quantity for item {0}").format(item_code), frappe.ValidationError)
-
+        qty = _guest_quantity(raw.get("qty"), item_code)
         clean_items.append({"item": item_code, "item_name": item_code, "qty": qty, "comment": comment})
 
     order_type = "Dine In" if session.table else "Take Away"
