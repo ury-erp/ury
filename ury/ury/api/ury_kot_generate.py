@@ -16,6 +16,7 @@ from ury.ury.api.ury_production_context import request_doc
 # bare item_code, so the same item on two lines (different comments,
 # courses, or a plain duplicate) could have the wrong line cancelled.
 from ury.ury.api.ury_order_reservation_service import _line_context, _line_key, _line_ref
+from ury.ury.api.ury_kot_note_change import apply_note_changes
 
 # KOTs that ask the kitchen to cook. "Duplicate" is the scheduler's fallback
 # KOT (ury_kot_validation.py) for a bill that never reached the kitchen.
@@ -581,6 +582,7 @@ def kot_execute(
     current_items=[],
     previous_items=[],
     comments=None,
+    previous_comments=None,
 ):
     from frappe import _
 
@@ -644,6 +646,9 @@ def kot_execute(
 
     total_cancel_items = negative_qty_items + removed_item
     created_kot_names = []
+
+    # Before new tickets exist, so only the ones already in the kitchen are marked.
+    apply_note_changes(invoice_id, previous_items, current_items, previous_comments, comments)
 
     if positive_qty_items:
         created_kot_names.extend(

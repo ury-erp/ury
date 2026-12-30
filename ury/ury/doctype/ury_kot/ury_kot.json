@@ -30,6 +30,7 @@
   "naming_series",
   "pos_profile",
   "comments",
+  "order_note_changed",
   "branch",
   "verified",
   "order_no",
@@ -178,6 +179,13 @@
    "read_only": 1
   },
   {
+   "default": "0",
+   "fieldname": "order_note_changed",
+   "fieldtype": "Check",
+   "label": "Order Note Changed",
+   "read_only": 1
+  },
+  {
    "fetch_from": "pos_profile.branch",
    "fieldname": "branch",
    "fieldtype": "Link",
@@ -269,7 +277,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-23 18:38:56.000000",
+ "modified": "2026-12-29 17:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY KOT",

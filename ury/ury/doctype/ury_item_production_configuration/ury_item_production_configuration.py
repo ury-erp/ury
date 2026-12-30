@@ -10,6 +10,9 @@ from ury.ury.api.ury_batch_calc import validate_batch_rules
 
 class URYItemProductionConfiguration(Document):
     def validate(self):
+        # These policies use no recipe, and the BOM field is hidden for them.
+        if self.production_policy in ("DIRECT_RETAIL", "BUNDLE"):
+            self.bom = None
         self.validate_link_ownership()
         self._validate_made_to_order_bom()
         self._validate_bundle_config()

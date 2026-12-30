@@ -301,7 +301,7 @@ const OrderPanel = () => {
                   <div className="flex-1">
                     <div className="flex items-baseline justify-between">
                       <h3 className="font-medium text-gray-900 text-sm">{item.name}</h3>
-                      {orderId && showKotStatus && kotState[item.item] && (
+                      {orderId && showKotStatus && !item.unsent && kotState[item.item] && (
                         <Badge
                           size="sm"
                           variant={KOT_BADGE[kotState[item.item]].variant}
@@ -319,6 +319,7 @@ const OrderPanel = () => {
                         {item.selectedAddons.map(addon => addon.name).join(', ')}
                       </p>
                     )}
+                    {item.comment && <p className="text-sm text-amber-700">{item.comment}</p>}
                     <p className="text-gray-600 text-sm">{formatCurrency(calculateItemTotal(item))}</p>
                   </div>
                   
