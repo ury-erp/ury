@@ -56,3 +56,22 @@ class TestCancelKotWithoutKot(FrappeTestCase):
 		self.assertIn("Duplicate", mock_exists.call_args.args[1]["type"][1])
 		self.assertIn("Duplicate", mock_get_list.call_args.kwargs["filters"]["type"][1])
 		self.assertEqual(doc.docstatus, 2)
+
+
+class TestCancelOrderKotPermissionGate(FrappeTestCase):
+	@patch(f"{ORDER}.cancel_kot")
+	@patch(f"{ORDER}.frappe.has_permission")
+	@patch(f"{ORDER}.frappe.get_doc")
+	def test_missing_kot_cancel_permission_stops_before_any_kot_is_created(
+		self, _get_doc, mock_has_permission, mock_cancel_kot
+	):
+		import frappe
+
+		from ury.ury.doctype.ury_order.ury_order import cancel_order
+
+		mock_has_permission.side_effect = lambda doctype, *a, **k: doctype != "URY KOT"
+
+		with self.assertRaises(frappe.PermissionError):
+			cancel_order("POS-INV-1", "reason")
+
+		mock_cancel_kot.assert_not_called()

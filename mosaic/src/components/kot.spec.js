@@ -174,3 +174,34 @@ describe("ticket age", () => {
     wrapper.unmount();
   });
 });
+
+describe("changed notes on the kitchen screen", () => {
+  beforeEach(() => {
+    global.fetch = vi.fn().mockResolvedValue({ json: async () => ({ message: { site_name: "test" } }) });
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    api.get.mockReset();
+  });
+
+  const order = (row, extra = {}) => ({
+    ...ticket("New Order", [item("R1", { cancelled_qty: 0, ...row })]),
+    ...extra,
+  });
+
+  it("marks the dish whose note changed, or was removed", async () => {
+    const changed = await mountKot([order({ comments: "NO NUTS", note_changed: 1 })]);
+    expect(changed.find('[data-testid="note-changed"]').text()).toBe("Note changed");
+    expect(changed.text()).toContain("NO NUTS");
+
+    const removed = await mountKot([order({ comments: "", note_changed: 1 })]);
+    expect(removed.find('[data-testid="note-changed"]').text()).toBe("Note removed");
+  });
+
+  it("marks a changed order note, and nothing on an untouched ticket", async () => {
+    const changed = await mountKot([order({}, { comments: "rush", order_note_changed: 1 })]);
+    expect(changed.find('[data-testid="order-note-changed"]').text()).toBe("Order note changed");
+
+    const untouched = await mountKot([order({ comments: "mild" })]);
+    expect(untouched.find('[data-testid="note-changed"]').exists()).toBe(false);
+    expect(untouched.find('[data-testid="order-note-changed"]').exists()).toBe(false);
+  });
+});
