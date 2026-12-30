@@ -195,6 +195,13 @@ describe("POSClosingDialog", () => {
     expect(await screen.findByText(/unpaid_bills|Unpaid bills: 3/)).toBeInTheDocument();
   });
 
+  it("says so when unpaid bills cannot be checked", async () => {
+    getUnpaidBillCountMock.mockRejectedValueOnce(new Error("offline"));
+    render(<POSClosingDialog open={true} onOpenChange={vi.fn()} />);
+    expect(await screen.findByText(/unpaid_unknown|could not be checked/)).toBeInTheDocument();
+    expect(screen.queryByText(/unpaid_bills|Unpaid bills: /)).not.toBeInTheDocument();
+  });
+
   it("displays payment totals", async () => {
     render(
       <POSClosingDialog

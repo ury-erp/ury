@@ -508,6 +508,7 @@
     "description": "Vérifiez les ventes de votre session et saisissez les montants réels de clôture.",
     "loading": "Chargement des détails de clôture...",
     "unpaid_bills": "Additions impayées : {{count}}",
+    "unpaid_unknown": "Impossible de vérifier les additions impayées. Vérifiez-les avant de clôturer.",
     "no_open_entry": "Aucune session PDV ouverte trouvée.",
     "period_start": "Début de période",
     "period_end": "Fin de période",
