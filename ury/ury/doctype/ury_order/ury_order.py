@@ -3136,12 +3136,23 @@ def _paid_cancel_refusal(pos_invoice):
 
 
 def guard_paid_cancel(invoice):
-    """Hold the paid-bill rule on cancels that do not come through cancel_order()."""
-    if frappe.flags.ury_cancel_unpaid == invoice.name:
+    """Refuse a cancel that does not come through cancel_order().
+
+    Any other route skips the reason, branch and ticket checks and leaves the
+    kitchen tickets open.
+    """
+    # Set by cancel_order() on its own document; Frappe drops flags sent in a request.
+    if invoice.flags.get("ury_cancel_order"):
         return
-    refusal = _paid_cancel_refusal(invoice)
-    if refusal:
-        frappe.throw(refusal, frappe.PermissionError)
+    # A return has no tickets, and ERPNext cancels returns itself. Read the saved
+    # value: a request can send its own is_return.
+    if frappe.db.get_value("POS Invoice", invoice.name, "is_return"):
+        return
+    frappe.throw(
+        _("Open this bill and use its Cancel button, so the reason is recorded and its kitchen tickets are cancelled."),
+        frappe.PermissionError,
+        title=_("Bill not cancelled"),
+    )
 
 
 @frappe.whitelist()
@@ -3240,23 +3251,20 @@ def cancel_order(invoice_id, reason):
     # A merged pair link each other, which would block cancelling a paid one.
     _detach_merged_bill(pos_invoice)
 
+    # Lets validate_invoice_print() and guard_paid_cancel() through.
+    pos_invoice.flags.ury_cancel_order = True
+
     # Draft invoice: submit first so it can follow standard document lifecycle cancellation.
     # The submit is only a step towards docstatus=2, not a settlement, so the
     # print-before-submit rule (validate_invoice_print) must not apply: a table
     # order is normally cancelled before its bill is printed.
     if pos_invoice.docstatus == 0:
         pos_invoice.flags.ignore_mandatory = True
-        pos_invoice.flags.ury_cancel_order = True
         _fill_full_payment(pos_invoice)
         pos_invoice.submit()
-        # Submitted only to be cancelled, so guard_paid_cancel() must not see a paid bill.
-        frappe.flags.ury_cancel_unpaid = pos_invoice.name
 
     # Cancel through standard document workflow so on_cancel hooks run and docstatus=2 is set
-    try:
-        pos_invoice.cancel()
-    finally:
-        frappe.flags.ury_cancel_unpaid = None
+    pos_invoice.cancel()
     pos_invoice.db_set("cancel_reason", reason)
 
 def _detach_merged_bill(invoice):

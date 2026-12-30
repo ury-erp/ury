@@ -1,7 +1,8 @@
 """make_invoice() takes only a POS Profile of the bill's branch, and a paid bill
 is cancelled only by a manager, with a reason, before its shift closes.
 
-Mock-based, matching the other cancel_order tests in test_ury_order.py.
+Mock-based, matching the other cancel_order tests in test_ury_order.py. The
+standard Frappe cancel routes are covered in test_standard_cancel.py.
 """
 
 from unittest.mock import MagicMock, patch
@@ -14,7 +15,6 @@ from ury.ury.doctype.ury_order.ury_order import (
 	can_cancel_order,
 	cancel_kot,
 	cancel_order,
-	guard_paid_cancel,
 )
 
 ORDER = "ury.ury.doctype.ury_order.ury_order"
@@ -109,34 +109,6 @@ class TestCancelPaidBill(FrappeTestCase):
 
 	def test_cancel_is_not_offered_to_a_user_without_a_branch(self, *_):
 		self.assertIs(self.offered(_bill(), "System Manager", has_branch=False), False)
-
-
-class TestCancelOutsideCancelOrder(FrappeTestCase):
-	"""frappe.client.cancel and the Desk cancel call skip cancel_order()."""
-
-	def guard(self, roles, bill):
-		with patch(f"{ORDER}.frappe.get_roles", return_value=roles), patch(
-			f"{ORDER}.frappe.db.exists", return_value=None
-		):
-			guard_paid_cancel(bill)
-
-	def test_cashier_is_refused(self):
-		with self.assertRaises(frappe.PermissionError):
-			self.guard(["URY Cashier"], _bill())
-
-	def test_manager_is_allowed(self):
-		self.guard(["URY Manager"], _bill())
-
-	def test_closed_shift_is_refused_for_a_manager(self):
-		with self.assertRaises(frappe.PermissionError):
-			self.guard(["URY Manager"], _bill(consolidated_invoice="SINV-1"))
-
-	def test_unpaid_order_cancelled_by_cancel_order_passes(self):
-		frappe.flags.ury_cancel_unpaid = "POS-INV-001"
-		try:
-			self.guard(["URY Cashier"], _bill())
-		finally:
-			frappe.flags.ury_cancel_unpaid = None
 
 
 class TestCancelTickets(FrappeTestCase):
