@@ -29,7 +29,6 @@ def _send(open_items, items, billing=True, printed=0, remove_items=1, **kwargs):
     profile = MagicMock(
         role_allowed_for_billing=[frappe._dict(role="URY Cashier")],
         transfer_role_permissions=[],
-        custom_enable_multiple_cashier=0,
         remove_items=remove_items,
     )
     roles = ["URY Cashier"] if billing else ["URY Captain"]

@@ -23,7 +23,6 @@ export interface CaptainContextPosProfile {
   remove_items: boolean;
   show_image: boolean;
   custom_enable_kot_reprint: boolean;
-  custom_enable_multiple_cashier: boolean;
 }
 
 export interface CaptainContextRoom {
@@ -32,10 +31,9 @@ export interface CaptainContextRoom {
 }
 
 /**
- * POS open flag from `get_captain_context()`.
- * Multi-cashier profiles use room-scoped `pos_opening_check`; single-cashier
- * uses branch-wide `posOpening`. `null` opening_state on the parent context
- * means the server could not resolve open status (fail closed).
+ * POS open flag from `get_captain_context()`, branch-wide (`posOpening`).
+ * `null` opening_state on the parent context means the server could not
+ * resolve open status (fail closed).
  */
 export interface CaptainContextOpeningState {
   pos_open: boolean;

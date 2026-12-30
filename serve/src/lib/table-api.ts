@@ -9,13 +9,6 @@ export interface Room {
   disabled?: number | null;
 }
 
-/** Assignment row from `getRoom()` / `get_captain_context().rooms` (room may be null). */
-export interface AssignedRoom {
-  name: string | null;
-  branch?: string | null;
-  disabled?: number | null;
-}
-
 export interface Table {
   name: string;
   occupied: number;
@@ -30,53 +23,6 @@ export interface Table {
   minimum_seating?: number;
   /** URY Table `disabled` (Check, 0/1). Optional: older backends may not return it. */
   disabled?: number;
-}
-
-/**
- * RN `MenuContext.getRooms` parity for the Serve room tabs.
- *
- * - Single-cashier: all branch rooms.
- * - Multi-cashier: only `getRoom()` assignments.
- * - Multi-cashier + null/empty assignment name: branch-wide → all rooms
- *   (same meaning as backend `_enforce_order_access` / `get_table_order_context`).
- */
-export function resolveAllowedRooms(params: {
-  multipleCashier: boolean;
-  assignedRooms: AssignedRoom[];
-  branchRooms: Room[];
-}): Room[] {
-  const { multipleCashier, assignedRooms, branchRooms } = params;
-  const enabledAssignments = assignedRooms.filter((room) => Number(room.disabled) !== 1)
-
-  if (!multipleCashier) {
-    return branchRooms;
-  }
-
-  const hasBranchWideAccess = enabledAssignments.some(
-    (room) => room.name == null || room.name === ''
-  );
-  if (hasBranchWideAccess) {
-    return branchRooms;
-  }
-
-  const allowedNames = new Set(
-    enabledAssignments
-      .map((room) => room.name)
-      .filter((name): name is string => Boolean(name))
-  );
-  if (allowedNames.size === 0) {
-    return [];
-  }
-
-  const fromBranch = branchRooms.filter((room) => allowedNames.has(room.name));
-  if (fromBranch.length > 0) {
-    return fromBranch;
-  }
-
-  return [...allowedNames].map((name) => ({
-    name,
-    branch: enabledAssignments.find((room) => room.name === name)?.branch ?? '',
-  }));
 }
 
 export async function getRestaurantMenu(posProfile: string, room?: string | null) {

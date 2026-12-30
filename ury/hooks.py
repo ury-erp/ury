@@ -307,10 +307,7 @@ doc_events = {
             "ury.ury.hooks.ury_pos_opening_entry.set_cashier_room",
             "ury.ury.utils.stock_count_gate.validate_pos_opening_entry",
         ],
-        "before_save": [
-            "ury.ury.hooks.ury_pos_opening_entry.before_save",
-            "ury.ury.hooks.pos_opening.update_daily_checklists",
-        ],
+        "before_save": "ury.ury.hooks.pos_opening.update_daily_checklists",
         # v16 runs `before_save` hooks ONLY for the save action: the POS
         # opening screen creates the entry with .submit() (action "submit"
         # runs validate + before_submit, skipping before_save), so the
@@ -320,7 +317,6 @@ doc_events = {
         "on_submit": "ury.ury.api.ury_kot_order_number.create_order_series",
         },
     "POS Closing Entry": {
-        "before_save": "ury.ury.hooks.ury_pos_closing_entry.before_save",
         "validate":[
             "ury.ury.hooks.ury_pos_closing_entry.validate",
             "ury.ury.utils.stock_count_gate.validate_pos_closing_entry",

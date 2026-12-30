@@ -71,7 +71,6 @@ describe("POSOpeningScreen", () => {
       user: "test@example.com",
       branch: "Main",
       daily_close_pending: false,
-      multi_cashier: { enabled: false, main_cashier_open: false, main_cashier_configured: false },
       permissions: { create: true, submit: true },
     });
 
@@ -103,7 +102,6 @@ describe("POSOpeningScreen", () => {
       user: "test@example.com",
       branch: "Main",
       daily_close_pending: false,
-      multi_cashier: { enabled: false, main_cashier_open: false, main_cashier_configured: false },
       permissions: { create: true, submit: true },
     });
 

@@ -102,7 +102,6 @@ class TestURYOrder(FrappeTestCase):
         # Phase 3 ownership check would otherwise deny a plain role-mismatch
         # between session user and invoice.waiter).
         mock_pos_profile = MagicMock()
-        mock_pos_profile.custom_enable_multiple_cashier = 0
         mock_pos_profile.applicable_for_users = []
         mock_pos_profile.transfer_role_permissions = _role_rows("URY Manager")
         mock_pos_profile.role_allowed_for_billing = _role_rows("URY Manager")
@@ -284,7 +283,6 @@ class TestURYOrder(FrappeTestCase):
         mock_get_order_invoice.return_value = mock_invoice
         
         mock_pos_profile = MagicMock()
-        mock_pos_profile.custom_enable_multiple_cashier = 0
         mock_pos_profile.applicable_for_users = []
         mock_get_doc.return_value = mock_pos_profile
         
@@ -940,7 +938,6 @@ def _make_pos_profile(
     remove_items=0,
     show_image=0,
     custom_enable_kot_reprint=0,
-    custom_enable_multiple_cashier=0,
     name="Test POS Profile",
 ):
     profile = MagicMock()
@@ -962,7 +959,6 @@ def _make_pos_profile(
     profile.remove_items = remove_items
     profile.show_image = show_image
     profile.custom_enable_kot_reprint = custom_enable_kot_reprint
-    profile.custom_enable_multiple_cashier = custom_enable_multiple_cashier
     return profile
 
 
@@ -1071,7 +1067,6 @@ class TestPriceItemsForInvoicePhase1(unittest.TestCase):
         billing_role = MagicMock()
         billing_role.role = "URY Cashier"
         mock_pos_profile = MagicMock()
-        mock_pos_profile.custom_enable_multiple_cashier = 0
         mock_pos_profile.applicable_for_users = []
         mock_pos_profile.role_allowed_for_billing = [billing_role]
         mock_get_doc.return_value = mock_pos_profile
@@ -2048,10 +2043,8 @@ class TestTableTransfer(FrappeTestCase):
 
 
 class TestCaptainTransfer(FrappeTestCase):
-    """Phase 3: captain_transfer() previously only enforced same-room
-    assignment under multiple_cashier mode. These cover the added
-    transfer-role authorization, invoice-write authorization, branch
-    validation, and target-user eligibility."""
+    """captain_transfer(): transfer-role authorization, invoice-write
+    authorization, branch validation, and target-user eligibility."""
 
     def _pos_invoice(self, pos_profile="Test POS Profile", branch="Test Branch", restaurant_table="T1"):
         inv = MagicMock()

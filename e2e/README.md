@@ -94,7 +94,7 @@ Closing Entry form), not a data gap, and is left as an explicit TODO in
 Per this track's own instruction ("drop QUnit entirely"), no QUnit harness
 was added. `grep -rn "frappe.ui.form.on" ury/` does find genuine Desk
 client-script logic on ~15 `ury` doctypes (`URY Table`, `URY Room`, `URY
-Order`, `URY KOT`, `URY Menu`, `Sub POS Closing`, etc.) plus several
+Order`, `URY KOT`, `URY Menu`, etc.) plus several
 `POS Invoice`/`Journal Entry` client scripts under `ury/public/js/` and
 `ury/fixtures/client_script.json` -- this is **not** the "no genuine
 client-script logic" case the track description hoped for. None of it is

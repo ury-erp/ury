@@ -21,8 +21,7 @@ export async function printOrder({
   posProfile,
   printFormat,
 }: PrintOrderParams): Promise<'qz' | 'network' | 'socket'> {
-  const { print_type, qz_host, print_format, printer, name, cashier, multiple_cashier } =
-    posProfile
+  const { print_type, qz_host, print_format, printer, name, cashier } = posProfile
   const format = printFormat || print_format
 
   if (print_type === 'qz') {
@@ -56,7 +55,7 @@ export async function printOrder({
       throw new Error('Print format is not set')
     }
     const result =
-      cashier && !multiple_cashier
+      cashier
         ? await networkPrint(orderId, printer as string, format as string)
         : await selectNetworkPrinter(orderId, name, format)
     assertNetworkPrintSuccess(result)

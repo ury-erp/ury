@@ -514,54 +514,56 @@ class TestReleaseTablesAfterPrint(FrappeTestCase):
 
 
 class TestPosOpeningCheck(FrappeTestCase):
-    """`pos_opening_check`: the three shapes the POS shell branches on."""
+    """`pos_opening_check`: the shapes the POS shell branches on."""
 
     def test_administrator_short_circuits_without_touching_the_branch_lookup(self):
         with ExitStack() as stack:
             stack.enter_context(
                 patch(f"{MODULE}.frappe.session", MagicMock(user="Administrator"))
             )
-            mock_branch_room = stack.enter_context(patch(f"{MODULE}.getBranchRoom"))
+            mock_branch = stack.enter_context(patch(f"{MODULE}.getBranch"))
             result = pos_opening_check()
         self.assertEqual(
             result, {"opening_exists": False, "cashier": None, "pos_profile": None}
         )
-        mock_branch_room.assert_not_called()
+        mock_branch.assert_not_called()
 
-    def _run_for_cashier(self, rows, opening_doc=None):
+    def test_reports_no_opening_entry_when_the_branch_has_no_open_shift(self):
         with ExitStack() as stack:
             stack.enter_context(
                 patch(f"{MODULE}.frappe.session", MagicMock(user="cashier@example.com"))
             )
-            stack.enter_context(
-                patch(
-                    f"{MODULE}.getBranchRoom",
-                    return_value=[{"name": "Hall", "branch": "Test Branch"}],
-                )
+            stack.enter_context(patch(f"{MODULE}.getBranch", return_value="Test Branch"))
+            mock_get_value = stack.enter_context(
+                patch(f"{MODULE}.frappe.db.get_value", return_value=None)
             )
-            mock_sql = stack.enter_context(
-                patch(f"{MODULE}.frappe.db.sql", return_value=rows)
-            )
-            stack.enter_context(
-                patch(f"{MODULE}.frappe.get_doc", return_value=opening_doc or MagicMock())
-            )
-            return pos_opening_check(), mock_sql
-
-    def test_reports_no_opening_entry_when_the_lookup_is_empty(self):
-        result, mock_sql = self._run_for_cashier([])
+            result = pos_opening_check()
         self.assertEqual(
             result, {"opening_exists": False, "cashier": None, "pos_profile": None}
         )
-        # The room/branch pair from getBranchRoom must be what is queried.
-        self.assertEqual(mock_sql.call_args[0][1], ("Test Branch", "Hall"))
-
-    def test_reports_the_cashier_and_profile_of_an_open_entry(self):
-        opening = MagicMock()
-        opening.user = "cashier@example.com"
-        opening.pos_profile = "Test Profile"
-        result, _mock_sql = self._run_for_cashier(
-            [frappe._dict({"name": "POS-OPE-0001"})], opening_doc=opening
+        mock_get_value.assert_called_once_with(
+            "POS Opening Entry",
+            {"branch": "Test Branch", "status": "Open", "docstatus": 1},
+            ["user", "pos_profile"],
+            as_dict=True,
+            order_by="period_start_date asc",
         )
+
+    def test_reports_the_cashier_and_profile_of_the_open_shift(self):
+        with ExitStack() as stack:
+            stack.enter_context(
+                patch(f"{MODULE}.frappe.session", MagicMock(user="cashier@example.com"))
+            )
+            stack.enter_context(patch(f"{MODULE}.getBranch", return_value="Test Branch"))
+            stack.enter_context(
+                patch(
+                    f"{MODULE}.frappe.db.get_value",
+                    return_value=frappe._dict(
+                        user="cashier@example.com", pos_profile="Test Profile"
+                    ),
+                )
+            )
+            result = pos_opening_check()
         self.assertEqual(
             result,
             {
@@ -570,54 +572,6 @@ class TestPosOpeningCheck(FrappeTestCase):
                 "pos_profile": "Test Profile",
             },
         )
-
-    def test_an_entry_opened_by_another_cashier_is_still_reported_as_open(self):
-        """The check is branch+room scoped, not user scoped: a second cashier
-        arriving at the same room must see the existing session (and whose it
-        is) rather than being offered a conflicting new opening entry."""
-        opening = MagicMock()
-        opening.user = "someone.else@example.com"
-        opening.pos_profile = "Test Profile"
-        result, _mock_sql = self._run_for_cashier(
-            [frappe._dict({"name": "POS-OPE-0001"})], opening_doc=opening
-        )
-        self.assertTrue(result["opening_exists"])
-        self.assertEqual(result["cashier"], "someone.else@example.com")
-
-    def test_only_the_first_of_several_open_entries_is_reported(self):
-        """Documents the current resolution of a conflicting-state DB: the
-        query can return more than one open entry for the same branch+room
-        (nothing enforces uniqueness), and the endpoint silently takes the
-        first rather than throwing."""
-        opening = MagicMock()
-        opening.user = "first@example.com"
-        opening.pos_profile = "Profile A"
-        with ExitStack() as stack:
-            stack.enter_context(
-                patch(f"{MODULE}.frappe.session", MagicMock(user="cashier@example.com"))
-            )
-            stack.enter_context(
-                patch(
-                    f"{MODULE}.getBranchRoom",
-                    return_value=[{"name": "Hall", "branch": "Test Branch"}],
-                )
-            )
-            stack.enter_context(
-                patch(
-                    f"{MODULE}.frappe.db.sql",
-                    return_value=[
-                        frappe._dict({"name": "POS-OPE-0001"}),
-                        frappe._dict({"name": "POS-OPE-0002"}),
-                    ],
-                )
-            )
-            mock_get_doc = stack.enter_context(
-                patch(f"{MODULE}.frappe.get_doc", return_value=opening)
-            )
-            result = pos_opening_check()
-        self.assertTrue(result["opening_exists"])
-        self.assertEqual(result["cashier"], "first@example.com")
-        mock_get_doc.assert_called_once_with("POS Opening Entry", "POS-OPE-0001")
 
 
 class TestValidateAdditionalDiscount(unittest.TestCase):
@@ -1348,7 +1302,7 @@ class TestGetClosingUser(unittest.TestCase):
     """`_get_closing_user`: who must own a settled invoice for POS closing."""
 
     def _single(self, open_users, session_user="captain@example.com"):
-        profile = frappe._dict(name="Test Profile", custom_enable_multiple_cashier=0)
+        profile = frappe._dict(name="Test Profile")
         with ExitStack() as stack:
             get_all = stack.enter_context(
                 patch(f"{MODULE}.frappe.get_all", return_value=open_users)
@@ -1374,17 +1328,6 @@ class TestGetClosingUser(unittest.TestCase):
 
     def test_single_cashier_without_an_open_session_returns_none(self):
         self.assertIsNone(self._single([]))
-
-    def test_multi_cashier_uses_the_main_cashier(self):
-        profile = frappe._dict(
-            name="Test Profile",
-            custom_enable_multiple_cashier=1,
-            applicable_for_users=[
-                frappe._dict(user="sub@example.com", custom_main_cashier=0),
-                frappe._dict(user="main@example.com", custom_main_cashier=1),
-            ],
-        )
-        self.assertEqual(_get_closing_user(profile), "main@example.com")
 
 
 class TestSplitBillGuards(FrappeTestCase):

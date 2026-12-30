@@ -53,7 +53,7 @@ ury/
 │   └── api.py            ← Primary REST API for POS frontend (722 lines)
 │                           Whitelisted methods: getRestaurantMenu, getBranch,
 │                           getModeOfPayment, getPosProfile, getAggregatorItem,
-│                           createPaymentEntry, getInvoiceForCashier, etc.
+│                           createPaymentEntry, getPosInvoice, etc.
 │
 ├── ury/
 │   ├── doctype/          ← 35 custom Frappe doctypes (see §4)
@@ -62,8 +62,8 @@ ury/
 │   │   ├── ury_pos_profile.py        ← validate
 │   │   ├── ury_sales_invoice.py      ← before_insert, on_update
 │   │   ├── ury_item.py               ← validate
-│   │   ├── ury_pos_opening_entry.py  ← set_cashier_room, before_save
-│   │   └── ury_pos_closing_entry.py  ← before_save, validate
+│   │   ├── ury_pos_opening_entry.py  ← set_cashier_room
+│   │   └── ury_pos_closing_entry.py  ← validate
 │   ├── api/              ← Modular API handlers
 │   │   ├── ury_kot_display.py        ← KOT list, serve/confirm KOT
 │   │   ├── ury_kot_order_number.py   ← Daily order number logic
@@ -125,11 +125,10 @@ ury/
 | `POS Item Variants` | Size/variant options for a menu item. |
 | `URY Daily P and L` | Daily P&L report. |
 | `URY Cost of Goods` | COGS tracking doctype. |
-| `Sub POS Closing` | POS closing record per cashier. |
 
 **Custom fields added to standard ERPNext doctypes** (via `setup.py` + `fixtures/custom_field.json`):
 - `POS Invoice` / `Sales Invoice`: `order_type`, `waiter`, `no_of_pax`, `cashier`, `restaurant`, `branch`, `restaurant_table`, `invoice_printed`, `cancel_reason`, `custom_comments`, `custom_ury_order_number`
-- `POS Profile`: `restaurant`, `branch`, `printer_settings`, `qz_print`, `qz_host`, `enable_discount`, `enable_multiple_cashier`, `reset_order_number_daily`
+- `POS Profile`: `restaurant`, `branch`, `printer_settings`, `qz_print`, `qz_host`, `enable_discount`, `reset_order_number_daily`
 - `POS Opening Entry`: `restaurant`, `branch`, `custom_room`, `custom_rooms`
 - `Branch`: `user` (URY User table), `custom_aggregators`
 - `Customer`: `mobile_number`

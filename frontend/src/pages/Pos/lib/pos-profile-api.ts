@@ -20,7 +20,6 @@ export interface PosProfileLimited {
   paid_limit: number;
   disable_rounded_total: number;
   enable_discount: number;
-  multiple_cashier: number;
   owner: string;
   edit_order_type?: number;
   /** Computed server-side from printer rows opted in to KOT reprint. */
@@ -98,7 +97,6 @@ export interface PosProfileCombined extends PosProfileFull {
   paid_limit: number;
   disable_rounded_total: number;
   enable_discount: number;
-  multiple_cashier: number;
   edit_order_type?: number;
   /** Computed server-side from printer rows opted in to KOT reprint. */
   enable_kot_reprint?: number;
@@ -168,7 +166,6 @@ export async function getCombinedPosProfile(): Promise<PosProfileCombined> {
     paid_limit: limitedProfile.paid_limit,
     disable_rounded_total: limitedProfile.disable_rounded_total,
     enable_discount: limitedProfile.enable_discount,
-    multiple_cashier: limitedProfile.multiple_cashier,
     edit_order_type: limitedProfile.edit_order_type,
     enable_kot_reprint: limitedProfile.enable_kot_reprint,
     custom_invoice_warning_time: limitedProfile.custom_invoice_warning_time ?? 0,

@@ -41,7 +41,6 @@ export const useTableStore = defineStore("table", {
     tableName: "",
     showModalCaptainTransfer: false,
     showCaptain: false,
-    cashier: null,
     captain: [],
     previousWaiter: null,
     newCaptain: "",
@@ -104,9 +103,14 @@ export const useTableStore = defineStore("table", {
   actions: {
     fetchRoom() {
       this.selectedOption = "Table";
-      if (this.invoiceData.multipleCashier) {
-        this.call.get("ury.ury_pos.api.getRoom").then((result) => {
-          this.rooms = result.message.filter((room) => Number(room.disabled) !== 1);
+      this.db
+        .getDocList("URY Room", {
+          fields: ["name", "branch", "disabled"],
+          filters: [["branch", "like", this.invoiceData.branch], ["disabled", "=", 0]],
+          limit: 0,
+        })
+        .then((docs) => {
+          this.rooms = docs;
           const selectedRoom = localStorage.getItem("selectedRoom");
           if (
             selectedRoom !== null &&
@@ -117,67 +121,29 @@ export const useTableStore = defineStore("table", {
             this.selectedRoom = selectedRoom;
             this.handleRoomChange();
           } else {
-            this.selectedRoom = this.rooms.find((room) => room.name)?.name ?? null;
-            this.handleRoomChange();
+            this.db
+              .getDoc("Branch", this.invoiceData.branch)
+              .then((branchDoc) => {
+                const defaultRoom = branchDoc.custom_default_room;
+                this.selectedRoom =
+                  defaultRoom && this.rooms.some((enabled) => enabled.name === defaultRoom)
+                    ? defaultRoom
+                    : (this.rooms.find((enabled) => enabled.name)?.name ?? null);
+                this.handleRoomChange();
+              })
+              .catch(() => {
+                // Same outcome as the former empty URY Restaurant lookup: first enabled room.
+                this.selectedRoom = this.rooms.find((enabled) => enabled.name)?.name ?? null;
+                this.handleRoomChange();
+              });
           }
-
-        });
-      } else {
-        this.db
-          .getDocList("URY Room", {
-            fields: ["name", "branch", "disabled"],
-            filters: [["branch", "like", this.invoiceData.branch], ["disabled", "=", 0]],
-            limit: 0,
-          })
-          .then((docs) => {
-            this.rooms = docs;
-            const selectedRoom = localStorage.getItem("selectedRoom");
-            if (
-              selectedRoom !== null &&
-              selectedRoom !== "" &&
-              selectedRoom !== "null" &&
-              this.rooms.some((room) => room.name === selectedRoom)
-            ) {
-              this.selectedRoom = selectedRoom;
-              this.handleRoomChange();
-            } else {
-              this.db
-                .getDoc("Branch", this.invoiceData.branch)
-                .then((branchDoc) => {
-                  const defaultRoom = branchDoc.custom_default_room;
-                  this.selectedRoom =
-                    defaultRoom && this.rooms.some((enabled) => enabled.name === defaultRoom)
-                      ? defaultRoom
-                      : (this.rooms.find((enabled) => enabled.name)?.name ?? null);
-
-                  this.handleRoomChange();
-                })
-                .catch(() => {
-                  // Same outcome as the former empty URY Restaurant lookup: first enabled room.
-                  this.selectedRoom = this.rooms.find((enabled) => enabled.name)?.name ?? null;
-                  this.handleRoomChange();
-                });
-            }
-
-          })
-          .catch((error) => console.error(error));
-      }
+        })
+        .catch((error) => console.error(error));
     },
     async handleRoomChange() {
       localStorage.setItem("selectedRoom", this.selectedRoom);
       await this.fetchTable();
       await this.getMenu();
-      if (this.invoiceData.multipleCashier) {
-        this.getCashier()
-      }
-    },
-    getCashier() {
-      const getCashier = {
-        room: this.selectedRoom,
-      };
-      this.call.get("ury.ury_pos.api.getCashier", getCashier).then((result) => {
-        this.cashier = result.message
-      });
     },
     fetchTable() {
       this.db
