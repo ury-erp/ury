@@ -21,6 +21,7 @@ import {
   getOpenPosOpeningEntries,
   getSubCashierPosInvoices,
   getMainCashierPosInvoices,
+  getUnpaidBillCount,
   createSubPosClosing,
   submitSubPosClosing,
   createPosClosingEntry,
@@ -299,6 +300,8 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
   const [isSubCashier, setIsSubCashier] = useState(false);
   const [periodEndDate, setPeriodEndDate] = useState<Date>(new Date());
   const [invoiceCount, setInvoiceCount] = useState(0);
+  // null: the count could not be read, which is not the same as none.
+  const [unpaidCount, setUnpaidCount] = useState<number | null>(0);
   const [totals, setTotals] = useState<AggregatedTotals>({ grandTotal: 0, netTotal: 0, totalQty: 0 });
   const [rows, setRows] = useState<ClosingPaymentSummary[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -376,6 +379,12 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
         }
       }
       setIsSubCashier(subCashier);
+      // Only a warning, so closing goes on if it fails; the server does any blocking.
+      setUnpaidCount(
+        subCashier
+          ? 0
+          : await getUnpaidBillCount(posProfile.name, ownEntry.period_start_date).catch(() => null)
+      );
 
       const now = await getServerNow();
       setPeriodEndDate(now);
@@ -709,6 +718,18 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
               ) : (
                 <p className="py-8 text-center text-sm text-gray-500">
                   {t('pos_closing.no_invoices')}
+                </p>
+              )}
+
+              {unpaidCount === null && (
+                <p className="mt-3 text-sm font-medium text-amber-700">
+                  {t('pos_closing.unpaid_unknown')}
+                </p>
+              )}
+
+              {unpaidCount !== null && unpaidCount > 0 && (
+                <p className="mt-3 text-sm font-medium text-amber-700">
+                  {t('pos_closing.unpaid_bills', { count: unpaidCount })}
                 </p>
               )}
 

@@ -7,6 +7,7 @@ import { shouldMaskAmounts } from "@ury/core";
 const getOpenPosOpeningEntriesMock = vi.fn();
 const getSubCashierPosInvoicesMock = vi.fn();
 const getMainCashierPosInvoicesMock = vi.fn();
+const getUnpaidBillCountMock = vi.fn(async () => 0);
 const createSubPosClosingMock = vi.fn();
 const submitSubPosClosingMock = vi.fn();
 const createPosClosingEntryMock = vi.fn();
@@ -30,6 +31,7 @@ vi.mock("../lib/pos-closing-api", () => ({
   getOpenPosOpeningEntries: (...args: any[]) => getOpenPosOpeningEntriesMock(...args),
   getSubCashierPosInvoices: (...args: any[]) => getSubCashierPosInvoicesMock(...args),
   getMainCashierPosInvoices: (...args: any[]) => getMainCashierPosInvoicesMock(...args),
+  getUnpaidBillCount: () => getUnpaidBillCountMock(),
   createSubPosClosing: (...args: any[]) => createSubPosClosingMock(...args),
   submitSubPosClosing: (...args: any[]) => submitSubPosClosingMock(...args),
   createPosClosingEntry: (...args: any[]) => createPosClosingEntryMock(...args),
@@ -185,6 +187,19 @@ describe("POSClosingDialog", () => {
     await waitFor(() => {
       expect(screen.getByText("pos_closing.no_open_entry")).toBeInTheDocument();
     });
+  });
+
+  it("warns about unpaid bills", async () => {
+    getUnpaidBillCountMock.mockResolvedValueOnce(3);
+    render(<POSClosingDialog open={true} onOpenChange={vi.fn()} />);
+    expect(await screen.findByText(/unpaid_bills|Unpaid bills: 3/)).toBeInTheDocument();
+  });
+
+  it("says so when unpaid bills cannot be checked", async () => {
+    getUnpaidBillCountMock.mockRejectedValueOnce(new Error("offline"));
+    render(<POSClosingDialog open={true} onOpenChange={vi.fn()} />);
+    expect(await screen.findByText(/unpaid_unknown|could not be checked/)).toBeInTheDocument();
+    expect(screen.queryByText(/unpaid_bills|Unpaid bills: /)).not.toBeInTheDocument();
   });
 
   it("displays payment totals", async () => {
