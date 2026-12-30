@@ -39,6 +39,14 @@ class TestChairmanJobs(unittest.TestCase):
 		self.assertEqual(dd.call_args[0], ("File", "F1"))
 		self.assertEqual(ga.call_args[1]["filters"]["file_name"], ["like", AUDIO_PREFIX + "%"])
 
+	def test_a_file_that_cannot_be_deleted_does_not_stop_the_rest(self):
+		rows = [frappe._dict(name=n, file_name=f"ury-brief-voice-{n}.mp3") for n in ("a", "b")]
+		with patch("frappe.get_all", return_value=rows), patch(
+			"frappe.delete_doc", side_effect=[Exception("locked"), None]
+		), patch("frappe.log_error") as log_error:
+			self.assertEqual(purge_chairman_audio(retention_days=7), ["b"])
+		log_error.assert_called_once()
+
 
 class TestWhatsAppRetention(unittest.TestCase):
 	def test_card_predicate(self):

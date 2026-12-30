@@ -32,6 +32,23 @@ def get_retention_days():
 	return int(days)
 
 
+def _delete_files(rows, matches):
+	"""Delete the tagged Files. One that fails is logged and skipped. Returns the deleted names."""
+	deleted = []
+	for r in rows:
+		if not matches(r.file_name, r.attached_to_doctype, r.attached_to_name):
+			continue
+		frappe.db.savepoint("purge_file")
+		try:
+			frappe.delete_doc("File", r.name, ignore_permissions=True, force=True)
+		except Exception:
+			frappe.db.rollback(save_point="purge_file")
+			frappe.log_error(title=f"Chairman Brief: could not delete File {r.name}")
+		else:
+			deleted.append(r.name)
+	return deleted
+
+
 def purge_chairman_audio(retention_days=None):
 	"""Daily: delete chairman chat audio Files older than the retention window.
 
@@ -46,13 +63,7 @@ def purge_chairman_audio(retention_days=None):
 		fields=["name", "file_name", "attached_to_doctype", "attached_to_name"],
 		limit_page_length=0,
 	)
-	deleted = []
-	for r in rows:
-		if not is_chairman_audio(r.file_name, r.attached_to_doctype, r.attached_to_name):
-			continue
-		frappe.delete_doc("File", r.name, ignore_permissions=True, force=True)
-		deleted.append(r.name)
-	return deleted
+	return _delete_files(rows, is_chairman_audio)
 
 
 def is_chairman_card(file_name, attached_to_doctype=None, attached_to_name=None):
@@ -71,13 +82,7 @@ def purge_cards(retention_hours=CARD_RETENTION_HOURS):
 		fields=["name", "file_name", "attached_to_doctype", "attached_to_name"],
 		limit_page_length=0,
 	)
-	deleted = []
-	for r in rows:
-		if not is_chairman_card(r.file_name, r.attached_to_doctype, r.attached_to_name):
-			continue
-		frappe.delete_doc("File", r.name, ignore_permissions=True, force=True)
-		deleted.append(r.name)
-	return deleted
+	return _delete_files(rows, is_chairman_card)
 
 
 def purge_whatsapp_audit(retention_days=AUDIT_RETENTION_DAYS):
