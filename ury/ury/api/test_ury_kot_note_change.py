@@ -22,7 +22,16 @@ def row(comments="", key="ref:DISH:a", item="DISH"):
 
 class TestSentLines(FrappeTestCase):
 	def test_old_and_new_note_of_a_sent_line(self):
-		self.assertEqual(sent_lines([saved()], [sent("NO NUTS", qty=2)]), {("DISH", "a"): ("", "NO NUTS")})
+		self.assertEqual(sent_lines([saved()], [sent("NO NUTS")]), {("DISH", "a"): ("", "NO NUTS")})
+
+	def test_added_plates_leave_the_sent_note_alone(self):
+		lines = sent_lines([saved("no nuts")], [sent("extra spicy", qty=2)])
+		self.assertEqual(lines, {("DISH", "a"): ("no nuts", "no nuts")})
+		self.assertIsNone(note_for_ticket_row(row("no nuts"), lines))
+
+	def test_fewer_plates_still_take_the_new_note(self):
+		lines = sent_lines([saved("mild", qty=3)], [sent("NO NUTS", qty=2)])
+		self.assertEqual(lines, {("DISH", "a"): ("mild", "NO NUTS")})
 
 	def test_new_and_removed_lines_are_not_sent_lines(self):
 		self.assertEqual(sent_lines([saved()], [sent("x", key="b")]), {})

@@ -1,7 +1,8 @@
 """Put a changed note on the tickets the kitchen already has.
 
 Only the wording changes: quantities, item states and stock are left alone.
-Added plates still get their own ticket.
+Added plates still get their own ticket, and then the plates already sent keep
+their note.
 """
 
 import frappe
@@ -36,7 +37,7 @@ def sent_lines(previous_items, items):
     """Map (item code, line key) -> (old note, new note) for dishes already sent."""
     # Only lines whose saved note is known can be compared.
     saved = {
-        _line(row): str(row.get("saved_comment") or "").strip()
+        _line(row): (str(row.get("saved_comment") or "").strip(), flt(row.get("qty")))
         for row in previous_items or []
         if _line(row) and "saved_comment" in row
     }
@@ -44,7 +45,11 @@ def sent_lines(previous_items, items):
     for item in items or []:
         line = _line(item)
         if line in saved and flt(item.get("qty")) > 0:
-            lines[line] = (saved[line], str(item.get("comment") or item.get("comments") or "").strip())
+            old, saved_qty = saved[line]
+            new = str(item.get("comment") or item.get("comments") or "").strip()
+            # A new note that comes with more plates belongs to the new plates,
+            # which get their own ticket.
+            lines[line] = (old, old if flt(item.get("qty")) > saved_qty else new)
     return lines
 
 
