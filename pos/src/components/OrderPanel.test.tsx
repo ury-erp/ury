@@ -56,7 +56,8 @@ vi.mock("@ury/ui", () => ({
   showToast: { success: vi.fn(), error: vi.fn() },
 }));
 
-vi.mock("@ury/core", () => ({
+vi.mock("@ury/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@ury/core")>()),
   formatCurrency: () => "amount",
 }));
 
