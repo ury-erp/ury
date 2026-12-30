@@ -146,7 +146,7 @@ export default function Orders() {
     if (!selectedOrder?.name) return;
     // The server applies the same rule when cancelling: a paid bill needs a manager.
     call.get('ury.ury.doctype.ury_order.ury_order.can_cancel_order', { invoice_id: selectedOrder.name })
-      .then((res: any) => setCanCancelInvoice(res?.message === true))
+      .then((res: { message?: boolean }) => setCanCancelInvoice(res?.message === true))
       .catch(() => setCanCancelInvoice(false));
   }, [selectedOrder?.name, selectedOrder?.status]);
   const [editLoading, setEditLoading] = React.useState(false);
