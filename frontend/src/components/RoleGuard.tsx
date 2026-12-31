@@ -3,6 +3,9 @@ import { Card, Spinner } from '@ury/ui';
 import { getLoggedUser, getUserRoles } from '@ury/core';
 import { __ } from '../i18n';
 
+// Same set as _ELEVATED_ROLES in ury/ury/controllers/setup_redirect.py.
+const CONSOLE_ROLES = ['URY Manager', 'URY Admin', 'System Manager', 'Administrator'];
+
 interface RoleGuardProps {
   children: React.ReactNode;
 }
@@ -18,10 +21,10 @@ export const RoleGuard: React.FC<RoleGuardProps> = ({ children }) => {
         if (userId) {
           const roles = await getUserRoles(userId);
           const userRoles = roles.roles || [];
-          const hasURYManagerRole = userRoles.some(
-            (role: any) => role === 'URY Manager' || role.name === 'URY Manager'
+          const hasConsoleRole = userRoles.some((role: string | { name?: string }) =>
+            CONSOLE_ROLES.includes((typeof role === 'string' ? role : role?.name) ?? '')
           );
-          setHasRole(hasURYManagerRole);
+          setHasRole(hasConsoleRole);
         } else {
           setHasRole(false);
         }
