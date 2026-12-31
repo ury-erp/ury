@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { Suspense, useState, useEffect } from 'react';
 import { X, Coins, Printer } from 'lucide-react';
 import { usePOSStore } from '../store/pos-store';
 import { formatCurrency, parseFrappeError } from '@ury/core';
@@ -8,6 +8,10 @@ import { DEFAULT_PAYMENT_MODE } from '../data/order-types';
 import { t } from '../i18n';
 import { printOrder } from '../lib/print';
 import { resolvePrintFormat, type POSInvoice } from '../lib/invoice-api';
+import { getRegisteredPaymentPanels } from '../lib/payment-panels';
+
+// Loaded only when an installed app has registered a payment panel, so other sites do not download it.
+const PaymentPanelSlot = React.lazy(() => import('./PaymentPanelSlot'));
 
 
 interface PaymentDialogProps {
@@ -67,6 +71,14 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
     initialDiscountValue ? parseFloat(initialDiscountValue) : null
   );
   const [paymentInputs, setPaymentInputs] = useState<{ [mode: string]: string }>({});
+  // Payment panels registered by other apps (none by default). A panel that has put a discount on the draft invoice owns the
+  // bill's discount: the cashier's own discount is off and make_invoice is not asked to change it.
+  const [panels] = useState(getRegisteredPaymentPanels);
+  const [panelDiscount, setPanelDiscount] = useState(0);
+  const [panelRounded, setPanelRounded] = useState<number | null>(null);
+  const [billCustomer, setBillCustomer] = useState(customer);
+  const [panelPayload, setPanelPayload] = useState<Record<string, unknown>>({});
+  const panelOwnsDiscount = panelDiscount > 0;
 
   useEffect(() => {
     fetchPaymentModes();
@@ -99,6 +111,30 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
   };
 
   // Editing the value after Apply drops the applied discount until Apply is clicked again
+  const handlePanelDiscount = ({ amount, roundedTotal }: { amount: number; roundedTotal?: number | null }) => {
+    setPanelDiscount(amount > 0 ? amount : 0);
+    setPanelRounded(amount > 0 && roundedTotal != null ? roundedTotal : null);
+    if (amount > 0) {
+      setAppliedDiscount(0);
+      setAppliedDiscountValue(null);
+      setDiscountValue('');
+    }
+  };
+
+  const handlePanelPayload = (panel: string, payload: unknown) =>
+    setPanelPayload((prev) => {
+      const next = { ...prev };
+      if (payload === undefined) delete next[panel];
+      else next[panel] = payload;
+      return next;
+    });
+
+  // Sent only when a panel handed something over; the request is otherwise exactly as before.
+  const extensionFields = Object.keys(panelPayload).length > 0 ? { extension_payload: panelPayload } : {};
+  const discountFields = panelOwnsDiscount
+    ? { additionalDiscount: null }
+    : { additionalDiscount: appliedDiscountValue, discountType };
+
   const handleDiscountValueChange = (value: string) => {
     setDiscountValue(value);
     if (appliedDiscountValue !== null && parseFloat(value) !== appliedDiscountValue) {
@@ -121,10 +157,15 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
   const adjustment = roundedTotal - grandTotal;
   const roundedAdjustment = Math.round(adjustment * 100) / 100;
   const showAdjustment = Math.abs(roundedAdjustment) > 0.001;
-  const totalDiscount = appliedDiscount;
+  const totalDiscount = panelOwnsDiscount ? panelDiscount : appliedDiscount;
   const discountedTotal = Math.max(0, subtotal - totalDiscount);
-  // If discount is applied, round up; else, round normally
-  const finalTotal = appliedDiscount > 0 ? Math.ceil(discountedTotal) : Math.round(discountedTotal);
+  // If discount is applied, round up; else, round normally. A panel's rounded total, when it gave one, is authoritative.
+  const finalTotal =
+    panelOwnsDiscount && panelRounded !== null
+      ? panelRounded
+      : totalDiscount > 0
+        ? Math.ceil(discountedTotal)
+        : Math.round(discountedTotal);
 
   // Calculate split payment total
   const payments = paymentModes
@@ -190,16 +231,16 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
       if (printInvoice) {
         // Step 1: Save draft invoice with discount and payment modes without submitting
         await call.post('ury.ury.doctype.ury_order.ury_order.make_invoice', {
-          additionalDiscount: appliedDiscountValue,
-          discountType,
+          ...discountFields,
           cashier,
-          customer,
+          customer: billCustomer,
           invoice,
           owner,
           payments,
           pos_profile: posProfile,
           table,
           submit_invoice: 0,
+          ...extensionFields,
         });
 
         // Step 2: Print invoice with discount and payment modes included
@@ -226,16 +267,16 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
         });
       } else {
         await call.post('ury.ury.doctype.ury_order.ury_order.make_invoice', {
-          additionalDiscount: appliedDiscountValue,
-          discountType,
+          ...discountFields,
           cashier,
-          customer,
+          customer: billCustomer,
           invoice,
           owner,
           payments,
           pos_profile: posProfile,
           table,
           submit_invoice: 1,
+          ...extensionFields,
         });
       }
       showToast.success(t('payment.success', { amount: formatCurrency(paymentsTotal) }));
@@ -267,6 +308,20 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
             </Button>
           </div>
 
+          {panels.length > 0 && (
+            <Suspense fallback={null}>
+              <PaymentPanelSlot
+                panels={panels}
+                invoice={invoice}
+                customer={billCustomer}
+                disabled={isProcessing}
+                onDiscount={handlePanelDiscount}
+                onCustomer={setBillCustomer}
+                onPayload={handlePanelPayload}
+              />
+            </Suspense>
+          )}
+
           {/* Discount Section (conditional) */}
           {storePosProfile?.enable_discount === 1 && (
             <div className="space-y-4 mb-6">
@@ -281,6 +336,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                     variant={discountType === 'percentage' ? 'default' : 'outline'}
                     size="sm"
                     aria-pressed={discountType === 'percentage'}
+                    disabled={panelOwnsDiscount}
                   >
                     {t('payment.discount_type_percentage')}
                   </Button>
@@ -290,6 +346,7 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                     variant={discountType === 'amount' ? 'default' : 'outline'}
                     size="sm"
                     aria-pressed={discountType === 'amount'}
+                    disabled={panelOwnsDiscount}
                     aria-label={t('payment.discount_type_amount')}
                     title={t('payment.discount_type_amount')}
                   >
@@ -305,11 +362,13 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                   placeholder={discountType === 'amount' ? t('payment.discount_amount_placeholder') : t('payment.discount_placeholder')}
                   size="sm"
                   className="flex-1"
+                  disabled={panelOwnsDiscount}
                 />
                 <Button
                   onClick={handleApplyDiscount}
                   variant="default"
                   size="sm"
+                  disabled={panelOwnsDiscount}
                 >
                   {t('common.apply')}
                 </Button>
@@ -396,6 +455,13 @@ const PaymentDialog: React.FC<PaymentDialogProps> = ({
                 <div className="flex justify-between text-green-600">
                   <span>{t('payment.discount')}</span>
                   <span>-{formatCurrency(appliedDiscount)}</span>
+                </div>
+              )}
+              {/* Discount put on the bill by a registered payment panel */}
+              {panelOwnsDiscount && (
+                <div className="flex justify-between text-green-600" data-testid="payment-panel-discount">
+                  <span>{t('payment.discount')}</span>
+                  <span dir="ltr">-{formatCurrency(panelDiscount)}</span>
                 </div>
               )}
               {/* Adjustment (if any) */}

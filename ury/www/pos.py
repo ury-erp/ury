@@ -13,6 +13,27 @@ SCRIPT_TAG_PATTERN = re.compile(r"\<script[^<]*\</script\>")
 CLOSING_SCRIPT_TAG_PATTERN = re.compile(r"</script\>")
 
 
+def get_payment_panels():
+	"""Payment dialog panels registered by installed apps through the `ury_payment_panels` hook.
+
+	Each hook entry is a dotted path to a function returning `{"name": ..., "script": "/assets/<app>/..."}`
+	(or None to opt out). A broken entry is logged and skipped; it must never stop the POS from booting.
+	"""
+	panels = []
+	for path in frappe.get_hooks("ury_payment_panels"):
+		try:
+			panel = frappe.get_attr(path)()
+		except Exception:
+			frappe.log_error(title=f"ury_payment_panels: {path}")
+			continue
+		if not isinstance(panel, dict) or not panel.get("name"):
+			continue
+		script = str(panel.get("script") or "")
+		if script.startswith("/assets/") and ".." not in script:
+			panels.append({"name": str(panel["name"]), "script": script})
+	return panels
+
+
 def get_context(context):
 	csrf_token = frappe.sessions.get_csrf_token()
 	# Manually commit the CSRF token here
@@ -32,6 +53,7 @@ def get_context(context):
 	else:
 		enabled = True
 	boot["server_script_enabled"] = enabled
+	boot["ury_payment_panels"] = get_payment_panels()
 
 	boot_json = frappe.as_json(boot, indent=None, separators=(",", ":"))
 	boot_json = SCRIPT_TAG_PATTERN.sub("", boot_json)
@@ -66,6 +88,7 @@ def get_boot():
 		raise frappe.SessionBootFailed from e
 
 	boot["push_relay_server_url"] = frappe.conf.get("push_relay_server_url")
+	boot["ury_payment_panels"] = get_payment_panels()
 	boot_json = frappe.as_json(boot, indent=None, separators=(",", ":"))
 	boot_json = SCRIPT_TAG_PATTERN.sub("", boot_json)
 
