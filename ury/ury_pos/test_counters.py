@@ -19,11 +19,15 @@ def fake_branch(
     captain_of=(),
     default=(),
     shifts=None,
-    sees_others=(),
+    sees=None,
     roles=("URY Cashier",),
 ):
-    """Stand in for the records of one branch's counters. `shifts` maps a counter to its open user."""
+    """Stand in for the records of one branch's counters.
+
+    `shifts` maps a counter to its open user, `sees` a counter to the others it may see.
+    """
     shifts = shifts or {}
+    sees = sees or {}
 
     def get_all(doctype, filters=None, pluck=None, **kwargs):
         if doctype == "POS Profile":
@@ -32,6 +36,8 @@ def fake_branch(
             return list(default if filters.get("default") else cashier_of)
         if doctype == "POS Profile Captain":
             return list(captain_of)
+        if doctype == "POS Profile Link":
+            return [name for parent in filters["parent"][1] for name in sees.get(parent, [])]
         if doctype == "POS Opening Entry":
             if pluck == "user":
                 return [shifts[filters["pos_profile"]]] if filters["pos_profile"] in shifts else []
@@ -45,13 +51,9 @@ def fake_branch(
             return next((name for name, owner in shifts.items() if owner == filters["user"]), None)
         raise AssertionError(doctype)
 
-    def exists(doctype, filters):
-        return bool(set(filters["name"][1]) & set(sees_others))
-
     for target, stub in (
         ("frappe.get_all", {"side_effect": get_all}),
         ("frappe.db.get_value", {"side_effect": get_value}),
-        ("frappe.db.exists", {"side_effect": exists}),
         ("frappe.get_roles", {"return_value": list(roles)}),
         ("frappe.session", {"new": MagicMock(user=user)}),
     ):
@@ -163,7 +165,7 @@ class TestCounterCashier(FrappeTestCase):
 
 
 class TestVisibleCounters(FrappeTestCase):
-    def test_own_counters_only_with_the_box_off(self):
+    def test_own_counters_only_with_an_empty_list(self):
         fake_branch(self, cashier_of=[C2])
         self.assertEqual(api.get_visible_pos_profiles("Branch A"), [C2])
         self.assertTrue(api.is_other_counter(_bill(C1)))
@@ -171,12 +173,26 @@ class TestVisibleCounters(FrappeTestCase):
         with self.assertRaisesRegex(frappe.PermissionError, "another counter"):
             api.check_counter_access(_bill(C1))
 
-    def test_the_box_on_one_of_them_shows_the_branch(self):
-        fake_branch(self, cashier_of=[C2], sees_others=[C2])
+    def test_a_listed_counter_is_seen_and_others_are_not(self):
+        fake_branch(self, cashier_of=[C1], sees={C1: [C2]})
+        self.assertEqual(api.get_visible_pos_profiles("Branch A"), [C1, C2])
+        self.assertFalse(api.is_other_counter(_bill(C2)))
+        self.assertTrue(api.is_other_counter(_bill(C3)))
+
+    def test_being_listed_by_another_counter_gives_nothing_back(self):
+        fake_branch(self, cashier_of=[C2], sees={C1: [C2]})
+        self.assertEqual(api.get_visible_pos_profiles("Branch A"), [C2])
+
+    def test_a_listed_counter_does_not_pass_on_its_own_list(self):
+        fake_branch(self, cashier_of=[C1], sees={C1: [C2], C2: [C3]})
+        self.assertEqual(api.get_visible_pos_profiles("Branch A"), [C1, C2])
+
+    def test_listing_every_other_counter_shows_the_branch(self):
+        fake_branch(self, cashier_of=[C2], sees={C2: [C1, C3]})
         self.assertIsNone(api.get_visible_pos_profiles("Branch A"))
 
-    def test_the_box_on_another_counter_changes_nothing(self):
-        fake_branch(self, cashier_of=[C2], sees_others=[C1])
+    def test_a_listed_counter_of_another_branch_is_ignored(self):
+        fake_branch(self, cashier_of=[C2], sees={C2: ["Other Branch Counter"]})
         self.assertEqual(api.get_visible_pos_profiles("Branch A"), [C2])
 
     def test_an_unlisted_user_sees_the_branch(self):

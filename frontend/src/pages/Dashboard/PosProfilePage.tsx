@@ -42,7 +42,7 @@ interface PosProfileRecord {
   paid_limit?: number;
   table_attention_time?: number;
   custom_reset_order_number_daily?: number;
-  custom_view_other_counters?: number;
+  custom_visible_counters?: { pos_profile: string }[];
   disabled?: number;
   applicable_for_users?: ApplicableUser[];
   custom_captains?: CaptainUser[];
@@ -78,6 +78,10 @@ export const PosProfilePage: React.FC = () => {
 
   // Form state for selected profile editing
   const [profileForm, setProfileForm] = useState<Record<string, any>>({});
+  const visibleCounters: { pos_profile: string }[] = profileForm.custom_visible_counters || [];
+  const otherCounters = profiles.filter(
+    (p) => p.branch === selectedProfile?.branch && p.name !== selectedProfile?.name && !p.disabled
+  );
   const [originalProfileForm, setOriginalProfileForm] = useState<Record<string, any>>({});
   const [isAddDrawerOpen, setIsAddDrawerOpen] = useState(false);
   const [addForm, setAddForm] = useState({
@@ -254,7 +258,7 @@ export const PosProfilePage: React.FC = () => {
           'custom_enable_kot_reprint', 'custom_daily_pos_close', 'validate_outdated_pos_opening',
           'custom_edit_order_type',
           'custom_enable_payment_without_printing',
-          'paid_limit', 'table_attention_time', 'custom_reset_order_number_daily', 'custom_view_other_counters', 'disabled'],
+          'paid_limit', 'table_attention_time', 'custom_reset_order_number_daily', 'disabled'],
         limit: 50,
       });
       const records = list.message || list || [];
@@ -288,7 +292,7 @@ export const PosProfilePage: React.FC = () => {
         paid_limit: profile.paid_limit || '',
         table_attention_time: profile.table_attention_time || '',
         custom_reset_order_number_daily: profile.custom_reset_order_number_daily || 0,
-        custom_view_other_counters: profile.custom_view_other_counters || 0,
+        custom_visible_counters: profile.custom_visible_counters || [],
         applicable_for_users: profile.applicable_for_users || [],
         custom_captains: profile.custom_captains || [],
         payments: profile.payments || [],
@@ -368,7 +372,7 @@ export const PosProfilePage: React.FC = () => {
         paid_limit: form.paid_limit || '',
         table_attention_time: form.table_attention_time || '',
         custom_reset_order_number_daily: form.custom_reset_order_number_daily ? 1 : 0,
-        custom_view_other_counters: form.custom_view_other_counters ? 1 : 0,
+        custom_visible_counters: (form.custom_visible_counters || []).map((c: any) => c.pos_profile).sort(),
         applicable_for_users: (form.applicable_for_users || [])
           .filter((u: any) => u.user)
           .map((u: any) => ({ user: u.user, default: u.default ? 1 : 0 })),
@@ -454,7 +458,7 @@ export const PosProfilePage: React.FC = () => {
           paid_limit: profileForm.paid_limit,
           table_attention_time: profileForm.table_attention_time,
           custom_reset_order_number_daily: profileForm.custom_reset_order_number_daily,
-          custom_view_other_counters: profileForm.custom_view_other_counters,
+          custom_visible_counters: profileForm.custom_visible_counters,
           custom_captains: (profileForm.custom_captains || []).filter((u: any) => u.user),
           write_off_account: writeOffAccount || `Write Off - ${profileForm.company}`,
           write_off_cost_center: defaultCostCenter || `Main - ${profileForm.company}`,
@@ -639,7 +643,6 @@ export const PosProfilePage: React.FC = () => {
                       { key: 'validate_outdated_pos_opening', label: __('Validate Outdated POS Opening Entry') },
                       { key: 'custom_edit_order_type', label: __('Enable Order Type Edit') },
                       { key: 'custom_reset_order_number_daily', label: __('Reset Order Number Daily') },
-                      { key: 'custom_view_other_counters', label: __('Show Bills of Other Counters') },
                     ].map(({ key, label }) => (
                       <div key={key} className="flex items-center gap-2 p-3 rounded-lg border border-border bg-muted/50">
                         <Switch
@@ -833,6 +836,33 @@ export const PosProfilePage: React.FC = () => {
                     </Button>
                   )}
                 </div>
+
+                {/* Other counters whose bills this one sees */}
+                {otherCounters.length > 0 && (
+                  <div>
+                    <h4 className="font-bold text-foreground text-xs uppercase tracking-wider mb-3 pb-2 border-b border-border">
+                      {__('Can Also See Bills Of')}
+                    </h4>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      {otherCounters.map(({ name }) => (
+                        <div key={name} className="flex items-center gap-2 p-3 rounded-lg border border-border bg-muted/50">
+                          <Switch
+                            id={`sees_${name}`}
+                            disabled={!isEditMode}
+                            checked={visibleCounters.some((c) => c.pos_profile === name)}
+                            onCheckedChange={(checked) => setProfileForm(p => ({
+                              ...p,
+                              custom_visible_counters: checked
+                                ? [...visibleCounters, { pos_profile: name }]
+                                : visibleCounters.filter((c) => c.pos_profile !== name),
+                            }))}
+                          />
+                          <label htmlFor={`sees_${name}`} className="font-medium text-foreground cursor-pointer text-xs">{name}</label>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
 
                 {/* Mode of Payment */}
                 <div>

@@ -735,7 +735,7 @@ fixtures = [
                     "POS Profile-custom_edit_order_type",
                     "POS Profile-custom_order_type_customers",
                     "POS Profile-custom_captains",
-                    "POS Profile-custom_view_other_counters",
+                    "POS Profile-custom_visible_counters",
                     "POS Opening Entry-custom_order_series_shift",
                     "Printer Settings-kot_print_format_",
                     "Printer Settings-kot",

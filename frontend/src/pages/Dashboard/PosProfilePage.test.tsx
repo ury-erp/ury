@@ -60,6 +60,9 @@ const posProfiles = [
     company: "Main",
     warehouse: "Central",
   },
+  { name: "Counter 2", branch: "Kozhikode" },
+  { name: "Counter 3", branch: "Kozhikode" },
+  { name: "Elsewhere", branch: "Kochi" },
 ];
 
 const fullProfile = {
@@ -67,7 +70,7 @@ const fullProfile = {
   branch: "Kozhikode",
   company: "Main",
   warehouse: "Central",
-  custom_view_other_counters: 0,
+  custom_visible_counters: [{ name: "link-row", pos_profile: "Counter 2" }],
   applicable_for_users: [{ name: "afu-row", user: "cash1", default: 1 }],
   custom_captains: [{ name: "captain-row", user: "cap1" }],
   payments: [{ mode_of_payment: "Cash", default: 1 }],
@@ -104,7 +107,7 @@ const setSavedFieldnames = () =>
     .map(([, args]: any) => args.fieldname);
 
 const openEditor = async () => {
-  fireEvent.click(await screen.findByTitle("Edit Profile"));
+  fireEvent.click((await screen.findAllByTitle("Edit Profile"))[0]);
   await screen.findByText("POS Profile: POSPROFILE-001");
 };
 
@@ -165,22 +168,26 @@ describe("PosProfilePage", () => {
     );
   });
 
-  it("loads the other-counters toggle and captains from the profile", async () => {
+  it("loads the counters it can see and captains from the profile", async () => {
     mockBackend();
     render(<PosProfilePage />);
     await openEditor();
 
-    expect(document.getElementById("custom_view_other_counters")).toHaveAttribute("aria-checked", "false");
     openUsersTab();
+    expect(document.getElementById("sees_Counter 2")).toHaveAttribute("aria-checked", "true");
+    expect(document.getElementById("sees_Counter 3")).toHaveAttribute("aria-checked", "false");
+    expect(document.getElementById("sees_POSPROFILE-001")).toBeNull();
+    expect(document.getElementById("sees_Elsewhere")).toBeNull();
     expect((document.getElementById("captain_0") as HTMLSelectElement).value).toBe("cap1");
   });
 
-  it("sends the toggle and captains on save and leaves Applicable for Users unchanged", async () => {
+  it("sends the counters it can see and captains on save and leaves Applicable for Users unchanged", async () => {
     mockBackend();
     render(<PosProfilePage />);
     await openEditor();
-    fireEvent.click(document.getElementById("custom_view_other_counters")!);
     openUsersTab();
+    fireEvent.click(document.getElementById("sees_Counter 2")!);
+    fireEvent.click(document.getElementById("sees_Counter 3")!);
     fireEvent.change(document.getElementById("captain_0")!, { target: { value: "cap2" } });
     fireEvent.click(screen.getByText("Add Captain"));
     fireEvent.change(document.getElementById("captain_1")!, { target: { value: "cap1" } });
@@ -189,7 +196,7 @@ describe("PosProfilePage", () => {
     await waitFor(() => {
       expect(setSavedFieldnames()).toContainEqual(
         expect.objectContaining({
-          custom_view_other_counters: 1,
+          custom_visible_counters: [{ pos_profile: "Counter 3" }],
           custom_captains: [{ name: "captain-row", user: "cap2" }, { user: "cap1" }],
         }),
       );

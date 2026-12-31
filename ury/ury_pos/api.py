@@ -227,12 +227,15 @@ def get_visible_pos_profiles(branch):
     """The counters whose bills the session user sees; None for the whole branch."""
     if "System Manager" in frappe.get_roles():
         return None
-    profiles = get_user_pos_profiles(branch)
-    if len(profiles) == len(_branch_pos_profiles(branch)) or frappe.db.exists(
-        "POS Profile", {"name": ["in", profiles], "custom_view_other_counters": 1}
-    ):
-        return None
-    return profiles
+    own = get_user_pos_profiles(branch)
+    linked = frappe.get_all(
+        "POS Profile Link",
+        filters={"parent": ["in", own], "parenttype": "POS Profile"},
+        pluck="pos_profile",
+    )
+    counters = _branch_pos_profiles(branch)
+    visible = [name for name in counters if name in own or name in linked]
+    return None if visible == counters else visible
 
 
 def is_other_counter(invoice):
