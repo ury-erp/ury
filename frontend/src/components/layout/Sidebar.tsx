@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useSyncExternalStore } from 'react';
 import { NavLink, useLocation } from 'react-router-dom';
 import { Badge } from '@ury/ui';
 import { useAuth } from '../../store/useAuth';
@@ -46,6 +46,15 @@ import { __ } from '../../i18n';
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'ury.sidebar.collapsed';
 const SIDEBAR_GROUP_STATE_STORAGE_KEY = 'ury.sidebar.groupState';
+const NARROW_SIDEBAR_QUERY = '(max-width: 639px)';
+
+const isNarrowViewport = () => window.matchMedia?.(NARROW_SIDEBAR_QUERY).matches ?? false;
+
+function subscribeToViewport(onChange: () => void) {
+  const viewport = window.matchMedia?.(NARROW_SIDEBAR_QUERY);
+  viewport?.addEventListener('change', onChange);
+  return () => viewport?.removeEventListener('change', onChange);
+}
 
 export interface NavItem {
   label: string;
@@ -451,8 +460,9 @@ const MainPanel: React.FC<{ isManager: boolean; isChefOnly: boolean; isCollapsed
 export const Sidebar: React.FC = () => {
   const { isManager, roles } = useAuth();
   const isChefOnly = !isManager && hasChefUiRole(roles);
+  const isNarrow = useSyncExternalStore(subscribeToViewport, isNarrowViewport);
 
-  const [isCollapsed, setIsCollapsed] = useState<boolean>(() => {
+  const [desktopCollapsed, setDesktopCollapsed] = useState<boolean>(() => {
     try {
       return localStorage.getItem(SIDEBAR_COLLAPSED_STORAGE_KEY) === 'true';
     } catch {
@@ -462,31 +472,35 @@ export const Sidebar: React.FC = () => {
 
   useEffect(() => {
     try {
-      localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(isCollapsed));
+      localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, String(desktopCollapsed));
     } catch {
       // localStorage unavailable (private mode, etc.) — collapsed state just won't persist.
     }
-  }, [isCollapsed]);
+  }, [desktopCollapsed]);
+
+  const isCollapsed = isNarrow || desktopCollapsed;
 
   return (
     <aside
       className={`bg-rail border-e border-hair sticky top-12 h-[calc(100vh-3rem)] flex flex-col shrink-0 overflow-y-auto overflow-x-hidden transition-[width] duration-200 ${isCollapsed ? 'w-16' : 'w-[232px]'
         }`}
     >
-      <div className={`flex items-center py-2 shrink-0 ${isCollapsed ? 'justify-center' : 'justify-end px-2'}`}>
-        <button
-          onClick={() => setIsCollapsed((prev) => !prev)}
-          title={isCollapsed ? __('Expand sidebar') : __('Collapse sidebar')}
-          aria-label={isCollapsed ? __('Expand sidebar') : __('Collapse sidebar')}
-          className="p-1.5 rounded-md text-text-tertiary hover:bg-muted hover:text-muted-foreground transition-colors"
-        >
-          {isCollapsed ? (
-            <PanelLeftOpen className="w-4 h-4 rtl:-scale-x-100" />
-          ) : (
-            <PanelLeftClose className="w-4 h-4 rtl:-scale-x-100" />
-          )}
-        </button>
-      </div>
+      {!isNarrow && (
+        <div className={`flex items-center py-2 shrink-0 ${isCollapsed ? 'justify-center' : 'justify-end px-2'}`}>
+          <button
+            onClick={() => setDesktopCollapsed((prev) => !prev)}
+            title={isCollapsed ? __('Expand sidebar') : __('Collapse sidebar')}
+            aria-label={isCollapsed ? __('Expand sidebar') : __('Collapse sidebar')}
+            className="p-1.5 rounded-md text-text-tertiary hover:bg-muted hover:text-muted-foreground transition-colors"
+          >
+            {isCollapsed ? (
+              <PanelLeftOpen className="w-4 h-4 rtl:-scale-x-100" />
+            ) : (
+              <PanelLeftClose className="w-4 h-4 rtl:-scale-x-100" />
+            )}
+          </button>
+        </div>
+      )}
       <MainPanel isManager={isManager} isChefOnly={isChefOnly} isCollapsed={isCollapsed} />
     </aside>
   );
