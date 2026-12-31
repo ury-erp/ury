@@ -39,10 +39,17 @@ from frappe.query_builder.functions import Sum
 from frappe.utils import escape_html, flt, get_link_to_form, getdate, nowdate
 
 from erpnext.accounts.party import get_party_account_currency
-from erpnext.stock.doctype.material_request.material_request import (
-	get_default_supplier_for_item,
-	make_purchase_order,
-)
+
+try:
+	from erpnext.stock.doctype.material_request.mapper import (
+		get_default_supplier_for_item,
+		make_purchase_order,
+	)
+except ImportError:  # ERPNext 16
+	from erpnext.stock.doctype.material_request.material_request import (
+		get_default_supplier_for_item,
+		make_purchase_order,
+	)
 
 JOB_METHOD = "ury.ury.api.ury_supplier_purchase_order.run_supplier_purchase_order_job"
 JOB_ID_PREFIX = "ury_supplier_po::"

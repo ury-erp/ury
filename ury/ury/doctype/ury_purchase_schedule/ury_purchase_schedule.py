@@ -6,7 +6,10 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt
 
-from erpnext.stock.doctype.material_request.material_request import get_default_supplier_for_item
+try:
+	from erpnext.stock.doctype.material_request.mapper import get_default_supplier_for_item
+except ImportError:  # ERPNext 16
+	from erpnext.stock.doctype.material_request.material_request import get_default_supplier_for_item
 
 from ury.ury.api.ury_production_plan_material_request import _purchase_uom_config
 

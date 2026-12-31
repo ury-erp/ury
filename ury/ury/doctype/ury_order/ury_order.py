@@ -3630,7 +3630,9 @@ def make_invoice(customer, payments, cashier, pos_profile, owner, additionalDisc
                 "payments", dict(mode_of_payment=d["mode_of_payment"], amount=d["amount"])
             )
 
-    invoice.set_paid_amount()
+    # ERPNext 17 has no set_paid_amount; saving the POS Invoice sums the payments
+    if hasattr(invoice, "set_paid_amount"):
+        invoice.set_paid_amount()
     _set_closing_owner(invoice, closing_user)
     invoice.save()
 
