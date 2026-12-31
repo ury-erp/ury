@@ -210,6 +210,7 @@ class TestURYOrder(FrappeTestCase):
         mock_invoice.branch = "Test Branch"
         mock_invoice.restaurant_table = None
         mock_invoice.docstatus = 1
+        mock_invoice.consolidated_invoice = None
         mock_get_doc.return_value = mock_invoice
         mock_has_permission.return_value = True
         mock_cancel_kot.side_effect = Exception("kot cancellation failed")
@@ -236,6 +237,7 @@ class TestURYOrder(FrappeTestCase):
         mock_invoice.branch = "Test Branch"
         mock_invoice.restaurant_table = None
         mock_invoice.docstatus = 1
+        mock_invoice.consolidated_invoice = None
         mock_get_doc.return_value = mock_invoice
         mock_has_permission.return_value = True
 
@@ -383,7 +385,7 @@ class TestURYOrder(FrappeTestCase):
             if doctype == "Branch":
                 return _branch_settings(custom_active_menu="Menu A")
             if doctype == "URY Table":
-                return "Test Branch"
+                return "Test Branch" if fieldname == "branch" else ("Test Branch", "Main Hall")
             if doctype == "URY Menu":
                 return "Menu A"
             return "Test Customer"
@@ -486,7 +488,7 @@ class TestURYOrder(FrappeTestCase):
             if doctype == "Branch":
                 return _branch_settings(custom_active_menu="Menu A")
             if doctype == "URY Table":
-                return "Test Branch"
+                return "Test Branch" if fieldname == "branch" else ("Test Branch", "Main Hall")
             if doctype == "URY Menu":
                 return "Menu A"
             return "Test Customer"
@@ -566,8 +568,8 @@ class TestURYOrder(FrappeTestCase):
         def get_value_side_effect(doctype, filters=None, fieldname=None, **kwargs):
             if doctype == "Branch":
                 return _branch_settings(custom_active_menu="Menu A")
-            if doctype == "URY Table" and fieldname == ["branch", "restaurant_room"]:
-                return ("Untouched Branch", "Main Hall")
+            if doctype == "URY Table":
+                return "Untouched Branch" if fieldname == "branch" else ("Untouched Branch", "Main Hall")
             if doctype == "URY Menu":
                 return "Menu A"
             return "Test Customer"
@@ -662,7 +664,7 @@ class TestURYOrder(FrappeTestCase):
             if doctype == "Branch":
                 return _branch_settings(custom_active_menu="Menu A")
             if doctype == "URY Table":
-                return "Test Branch"
+                return "Test Branch" if fieldname == "branch" else ("Test Branch", "Main Hall")
             if doctype == "URY Menu":
                 return "Menu A"
             return "Test Customer"

@@ -78,6 +78,7 @@ describe('StockCorrectionPage', () => {
         docstatus: 1,
         owner: 'head@example.com',
         item_count: 1,
+        correction_type: 'Raw',
         amount_difference: -40,
       },
     ]);
@@ -105,6 +106,15 @@ describe('StockCorrectionPage', () => {
     await openRow(correction({ status: 'Queued' }));
     expect(screen.queryByRole('button', { name: 'Cancel entry' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Edit' })).toBeNull();
+  });
+
+  it('shows the correction type in the list, the details and the edit form', async () => {
+    await openRow(correction({ status: 'Draft', docstatus: 0, correction_type: 'Processed' }));
+    expect(screen.getByRole('cell', { name: 'Raw' })).toBeInTheDocument();
+    expect(screen.getByText('Processed')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+    await screen.findByText(/Edit Stock Correction/);
+    expect(screen.getByText('Processed')).toBeInTheDocument();
   });
 
   it('edits a draft with its own posting date and time', async () => {

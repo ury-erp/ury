@@ -86,6 +86,7 @@ from datetime import timedelta
 import frappe
 from frappe.utils import add_days, flt, getdate, now_datetime, nowtime, today
 
+from ury.ury.doctype.ury_order.ury_order import cancel_order
 from ury.ury.utils.branch_settings import get_branch_settings
 
 # ---------------------------------------------------------------------------
@@ -507,19 +508,10 @@ def _seed_submitted_invoice(
 def _maybe_cancel_invoice(name):
 	"""Cancel a small fraction of already-submitted invoices, for the
 	CancelledInvoices report (docstatus=2, reads `cancel_reason`/
-	`modified_by`). `cancel_reason` is a custom Data field guarded by core
-	Frappe's "not allowed to change after submission" rule (it treats any
-	field-level "Reason"-style change on a submitted doc as an amend-only
-	edit), so it can't be set via `.save()` before/after submit -- cancel
-	first (docstatus=2 is no longer "submitted" for that check), then set
-	the reason directly via `db.set_value`, matching this module's existing
-	`invoice_printed` convention for fields with no meaningful doctype
-	action of their own. Best-effort -- a failed cancel just leaves the
-	invoice submitted, which is harmless."""
+	`modified_by`). Best-effort -- a failed cancel just leaves the invoice
+	submitted, which is harmless."""
 	try:
-		doc = frappe.get_doc("POS Invoice", name)
-		doc.cancel()
-		frappe.db.set_value("POS Invoice", name, "cancel_reason", random.choice(CANCEL_REASONS))
+		cancel_order(name, random.choice(CANCEL_REASONS))
 		return True
 	except Exception as e:
 		print(f"  ! Failed to cancel POS Invoice {name}: {e}")

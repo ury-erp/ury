@@ -11,6 +11,7 @@ from ury.ury.doctype.ury_order.ury_order import (
     TABLE_OCCUPANCY_RELEASE_FIELDS,
     _get_table_group,
     _payable_total,
+    guard_paid_cancel,
     release_tables_without_open_order,
 )
 from ury.ury.doctype.staff_discount_policy.staff_discount_policy import get_applicable_policy
@@ -38,6 +39,10 @@ def before_submit(doc, method):
     ro_reload_submit(doc, method)
     set_commission_attribution(doc, method)
     apply_disposable_items(doc, method)
+
+
+def before_cancel(doc, method):
+    guard_paid_cancel(doc)
 
 
 def on_trash(doc, method):

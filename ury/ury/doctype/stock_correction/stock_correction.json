@@ -19,6 +19,7 @@
   "column_break_pr0l",
   "branch",
   "department",
+  "correction_type",
   "column_break_nlca",
   "set_warehouse",
   "reference_stock_reconciliation",
@@ -118,6 +119,15 @@
    "in_standard_filter": 1,
    "label": "Department",
    "options": "URY Production Department"
+  },
+  {
+   "description": "Processed: Pre-Produced and Made to Order items of the branch. Raw: all other stock items. Leave blank to allow any item.",
+   "fieldname": "correction_type",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Correction Type",
+   "options": "\nRaw\nProcessed"
   },
   {
    "fieldname": "column_break_nlca",
@@ -331,7 +341,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-12-23 18:38:56.000000",
+ "modified": "2026-12-31 14:30:00.000000",
  "modified_by": "Administrator",
  "module": "Ury",
  "name": "Stock Correction",

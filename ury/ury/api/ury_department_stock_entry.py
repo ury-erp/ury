@@ -225,6 +225,7 @@ def list_stock_corrections(
 		.select(
 			correction.name,
 			correction.department,
+			correction.correction_type,
 			correction.branch,
 			correction.set_warehouse.as_("warehouse"),
 			correction.posting_date,

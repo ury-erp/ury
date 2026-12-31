@@ -125,9 +125,10 @@ export default function Orders() {
 
   React.useEffect(() => {
     if (selectedOrder?.name) {
-      call.get('frappe.client.has_permission', { doctype: 'POS Invoice', docname: selectedOrder.name, perm_type: 'cancel' })
+      // The server applies the same rule when cancelling: a paid bill needs a manager.
+      call.get('ury.ury.doctype.ury_order.ury_order.can_cancel_order', { invoice_id: selectedOrder.name })
         .then((res: any) => {
-          setCanCancelInvoice(res?.message?.has_permission === true);
+          setCanCancelInvoice(res?.message === true);
         })
         .catch(() => {
           setCanCancelInvoice(false);
@@ -135,7 +136,7 @@ export default function Orders() {
     } else {
       setCanCancelInvoice(false);
     }
-  }, [selectedOrder?.name]);
+  }, [selectedOrder?.name, selectedOrder?.status]);
 
   const canSplitBill = useMemo(() => {
     if (!selectedOrder || selectedOrderItems.length === 0) return false;

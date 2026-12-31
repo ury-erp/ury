@@ -1,7 +1,8 @@
 import frappe
 from frappe import _, bold, json, msgprint
 from frappe.query_builder.functions import CombineDatetime, Sum
-from frappe.utils import add_to_date, cint, cstr, flt
+from frappe.utils import add_to_date, cint, cstr, flt, strip_html
+from erpnext.controllers.queries import item_query
 from erpnext.controllers.stock_controller import StockController
 from datetime import datetime, timedelta
 
@@ -36,6 +37,7 @@ class StockCorrection(StockController):
 	def validate(self):
 		validate_department_stock_entry(self, [item.warehouse for item in self.items])
 		self.set_department_cost_center()
+		self.validate_correction_type()
 		if self.edit_posting_date == 0:
 			self.validate_posting_time()
 		self.validate_data()
@@ -46,6 +48,23 @@ class StockCorrection(StockController):
 		if self.department and not self.cost_center:
 			self.cost_center = frappe.get_cached_value(
 				"URY Production Department", self.department, "cost_center"
+			)
+
+	def validate_correction_type(self):
+		if not (self.correction_type and self.branch):
+			return
+		processed = get_processed_items(self.branch)
+		mismatched = [
+			_("Row #{0}: {1}").format(row.idx, bold(row.item_code))
+			for row in self.items
+			if (row.item_code in processed) != (self.correction_type == "Processed")
+		]
+		if mismatched:
+			frappe.throw(
+				_("These items do not belong to a {0} correction:").format(_(self.correction_type))
+				+ "<br>"
+				+ "<br>".join(mismatched),
+				title=_("Correction Type Mismatch"),
 			)
 
 
@@ -370,6 +389,38 @@ class StockCorrection(StockController):
 		return allow_negative_stock
 
 
+def get_processed_items(branch):
+	"""Items the branch's kitchens prepare. Every other stock item is raw."""
+	return frappe.get_all(
+		"URY Item Production Configuration",
+		filters={"branch": branch, "active": 1, "production_policy": ["in", ["PRE_PRODUCED", "MADE_TO_ORDER"]]},
+		pluck="item",
+	)
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def correction_item_query(
+	doctype: str, txt: str, searchfield: str, start: int, page_len: int, filters: dict | None = None
+):
+	"""Item options for the rows: stock items of the correction's type, or all when it has none."""
+	filters = frappe._dict(filters)
+	item_filters = {"is_stock_item": 1}
+	if filters.correction_type and filters.branch:
+		processed = get_processed_items(filters.branch)
+		is_processed = filters.correction_type == "Processed"
+		if processed:
+			item_filters["name"] = ["in" if is_processed else "not in", processed]
+		elif is_processed:
+			return []
+	return item_query(doctype, txt, searchfield, start, page_len, item_filters)
+
+
+def get_plain_error(error):
+	"""The message of an exception for the `error` field, which shows HTML as typed."""
+	return strip_html(cstr(error).replace("<br>", "\n"))
+
+
 def get_fallback_rate(item_code):
 	bom = frappe.db.get_value("BOM", {"item": item_code, "is_active": 1}, ["total_cost", "quantity"], as_dict=True)
 	if bom and flt(bom.quantity):
@@ -418,7 +469,7 @@ def create_stock_entries_job(correction, attempt=1):
 		frappe.db.set_value(
 			"Stock Correction",
 			correction,
-			{"status": "Failed", "error": _("Could not create the Stock Entries: {0}").format(cstr(e))},
+			{"status": "Failed", "error": _("Could not create the Stock Entries: {0}").format(get_plain_error(e))},
 			update_modified=False,
 		)
 
