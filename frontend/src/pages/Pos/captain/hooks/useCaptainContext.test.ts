@@ -31,7 +31,6 @@ const buildContext = (overrides: Partial<CaptainContext> = {}): CaptainContext =
   user: 'waiter@example.com',
   roles: ['Captain'],
   branch: 'Kozhikode',
-  rooms: [{ name: 'Main Hall', branch: 'Kozhikode' }],
   pos_profile: {
     name: 'Kozhikode POS',
     transfer_role_permissions: true,
@@ -62,7 +61,7 @@ describe('useCaptainContext', () => {
     expect(result.current.capabilities).toBeNull()
   })
 
-  it('fetches on mount and exposes user/roles/branch/rooms/openingState from the response', async () => {
+  it('fetches on mount and exposes user/roles/branch/openingState from the response', async () => {
     const ctx = buildContext()
     getCaptainContextMock.mockResolvedValueOnce(ctx)
 
@@ -73,7 +72,6 @@ describe('useCaptainContext', () => {
     expect(result.current.user).toEqual({ name: 'waiter@example.com', roles: ['Captain'] })
     expect(result.current.roles).toEqual(['Captain'])
     expect(result.current.branch).toBe('Kozhikode')
-    expect(result.current.rooms).toEqual(ctx.rooms)
     expect(result.current.openingState).toEqual({ pos_open: true })
     expect(result.current.error).toBeNull()
   })
@@ -137,7 +135,6 @@ describe('useCaptainContext', () => {
     expect(result.current.user).toBeNull()
     expect(result.current.capabilities).toBeNull()
     expect(result.current.roles).toEqual([])
-    expect(result.current.rooms).toEqual([])
   })
 
   it('falls back to a generic error message when the rejection has no message', async () => {

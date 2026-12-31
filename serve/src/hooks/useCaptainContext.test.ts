@@ -36,7 +36,6 @@ describe('useCaptainContext', () => {
       user: 'captain@example.com',
       roles: ['URY Captain'],
       branch: 'Test Branch',
-      rooms: [{ name: 'Main Hall', branch: 'Test Branch' }],
       pos_profile: {
         name: 'POS-MAIN',
         transfer_role_permissions: true,
@@ -90,7 +89,6 @@ describe('useCaptainContext', () => {
       user: 'manager@example.com',
       roles: ['URY Manager'],
       branch: 'Test Branch',
-      rooms: [],
       pos_profile: {
         name: 'POS-MAIN',
         transfer_role_permissions: true,
@@ -117,7 +115,6 @@ describe('useCaptainContext', () => {
       user: 'captain@example.com',
       roles: ['URY Captain'],
       branch: 'Test Branch',
-      rooms: [],
       pos_profile: {
         name: 'POS-MAIN',
         transfer_role_permissions: false,

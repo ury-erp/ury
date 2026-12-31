@@ -130,7 +130,6 @@ beforeEach(() => {
 })
 
 type StubOpts = {
-  rooms?: Array<{ name: string | null; branch: string }>
   canAccessOther?: boolean
   canSettlePayment?: boolean
   canTakeawayOrder?: boolean
@@ -139,14 +138,12 @@ type StubOpts = {
 }
 
 function stubContext(opts: StubOpts = {}) {
-  const rooms = opts.rooms ?? [{ name: 'Hall A', branch: 'Main' }]
 
   mockedUseCaptainContext.mockReturnValue({
     context: {
       user: 'captain1',
       roles: ['URY Captain'],
       branch: 'Main',
-      rooms,
       pos_profile: {
         name: 'POS-Main',
         transfer_role_permissions: false,
@@ -164,7 +161,6 @@ function stubContext(opts: StubOpts = {}) {
     user: { name: 'captain1', roles: ['URY Captain'] },
     roles: ['URY Captain'],
     branch: 'Main',
-    rooms: rooms as never,
     posProfile: null,
     capabilities: {
       canTakeTableOrders: true,
@@ -259,10 +255,8 @@ describe('TablesPage room selection + ownership', () => {
     getUserFullNames.mockResolvedValue(new Map())
   })
 
-  it('shows all branch rooms regardless of assignment', async () => {
-    stubContext({
-      rooms: [{ name: 'Hall A', branch: 'Main' }],
-    })
+  it('shows every room the server returns', async () => {
+    stubContext()
 
     render(<TablesPage />)
 
@@ -300,12 +294,7 @@ describe('TablesPage room selection + ownership', () => {
       resolveHallA = resolve
     })
 
-    stubContext({
-      rooms: [
-        { name: 'Hall A', branch: 'Main' },
-        { name: 'Hall B', branch: 'Main' },
-      ],
-    })
+    stubContext()
     getRooms.mockResolvedValue([
       { name: 'Hall A', branch: 'Main' },
       { name: 'Hall B', branch: 'Main' },
@@ -448,9 +437,7 @@ describe('TablesPage room selection + ownership', () => {
 
   it('keeps the last browsed room selected after the page remounts', async () => {
     const user = userEvent.setup()
-    stubContext({
-      rooms: [{ name: null, branch: 'Main' }],
-    })
+    stubContext()
     getRooms.mockResolvedValue([
       { name: 'Hall A', branch: 'Main' },
       { name: 'Hall B', branch: 'Main' },
@@ -479,10 +466,8 @@ describe('TablesPage room selection + ownership', () => {
     expect(screen.getByRole('button', { name: 'Hall A' })).toHaveAttribute('data-selected', 'false')
   })
 
-  it('falls back to the default room when the browsed room is no longer available', async () => {
-    stubContext({
-      rooms: [{ name: 'Hall B', branch: 'Main' }],
-    })
+  it('falls back to the first room when the browsed room is no longer available', async () => {
+    stubContext()
     getRooms.mockResolvedValue([
       { name: 'Hall B', branch: 'Main' },
       { name: 'Hall C', branch: 'Main' },

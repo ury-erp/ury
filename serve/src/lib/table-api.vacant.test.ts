@@ -10,6 +10,7 @@ vi.mock('@ury/core', async () => {
       ...actual.db,
       getDocList: (...args: unknown[]) => getDocListMock(...args),
     },
+    call: { ...actual.call, get: async () => ({ message: [{ name: 'Hall A' }] }) },
   }
 })
 

@@ -1506,8 +1506,8 @@ class TestPhaseHierarchyHooks(FrappeTestCase):
 		`before_submit`. The gate must therefore fire on before_submit too
 		(wired in ury/hooks.py), or the cashier can open the shift before
 		the Order Taker submitted."""
-		# Real profile name: the other validate hooks (set_cashier_room,
-		# stock_count_gate) resolve it through cached paths the mock cannot
+		# Real profile name: the other validate hook
+		# (stock_count_gate) resolves it through cached paths the mock cannot
 		# cover; the checklist assertions below only depend on the rows and
 		# review-existence mocks.
 		doc = frappe.get_doc({

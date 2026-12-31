@@ -103,14 +103,10 @@ export const useTableStore = defineStore("table", {
   actions: {
     fetchRoom() {
       this.selectedOption = "Table";
-      this.db
-        .getDocList("URY Room", {
-          fields: ["name", "branch", "disabled"],
-          filters: [["branch", "like", this.invoiceData.branch], ["disabled", "=", 0]],
-          limit: 0,
-        })
-        .then((docs) => {
-          this.rooms = docs;
+      this.call
+        .get("ury.ury_pos.api.getRoom", { branch: this.invoiceData.branch })
+        .then((result) => {
+          this.rooms = result.message;
           const selectedRoom = localStorage.getItem("selectedRoom");
           if (
             selectedRoom !== null &&

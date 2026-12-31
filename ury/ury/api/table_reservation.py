@@ -16,6 +16,7 @@ from frappe.utils import (
 )
 from datetime import datetime, timedelta, time
 from ury.ury.api.table_occupancy import publish_table_occupancy_updates
+from ury.ury_pos.api import get_user_rooms
 from ury.ury.report.average_table_time.average_table_time import (
     get_branch_last_day_avg_time,
     get_branch_last_week_avg_time,
@@ -833,6 +834,9 @@ def get_available_tables_for_reservation(branch=None, reserved_at=None, exclude_
             (branch, branch),
             as_dict=True,
         )
+        rooms = get_user_rooms(branch)
+        if rooms:
+            tables = [t for t in tables if t.restaurant_room in rooms]
 
         if not tables:
             return []

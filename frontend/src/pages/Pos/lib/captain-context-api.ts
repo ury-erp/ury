@@ -23,11 +23,6 @@ export interface CaptainContextPosProfile {
   custom_enable_kot_reprint: boolean;
 }
 
-export interface CaptainContextRoom {
-  name: string;
-  branch: string;
-}
-
 export interface CaptainContextOpeningState {
   pos_open: boolean;
 }
@@ -36,7 +31,6 @@ export interface CaptainContext {
   user: string;
   roles: string[];
   branch: string | null;
-  rooms: CaptainContextRoom[];
   pos_profile: CaptainContextPosProfile | null;
   role_restricted_for_table_order: boolean;
   opening_state: CaptainContextOpeningState | null;

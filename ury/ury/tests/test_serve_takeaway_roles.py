@@ -33,7 +33,6 @@ class TestServeTakeawayRoles(FrappeTestCase):
 		with (
 			patch(f"{MODULE}.frappe.get_roles", return_value=list(user_roles)),
 			patch(f"{MODULE}.getBranch", return_value=self.profile.branch),
-			patch(f"{MODULE}.getRoom", return_value=[]),
 			patch(f"{MODULE}.get_user_pos_profiles", return_value=[self.profile_name]),
 			patch(f"{MODULE}.get_requested_pos_profile", return_value=self.profile_name),
 			patch(f"{MODULE}.pos_opening_check", return_value={"opening_exists": True}),

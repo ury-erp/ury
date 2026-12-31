@@ -34,7 +34,6 @@ export default function CaptainTables() {
     context,
     capabilities,
     branch,
-    rooms,
     isLoading: contextLoading,
     error: contextError,
   } = useCaptainContext();
@@ -65,16 +64,6 @@ export default function CaptainTables() {
   const [tablesLoading, setTablesLoading] = useState(false);
   const [tablesError, setTablesError] = useState<string | null>(null);
 
-  // `get_captain_context()`'s `rooms` field (from `getRoom()` in
-  // `ury/ury_pos/api.py`) reflects the Captain's own room *assignment*, not
-  // "which rooms exist" — a Captain assigned at the branch level (not a
-  // specific room) gets back a row with `name: null`, which is not a usable
-  // room selector value. The Cashier `Table.tsx` doesn't use `getRoom()` for
-  // its room selector at all; it lists ALL branch rooms via `getRooms(branch)`
-  // and lets the user pick. Match that pattern here — every table needs to be
-  // reachable regardless of whether this Captain has a narrow room
-  // assignment. Disabled rooms are excluded by getRooms; existing orders
-  // remain available through their direct/order-history workflows.
   useEffect(() => {
     if (!branch) return;
     let cancelled = false;
@@ -95,19 +84,15 @@ export default function CaptainTables() {
     };
   }, [branch]);
 
-  // Default the selected tab to the Captain's own assigned room if they have
-  // one (a real, non-null room name from get_captain_context), else the
-  // first enabled branch room.
+  // Default the selected tab to the first room.
   useEffect(() => {
     if (branchRooms.length === 0) {
       if (selectedRoom) setSelectedRoom(null);
       return;
     }
     if (selectedRoom && branchRooms.some((room) => room.name === selectedRoom)) return;
-    const assignedRoomName = rooms.find((r) => r.name)?.name;
-    const defaultRoom = branchRooms.find((r) => r.name === assignedRoomName) ?? branchRooms[0];
-    setSelectedRoom(defaultRoom.name);
-  }, [branchRooms, rooms, selectedRoom]);
+    setSelectedRoom(branchRooms[0].name);
+  }, [branchRooms, selectedRoom]);
 
   const loadTables = useCallback(async (roomName: string) => {
     setTablesLoading(true);

@@ -148,7 +148,6 @@ class TestScreensOfACounter(FrappeTestCase):
         profile = MagicMock()
         with (
             patch(f"{MODULE}.getBranch", return_value="Branch A"),
-            patch(f"{MODULE}.getRoom", return_value=[]),
             patch(f"{MODULE}.frappe.get_doc", return_value=profile) as get_doc,
             patch(f"{MODULE}.get_default_customer_config", return_value={}),
         ):

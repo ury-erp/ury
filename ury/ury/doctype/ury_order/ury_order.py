@@ -16,6 +16,7 @@ from erpnext.controllers.queries import item_query
 from ury.ury_pos.api import (
 	_session_branch,
 	check_counter_access,
+	check_room_access,
 	get_counter_cashier,
 	get_open_pos_profiles,
 	get_open_shift_user,
@@ -24,7 +25,6 @@ from ury.ury_pos.api import (
 	get_user_pos_profile,
 	get_user_pos_profiles,
 	getBranch,
-	getRoom,
 	is_other_counter,
 	validate_pos_close,
 )
@@ -924,13 +924,12 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
             invoice = frappe.get_doc("POS Invoice", invoice_name)
             _enforce_read_permission(invoice)
 
-            # Captain/waiter ownership + room-access validation (Phase 3): a
+            # Captain/waiter ownership validation (Phase 3): a
             # Captain without elevated/billing access may only view this
-            # table's order if they're its assigned waiter and it's within
-            # their assigned room. Skipped for a customer-safe/technical
-            # caller (check_permission=False) the same way
-            # _enforce_read_permission is above — getRoom()/frappe.session
-            # assume a real staff session, meaningless for that caller.
+            # table's order if they're its assigned waiter. Skipped for a
+            # customer-safe/technical caller (check_permission=False) the same
+            # way _enforce_read_permission is above — frappe.session is
+            # meaningless for that caller.
             if check_permission:
                 _enforce_order_access(
                     invoice, deny_message=frappe._("Not permitted to view this order")
@@ -989,7 +988,7 @@ def _resolve_or_create_pos_invoice(table, invoiceNo, order_type, is_payment, che
             invoice = frappe.get_doc("POS Invoice", invoice_name)
             _enforce_read_permission(invoice)
 
-            # Same ownership + room-access validation as the table-lookup
+            # Same ownership validation as the table-lookup
             # branch above, skipped for a customer-safe/technical caller.
             if check_permission:
                 _enforce_order_access(
@@ -1203,7 +1202,7 @@ def _order_ownership_flags(invoice, pos_profile_name=None):
 
     # Administrator/System Manager is exempt from the ownership formula
     # itself, matching this file's own established convention for every
-    # getBranch()/getRoom() call elsewhere (e.g. _enforce_order_access below).
+    # getBranch() call elsewhere (e.g. _enforce_order_access below).
     # Without this, an admin account not personally listed in the POS
     # Profile's transfer/billing role tables and not the order's waiter would
     # be hard-denied by checks that previously didn't exist at all.
@@ -1315,12 +1314,9 @@ def _can_remove_sent_items(pos_profile, invoice=None, pos_profile_name=None):
 
 
 def _enforce_order_access(invoice, pos_profile_name=None, require_modify=False, deny_message=None):
-    """Fail-closed counter + ownership + room-scoping gate for reading/modifying an
-    existing order. Reuses `_order_ownership_flags()` (Phase 2's ownership
-    formula) for the Captain/waiter check, then additionally requires the
-    acting user's assigned room (via `getRoom()`, the same `URY User`
-    source used elsewhere) to include the order's table room — unless the
-    user already has elevated or billing access.
+    """Fail-closed counter + ownership gate for reading/modifying an existing
+    order. Reuses `_order_ownership_flags()` (Phase 2's ownership formula) for
+    the Captain/waiter check.
     """
     check_counter_access(invoice)
     flags = _order_ownership_flags(invoice, pos_profile_name)
@@ -1329,34 +1325,6 @@ def _enforce_order_access(invoice, pos_profile_name=None, require_modify=False, 
     if not allowed:
         frappe.throw(
             deny_message or _("Not permitted to access this order"),
-            frappe.PermissionError,
-        )
-
-    if flags["has_elevated_access"] or flags["is_billing_user"]:
-        return flags
-
-    table = invoice.get("restaurant_table")
-    if not table:
-        return flags
-
-    table_room = frappe.db.get_value("URY Table", table, "restaurant_room")
-    if not table_room:
-        return flags
-
-    try:
-        assigned_rooms = {row.get("name") for row in getRoom()}
-    except frappe.ValidationError:
-        if frappe.session.user == "Administrator" or "System Manager" in frappe.get_roles():
-            return flags
-        raise
-
-    # getRoom() returns room=None for a branch-level (not room-specific)
-    # `URY User` assignment — that's "access to every room in the branch",
-    # not "assigned to a room named None". Found via live E2E test: a real
-    # branch-assigned Captain was wrongly denied here before this check.
-    if None not in assigned_rooms and table_room not in assigned_rooms:
-        frappe.throw(
-            _("Not permitted to access orders outside your assigned room"),
             frappe.PermissionError,
         )
 
@@ -1631,26 +1599,6 @@ def get_table_order_context(table, pos_profile=None):
     else:
         can_view = True
 
-    # Room scoping: _enforce_order_access() (used by get_order_invoice/
-    # sync_order) additionally requires the acting user's assigned room to
-    # cover this table's room, unless elevated/billing — mirror that here so
-    # this reported permission map can't say "view: true" for a table the
-    # mutation APIs would then hard-deny on the next call.
-    if can_view and order and not (has_elevated_access or is_billing_user):
-        table_room = table_doc.restaurant_room
-        if table_room:
-            try:
-                assigned_rooms = {row.get("name") for row in getRoom()}
-            except frappe.ValidationError:
-                assigned_rooms = set() if not (
-                    frappe.session.user == "Administrator" or "System Manager" in user_roles
-                ) else None
-            # getRoom() returns room=None for a branch-level assignment —
-            # that means access to every room in the branch, not "assigned
-            # to a room named None" (found via live E2E test).
-            if assigned_rooms is not None and None not in assigned_rooms and table_room not in assigned_rooms:
-                can_view = False
-
     invoice_billed = bool(order) and order.get("invoice_printed") == 1
     can_modify = can_view and (not order or not invoice_billed or is_billing_user)
 
@@ -1731,12 +1679,8 @@ def get_table_order_context(table, pos_profile=None):
 @frappe.whitelist()
 def get_captain_context(pos_profile=None):
     """Return the current session's operational POS context: identity,
-    roles, branch, assigned room(s), relevant POS Profile capability fields,
-    and current POS opening state.
-
-    Room assignment is sourced from `getRoom()` (`ury.ury_pos.api`), the same
-    `URY User` child-table (Branch.user) source used elsewhere for
-    branch/room resolution.
+    roles, branch, relevant POS Profile capability fields, and current POS
+    opening state.
 
     `counters` are the user's POS Profiles with an open shift; the POS is open
     when there is one. Capability field names mirror what
@@ -1752,13 +1696,6 @@ def get_captain_context(pos_profile=None):
             branch = None
         else:
             raise
-
-    rooms = []
-    if branch:
-        try:
-            rooms = getRoom()
-        except frappe.ValidationError:
-            rooms = []
 
     counters = []
     pos_profile_name = None
@@ -1802,7 +1739,6 @@ def get_captain_context(pos_profile=None):
         "user": user,
         "roles": user_roles,
         "branch": branch,
-        "rooms": rooms,
         "pos_profile": pos_profile_context,
         "role_restricted_for_table_order": role_restricted_for_table_order,
         "opening_state": {"pos_open": bool(counters)} if branch else None,
@@ -2360,10 +2296,7 @@ def _sync_order(
     # `table` reflects the table currently being requested, not just the
     # invoice's already-persisted restaurant_table.
     if table:
-        table_branch, table_room = frappe.db.get_value(
-            "URY Table", table, ["branch", "restaurant_room"]
-        ) or (None, None)
-
+        table_branch = frappe.db.get_value("URY Table", table, "branch")
         if not table_branch:
             frappe.throw(_("Table not found."), frappe.PermissionError)
 
@@ -2401,24 +2334,8 @@ def _sync_order(
                 frappe.PermissionError,
             )
 
-        if table_room and not (elevated_user or billing_user):
-            try:
-                assigned_rooms = {row.get("name") for row in getRoom()}
-            except frappe.ValidationError:
-                if frappe.session.user == "Administrator" or "System Manager" in user_role:
-                    assigned_rooms = None
-                else:
-                    raise
-
-            # getRoom() returns room=None for a branch-level assignment —
-            # that means access to every room in the branch, not "assigned
-            # to a room named None" (found via live E2E test: this exact
-            # throw wrongly blocked a real branch-assigned Captain).
-            if assigned_rooms is not None and None not in assigned_rooms and table_room not in assigned_rooms:
-                frappe.throw(
-                    _("Not permitted to take orders for a table outside your assigned room."),
-                    frappe.PermissionError,
-                )
+        if is_new_order:
+            check_room_access(table)
 
     version_checked = bool(last_invoice and last_modified_time)
     if version_checked:
@@ -2786,6 +2703,8 @@ def table_transfer(table, newTable, invoice):
     if current_table.branch != new_table.branch:
         frappe.throw(_("Table transfer between different branches is restricted."))
 
+    check_room_access(new_table.name)
+
     if new_table.occupied == 1:
         frappe.throw(f"Table {new_table.name} is already occupied")
 
@@ -2910,10 +2829,10 @@ def captain_transfer(currentCaptain, newCaptain, invoice):
 
     # Branch validation: the target user must actually belong to this
     # invoice's branch (via the same URY User child-table source used
-    # elsewhere for branch/room resolution).
+    # elsewhere for branch resolution).
     new_captain_branch_rows = frappe.db.sql(
         """
-            SELECT room
+            SELECT name
             FROM `tabURY User`
             WHERE parent=%s AND user=%s
         """,

@@ -342,25 +342,10 @@ def _step_access(ctx):
 			frappe.clear_cache(user=user)
 			done.append(f"roles +{missing}")
 
-	# c) Branch.user (URY User): one row per room of the branch (room None ==
-	#    "all rooms" is also accepted by getRoom()).
-	existing = {
-		(r.room or None)
-		for r in frappe.get_all(
-			"URY User",
-			filters={"parent": ctx.branch, "parenttype": "Branch", "user": user},
-			fields=["room"],
-		)
-	}
-	wanted_rooms = ctx.rooms or [None]
-	added = 0
-	for room in wanted_rooms:
-		if room in existing:
-			continue
-		_insert_child("Branch", ctx.branch, "user", "URY User", {"user": user, "room": room})
-		added += 1
-	if added:
-		done.append(f"Branch.user +{added} URY User row(s)")
+	# c) Branch.user (URY User)
+	if not frappe.db.exists("URY User", {"parent": ctx.branch, "parenttype": "Branch", "user": user}):
+		_insert_child("Branch", ctx.branch, "user", "URY User", {"user": user})
+		done.append("Branch.user +user")
 
 	# d) getBranch() takes the FIRST joined row -- drop the user's rows in other branches.
 	others = frappe.get_all(

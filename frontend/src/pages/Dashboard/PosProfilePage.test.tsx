@@ -71,6 +71,7 @@ const fullProfile = {
   company: "Main",
   warehouse: "Central",
   custom_visible_counters: [{ name: "link-row", pos_profile: "Counter 2" }],
+  custom_rooms: [{ name: "room-row", room: "Garden" }],
   applicable_for_users: [{ name: "afu-row", user: "cash1", default: 1 }],
   custom_captains: [{ name: "captain-row", user: "cap1" }],
   payments: [{ mode_of_payment: "Cash", default: 1 }],
@@ -87,6 +88,15 @@ const mockBackend = () => {
           { name: "cap1", full_name: "Captain One" },
           { name: "cap2", full_name: "Captain Two" },
           { name: "cash1", full_name: "Cashier One" },
+        ],
+      });
+    }
+    if (method === "frappe.client.get_list" && args?.doctype === "URY Room") {
+      return Promise.resolve({
+        message: [
+          { name: "Garden", branch: "Kozhikode" },
+          { name: "Hall", branch: "Kozhikode" },
+          { name: "Beach", branch: "Kochi" },
         ],
       });
     }
@@ -174,10 +184,13 @@ describe("PosProfilePage", () => {
     await openEditor();
 
     openUsersTab();
-    expect(document.getElementById("sees_Counter 2")).toHaveAttribute("aria-checked", "true");
-    expect(document.getElementById("sees_Counter 3")).toHaveAttribute("aria-checked", "false");
-    expect(document.getElementById("sees_POSPROFILE-001")).toBeNull();
-    expect(document.getElementById("sees_Elsewhere")).toBeNull();
+    expect(document.getElementById("custom_visible_counters_Counter 2")).toHaveAttribute("aria-checked", "true");
+    expect(document.getElementById("custom_visible_counters_Counter 3")).toHaveAttribute("aria-checked", "false");
+    expect(document.getElementById("custom_visible_counters_POSPROFILE-001")).toBeNull();
+    expect(document.getElementById("custom_visible_counters_Elsewhere")).toBeNull();
+    expect(document.getElementById("custom_rooms_Garden")).toHaveAttribute("aria-checked", "true");
+    expect(document.getElementById("custom_rooms_Hall")).toHaveAttribute("aria-checked", "false");
+    expect(document.getElementById("custom_rooms_Beach")).toBeNull();
     expect((document.getElementById("captain_0") as HTMLSelectElement).value).toBe("cap1");
   });
 
@@ -186,8 +199,9 @@ describe("PosProfilePage", () => {
     render(<PosProfilePage />);
     await openEditor();
     openUsersTab();
-    fireEvent.click(document.getElementById("sees_Counter 2")!);
-    fireEvent.click(document.getElementById("sees_Counter 3")!);
+    fireEvent.click(document.getElementById("custom_visible_counters_Counter 2")!);
+    fireEvent.click(document.getElementById("custom_visible_counters_Counter 3")!);
+    fireEvent.click(document.getElementById("custom_rooms_Hall")!);
     fireEvent.change(document.getElementById("captain_0")!, { target: { value: "cap2" } });
     fireEvent.click(screen.getByText("Add Captain"));
     fireEvent.change(document.getElementById("captain_1")!, { target: { value: "cap1" } });
@@ -197,6 +211,7 @@ describe("PosProfilePage", () => {
       expect(setSavedFieldnames()).toContainEqual(
         expect.objectContaining({
           custom_visible_counters: [{ pos_profile: "Counter 3" }],
+          custom_rooms: [{ name: "room-row", room: "Garden" }, { room: "Hall" }],
           custom_captains: [{ name: "captain-row", user: "cap2" }, { user: "cap1" }],
         }),
       );

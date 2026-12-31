@@ -12,7 +12,6 @@ export interface UseCaptainContextResult {
   user: User | null;
   roles: string[];
   branch: string | null;
-  rooms: CaptainContext['rooms'];
   /** Shimmed profile passed into `derivePOSCapabilities` — see note below. Not a full POS Profile document. */
   posProfile: PosProfileCombined | null;
   capabilities: POSCapabilities | null;
@@ -143,7 +142,6 @@ export const useCaptainContext = (): UseCaptainContextResult => {
     user,
     roles: context?.roles ?? [],
     branch: context?.branch ?? null,
-    rooms: context?.rooms ?? [],
     posProfile,
     capabilities,
     openingState: context?.opening_state ?? null,

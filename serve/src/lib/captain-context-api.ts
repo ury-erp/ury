@@ -25,11 +25,6 @@ export interface CaptainContextPosProfile {
   custom_enable_kot_reprint: boolean;
 }
 
-export interface CaptainContextRoom {
-  name: string;
-  branch: string;
-}
-
 /**
  * POS open flag from `get_captain_context()`, branch-wide (`posOpening`).
  * `null` opening_state on the parent context means the server could not
@@ -43,7 +38,6 @@ export interface CaptainContext {
   user: string;
   roles: string[];
   branch: string | null;
-  rooms: CaptainContextRoom[];
   pos_profile: CaptainContextPosProfile | null;
   role_restricted_for_table_order: boolean;
   opening_state: CaptainContextOpeningState | null;

@@ -56,7 +56,6 @@ export default function TablesPage() {
     context,
     capabilities,
     branch,
-    rooms: assignedRooms,
     isLoading: contextLoading,
     error: contextError,
     refetch,
@@ -161,13 +160,9 @@ export default function TablesPage() {
     if (selectedRoom && branchRooms.some((room) => room.name === selectedRoom)) {
       return
     }
-    const browsedRoom =
-      branchRooms.find((room) => room.name === lastBrowsedRoom) ?? null
-    const assignedName = assignedRooms.find((room) => room.name)?.name ?? null
-    const defaultRoom =
-      browsedRoom ?? branchRooms.find((room) => room.name === assignedName) ?? branchRooms[0]
+    const defaultRoom = branchRooms.find((room) => room.name === lastBrowsedRoom) ?? branchRooms[0]
     setSelectedRoom(defaultRoom.name)
-  }, [branchRooms, assignedRooms, selectedRoom, lastBrowsedRoom])
+  }, [branchRooms, selectedRoom, lastBrowsedRoom])
 
   const loadTables = useCallback(async (roomName: string) => {
     const requestId = ++tablesRequestIdRef.current

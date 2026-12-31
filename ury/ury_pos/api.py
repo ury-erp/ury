@@ -271,31 +271,40 @@ def get_counter_cashier(pos_profile):
     )
 
 
-@frappe.whitelist()
-def getRoom():
-    user = frappe.session.user
-    sql_query = """
-        SELECT b.branch, a.room, r.disabled
-        FROM `tabURY User` AS a
-        INNER JOIN `tabBranch` AS b ON a.parent = b.name
-        LEFT JOIN `tabURY Room` AS r ON r.name = a.room
-        WHERE a.user = %s
-    """
-    branch_array = frappe.db.sql(sql_query, user, as_dict=True)
-    
-    if not branch_array:
-        frappe.throw("No branch or room information found for the user. Please contact your administrator.")
-    
-    room_details = [
-        {
-            "name": row.get("room"),
-            "branch": row.get("branch"),
-            "disabled": row.get("disabled"),
-        }
-        for row in branch_array
-    ]
+def get_user_rooms(branch):
+    """The rooms the session user is limited to; None for every room.
 
-    return room_details
+    Those of the user's counters together. A counter with no rooms set covers
+    all of them, and managers (Role Permitted For Captain Transfer) have no limit.
+    """
+    roles = set(frappe.get_roles())
+    if "System Manager" in roles:
+        return None
+    rooms = set()
+    for name in get_user_pos_profiles(branch):
+        profile = frappe.get_cached_doc("POS Profile", name)
+        if not profile.custom_rooms or roles & {row.role for row in profile.transfer_role_permissions}:
+            return None
+        rooms.update(row.room for row in profile.custom_rooms)
+    return rooms or None
+
+
+def check_room_access(table):
+    branch, room = frappe.db.get_value("URY Table", table, ["branch", "restaurant_room"])
+    rooms = get_user_rooms(branch)
+    if rooms and room not in rooms:
+        frappe.throw(_("This table is outside your counter's rooms."), frappe.PermissionError)
+
+
+@frappe.whitelist()
+def getRoom(branch=None):
+    """The enabled rooms the session user may use."""
+    branch = branch or getBranch()
+    filters = {"branch": branch, "disabled": 0}
+    rooms = get_user_rooms(branch)
+    if rooms:
+        filters["name"] = ["in", list(rooms)]
+    return frappe.get_list("URY Room", filters=filters, fields=["name", "branch", "disabled"], limit=0)
 
 @frappe.whitelist()
 def getModeOfPayment(pos_profile=None):

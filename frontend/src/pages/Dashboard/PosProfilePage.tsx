@@ -43,6 +43,7 @@ interface PosProfileRecord {
   table_attention_time?: number;
   custom_reset_order_number_daily?: number;
   custom_visible_counters?: { pos_profile: string }[];
+  custom_rooms?: { room: string }[];
   disabled?: number;
   applicable_for_users?: ApplicableUser[];
   custom_captains?: CaptainUser[];
@@ -78,10 +79,6 @@ export const PosProfilePage: React.FC = () => {
 
   // Form state for selected profile editing
   const [profileForm, setProfileForm] = useState<Record<string, any>>({});
-  const visibleCounters: { pos_profile: string }[] = profileForm.custom_visible_counters || [];
-  const otherCounters = profiles.filter(
-    (p) => p.branch === selectedProfile?.branch && p.name !== selectedProfile?.name && !p.disabled
-  );
   const [originalProfileForm, setOriginalProfileForm] = useState<Record<string, any>>({});
   const [isAddDrawerOpen, setIsAddDrawerOpen] = useState(false);
   const [addForm, setAddForm] = useState({
@@ -89,7 +86,12 @@ export const PosProfilePage: React.FC = () => {
     selling_price_list: '', print_format: '',
     applicable_for_users: [{ user: '', default: 0 }], payments: [{ mode_of_payment: '', default: 0 }]
   });
-  const [options, setOptions] = useState<any>({ companies: [], warehouses: [], users: [], payments: [] });
+  const [options, setOptions] = useState<any>({ companies: [], warehouses: [], users: [], payments: [], rooms: [] });
+  const inBranch = (r: any) => r.branch === selectedProfile?.branch;
+  const otherCounters = profiles
+    .filter((p) => inBranch(p) && p.name !== selectedProfile?.name && !p.disabled)
+    .map((p) => p.name);
+  const branchRooms: string[] = options.rooms.filter(inBranch).map((r: any) => r.name);
   const [modesWithoutAccounts, setModesWithoutAccounts] = useState<Set<string>>(new Set());
 
   useEffect(() => {
@@ -116,17 +118,19 @@ export const PosProfilePage: React.FC = () => {
 
   const fetchOptions = async () => {
     try {
-      const [companies, warehouses, users, payments] = await Promise.all([
+      const [companies, warehouses, users, payments, rooms] = await Promise.all([
         call<any>('frappe.client.get_list', { doctype: 'Company', fields: ['name'] }),
         call<any>('frappe.client.get_list', { doctype: 'Warehouse', fields: ['name'] }),
         call<any>('frappe.client.get_list', { doctype: 'User', filters: [['name', 'not in', ['Administrator', 'Guest']]], fields: ['name', 'full_name'], limit_page_length: 0 }),
         call<any>('frappe.client.get_list', { doctype: 'Mode of Payment', fields: ['name'] }),
+        call<any>('frappe.client.get_list', { doctype: 'URY Room', fields: ['name', 'branch'], limit_page_length: 0 }),
       ]);
       setOptions({
         companies: companies.message || companies || [],
         warehouses: warehouses.message || warehouses || [],
         users: users.message || users || [],
-        payments: payments.message || payments || []
+        payments: payments.message || payments || [],
+        rooms: rooms.message || rooms || []
       });
     } catch (e) {
       console.error('Failed to load options', e);
@@ -293,6 +297,7 @@ export const PosProfilePage: React.FC = () => {
         table_attention_time: profile.table_attention_time || '',
         custom_reset_order_number_daily: profile.custom_reset_order_number_daily || 0,
         custom_visible_counters: profile.custom_visible_counters || [],
+        custom_rooms: profile.custom_rooms || [],
         applicable_for_users: profile.applicable_for_users || [],
         custom_captains: profile.custom_captains || [],
         payments: profile.payments || [],
@@ -373,6 +378,7 @@ export const PosProfilePage: React.FC = () => {
         table_attention_time: form.table_attention_time || '',
         custom_reset_order_number_daily: form.custom_reset_order_number_daily ? 1 : 0,
         custom_visible_counters: (form.custom_visible_counters || []).map((c: any) => c.pos_profile).sort(),
+        custom_rooms: (form.custom_rooms || []).map((r: any) => r.room).sort(),
         applicable_for_users: (form.applicable_for_users || [])
           .filter((u: any) => u.user)
           .map((u: any) => ({ user: u.user, default: u.default ? 1 : 0 })),
@@ -459,6 +465,7 @@ export const PosProfilePage: React.FC = () => {
           table_attention_time: profileForm.table_attention_time,
           custom_reset_order_number_daily: profileForm.custom_reset_order_number_daily,
           custom_visible_counters: profileForm.custom_visible_counters,
+          custom_rooms: profileForm.custom_rooms,
           custom_captains: (profileForm.custom_captains || []).filter((u: any) => u.user),
           write_off_account: writeOffAccount || `Write Off - ${profileForm.company}`,
           write_off_cost_center: defaultCostCenter || `Main - ${profileForm.company}`,
@@ -493,6 +500,36 @@ export const PosProfilePage: React.FC = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  /** One switch per name; the names switched on are the rows of the `field` table. */
+  const switchList = ({ title, note, field, linkField, names }: {
+    title: string; note?: string; field: string; linkField: string; names: string[];
+  }) => {
+    if (names.length === 0) return null;
+    const rows: any[] = profileForm[field] || [];
+    return (
+      <div>
+        <h4 className="font-bold text-foreground text-xs uppercase tracking-wider mb-3 pb-2 border-b border-border">{title}</h4>
+        {note && <p className="text-xs text-muted-foreground mb-3">{note}</p>}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {names.map((name) => (
+            <div key={name} className="flex items-center gap-2 p-3 rounded-lg border border-border bg-muted/50">
+              <Switch
+                id={`${field}_${name}`}
+                disabled={!isEditMode}
+                checked={rows.some((row) => row[linkField] === name)}
+                onCheckedChange={(checked) => setProfileForm(p => ({
+                  ...p,
+                  [field]: checked ? [...rows, { [linkField]: name }] : rows.filter((row) => row[linkField] !== name),
+                }))}
+              />
+              <label htmlFor={`${field}_${name}`} className="font-medium text-foreground cursor-pointer text-xs">{name}</label>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
   };
 
   // Render POS Profile Detail Page View
@@ -837,32 +874,13 @@ export const PosProfilePage: React.FC = () => {
                   )}
                 </div>
 
-                {/* Other counters whose bills this one sees */}
-                {otherCounters.length > 0 && (
-                  <div>
-                    <h4 className="font-bold text-foreground text-xs uppercase tracking-wider mb-3 pb-2 border-b border-border">
-                      {__('Can Also See Bills Of')}
-                    </h4>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      {otherCounters.map(({ name }) => (
-                        <div key={name} className="flex items-center gap-2 p-3 rounded-lg border border-border bg-muted/50">
-                          <Switch
-                            id={`sees_${name}`}
-                            disabled={!isEditMode}
-                            checked={visibleCounters.some((c) => c.pos_profile === name)}
-                            onCheckedChange={(checked) => setProfileForm(p => ({
-                              ...p,
-                              custom_visible_counters: checked
-                                ? [...visibleCounters, { pos_profile: name }]
-                                : visibleCounters.filter((c) => c.pos_profile !== name),
-                            }))}
-                          />
-                          <label htmlFor={`sees_${name}`} className="font-medium text-foreground cursor-pointer text-xs">{name}</label>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
+                {switchList({
+                  title: __('Can Also See Bills Of'), field: 'custom_visible_counters', linkField: 'pos_profile', names: otherCounters,
+                })}
+                {switchList({
+                  title: __('Rooms'), field: 'custom_rooms', linkField: 'room', names: branchRooms,
+                  note: __('Users of this counter get only the selected rooms. None selected: all rooms.'),
+                })}
 
                 {/* Mode of Payment */}
                 <div>

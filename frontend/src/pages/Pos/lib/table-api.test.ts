@@ -29,6 +29,7 @@ vi.mock('@ury/core', async (importOriginal) => {
     db: {
       getDocList: (...args: unknown[]) => getDocListMock(...args),
     },
+    call: { get: async () => ({ message: [{ name: 'Hall' }, { name: 'Patio' }] }) },
     naturalCompare:
       (actual as { naturalCompare?: typeof naturalCompareFallback }).naturalCompare ??
       naturalCompareFallback,
@@ -64,6 +65,7 @@ describe('getVacantTablesForBranch', () => {
         filters: [
           ['branch', '=', 'Kozhikode'],
           ['occupied', '=', 0],
+          ['restaurant_room', 'in', ['Hall', 'Patio']],
         ],
         orderBy: { field: 'restaurant_room', order: 'asc' },
       }),

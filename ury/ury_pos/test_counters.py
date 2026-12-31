@@ -286,3 +286,54 @@ class TestOrderList(FrappeTestCase):
             ):
                 for status in ("Draft", "Unbilled", "Recently Paid", "Paid", "Consolidated", "Return"):
                     self.assertEqual(api.getPosInvoice(status, 10, 0), {"data": [], "next": False})
+
+
+class TestRooms(FrappeTestCase):
+    def _rooms(self, rooms, managers=("URY Manager",), **branch):
+        """`rooms` maps a counter to its Rooms list; the rest goes to `fake_branch`."""
+        fake_branch(self, **branch)
+        profiles = {
+            name: frappe._dict(
+                custom_rooms=[frappe._dict(room=room) for room in rooms.get(name, [])],
+                transfer_role_permissions=[frappe._dict(role=role) for role in managers],
+            )
+            for name in (C1, C2, C3)
+        }
+        with patch("ury.ury_pos.api.frappe.get_cached_doc", side_effect=lambda doctype, name: profiles[name]):
+            return api.get_user_rooms("Branch A")
+
+    def test_a_cashier_and_a_captain_get_their_counters_rooms(self):
+        for user in ({"cashier_of": [C1]}, {"captain_of": [C1], "roles": ["URY Captain"]}):
+            self.assertEqual(self._rooms({C1: ["Garden"], C2: ["Hall"]}, **user), {"Garden"})
+
+    def test_an_empty_list_means_every_room(self):
+        self.assertIsNone(self._rooms({C2: ["Hall"]}, cashier_of=[C1]))
+
+    def test_rooms_of_several_counters_add_up(self):
+        self.assertEqual(self._rooms({C1: ["Garden"], C2: ["Hall"]}, captain_of=[C1, C2]), {"Garden", "Hall"})
+        self.assertIsNone(self._rooms({C1: ["Garden"]}, captain_of=[C1, C2]))
+
+    def test_a_user_on_no_counter_is_limited_by_all_of_them(self):
+        self.assertEqual(self._rooms({C1: ["Garden"]}, profiles=[C1]), {"Garden"})
+
+    def test_managers_have_no_limit(self):
+        self.assertIsNone(self._rooms({C1: ["Garden"]}, cashier_of=[C1], roles=["URY Manager"]))
+        self.assertIsNone(self._rooms({C1: ["Garden"]}, cashier_of=[C1], roles=["System Manager"]))
+
+    def test_a_table_outside_the_rooms_is_refused(self):
+        with patch("ury.ury_pos.api.frappe.db.get_value", return_value=("Branch A", "Hall")):
+            with patch("ury.ury_pos.api.get_user_rooms", return_value={"Garden"}):
+                self.assertRaisesRegex(frappe.PermissionError, "outside your counter", api.check_room_access, "T1")
+            for rooms in ({"Garden", "Hall"}, None):
+                with patch("ury.ury_pos.api.get_user_rooms", return_value=rooms):
+                    api.check_room_access("T1")
+
+    def test_the_room_list_holds_only_enabled_rooms_of_the_counter(self):
+        with (
+            patch("ury.ury_pos.api.frappe.get_list", return_value=[]) as get_list,
+            patch("ury.ury_pos.api.get_user_rooms", return_value={"Garden"}),
+        ):
+            api.getRoom("Branch A")
+        self.assertEqual(
+            get_list.call_args.kwargs["filters"], {"branch": "Branch A", "disabled": 0, "name": ["in", ["Garden"]]}
+        )

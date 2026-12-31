@@ -42,7 +42,6 @@ const baseContext = {
   user: 'captain@example.com',
   roles: ['URY Captain'],
   branch: 'Test Branch',
-  rooms: [{ name: 'Main Hall', branch: 'Test Branch' }],
   pos_profile: {
     name: 'POS-MAIN',
     transfer_role_permissions: false,
