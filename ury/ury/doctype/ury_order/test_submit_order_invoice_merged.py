@@ -31,6 +31,7 @@ def _draft_invoice(merged_to=""):
 	return doc
 
 
+@patch(f"{ORDER}.require_own_branch", lambda doc: None)
 class TestSubmitOrderInvoiceMerged(unittest.TestCase):
 	@patch(f"{ORDER}._submit_and_release_tables")
 	@patch(f"{ORDER}.frappe.get_doc")
