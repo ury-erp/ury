@@ -8,11 +8,13 @@ Everything is rolled back.
 """
 
 import unittest
+from unittest.mock import patch
 
 import frappe
 from frappe.utils import today
 
 from ury.ury.doctype.stock_correction import stock_correction
+from ury.ury.hooks.ury_pos_closing_entry import process_stock_correction
 
 ITEMS = {
 	"ZZ-TYPE-PRE": "PRE_PRODUCED",
@@ -118,6 +120,17 @@ class TestCorrectionType(unittest.TestCase):
 
 	def test_amended_correction_keeps_the_type(self):
 		self.assertEqual(frappe.copy_doc(self._correction("ZZ-TYPE-PRE", "Processed")).correction_type, "Processed")
+
+	def test_failed_submit_at_pos_closing_is_recorded(self):
+		doc = self._correction("ZZ-TYPE-MTO", "Processed").insert()
+		frappe.db.set_value(
+			"URY Item Production Configuration", {"item": "ZZ-TYPE-MTO", "branch": self.branch}, "active", 0
+		)
+		with patch.object(frappe.db, "commit"), patch.object(frappe.db, "rollback"):
+			process_stock_correction("ZZ-CLOSING", doc.name, None, today())
+		doc.reload()
+		self.assertEqual((doc.docstatus, doc.status), (0, "Failed"))
+		self.assertIn("ZZ-TYPE-MTO", doc.error)
 
 	def test_report_filters_by_type_and_shows_the_latest(self):
 		self._correction("ZZ-TYPE-FLOUR", posting_time="08:00:00").insert().submit()

@@ -405,5 +405,5 @@ def process_stock_correction(closing_entry, stock_correction_name, pos_profile, 
 		sc_doc = frappe.get_doc("Stock Correction", stock_correction_name)
 		sc_doc.db_set("status", "Failed")
 		sc_doc.db_set("error", str(e))
-		frappe.log_error(error_msg, "Stock Correction Failed")
+		frappe.log_error("Stock Correction Failed", error_msg)
 		frappe.db.commit()
