@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { v4 as uuidv4 } from 'uuid';
-import { storage, siteCurrencyCode, currencyDisplaySymbol } from '@ury/core';
+import { storage, siteCurrencyCode, currencyDisplaySymbol, setActiveCurrency } from '@ury/core';
 // Subpath import: keeps this pure helper independent of tests that mock the '@ury/core' barrel.
 import { resolveDefaultCustomer, profileLacksDefaultCustomerConfig } from '@ury/core/default-customer';
 import { getRestaurantMenu, getAggregatorMenu, MenuItem as APIMenuItem } from '../lib/menu-api';
@@ -276,7 +276,6 @@ export const usePOSStore = create<POSStore>((set, get) => ({
 
   fetchPosProfile: async () => {
     try {
-      let currencySymbolHandled = false;
       const cached = sessionStorage.getItem('posProfile');
       const cachedProfile = cached ? JSON.parse(cached) : null;
       if (
@@ -295,10 +294,6 @@ export const usePOSStore = create<POSStore>((set, get) => ({
           currency: profile.currency || siteCurrencyCode() || 'INR'
         });
         get().applyAutoCustomer();
-        if (!storage.getItem('currencySymbol')) {
-          currencySymbolHandled = true;
-          get().ensureCurrencySymbol();
-        }
       }
 
       if (!get().posProfile) {
@@ -314,9 +309,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       });
       get().applyAutoCustomer();
 
-      if (!currencySymbolHandled && !storage.getItem('currencySymbol')) {
-        await get().ensureCurrencySymbol();
-      }
+      await get().ensureCurrencySymbol();
     } catch (error) {
       console.error('Error fetching POS profile:', error);
       set({
@@ -326,26 +319,22 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     }
   },
 
-  // The cached symbol is tagged with the currency it belongs to, so loading a
-  // profile in a different currency (another company) refetches it instead of
-  // reusing the previous company's symbol.
+  // A cached symbol has no placement/format metadata and may be stale.
   ensureCurrencySymbol: async () => {
-    const currency = get().currency;
-    const cachedSymbol = storage.getItem('currencySymbol');
-    if (cachedSymbol && storage.getItem(CURRENCY_SYMBOL_CODE_KEY) === currency) {
-      if (get().currencySymbol !== cachedSymbol) set({ currencySymbol: cachedSymbol });
-      return;
-    }
     await get().fetchCurrencySymbol();
   },
 
   fetchCurrencySymbol: async () => {
     const currency = get().currency;
+    setActiveCurrency({ code: currency });
     let symbol: string;
     try {
       const response = await getCurrencyInfo(currency);
+      if (get().currency !== currency) return;
+      setActiveCurrency({ ...response, code: currency });
       symbol = response.symbol || currency;
     } catch (error) {
+      if (get().currency !== currency) return;
       console.error('Error fetching currency symbol:', error);
       symbol = currency;
     }

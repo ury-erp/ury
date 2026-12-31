@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { v4 as uuidv4 } from 'uuid';
-import { storage, siteCurrencyCode, currencyDisplaySymbol } from '@ury/core';
+import { storage, siteCurrencyCode, currencyDisplaySymbol, setActiveCurrency } from '@ury/core';
 // Subpath import: keeps this pure helper independent of tests that mock the '@ury/core' barrel.
 import { resolveDefaultCustomer, profileLacksDefaultCustomerConfig } from '@ury/core/default-customer';
 import { getRestaurantMenu, getAggregatorMenu, MenuItem as APIMenuItem } from '../lib/menu-api';
@@ -358,7 +358,6 @@ export const usePOSStore = create<POSStore>((set, get) => ({
 
   fetchPosProfile: async () => {
     try {
-      let currencySymbolHandled = false;
       const cached = sessionStorage.getItem('posProfile');
       if (cached) {
         const profile = JSON.parse(cached);
@@ -372,10 +371,6 @@ export const usePOSStore = create<POSStore>((set, get) => ({
             currency: profile.currency || siteCurrencyCode() || 'INR'
           });
           get().applyAutoCustomer();
-          if (!storage.getItem('currencySymbol')) {
-            currencySymbolHandled = true;
-            get().fetchCurrencySymbol();
-          }
         }
       }
 
@@ -392,9 +387,7 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       });
       get().applyAutoCustomer();
 
-      if (!currencySymbolHandled && !storage.getItem('currencySymbol')) {
-        await get().fetchCurrencySymbol();
-      }
+      await get().fetchCurrencySymbol();
     } catch (error) {
       console.error('Error fetching POS profile:', error);
       set({
@@ -405,14 +398,18 @@ export const usePOSStore = create<POSStore>((set, get) => ({
   },
 
   fetchCurrencySymbol: async () => {
+    const currency = get().currency;
+    setActiveCurrency({ code: currency });
     try {
-      const currency = get().currency;
       const response = await getCurrencyInfo(currency);
+      if (get().currency !== currency) return;
+      setActiveCurrency({ ...response, code: currency });
       const symbol = currencyDisplaySymbol(currency, response.symbol);
       
       set({ currencySymbol: symbol });
       storage.setItem('currencySymbol', symbol);
     } catch (error) {
+      if (get().currency !== currency) return;
       console.error('Error fetching currency symbol:', error);
       const fb = currencyDisplaySymbol(get().currency);
       set({ currencySymbol: fb });

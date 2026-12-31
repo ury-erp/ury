@@ -128,3 +128,57 @@ describe('formatFixedAmount (@ury/core)', () => {
     expect(formatFixedAmount(12)).not.toMatch(/[₹A-Z]/);
   });
 });
+
+describe('Frappe Currency metadata', () => {
+  const boot = (defaults: object) => { (globalThis as any).frappe = { boot: { sysdefaults: defaults } }; };
+  afterEach(() => {
+    (globalThis as any).frappe = undefined;
+    setActiveCurrency(undefined);
+    document.documentElement.removeAttribute('dir');
+  });
+
+  it.each([
+    ['RSD', 'дин.', 1, '#.###,##', '1.234,50 дин.'],
+    ['EUR', '€', 1, '#.###,##', '1.234,50 €'],
+    ['USD', '$', 0, '#,###.##', '$ 1,234.50'],
+    ['INR', '₹', 0, '#,###.##', '₹ 1,234.50'],
+  ])('formats %s using Currency settings', (code, symbol, symbol_on_right, number_format, expected) => {
+    boot({ use_number_format_from_currency: '1' });
+    expect(formatCurrency(1234.5, { code, symbol, symbol_on_right, number_format })).toBe(expected);
+  });
+
+  it.each([
+    ['#,###.##', '1,234,567.50'], ['#.###,##', '1.234.567,50'],
+    ['# ###.##', '1 234 567.50'], ['# ###,##', '1 234 567,50'],
+    ["#'###.##", "1'234'567.50"], ['#, ###.##', '1, 234, 567.50'],
+    ['#,##,###.##', '12,34,567.50'], ['#,###.###', '1,234,567.500'],
+    ['#.###', '1.234.568'], ['#,###', '1,234,568'],
+  ])('supports Frappe number pattern %s', (number_format, expected) => {
+    boot({ number_format });
+    expect(formatCurrency(1234567.5, { code: 'XXX', symbol: 'X', symbol_on_right: 1 })).toBe(`${expected} X`);
+  });
+
+  it('uses the site pattern unless currency number formats are enabled', () => {
+    boot({ number_format: '#,###.##', use_number_format_from_currency: '0' });
+    expect(formatCurrency(1234.5, { code: 'EUR', symbol: '€', symbol_on_right: 1, number_format: '#.###,##' })).toBe('1,234.50 €');
+  });
+
+  it.each([['3', '1.234,500'], ['0', '1.235']])('honors currency precision %s', (currency_precision, expected) => {
+    boot({ number_format: '#.###,##', currency_precision });
+    expect(formatCurrency(1234.5, { code: 'EUR', symbol: '€', symbol_on_right: 1 })).toBe(`${expected} €`);
+  });
+
+  it('keeps RTL isolation while respecting both explicit placements', () => {
+    document.documentElement.dir = 'rtl';
+    expect(formatCurrency(-12.5, { code: 'USD', symbol: '$', symbol_on_right: '0' })).toBe('\u2066$ -12.5\u2069');
+    expect(formatCurrency(-12.5, { code: 'EUR', symbol: '€', symbol_on_right: '1' })).toBe('\u2066-12.5 €\u2069');
+    expect(formatCompactCurrency(1500000, { code: 'EUR', symbol: '€', symbol_on_right: 1 })).toBe('\u20661.5M€\u2069');
+  });
+
+  it('uses published metadata for the matching explicit ISO code only', () => {
+    setActiveCurrency({ code: 'EUR', symbol: '€', symbol_on_right: true });
+    expect(formatCurrency(12.5, 'EUR')).toBe('12.5 €');
+    expect(formatCurrency(12.5, 'USD')).toBe('USD 12.5');
+    expect(formatCurrency(0)).toBe('0 €');
+  });
+});
