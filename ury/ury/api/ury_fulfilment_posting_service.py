@@ -545,8 +545,9 @@ def _freeze_payload(execution_doc, actor):
 		for snapshot in active_snapshots
 	]
 	# A finished-goods reservation is one stock item, possibly split over
-	# several batches (one row per batch), so count distinct items.
-	if policy in (PRE_PRODUCED, DIRECT_RETAIL) and len({c["item_code"] for c in components}) > 1:
+	# several batches (one row per batch), so count distinct items. A bundle
+	# reserves one item per child, and with none made to order it posts nothing.
+	if not is_bundle and policy in (PRE_PRODUCED, DIRECT_RETAIL) and len({c["item_code"] for c in components}) > 1:
 		raise FulfilmentPostingError(
 			"UNEXPECTED_FINISHED_GOODS_RESERVATION",
 			_("{0} fulfilment for KOT item {1} must resolve to one stock row").format(policy, execution_doc.kot_item),

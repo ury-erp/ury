@@ -9,6 +9,7 @@ the small in-memory `_FakeSite` below, plus the ERPNext Work Order document and
 the Production Plan link lookup.
 """
 
+import json
 from unittest.mock import MagicMock, patch
 
 import frappe
@@ -155,6 +156,8 @@ class _FakeSite:
 	def exists(self, doctype, name=None, *args, **kwargs):
 		if doctype == "URY KOT":
 			return name in self.kots
+		if doctype == "Product Bundle":
+			return any(dish == name.get("new_item_code") for dish, _c in self.bundles.values())
 		self.unexpected.append(("exists", doctype, name))
 		return False
 
@@ -385,3 +388,73 @@ class TestPostingRouteForBundles(_SiteCase):
 		self.assertEqual(result["status"], "SKIPPED_NOT_MADE_TO_ORDER")
 		self.assertIsNone(result["name"])
 		self.assertEqual(self.site.work_orders, [])
+
+
+class TestReservationBackedBundlePosting(_SiteCase):
+	"""B1-B4: `_freeze_payload` runs for real on the line's reservation rows."""
+
+	def ready(self, item, reserved):
+		"""Post READY for one `item` whose reservation holds `(component, policy, qty)` rows."""
+		rows = [
+			frappe._dict(
+				name=f"RES-{component}", reservation_group="GRP-1", policy=policy, warehouse="WH-DEP",
+				top_level_item=item, component_item=component, qty=qty,
+				audit_log=json.dumps([{
+					"component_item": component, "qty": qty,
+					"frozen_context": {"item_code": item, "production_policy": policy, "warehouse": "WH-DEP"},
+				}]),
+			)
+			for component, policy, qty in reserved
+		]
+		doc = frappe._dict(
+			kot="KOT-1", kot_item="KOT-1-1", branch=BR, company=CO, state="READY", ready_at="2026-01-01 10:00:00"
+		)
+		with patch.object(svc, "_kot_item_doc", return_value=({}, item, 1.0)), patch.object(
+			svc, "_has_doctype", return_value=True
+		), patch.object(svc, "_authorize_posting"), patch.object(
+			svc, "_is_production_owner_line", return_value=True
+		), patch.object(svc, "is_pos_stock_authority_flag_enabled", return_value=True), patch.object(
+			svc, "_kot_order_ref", return_value="ORDER-1"
+		), patch.object(svc, "_reservation_rows", return_value=rows), patch.object(
+			svc, "group_reserved_top_level_qty", return_value=1.0
+		), patch.object(svc, "_next_fulfilment_sequence", return_value=1), patch(
+			"ury.ury.api.ury_production_settings.get_manufacture_trigger_time", return_value="On KOT Serve"
+		):
+			return svc.create_or_get_posting_intent_for_ready(doc, actor="Administrator")
+
+	def assert_posts_nothing(self, result):
+		self.assertEqual(result["status"], "SKIPPED_NOT_MADE_TO_ORDER")
+		self.assertIsNone(result["name"])
+
+	def test_b1_bundle_of_several_pre_produced_children_posts_nothing(self):
+		self.site.bundle("DISH", [("MIX", 0.25), ("DIP", 0.05)])
+		self.site.config("MIX", "PRE_PRODUCED")
+		self.site.config("DIP", "PRE_PRODUCED")
+		self.site.stock_with_bom("MIX", "DIP")
+		self.assert_posts_nothing(
+			self.ready("DISH", [("MIX", "PRE_PRODUCED", 0.25), ("DIP", "PRE_PRODUCED", 0.05)])
+		)
+
+	def test_b2_bundle_of_pre_produced_and_direct_retail_children_posts_nothing(self):
+		self.site.bundle("DISH", [("MIX", 0.25), ("SODA", 1)])
+		self.site.config("MIX", "PRE_PRODUCED")
+		self.site.config("SODA", "DIRECT_RETAIL")
+		self.site.stock_with_bom("MIX")
+		self.assert_posts_nothing(
+			self.ready("DISH", [("MIX", "PRE_PRODUCED", 0.25), ("SODA", "DIRECT_RETAIL", 1)])
+		)
+
+	def test_b3_bundle_of_several_direct_retail_children_without_bom_posts_nothing(self):
+		self.site.bundle("DISH", [("SODA", 1), ("CHIPS", 1)])
+		self.site.config("SODA", "DIRECT_RETAIL")
+		self.site.config("CHIPS", "DIRECT_RETAIL")
+		self.assert_posts_nothing(
+			self.ready("DISH", [("SODA", "DIRECT_RETAIL", 1), ("CHIPS", "DIRECT_RETAIL", 1)])
+		)
+
+	def test_b4_single_item_with_several_reserved_items_is_still_refused(self):
+		self.site.config("CAKE", "PRE_PRODUCED")
+		self.site.stock_with_bom("CAKE", "DIP")
+		with patch.object(svc, "_", side_effect=str), self.assertRaises(svc.FulfilmentPostingError) as error:
+			self.ready("CAKE", [("CAKE", "PRE_PRODUCED", 1), ("DIP", "PRE_PRODUCED", 1)])
+		self.assertEqual(error.exception.reason_code, "UNEXPECTED_FINISHED_GOODS_RESERVATION")
