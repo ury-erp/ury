@@ -79,7 +79,6 @@ def apply_disposable_items(doc, method=None):
     ury's field names and doctypes:
       - Item.disposable_items (Disposable Items, per source item, split by dine_in)
       - POS Profile.table_disposables / .parcel_disposables (base disposables)
-      - POS Invoice Item.disposable_items (POS Disposable Item, per-line record)
       - POS Invoice Item.is_disposable (marks the generated zero-rate line)
 
     Runs once per submit; skips re-adding if disposable lines already exist
@@ -117,16 +116,6 @@ def apply_disposable_items(doc, method=None):
                     "item_name": disposable.item_name,
                     "qty": qty,
                 }
-
-            # Record on the source cart item's own disposable_items child table.
-            item.append(
-                "disposable_items",
-                {
-                    "item": disposable.item,
-                    "item_name": disposable.item_name,
-                    "qty": qty,
-                },
-            )
 
     if is_dine_in:
         n_pax = flt(doc.no_of_pax) or 1
