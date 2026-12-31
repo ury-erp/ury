@@ -10,7 +10,12 @@ const h = vi.hoisted(() => ({
 
 vi.mock("../lib/kot-status-api", () => ({ getOrderKotStatus: vi.fn() }));
 vi.mock("../lib/order-api", () => ({ syncOrder: h.syncOrder }));
-vi.mock("../store/root-store", () => ({ useRootStore: (select: (state: unknown) => unknown) => select({ user: { name: "user1" } }) }));
+vi.mock("react-router-dom", () => ({ useNavigate: () => vi.fn() }));
+vi.mock("../store/root-store", () => ({
+  useRootStore: Object.assign((select: (state: unknown) => unknown) => select({ user: { name: "user1" } }), {
+    getState: () => ({ setOrderSearchQuery: vi.fn(), setSelectedStatus: vi.fn(), selectOrder: vi.fn() }),
+  }),
+}));
 vi.mock("../store/pos-store", () => ({
   usePOSStore: () => ({
     activeOrders: [{ uniqueId: "u1", item: "PANEER", name: "Paneer", price: 240, quantity: 1 }],

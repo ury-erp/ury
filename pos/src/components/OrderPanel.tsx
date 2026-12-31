@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Trash2, Edit, FrownIcon, Plus, Loader2, MessageSquare } from 'lucide-react';
 import { usePOSStore } from '../store/pos-store';
 import { cn } from '@ury/ui';
@@ -11,6 +12,7 @@ import { Button, Badge } from '@ury/ui';
 import { getOrderKotStatus, type KotItemState } from '../lib/kot-status-api';
 import { Spinner } from '@ury/ui';
 import { syncOrder } from '../lib/order-api';
+import { getOrdersTabForInvoice, type POSInvoice } from '../lib/invoice-api';
 import { useRootStore } from '../store/root-store';
 import type { RootState } from '../store/root-store';
 import { showToast } from '@ury/ui';
@@ -53,6 +55,7 @@ const OrderPanel = () => {
     lastModifiedTime
   } = usePOSStore();
   const user = useRootStore((state: RootState) => state.user);
+  const navigate = useNavigate();
   const [editingItem, setEditingItem] = useState<typeof activeOrders[0] | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   // Taken synchronously at the top of the send handler; `isSubmitting` lags a fast second tap.
@@ -196,6 +199,16 @@ const OrderPanel = () => {
         showToast.warning(t('success.not_sent_to_kitchen', { items: notSent.join(', ') }), { autoClose: false });
       } else {
         showToast.success(isUpdatingOrder ? t('success.order_updated') : t('success.order_created'));
+      }
+
+      // Without a table to return to, the bill is printed or paid next: open it in the order log.
+      if (selectedOrderType !== DINE_IN) {
+        const order = result.message as unknown as POSInvoice;
+        const { setOrderSearchQuery, setSelectedStatus, selectOrder } = useRootStore.getState();
+        setOrderSearchQuery('');
+        setSelectedStatus(getOrdersTabForInvoice(order));
+        selectOrder(order);
+        navigate('/orders');
       }
     } catch (error) {
       if (isServerAnswer(error)) sendGuard.settle();

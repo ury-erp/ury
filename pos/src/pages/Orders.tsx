@@ -171,8 +171,13 @@ export default function Orders() {
     return getCombinedOrderTotals(selectedOrder);
   }, [selectedOrder]);
 
+  // A dialog acts on the selected bill, so it must not stay open when a sent order replaces that bill.
   useEffect(() => {
     setOrderActionsMenuOpen(false);
+    setCancelDialogOpen(false);
+    setShowPaymentDialog(false);
+    setShowSplitDialog(false);
+    setShowMergeDialog(false);
   }, [selectedOrder?.name]);
 
   useEffect(() => {
