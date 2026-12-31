@@ -22,3 +22,36 @@ def get_session_user_access() -> dict:
 		"roles": frappe.get_roles(user),
 		"role_profile_name": frappe.db.get_value("User", user, "role_profile_name"),
 	}
+
+
+# The POS's own entry rule (deriveAllowedRoles in pos/src/store/slices/config-slice.ts):
+# the fixed URY POS roles, plus every role the branch's POS Profile names in these tables.
+URY_POS_ROLES = ("URY Captain", "URY Cashier", "URY Manager")
+POS_PROFILE_ROLE_TABLES = (
+	"role_allowed_for_billing",
+	"transfer_role_permissions",
+	"role_allowed_for_table_transfer",
+	"role_restricted_for_table_order",
+)
+
+
+@frappe.whitelist()
+def can_open_pos() -> bool:
+	"""Whether the POS (/pos) lets the session user in, so screens can hide links to it."""
+	user = frappe.session.user
+	if user == "Guest":
+		return False
+
+	branch = frappe.db.get_value("URY User", {"user": user, "parenttype": "Branch"}, "parent")
+	pos_profile = branch and frappe.db.exists("POS Profile", {"branch": branch})
+	if not pos_profile:
+		# The POS cannot load without the branch's POS Profile.
+		return False
+	if user == "Administrator":
+		return True
+
+	profile = frappe.get_doc("POS Profile", pos_profile)
+	allowed = set(URY_POS_ROLES)
+	for table in POS_PROFILE_ROLE_TABLES:
+		allowed.update(row.role for row in profile.get(table) or [])
+	return bool(allowed.intersection(frappe.get_roles(user)))
