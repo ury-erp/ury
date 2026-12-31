@@ -8,11 +8,13 @@
  * `/ury/pos/...`) is a second copy of the standalone POS (`pos/`, served at `/pos`). It is
  * not ready to be used, and it must not be reachable by accident -- for example a cashier
  * who picks the "URY" tile on the Desk apps screen used to be redirected from `/ury` to
- * `/ury/pos/dashboard`. They now get a plain "no access" message instead.
+ * `/ury/pos/dashboard`. `Landing` now sends cashiers to `/pos` and captains to `/ury/serve`
+ * instead (see lib/roleHomePage.ts).
  *
  * What is blocked (keep these in step):
  *   1. Client:  `App.tsx` renders `<NoAccess />` for `/pos/*` and `Landing` renders it for
- *               non-managers, while `URY_POS_ROUTES_ENABLED` is false.
+ *               other roles without manager or Chef UI access, while
+ *               `URY_POS_ROUTES_ENABLED` is false.
  *   2. Server:  `ury/www/ury.py` (`POS_ROUTE_BLOCKED`) refuses `/ury/pos` and `/ury/pos/*`
  *               with a 403, so typing the URL or reloading it never reaches the app.
  *
