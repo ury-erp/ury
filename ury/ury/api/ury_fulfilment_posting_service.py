@@ -545,8 +545,9 @@ def _freeze_payload(execution_doc, actor):
 		for snapshot in active_snapshots
 	]
 	# A finished-goods reservation is one stock item, possibly split over
-	# several batches (one row per batch), so count distinct items.
-	if policy in (PRE_PRODUCED, DIRECT_RETAIL) and len({c["item_code"] for c in components}) > 1:
+	# several batches (one row per batch), so count distinct items. A bundle
+	# reserves one item per child, and with none made to order it posts nothing.
+	if not is_bundle and policy in (PRE_PRODUCED, DIRECT_RETAIL) and len({c["item_code"] for c in components}) > 1:
 		raise FulfilmentPostingError(
 			"UNEXPECTED_FINISHED_GOODS_RESERVATION",
 			_("{0} fulfilment for KOT item {1} must resolve to one stock row").format(policy, execution_doc.kot_item),
@@ -669,9 +670,9 @@ def _bundle_children(item_code, branch):
 def _bundle_mto_children(item_code, branch, company=None):
 	"""Every MADE_TO_ORDER child of a bundle, in bundle order.
 
-	Returns ``[{"item", "multiplier", "context"}]``. Falls back to the legacy
-	single-child resolver (stock item with a BOM) when no child has an MTO
-	configuration, and to ``[]`` when nothing resolvable is found.
+	Returns ``[{"item", "multiplier", "context"}]``, or ``[]``. Only children
+	whose resolved branch context is MADE_TO_ORDER are returned; an active BOM
+	alone does not authorize per-sale production.
 	"""
 	product_bundle = frappe.db.get_value(
 		"URY Item Production Configuration",
@@ -691,13 +692,7 @@ def _bundle_mto_children(item_code, branch, company=None):
 		context = _production_context(child["item_code"], branch, company)
 		if context and context.get("production_policy") == MADE_TO_ORDER:
 			out.append({"item": child["item_code"], "multiplier": flt(child.get("qty") or 1.0), "context": context})
-	if out:
-		return out
-	first, multiplier = _resolve_bundle_mto_child(item_code, branch)
-	context = _production_context(first, branch, company) if first else None
-	if first and context:
-		return [{"item": first, "multiplier": flt(multiplier), "context": context}]
-	return []
+	return out
 
 
 def _always_available_plan(execution_doc):

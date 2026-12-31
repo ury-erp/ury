@@ -115,6 +115,9 @@ def _resolve_production_plan_link(item_code, branch, company, allow_no_work_orde
     we pick the plan that actually carries this item, not just any plan for the
     branch.
 
+    On a URY Sales Plan's plan, only a made-to-order item's own row in the same
+    branch is linked. A plan created without a Sales Plan keeps the rules below.
+
     Returns ``(None, None)`` if no usable submitted plan is found, or if any
     exception occurs.  The Work Order is still created without the links rather
     than blocking the Mosaic serve flow.
@@ -140,10 +143,12 @@ def _resolve_production_plan_link(item_code, branch, company, allow_no_work_orde
 
         PP = DocType("Production Plan")
         PPI = DocType("Production Plan Item")
+        SP = DocType("URY Sales Plan")
 
         rows = (
             frappe.qb.from_(PPI)
             .join(PP).on(PP.name == PPI.parent)
+            .left_join(SP).on(SP.name == PP.custom_ury_sales_plan)
             .select(
                 PPI.name.as_("pp_item_name"),
                 PPI.parent.as_("pp_name"),
@@ -153,6 +158,10 @@ def _resolve_production_plan_link(item_code, branch, company, allow_no_work_orde
             .where(PPI.planned_start_date == today)
             .where(PP.docstatus == 1)
             .where(PP.company == company)
+            # Prepare Production makes a Sales Plan's other rows and allows one
+            # Work Order for each, so an order may link only to its own
+            # branch's made-to-order row.
+            .where(SP.name.isnull() | ((SP.branch == branch) & (PPI.custom_ury_no_work_order == 1)))
             # A finished plan takes no more Work Orders: link only plans that are
             # still open (the order is then produced unlinked, with its own
             # Manufacture entry).
