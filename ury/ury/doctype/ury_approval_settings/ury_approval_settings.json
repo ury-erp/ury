@@ -1,0 +1,23 @@
+{
+ "actions": [],
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "issingle": 1,
+ "field_order": ["default_approval_branch", "enable_master_data_approval", "master_data_approver_role", "operations_approver_role", "enable_stock_approval", "stock_approver_role", "enable_cancellation_approval", "cancellation_approver_role"],
+ "fields": [
+  {"fieldname": "default_approval_branch", "fieldtype": "Link", "label": "Default Approval Branch", "options": "Branch", "description": "Fallback Branch used for global master-data and entity-level approvals."},
+  {"fieldname": "enable_master_data_approval", "fieldtype": "Check", "label": "Enable Master Data Approval", "default": "0"},
+  {"fieldname": "master_data_approver_role", "fieldtype": "Link", "label": "Master Data Approver Role", "options": "Role", "default": "Finance Head"},
+  {"fieldname": "operations_approver_role", "fieldtype": "Link", "label": "Operations Approver Role", "options": "Role", "default": "Operations Head"},
+  {"fieldname": "enable_stock_approval", "fieldtype": "Check", "label": "Enable Stock Approval", "default": "0"},
+  {"fieldname": "stock_approver_role", "fieldtype": "Link", "label": "Stock Approver Role", "options": "Role", "default": "Finance Head"},
+  {"fieldname": "enable_cancellation_approval", "fieldtype": "Check", "label": "Enable Cancellation Approval", "default": "0"},
+  {"fieldname": "cancellation_approver_role", "fieldtype": "Link", "label": "Cancellation Approver Role", "options": "Role", "default": "Finance Head"}
+ ],
+ "permissions": [
+  {"role": "System Manager", "read": 1, "write": 1, "create": 1},
+  {"role": "Finance Head", "read": 1}
+ ],
+ "module": "URY",
+ "name": "URY Approval Settings"
+}

@@ -8,6 +8,20 @@
   "cancel_delay_time",
   "column_break_8rpwk",
   "table_turnaround_warning_time",
+  "telegram_alert_section",
+  "telegram_token",
+  "column_break_qv41",
+  "enable_approval_alert",
+  "approval_alert_recipients",
+  "enable_pending_pos_closing_alert",
+  "pos_closing_alert_recipients",
+  "enable_purchase_hike_alert",
+  "purchase_hike_alert_recipients",
+  "column_break_yx5zu",
+  "enable_failed_bulk_production_alert",
+  "bulk_production_alert_recipients",
+  "enable_pending_production_plan_alert",
+  "production_plan_alert_recipients",
   "custom_alerts_section",
   "custom_alerts"
  ],
@@ -35,6 +49,95 @@
    "label": "Table Turnaround Warning Time"
   },
   {
+   "collapsible": 1,
+   "fieldname": "telegram_alert_section",
+   "fieldtype": "Section Break",
+   "label": "Telegram Alert"
+  },
+  {
+   "fieldname": "telegram_token",
+   "fieldtype": "Password",
+   "label": "Telegram Bot Token"
+  },
+  {
+   "fieldname": "column_break_qv41",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.telegram_token",
+   "fieldname": "enable_approval_alert",
+   "fieldtype": "Check",
+   "label": "Enable Approval alert"
+  },
+  {
+   "depends_on": "eval:doc.enable_approval_alert == 1",
+   "fieldname": "approval_alert_recipients",
+   "fieldtype": "Table",
+   "label": "Approval alert recipients",
+   "options": "Telegram Notification Recipients"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.telegram_token",
+   "fieldname": "enable_pending_pos_closing_alert",
+   "fieldtype": "Check",
+   "label": "Enable pending POS Closing alert"
+  },
+  {
+   "depends_on": "eval:doc.enable_pending_pos_closing_alert == 1",
+   "fieldname": "pos_closing_alert_recipients",
+   "fieldtype": "Table",
+   "label": "POS Closing alert recipients",
+   "options": "Telegram Notification Recipients"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.telegram_token",
+   "fieldname": "enable_purchase_hike_alert",
+   "fieldtype": "Check",
+   "label": "Enable purchase hike alert"
+  },
+  {
+   "depends_on": "eval:doc.enable_purchase_hike_alert == 1",
+   "fieldname": "purchase_hike_alert_recipients",
+   "fieldtype": "Table",
+   "label": "Purchase hike alert recipients",
+   "options": "Telegram Notification Recipients"
+  },
+  {
+   "fieldname": "column_break_yx5zu",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.telegram_token",
+   "fieldname": "enable_failed_bulk_production_alert",
+   "fieldtype": "Check",
+   "label": "Enable failed Bulk Production alert"
+  },
+  {
+   "depends_on": "eval:doc.enable_failed_bulk_production_alert == 1",
+   "fieldname": "bulk_production_alert_recipients",
+   "fieldtype": "Table",
+   "label": "Bulk Production alert recipients",
+   "options": "Telegram Notification Recipients"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval:doc.telegram_token",
+   "fieldname": "enable_pending_production_plan_alert",
+   "fieldtype": "Check",
+   "label": "Enable pending Production Plan alert"
+  },
+  {
+   "depends_on": "eval:doc.enable_pending_production_plan_alert == 1",
+   "fieldname": "production_plan_alert_recipients",
+   "fieldtype": "Table",
+   "label": "Production Plan alert recipients",
+   "options": "Telegram Notification Recipients"
+  },
+  {
    "fieldname": "custom_alerts_section",
    "fieldtype": "Section Break",
    "label": "Custom Alerts"
@@ -49,7 +152,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-09-08 00:00:00.000000",
+ "modified": "2026-12-08 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "Alert Settings",

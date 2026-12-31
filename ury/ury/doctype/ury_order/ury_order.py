@@ -1978,6 +1978,19 @@ def _resolve_order_type_change(invoice_name, order_type, posprofile):
     }
 
 
+def _throw_order_save_error(error):
+    """Show why an order was not saved, and log failures the user cannot fix."""
+    if not isinstance(error, frappe.ValidationError):
+        # Deferred, because the throw below rolls back a normal Error Log insert.
+        frappe.log_error(title="POS order save failed", defer_insert=True)
+
+    reason = str(error)
+    if not reason and isinstance(error, frappe.PermissionError):
+        # Frappe raises PermissionError without text.
+        reason = _("You do not have access to a record used in this order. Ask your manager to check your permissions.")
+    frappe.throw(_("Error while updating order: {0}").format(reason or type(error).__name__))
+
+
 def _apply_order_type_change(invoice, change, table):
     """Re-resolve table, price list and taxes on an invoice whose order type changed.
 
@@ -2568,7 +2581,7 @@ def _sync_order(
     try:
         invoice.save()
     except Exception as e:
-        frappe.throw(f"Error while updating order: {e}")   
+        _throw_order_save_error(e)
 
     # kot_execute reads this saved invoice instead of loading it again.
     remember_doc(invoice)
