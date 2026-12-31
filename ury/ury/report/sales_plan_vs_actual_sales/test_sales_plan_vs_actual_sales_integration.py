@@ -18,6 +18,7 @@ import frappe
 from frappe.tests import IntegrationTestCase
 from frappe.utils import flt, now_datetime, today
 
+from ury.ury.doctype.ury_order.ury_order import cancel_order
 from ury.ury.report.sales_plan_vs_actual_sales.sales_plan_vs_actual_sales import execute
 from ury.ury.tests import batch_fixtures as fx
 from ury.ury.tests.factories import make_branch, make_user
@@ -209,6 +210,7 @@ class TestSalesPlanVsActualPosInvoices(IntegrationTestCase):
 	def test_cancelled_invoice_is_not_counted(self):
 		item = self.new_item("FX16-CANCEL")
 		sale = self._pos_invoice(item, 8)
-		sale.cancel()
+		frappe.set_user("Administrator")
+		cancel_order(sale.name, "Wrong order")
 		self.assertEqual(frappe.db.get_value("POS Invoice", sale.name, "docstatus"), 2)
 		self.assertEqual(self.actual_for(item), 0)

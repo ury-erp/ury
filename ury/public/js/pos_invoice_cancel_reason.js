@@ -48,11 +48,23 @@
 				is_desk_form() ? prompt_cancel(frm) : savecancel(...args);
 		},
 
-		// Drafts have no standard Cancel button.
 		refresh(frm) {
-			if (is_desk_form() && !frm.is_new() && frm.doc.docstatus === 0 && frm.perm[0].cancel) {
-				frm.add_custom_button(__("Cancel Order"), () => prompt_cancel(frm));
-			}
+			if (!is_desk_form() || frm.is_new() || frm.doc.docstatus === 2) return;
+
+			// cancel_order() applies the same rule.
+			const { name, docstatus } = frm.doc;
+			frappe
+				.xcall("ury.ury.doctype.ury_order.ury_order.can_cancel_order", { invoice_id: name })
+				.then((allowed) => {
+					if (frm.doc.name !== name || frm.doc.docstatus !== docstatus) return;
+					if (docstatus === 1) {
+						if (!allowed) frm.page.clear_secondary_action();
+						return;
+					}
+					// Drafts have no standard Cancel button.
+					frm.remove_custom_button(__("Cancel Order"));
+					if (allowed) frm.add_custom_button(__("Cancel Order"), () => prompt_cancel(frm));
+				});
 		},
 	});
 })();
