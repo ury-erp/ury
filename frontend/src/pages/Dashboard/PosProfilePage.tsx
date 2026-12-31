@@ -34,7 +34,6 @@ interface PosProfileRecord {
   selling_price_list?: string;
   print_format?: string;
   custom_enable_discount?: number;
-  custom_enable_multiple_cashier?: number;
   custom_enable_kot_reprint?: number;
   custom_daily_pos_close?: number;
   validate_outdated_pos_opening?: number;
@@ -244,7 +243,7 @@ export const PosProfilePage: React.FC = () => {
         doctype: 'POS Profile',
         filters: activeBranchId !== 'all' ? [['branch', '=', activeBranchId]] : [],
         fields: ['name', 'branch', 'company', 'warehouse', 'selling_price_list', 'print_format',
-          'custom_enable_discount', 'custom_enable_multiple_cashier',
+          'custom_enable_discount',
           'custom_enable_kot_reprint', 'custom_daily_pos_close', 'validate_outdated_pos_opening',
           'custom_edit_order_type',
           'custom_enable_payment_without_printing',
@@ -275,7 +274,6 @@ export const PosProfilePage: React.FC = () => {
         print_format: profile.print_format || '',
         custom_enable_discount: profile.custom_enable_discount || 0,
         custom_enable_kot_reprint: profile.custom_enable_kot_reprint || 0,
-        custom_enable_multiple_cashier: profile.custom_enable_multiple_cashier || 0,
         custom_daily_pos_close: profile.custom_daily_pos_close || 0,
         validate_outdated_pos_opening: profile.validate_outdated_pos_opening || 0,
         custom_edit_order_type: profile.custom_edit_order_type || 0,
@@ -354,7 +352,6 @@ export const PosProfilePage: React.FC = () => {
         print_format: form.print_format || '',
         custom_enable_discount: form.custom_enable_discount ? 1 : 0,
         custom_enable_kot_reprint: form.custom_enable_kot_reprint ? 1 : 0,
-        custom_enable_multiple_cashier: form.custom_enable_multiple_cashier ? 1 : 0,
         custom_daily_pos_close: form.custom_daily_pos_close ? 1 : 0,
         validate_outdated_pos_opening: form.validate_outdated_pos_opening ? 1 : 0,
         custom_edit_order_type: form.custom_edit_order_type ? 1 : 0,
@@ -437,7 +434,6 @@ export const PosProfilePage: React.FC = () => {
           print_format: profileForm.print_format,
           custom_enable_discount: profileForm.custom_enable_discount,
           custom_enable_kot_reprint: profileForm.custom_enable_kot_reprint,
-          custom_enable_multiple_cashier: profileForm.custom_enable_multiple_cashier,
           custom_daily_pos_close: profileForm.custom_daily_pos_close,
           validate_outdated_pos_opening: profileForm.validate_outdated_pos_opening,
           custom_edit_order_type: profileForm.custom_edit_order_type,
@@ -624,7 +620,6 @@ export const PosProfilePage: React.FC = () => {
                       { key: 'custom_enable_discount', label: __('Enable Item Discounts') },
                       { key: 'custom_enable_payment_without_printing', label: __('Enable Payment Without Printing') },
                       { key: 'custom_enable_kot_reprint', label: __('Enable KOT Reprint') },
-                      { key: 'custom_enable_multiple_cashier', label: __('Enable Multiple Cashier Configuration') },
                       { key: 'custom_daily_pos_close', label: __('Require Daily POS Closing') },
                       { key: 'validate_outdated_pos_opening', label: __('Validate Outdated POS Opening Entry') },
                       { key: 'custom_edit_order_type', label: __('Enable Order Type Edit') },

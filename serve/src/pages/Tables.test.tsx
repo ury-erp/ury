@@ -124,7 +124,6 @@ beforeEach(() => {
 
 type StubOpts = {
   rooms?: Array<{ name: string | null; branch: string }>
-  multipleCashier?: boolean
   canAccessOther?: boolean
   canSettlePayment?: boolean
   canTakeawayOrder?: boolean
@@ -135,7 +134,6 @@ type StubOpts = {
 
 function stubContext(opts: StubOpts = {}) {
   const rooms = opts.rooms ?? [{ name: 'Hall A', branch: 'Main' }]
-  const multipleCashier = opts.multipleCashier ?? true
 
   mockedUseCaptainContext.mockReturnValue({
     context: {
@@ -152,7 +150,6 @@ function stubContext(opts: StubOpts = {}) {
         remove_items: false,
         show_image: false,
         custom_enable_kot_reprint: false,
-        custom_enable_multiple_cashier: multipleCashier,
       },
       role_restricted_for_table_order: false,
       opening_state: { pos_open: true },
@@ -255,38 +252,9 @@ describe('TablesPage room selection + ownership', () => {
     getUserFullNames.mockResolvedValue(new Map())
   })
 
-  it('multi-cashier shows only assigned rooms (not all branch rooms)', async () => {
+  it('shows all branch rooms regardless of assignment', async () => {
     stubContext({
       rooms: [{ name: 'Hall A', branch: 'Main' }],
-      multipleCashier: true,
-    })
-
-    render(<TablesPage />)
-
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Hall A' })).toBeInTheDocument()
-    })
-    expect(screen.queryByRole('button', { name: 'Hall B' })).not.toBeInTheDocument()
-  })
-
-  it('multi-cashier null assignment shows all branch rooms', async () => {
-    stubContext({
-      rooms: [{ name: null, branch: 'Main' }],
-      multipleCashier: true,
-    })
-
-    render(<TablesPage />)
-
-    await waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Hall A' })).toBeInTheDocument()
-      expect(screen.getByRole('button', { name: 'Hall B' })).toBeInTheDocument()
-    })
-  })
-
-  it('single-cashier shows all branch rooms regardless of assignment', async () => {
-    stubContext({
-      rooms: [{ name: 'Hall A', branch: 'Main' }],
-      multipleCashier: false,
     })
 
     render(<TablesPage />)
@@ -330,7 +298,6 @@ describe('TablesPage room selection + ownership', () => {
         { name: 'Hall A', branch: 'Main' },
         { name: 'Hall B', branch: 'Main' },
       ],
-      multipleCashier: true,
     })
     getRooms.mockResolvedValue([
       { name: 'Hall A', branch: 'Main' },
@@ -476,7 +443,6 @@ describe('TablesPage room selection + ownership', () => {
     const user = userEvent.setup()
     stubContext({
       rooms: [{ name: null, branch: 'Main' }],
-      multipleCashier: true,
     })
     getRooms.mockResolvedValue([
       { name: 'Hall A', branch: 'Main' },
@@ -489,7 +455,9 @@ describe('TablesPage room selection + ownership', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Hall C' })).toBeInTheDocument()
     })
-    expect(screen.getByRole('button', { name: 'Hall A' })).toHaveAttribute('data-selected', 'true')
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Hall A' })).toHaveAttribute('data-selected', 'true')
+    })
 
     await user.click(screen.getByRole('button', { name: 'Hall C' }))
     expect(screen.getByRole('button', { name: 'Hall C' })).toHaveAttribute('data-selected', 'true')
@@ -504,14 +472,13 @@ describe('TablesPage room selection + ownership', () => {
     expect(screen.getByRole('button', { name: 'Hall A' })).toHaveAttribute('data-selected', 'false')
   })
 
-  it('falls back to the default room when the browsed room is no longer allowed', async () => {
+  it('falls back to the default room when the browsed room is no longer available', async () => {
     stubContext({
       rooms: [{ name: 'Hall B', branch: 'Main' }],
-      multipleCashier: true,
     })
     getRooms.mockResolvedValue([
-      { name: 'Hall A', branch: 'Main' },
       { name: 'Hall B', branch: 'Main' },
+      { name: 'Hall C', branch: 'Main' },
     ])
     useServeStore.setState({ lastBrowsedRoom: 'Hall A' })
 
@@ -520,7 +487,6 @@ describe('TablesPage room selection + ownership', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Hall B' })).toHaveAttribute('data-selected', 'true')
     })
-    expect(screen.queryByRole('button', { name: 'Hall A' })).not.toBeInTheDocument()
   })
 
   afterEach(() => {
@@ -952,7 +918,7 @@ describe('TablesPage actions menu', () => {
 
     render(<TablesPage />)
 
-    const logoutBtn = screen.getByRole('button', { name: 'Logout' })
+    const logoutBtn = await screen.findByRole('button', { name: 'Logout' })
     expect(logoutBtn).toBeInTheDocument()
 
     await user.click(logoutBtn)

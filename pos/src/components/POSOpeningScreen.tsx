@@ -16,7 +16,6 @@ import POSOpeningPaymentTable from './POSOpeningPaymentTable';
 type OpeningBlockingState =
   | 'permissionDenied'
   | 'dailyClosePending'
-  | 'mainCashierNotOpen'
   | 'crossCompanyOpen'
   | 'genericError';
 
@@ -32,9 +31,7 @@ type BlockingErrorKey =
   | 'no_profiles'
   | 'no_payment_modes'
   | 'no_permission'
-  | 'daily_close_pending'
-  | 'main_cashier_not_open'
-  | 'main_cashier_not_configured';
+  | 'daily_close_pending';
 
 const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
   const { user } = useRootStore();
@@ -115,15 +112,6 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
       return 'daily_close_pending';
     }
 
-    if (context.multi_cashier.enabled) {
-      if (!context.multi_cashier.main_cashier_configured) {
-        return 'main_cashier_not_configured';
-      }
-      if (!context.multi_cashier.main_cashier_open) {
-        return 'main_cashier_not_open';
-      }
-    }
-
     return BLOCKING_ERROR_NONE;
   }, [context, isLoading]);
 
@@ -140,9 +128,6 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
     }
     if (lower.includes('cannot assign cashier') || lower.includes('already assigned')) {
       return t('pos_opening.user_already_assigned');
-    }
-    if (lower.includes('main cashier pos must be open')) {
-      return t('pos_opening.main_cashier_not_open');
     }
     if (lower.includes('no payment modes') || lower.includes('no mode of payment')) {
       return t('pos_opening.no_payment_modes');
@@ -181,8 +166,6 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
       const status = (err as { httpStatus?: number })?.httpStatus;
       if (status === 403 || /permission/i.test(serverMessage || '')) {
         onError?.('permissionDenied', serverMessage || undefined);
-      } else if (/main cashier/i.test(serverMessage || '')) {
-        onError?.('mainCashierNotOpen', serverMessage || undefined);
       }
     } finally {
       setIsSubmitting(false);
@@ -217,20 +200,6 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
           <div className="flex items-start gap-3 p-4 bg-orange-50 border border-orange-200 rounded-lg">
             <AlertTriangle className="w-5 h-5 text-orange-600 mt-0.5 shrink-0" />
             <p className="text-orange-700 text-sm">{t('pos_opening.previous_day_not_closed')}</p>
-          </div>
-        );
-      case 'main_cashier_not_configured':
-        return (
-          <div className="flex items-start gap-3 p-4 bg-orange-50 border border-orange-200 rounded-lg">
-            <AlertTriangle className="w-5 h-5 text-orange-600 mt-0.5 shrink-0" />
-            <p className="text-orange-700 text-sm">{t('pos_opening.main_cashier_not_configured')}</p>
-          </div>
-        );
-      case 'main_cashier_not_open':
-        return (
-          <div className="flex items-start gap-3 p-4 bg-orange-50 border border-orange-200 rounded-lg">
-            <AlertTriangle className="w-5 h-5 text-orange-600 mt-0.5 shrink-0" />
-            <p className="text-orange-700 text-sm">{t('pos_opening.main_cashier_not_open')}</p>
           </div>
         );
       default:

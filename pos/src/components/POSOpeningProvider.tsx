@@ -35,7 +35,6 @@ interface POSOpeningProviderProps {
 export type OpeningBlockingState =
   | 'permissionDenied'
   | 'dailyClosePending'
-  | 'mainCashierNotOpen'
   | 'crossCompanyOpen'
   | 'genericError';
 
@@ -226,9 +225,6 @@ const POSOpeningProvider = ({ children }: POSOpeningProviderProps) => {
 
       if (status === 403 || /permission/i.test(message)) {
         setBlockingState('permissionDenied');
-      } else if (/main cashier/i.test(message)) {
-        setBlockingState('mainCashierNotOpen');
-        setBlockingMessage(message);
       } else {
         setBlockingState('genericError');
         setBlockingMessage(message);

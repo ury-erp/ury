@@ -13,7 +13,7 @@ from frappe import _
 from frappe.model.document import Document
 from frappe.utils import cint, flt, get_datetime
 from erpnext.controllers.queries import item_query
-from ury.ury_pos.api import getBranch, getBranchRoom, getRoom, posOpening
+from ury.ury_pos.api import getBranch, getRoom, posOpening
 from ury.ury.utils.branch_settings import (
 	get_branch_menu,
 	get_branch_order_type_menu,
@@ -1357,27 +1357,6 @@ def _branch_has_open_pos(branch):
     )
 
 
-def _room_has_open_pos(branch, room):
-    """True when a multi-cashier opening covers `room` on `branch`."""
-    if not room:
-        return False
-    rows = frappe.db.sql(
-        """
-        SELECT DISTINCT `tabPOS Opening Entry`.name
-        FROM `tabPOS Opening Entry`
-        INNER JOIN `tabMultiple Rooms`
-            ON `tabMultiple Rooms`.parent = `tabPOS Opening Entry`.name
-        WHERE `tabPOS Opening Entry`.branch = %s
-            AND `tabPOS Opening Entry`.status = 'Open'
-            AND `tabPOS Opening Entry`.docstatus = 1
-            AND `tabMultiple Rooms`.room = %s
-        LIMIT 1
-        """,
-        (branch, room),
-    )
-    return bool(rows)
-
-
 def _resolve_sync_opening_room(table=None, room=None, invoice=None):
     """Prefer the table's restaurant room over a client-supplied room string."""
     if table:
@@ -1397,40 +1376,10 @@ def _resolve_sync_opening_room(table=None, room=None, invoice=None):
     return None
 
 
-def _require_open_cashier_session(
-    pos_profile,
-    branch,
-    room=None,
-    *,
-    billing_user=False,
-    order_type=None,
-):
-    """Fail closed unless a valid open cashier session covers this sync.
-
-    Single-cashier: any open POS Opening Entry on the branch.
-    Multi-cashier: open entry must include the table/order room.
-    Billing takeaway (no room, non-Dine-In) still requires a branch opening so
-    cashier attribution remains valid without inventing a room scope.
-    """
+def _require_open_cashier_session(branch):
+    """Fail closed unless the branch has an open POS Opening Entry."""
     if not branch:
         frappe.throw(_("Cannot sync order without a branch."))
-
-    multi = bool(pos_profile.custom_enable_multiple_cashier)
-    is_takeaway_flow = (order_type or "") != "Dine In" and not room
-
-    if multi and billing_user and is_takeaway_flow:
-        if not _branch_has_open_pos(branch):
-            frappe.throw(
-                _("POS is closed. Please open a POS entry before taking orders.")
-            )
-        return
-
-    if multi:
-        if not room or not _room_has_open_pos(branch, room):
-            frappe.throw(
-                _("POS is closed or no cashier session is open for this room.")
-            )
-        return
 
     if not _branch_has_open_pos(branch):
         frappe.throw(_("POS is closed. Please open a POS entry before taking orders."))
@@ -1537,24 +1486,6 @@ def _validate_dine_in_pax(no_of_pax, order_type):
         frappe.throw(_("Number of guests must be a positive integer for Dine In orders."))
 
     return pax
-
-
-def _has_eligible_captain_transfer_target(branch, room, exclude_user):
-    """Whether at least one other user is assigned to `room` under `branch`,
-    via the same `URY User` child-table (Branch.user) that captain_transfer()
-    itself queries for room-scoped eligibility."""
-    if not branch or not room:
-        return False
-
-    rows = frappe.db.sql(
-        """
-        SELECT user
-        FROM `tabURY User`
-        WHERE parent = %s AND room = %s AND user != %s
-        """,
-        (branch, room, exclude_user),
-    )
-    return bool(rows)
 
 
 @frappe.whitelist()
@@ -1702,16 +1633,7 @@ def get_table_order_context(table):
         user_roles, pos_profile.get("role_allowed_for_table_transfer")
     )
 
-    # captain_transfer() itself, when custom_enable_multiple_cashier is set,
-    # only allows transferring to a captain assigned to the table's own room
-    # (queried via the Branch.user "URY User" child table). Mirror that here
-    # so the capability reflects whether a transfer is actually possible, not
-    # just whether the role is elevated.
     can_transfer_captain = bool(order) and has_elevated_access
-    if can_transfer_captain and pos_profile.custom_enable_multiple_cashier:
-        can_transfer_captain = _has_eligible_captain_transfer_target(
-            table_doc.branch, table_doc.restaurant_room, frappe.session.user
-        )
 
     # Same rule as reprint_kot(): own order, transfer role, billing role or
     # Administrator/System Manager. A plain Captain still cannot reprint
@@ -1778,11 +1700,8 @@ def get_captain_context():
     `URY User` child-table (Branch.user) source used elsewhere for
     branch/room resolution.
 
-    POS opening state mirrors RN `MenuContext.getPos`:
-    - single-cashier: branch-wide `posOpening()` (0 = open, 1 = closed)
-    - multi-cashier (`custom_enable_multiple_cashier`): room-scoped
-      `pos_opening_check().opening_exists` for the user's assigned room
-      via `getBranchRoom()` - not any open room on the branch
+    POS opening state mirrors RN `MenuContext.getPos`: branch-wide
+    `posOpening()` (0 = open, 1 = closed).
 
     Failures while resolving opening state return `opening_state: None`
     (fail closed). Capability field names mirror what
@@ -1810,11 +1729,9 @@ def get_captain_context():
 
     pos_profile_context = None
     role_restricted_for_table_order = False
-    multi_cashier = False
 
     if pos_profile_name:
         pos_profile = frappe.get_doc("POS Profile", pos_profile_name)
-        multi_cashier = bool(pos_profile.custom_enable_multiple_cashier)
 
         role_restricted_for_table_order = _has_role(
             user_roles, pos_profile.role_restricted_for_table_order
@@ -1839,24 +1756,16 @@ def get_captain_context():
             "remove_items": bool(pos_profile.remove_items),
             "show_image": bool(pos_profile.show_image),
             "custom_enable_kot_reprint": bool(pos_profile.custom_enable_kot_reprint),
-            "custom_enable_multiple_cashier": multi_cashier,
             **get_default_customer_config(pos_profile),
         }
 
     opening_state = None
     if branch:
         try:
-            if multi_cashier:
-                # RN parity: open only when the user's assigned room has an
-                # open POS Opening Entry (tabMultiple Rooms), not when any
-                # room on the branch is open.
-                check = pos_opening_check()
-                opening_state = {"pos_open": bool(check.get("opening_exists"))}
-            else:
-                # posOpening() returns 1 when no open POS Opening Entry exists
-                # for the branch (and msgprints a notice in that case), 0 when
-                # open.
-                opening_state = {"pos_open": posOpening() == 0}
+            # posOpening() returns 1 when no open POS Opening Entry exists
+            # for the branch (and msgprints a notice in that case), 0 when
+            # open.
+            opening_state = {"pos_open": posOpening() == 0}
         except Exception:
             opening_state = None
 
@@ -2572,41 +2481,10 @@ def _sync_order(
     invoice.company = posprofile.company
     invoice.currency = posprofile.currency
     opening_room = _resolve_sync_opening_room(table=table, room=room, invoice=invoice)
-    _require_open_cashier_session(
-        posprofile,
-        invoice.branch,
-        room=opening_room,
-        billing_user=billing_user,
-        order_type=effective_order_type,
-    )
-    
+    _require_open_cashier_session(invoice.branch)
+
     # Secure server-side attribution of cashier and waiter
-    multiple_cashier = posprofile.custom_enable_multiple_cashier
-    if multiple_cashier:
-        pos_opening_list = frappe.db.sql("""
-            SELECT DISTINCT `tabPOS Opening Entry`.name 
-            FROM `tabPOS Opening Entry`
-            INNER JOIN `tabMultiple Rooms` 
-            ON `tabMultiple Rooms`.parent = `tabPOS Opening Entry`.name
-            WHERE `tabPOS Opening Entry`.branch = %s
-            AND `tabPOS Opening Entry`.status = 'Open'
-            AND `tabPOS Opening Entry`.docstatus = 1
-            AND `tabMultiple Rooms`.room = %s
-        """, (invoice.branch, opening_room or room), as_dict=True)
-
-        pos_opened_cashier = frappe.db.get_value("POS Opening Entry", pos_opening_list[0].name, "user") if pos_opening_list else None
-
-        main_cashier = None
-        for user_details in posprofile.applicable_for_users:
-            if user_details.custom_main_cashier:
-                main_cashier = user_details.user
-        
-        if frappe.session.user == main_cashier:
-            invoice.cashier = main_cashier
-        else:
-            invoice.cashier = pos_opened_cashier
-    else:
-        invoice.cashier = posprofile.applicable_for_users[0].user if posprofile.applicable_for_users else frappe.session.user
+    invoice.cashier = posprofile.applicable_for_users[0].user if posprofile.applicable_for_users else frappe.session.user
 
     if not invoice.waiter:
         invoice.waiter = frappe.session.user
@@ -2813,7 +2691,6 @@ def get_menu_name(order_type):
 
 @frappe.whitelist()
 def pos_opening_check():
-    
     user = frappe.session.user
     # Handle the administrator case differently
     if user == "Administrator":
@@ -2822,38 +2699,20 @@ def pos_opening_check():
             "cashier": None,
             "pos_profile": None,
         }
-    
-    details = getBranchRoom()
-    room = details[0].get('name')    # 'Beach'
-    branch = details[0].get('branch') # 'Beach'
-    
-    pos_opening_list = frappe.db.sql("""
-        SELECT DISTINCT `tabPOS Opening Entry`.name 
-        FROM `tabPOS Opening Entry`
-        INNER JOIN `tabMultiple Rooms` 
-        ON `tabMultiple Rooms`.parent = `tabPOS Opening Entry`.name
-        WHERE `tabPOS Opening Entry`.branch = %s
-        AND `tabPOS Opening Entry`.status = 'Open'
-        AND `tabPOS Opening Entry`.docstatus = 1
-        AND `tabMultiple Rooms`.room = %s
-    """, (branch, room), as_dict=True)
-    
-    
-    result = {
-        "opening_exists": len(pos_opening_list) > 0,
-        "cashier": None,
-        "pos_profile": None,
-    }
 
-    if result["opening_exists"]:
-        # If POS opening entry exists, fetch the cashier from the first entry
-        opening_entry = frappe.get_doc("POS Opening Entry", pos_opening_list[0].name)
-        result["cashier"] = (
-            opening_entry.user
-        )  # Fetch values from POS Profile linked to POS Opening Entry
-        result["pos_profile"] = opening_entry.pos_profile
-        
-    return result
+    opening = frappe.db.get_value(
+        "POS Opening Entry",
+        {"branch": getBranch(), "status": "Open", "docstatus": 1},
+        ["user", "pos_profile"],
+        as_dict=True,
+        order_by="period_start_date asc",
+    )
+
+    return {
+        "opening_exists": bool(opening),
+        "cashier": opening.user if opening else None,
+        "pos_profile": opening.pos_profile if opening else None,
+    }
 
 
 @frappe.whitelist()
@@ -2950,8 +2809,8 @@ def get_captain_transfer_candidates(search=None, exclude=None, limit=20):
     """Enabled users on the session user's branch (Branch.user rows) who hold
     URY Cashier, URY Captain or URY Manager: the captain-transfer picker list.
 
-    captain_transfer() re-checks role, branch, table-order restriction and
-    (multi-cashier) room on submit; this only narrows what the UI offers.
+    captain_transfer() re-checks role, branch and table-order restriction on
+    submit; this only narrows what the UI offers.
     """
     branch = getBranch()
     if not branch:
@@ -3014,7 +2873,6 @@ def captain_transfer(currentCaptain, newCaptain, invoice):
             frappe.PermissionError,
         )
 
-    multiple_cashier = pos_profile_doc.custom_enable_multiple_cashier
     branch = pos_invoice_doc.branch
 
     # Branch validation: the target user must actually belong to this
@@ -3052,13 +2910,6 @@ def captain_transfer(currentCaptain, newCaptain, invoice):
             _("The selected user is not permitted to take table orders."),
             frappe.PermissionError,
         )
-
-    if multiple_cashier:
-        table = pos_invoice_doc.restaurant_table
-        current_room = frappe.get_value("URY Table", table, "restaurant_room")
-        room_match = any(row["room"] == current_room for row in new_captain_branch_rows)
-        if not room_match:
-            frappe.throw(_("Captain transfer is not allowed between different rooms"))
 
     current_captain_doc = frappe.get_doc("User", currentCaptain)
     pos_invoice = pos_invoice_doc
@@ -3372,16 +3223,9 @@ def _get_closing_user(pos_profile):
     """User whose POS Closing Entry must include invoices settled on this profile.
 
     ERPNext's POS Closing Entry only accepts invoices owned by its own user.
-    Multi-cashier: the main cashier, as Sub POS Closing does not consolidate.
-    Single-cashier: the user of the open POS Opening Entry, preferring the
-    session user's own entry. Returns None when there is no such user.
+    The user of the open POS Opening Entry, preferring the session user's own
+    entry. Returns None when there is no such user.
     """
-    if pos_profile.get("custom_enable_multiple_cashier"):
-        for row in pos_profile.get("applicable_for_users") or []:
-            if row.custom_main_cashier:
-                return row.user
-        return None
-
     open_users = frappe.get_all(
         "POS Opening Entry",
         filters={"pos_profile": pos_profile.name, "status": "Open", "docstatus": 1},

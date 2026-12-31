@@ -60,7 +60,7 @@ Given below is the list of features of URY app.
 * Pre-billing checklists to enforce compliance (e.g., stock check, hygiene checklist)
 * Linked with stock and accounting modules
 * Multi-format support: Table service, QSR, and takeaway
-* Multi-cashier handling and terminal controls
+* Terminal controls
 * Advanced filters for order and bill management
 * Modern, fast UI with guided flow
 * Shift opening, closing, and cash reconciliation built-in

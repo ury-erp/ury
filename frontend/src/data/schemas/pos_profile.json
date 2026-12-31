@@ -85,27 +85,6 @@
         }
       }
     },
-    "cashiers": {
-      "type": "object",
-      "properties": {
-        "enable_multiple_cashiers": {
-          "type": "boolean",
-          "title": "Enable Multiple Cashiers",
-          "default": true
-        },
-        "authorized_cashiers": {
-          "type": "array",
-          "title": "Authorized Cashiers",
-          "items": {
-            "type": "object",
-            "properties": {
-              "user": { "type": "string", "title": "User" },
-              "main_cashier": { "type": "boolean", "title": "Main Cashier" }
-            }
-          }
-        }
-      }
-    },
     "kot": {
       "type": "object",
       "properties": {

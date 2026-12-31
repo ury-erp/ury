@@ -3,11 +3,10 @@
 """End-to-end integration test for the P0/P1 flow verified live on 2026-08-19:
 
     opening checklist -> POS opening -> checklist resume/complete -> KOT error
-    visibility -> multi-cashier closing data fetch.
+    visibility.
 
 This hits the real database (no mocks) via ``FrappeTestCase``, the same way
-``ury/ury/doctype/sub_pos_closing/test_sub_pos_closing.py`` and the
-``TestUryPosApi`` class in ``ury_pos/test_api.py`` do for their DB-backed
+the ``TestUryPosApi`` class in ``ury_pos/test_api.py`` does for its DB-backed
 cases. All permission-scoped API calls are made as the real test cashier user
 (``frappe.set_user``) so the branch-scoping logic in each function is
 actually exercised, not bypassed via Administrator.
@@ -25,7 +24,6 @@ from ury.ury_pos.api import (
     submit_checklist,
 )
 from ury.ury.api.ury_kot_validation import get_kot_errors
-from ury.ury.doctype.sub_pos_closing.sub_pos_closing import get_pos_invoices
 from ury.ury.tests.factories import make_branch
 
 TEST_COMPANY = "_Test Company"
@@ -362,12 +360,3 @@ class TestP0P1EndToEndFlow(FrappeTestCase):
         kot_errors = get_kot_errors(pos_profile)
         self.assertIsInstance(kot_errors, list)
         self.assertEqual(kot_errors, [])
-
-        # 10. sub_pos_closing.get_pos_invoices: core data-fetch call for the
-        # multi-cashier closing path. Empty result is fine; it must not
-        # raise for a same-branch profile queried by the owning cashier.
-        start = frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=-1)
-        end = frappe.utils.add_to_date(frappe.utils.now_datetime(), hours=1)
-        invoices = get_pos_invoices(start, end, pos_profile, self.cashier.name)
-        self.assertIsInstance(invoices, list)
-        self.assertEqual(invoices, [])

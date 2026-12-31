@@ -37,7 +37,6 @@ const buildLimited = (overrides: Partial<PosProfileLimited> = {}): PosProfileLim
   paid_limit: 5000,
   disable_rounded_total: 0,
   enable_discount: 1,
-  multiple_cashier: 0,
   owner: 'admin@example.com',
   ...overrides,
 });

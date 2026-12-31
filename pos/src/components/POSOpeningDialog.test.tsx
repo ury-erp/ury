@@ -34,19 +34,6 @@ describe("POSOpeningDialog", () => {
     expect(screen.getByText("errors.posOpening.daily_close_pending")).toBeInTheDocument();
   });
 
-  it("renders main cashier not open state", () => {
-    render(
-      <POSOpeningDialog
-        state="mainCashierNotOpen"
-        canAccessDesk={false}
-        onRetry={vi.fn()}
-        onContinue={vi.fn()}
-      />
-    );
-
-    expect(screen.getByText("errors.posOpening.main_cashier_not_open")).toBeInTheDocument();
-  });
-
   it("renders cross company open state", () => {
     render(
       <POSOpeningDialog
@@ -80,7 +67,7 @@ describe("POSOpeningDialog", () => {
 
     render(
       <POSOpeningDialog
-        state="mainCashierNotOpen"
+        state="genericError"
         canAccessDesk={false}
         onRetry={onRetry}
         onContinue={vi.fn()}

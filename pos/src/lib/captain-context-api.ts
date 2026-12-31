@@ -21,7 +21,6 @@ export interface CaptainContextPosProfile {
   remove_items: boolean;
   show_image: boolean;
   custom_enable_kot_reprint: boolean;
-  custom_enable_multiple_cashier: boolean;
 }
 
 export interface CaptainContextRoom {

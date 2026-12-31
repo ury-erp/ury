@@ -20,7 +20,6 @@ def get_close_day_checklist(branch, service_date):
 	  - closing_counts_done: whether a submitted POS Closing Entry exists
 	    for this branch's POS Profile(s) on this date (POS Profile has a
 	    `branch` custom field, used the same way in
-	    ury/doctype/sub_pos_closing/sub_pos_closing.py and
 	    ury/api/ury_kot_validation.py).
 	  - wastage_unsigned: count of URY Wastage records still in
 	    Draft or Approved (not yet Submitted/Rejected) for this branch.

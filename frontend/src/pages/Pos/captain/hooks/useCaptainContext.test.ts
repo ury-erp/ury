@@ -18,7 +18,6 @@ const derivePOSCapabilitiesMock = vi.fn(() => ({
   canTransfer: false,
   showImage: true,
   canReprint: false,
-  multipleCashier: false,
 }))
 
 vi.mock('@ury/core', () => ({
@@ -41,7 +40,6 @@ const buildContext = (overrides: Partial<CaptainContext> = {}): CaptainContext =
     remove_items: false,
     show_image: true,
     custom_enable_kot_reprint: false,
-    custom_enable_multiple_cashier: false,
   },
   role_restricted_for_table_order: false,
   opening_state: { pos_open: true },
@@ -91,7 +89,6 @@ describe('useCaptainContext', () => {
         remove_items: true,
         show_image: false,
         custom_enable_kot_reprint: true,
-        custom_enable_multiple_cashier: true,
       },
     })
     getCaptainContextMock.mockResolvedValueOnce(ctx)
@@ -108,7 +105,6 @@ describe('useCaptainContext', () => {
       remove_items: 1,
       show_image: 0,
       custom_enable_kot_reprint: 1,
-      multiple_cashier: 1,
     })
 
     expect(derivePOSCapabilitiesMock).toHaveBeenCalledWith(

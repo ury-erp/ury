@@ -95,7 +95,6 @@ const buildCapabilityProfileShim = (
     tableAttention: 0,
     disable_rounded_total: 0,
     enable_discount: 0,
-    multiple_cashier: profile?.custom_enable_multiple_cashier ? 1 : 0,
     remove_items: profile?.remove_items ? 1 : 0,
     show_image: profile?.show_image ? 1 : 0,
     custom_enable_kot_reprint: profile?.custom_enable_kot_reprint ? 1 : 0,
@@ -105,8 +104,8 @@ const buildCapabilityProfileShim = (
 /**
  * Fetches the current Captain's operational context from the backend
  * (`get_captain_context()`) and derives client-side capability flags via
- * `derivePOSCapabilities`. Opening state is authoritative from the backend
- * (room-scoped for multi-cashier). `canOpenPOS` / `canClosePOS` stay false —
+ * `derivePOSCapabilities`. Opening state is authoritative from the backend.
+ * `canOpenPOS` / `canClosePOS` stay false —
  * Serve never hosts opening/closing forms.
  *
  * This is the single source of truth `ServeRouteGuard` and Serve pages

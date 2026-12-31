@@ -235,8 +235,6 @@
     "posOpening": {
       "permission_denied": "No tienes permiso para abrir una sesión. Contacta a tu administrador.",
       "daily_close_pending": "La sesión de ayer no se cerró. Contacta a tu administrador para cerrarla antes de abrir hoy.",
-      "main_cashier_not_open": "El cajero principal aún no abrió la caja. Espera o contacta al cajero principal.",
-      "main_cashier_not_configured": "No hay un cajero principal configurado para este terminal. Contacta a tu administrador.",
       "no_payment_modes": "Este terminal no tiene métodos de pago configurados. Contacta a tu administrador.",
       "payment_mode_missing_account": "Un método de pago no está completamente configurado ({{mode}}). Contacta a tu administrador.",
       "session_exists": "Ya hay una sesión abierta para este terminal.",
@@ -541,8 +539,6 @@
     "no_payment_modes": "Este terminal no tiene métodos de pago configurados. Contacta a tu administrador.",
     "no_permission": "No tienes permiso para abrir una sesión. Contacta a tu administrador.",
     "previous_day_not_closed": "La sesión de ayer no se cerró. Contacta a tu administrador para cerrarla antes de abrir hoy.",
-    "main_cashier_not_open": "El cajero principal aún no abrió la caja. Espera o contacta al cajero principal.",
-    "main_cashier_not_configured": "No hay un cajero principal configurado para este terminal. Contacta a tu administrador.",
     "session_already_open": "Ya hay una sesión abierta para este terminal.",
     "user_already_assigned": "Ya tienes una sesión abierta en otro lugar.",
     "payment_mode_misconfigured": "Un método de pago no está completamente configurado. Contacta a tu administrador.",

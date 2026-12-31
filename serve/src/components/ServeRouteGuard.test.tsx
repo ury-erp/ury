@@ -52,7 +52,6 @@ const baseContext = {
     remove_items: false,
     show_image: false,
     custom_enable_kot_reprint: false,
-    custom_enable_multiple_cashier: false,
   },
   role_restricted_for_table_order: false,
   opening_state: { pos_open: true },
@@ -176,7 +175,7 @@ describe('ServeRouteGuard', () => {
     expect(screen.queryByText(/POS is not open/i)).not.toBeInTheDocument()
   })
 
-  it('blocks when POS is not open (multi-cashier room gate surfaces here)', async () => {
+  it('blocks when POS is not open', async () => {
     const user = userEvent.setup()
     mockCaptain({ openingState: { pos_open: false } })
 

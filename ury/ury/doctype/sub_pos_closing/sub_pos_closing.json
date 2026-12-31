@@ -4,6 +4,7 @@
  "autoname": "SUB-CLO-.YYYY.-.#####",
  "creation": "2025-03-26 03:40:02.290820",
  "default_view": "List",
+ "description": "DEPRECATED: Will be removed in future. Use one POS Profile per counter instead.",
  "doctype": "DocType",
  "engine": "InnoDB",
  "field_order": [
@@ -183,6 +184,7 @@
   }
  ],
  "index_web_pages_for_search": 1,
+ "in_create": 1,
  "is_submittable": 1,
  "links": [],
  "modified": "2026-12-23 18:38:56.000000",

@@ -135,7 +135,7 @@ def make_pos_profile(**overrides) -> "frappe.Document":
 	"""Get-or-create a POS Profile, defaulting to a factory-made Branch/Company.
 
 	POS Profile is the entry point for financial write-path tests
-	(`sub_pos_closing`, order/invoice creation) per TRACK.md's Phase 2
+	(order/invoice creation) per TRACK.md's Phase 2
 	convention split -- those need real fixture records, not mocks.
 	"""
 	profile_name = overrides.pop("name", None) or f"Test POS Profile {_faker().unique.random_number(digits=5)}"

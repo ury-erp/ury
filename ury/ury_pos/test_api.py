@@ -418,7 +418,6 @@ class TestGetAllowedPosProfiles(unittest.TestCase):
                 "name": "POS-Profile-1",
                 "company": "Test Co",
                 "branch": "Branch A",
-                "custom_enable_multiple_cashier": 0,
                 "custom_daily_pos_close": 0,
             }],
         ]
@@ -438,7 +437,6 @@ class TestGetAllowedPosProfiles(unittest.TestCase):
                 "name": "POS-Profile-1",
                 "company": "Test Co",
                 "branch": "Branch A",
-                "custom_enable_multiple_cashier": 0,
                 "custom_daily_pos_close": 0,
             }],
         ]
@@ -490,7 +488,6 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
             "pos_profile": "POS-Profile-1",
             "branch": "Branch A",
             "company": "Test Co",
-            "multiple_cashier": 1,
             "owner": "owner@example.com",
             "custom_daily_pos_close": 1,
         }
@@ -507,17 +504,10 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
             return MagicMock()
 
         with patch(
-            "ury.ury_pos.api._get_main_cashier_status"
-        ) as mock_multi_cashier, patch(
             "ury.ury_pos.api.frappe.get_doc", side_effect=get_doc_side_effect
         ):
             mock_validate_close.return_value = "Success"
             mock_has_permission.side_effect = lambda doctype, perm: perm == "create" or perm == "submit"
-            mock_multi_cashier.return_value = {
-                "enabled": True,
-                "main_cashier_configured": True,
-                "main_cashier_open": True,
-            }
             mock_get_all.return_value = [
                 {"name": "POS-OPE-0001", "company": "Test Co", "pos_profile": "POS-Profile-1", "status": "Open"}
             ]
@@ -532,9 +522,6 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
         self.assertEqual(result["branch"], "Branch A")
         # `restaurant` is a deprecated alias of `branch` (no URY Restaurant lookup).
         self.assertEqual(result["restaurant"], "Branch A")
-        self.assertTrue(result["multi_cashier"]["enabled"])
-        self.assertTrue(result["multi_cashier"]["main_cashier_configured"])
-        self.assertTrue(result["multi_cashier"]["main_cashier_open"])
         self.assertEqual(len(result["payment_modes"]), 2)
         self.assertEqual(result["payment_modes"][0]["opening_amount"], 0.0)
         self.assertFalse(result["daily_close_pending"])

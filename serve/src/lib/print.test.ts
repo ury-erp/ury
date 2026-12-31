@@ -37,7 +37,6 @@ describe('printOrder transports', () => {
     print_format: 'POS Invoice',
     printer: 'Printer-1',
     cashier: 'cashier@example.com',
-    multiple_cashier: 0,
     qz_host: null,
   } as unknown as PosProfileCombined
 

@@ -199,8 +199,6 @@ This guide takes you step-by-step through setting up URY on top of ERPNext
 	- **Enable Discount** : Enable discount feature in URY POS.
 	- **Enable Order Type Edit** : Use this option to change the order type of an existing invoice.
 			
-- **Multiple Cashier Configuration**
-	- **Enable Multiple Cashier** : Enable this checkbox if the outlet has multiple cashiers. Then, add the cashiers under 'Applicable for Users' and enable the 'Main Cashier' checkbox for the head cashier.
 			
 - **KOT Settings**
 
@@ -284,31 +282,7 @@ and
 bench --site site-name rebuild-global-search 
 ```
 
-### Step 14: Multiple Cashier Configuration
-	
-- Follow the steps below to set up and manage multiple cashier operations in URY, allowing multiple cashiers to handle billing under one POS profile with individual transaction control.
-- **Create Cashier User** : Create user with the URY Cashier role.
-- **Assign Rooms** : Assign URY Rooms to users. Users can only access POS for the rooms they are assigned to.
-- **Configure POS Profile** : 
-	- In the Applicable for Users table of the POS Profile, add all cashiers for the POS and enable Main Cashier for the head cashier.
-	- Enable Multiple Cashier in the Multiple Cashier Configuration.
-- **Workflow**
-	- POS Opening
-		- The main cashier creates the POS Opening Entry first, followed by sub cashier. The main cashier must always open the POS first.
-	- Order Processing
-		- Proceed with normal order taking and restaurant operations.
-	- Sub POS Closing
-
-		<div style="text-align: center;">
-			<img src="https://raw.githubusercontent.com/ury-erp/ury/refs/heads/develop/DEMO/Sub%20POS%20Closing.png" style="margin: 2rem 2rem;" alt="Sub POS Closing">
-		</div>
-
-		- Sub cashier creates a Sub POS Closing Entry.
-		- Sub POS Closing Entry is an URY Doctype to reconcile sub cashier transactions separately.
-	- POS Closing
-		- Main cashier creates a POS Closing Entry
-
-### Step 15: URY Report Setting
+### Step 14: URY Report Setting
 
 - Navigate to **URY Report Settings** in  your site. 
 - Click on **Add URY Report Settings**.
@@ -357,20 +331,20 @@ bench --site site-name rebuild-global-search
 
 Follow the [Attendance documentation](https://frappehr.com/docs/v14/en/attendance#3-features) for marking the attendance or use the [Employee Attendance Tool](https://frappehr.com/docs/v14/en/employee-attendance-tool#2-how-to-mark-attendance-using-employee-attendance-tool)
 
-### Step 16: Table Merge, Bill Merge & Bill Split (POS v2)
+### Step 15: Table Merge, Bill Merge & Bill Split (POS v2)
 
 URY POS v2 provides intuitive interfaces to handle complex table grouping and split payments:
 - **Table Merge** : Combine multiple tables into a single order group. Access this by selecting an occupied table, opening the **Table Actions** menu, and choosing **Table Merge** to link it with occupied or free tables.
 - **Bill Merge** : Consolidate separate draft invoices for a dining group. Open the **Order Actions** menu on the Orders page, select the draft invoices, and choose **Bill Merge**.
 - **Bill Split** : Split items from a single order across different customer accounts or separate bills. Open the **Order Actions** menu for an order, select **Bill Split**, choose the items to split, and assign them to the target customers or new invoices.
 
-### Step 17: Visual Table Layout Management
+### Step 16: Visual Table Layout Management
 
 Configure and customize dining floor layouts interactively on the POS screen:
 - **Configure Table Shapes** : In the **URY Table** DocType settings, configure table seating capacity, shapes (e.g., Circle, Square, Rectangle), and default positions.
 - **Edit Table Layouts** : Open the POS Table screen. Click **Edit Layout** on the room header to enter layout edit mode. You can drag and drop tables to position them, scale them individually, and adjust shape orientations. Click **Save** to persist the seating layout.
 
-### Step 18: URY Order Type Customization
+### Step 17: URY Order Type Customization
 
 Restaurant order types are fully dynamic:
 - **Add Order Types** : Navigate to the **URY Order Type** list in your site. Add, modify, or disable order types (e.g., Dine In, Take Away, Delivery, Aggregators). These dynamic entries will automatically populate the order type select controls across the POS and KDS screens.

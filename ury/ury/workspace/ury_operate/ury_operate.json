@@ -1,7 +1,7 @@
 {
  "app": "ury",
  "charts": [],
- "content": "[{\"id\": \"346b81a32e\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Frequently used</b></span>\", \"col\": 12}}, {\"id\": \"80bf74d531\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Kitchen Orders\", \"col\": 3}}, {\"id\": \"a0b2b4b9d0\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Tables\", \"col\": 3}}, {\"id\": \"08c0f7de62\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Sub POS Closing\", \"col\": 3}}, {\"id\": \"6a15ce7f3e\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Ordering Sessions\", \"col\": 3}}, {\"id\": \"705184c3b4\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Service Requests\", \"col\": 3}}, {\"id\": \"280f77bd10\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Rooms\", \"col\": 3}}, {\"id\": \"1952a01898\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"160ea63b1c\", \"type\": \"card\", \"data\": {\"card_name\": \"Kitchen and Billing\", \"col\": 4}}, {\"id\": \"fa57271f2c\", \"type\": \"card\", \"data\": {\"card_name\": \"Floor and Service\", \"col\": 4}}, {\"id\": \"b8d6545b38\", \"type\": \"card\", \"data\": {\"card_name\": \"Settings\", \"col\": 4}}]",
+ "content": "[{\"id\": \"346b81a32e\", \"type\": \"header\", \"data\": {\"text\": \"<span class=\\\"h4\\\"><b>Frequently used</b></span>\", \"col\": 12}}, {\"id\": \"80bf74d531\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Kitchen Orders\", \"col\": 3}}, {\"id\": \"a0b2b4b9d0\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Tables\", \"col\": 3}}, {\"id\": \"6a15ce7f3e\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Ordering Sessions\", \"col\": 3}}, {\"id\": \"705184c3b4\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Service Requests\", \"col\": 3}}, {\"id\": \"280f77bd10\", \"type\": \"shortcut\", \"data\": {\"shortcut_name\": \"Rooms\", \"col\": 3}}, {\"id\": \"1952a01898\", \"type\": \"spacer\", \"data\": {\"col\": 12}}, {\"id\": \"160ea63b1c\", \"type\": \"card\", \"data\": {\"card_name\": \"Kitchen and Billing\", \"col\": 4}}, {\"id\": \"fa57271f2c\", \"type\": \"card\", \"data\": {\"card_name\": \"Floor and Service\", \"col\": 4}}, {\"id\": \"b8d6545b38\", \"type\": \"card\", \"data\": {\"card_name\": \"Settings\", \"col\": 4}}]",
  "creation": "2026-10-22 16:00:00.000000",
  "custom_blocks": [],
  "docstatus": 0,
@@ -28,16 +28,6 @@
    "label": "Kitchen Orders",
    "link_count": 0,
    "link_to": "URY KOT",
-   "link_type": "DocType",
-   "onboard": 0,
-   "type": "Link"
-  },
-  {
-   "hidden": 0,
-   "is_query_report": 0,
-   "label": "Sub POS Closing",
-   "link_count": 0,
-   "link_to": "Sub POS Closing",
    "link_type": "DocType",
    "onboard": 0,
    "type": "Link"
@@ -132,7 +122,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-11-11 12:00:00.000000",
+ "modified": "2026-12-30 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Operate",
@@ -163,12 +153,6 @@
   {
    "label": "Tables",
    "link_to": "URY Table",
-   "type": "DocType",
-   "doc_view": "List"
-  },
-  {
-   "label": "Sub POS Closing",
-   "link_to": "Sub POS Closing",
    "type": "DocType",
    "doc_view": "List"
   },

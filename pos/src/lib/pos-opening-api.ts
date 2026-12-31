@@ -28,12 +28,6 @@ export interface POSOpeningPaymentMode {
   opening_amount?: number;
 }
 
-export interface POSOpeningMultiCashierFlags {
-  enabled: boolean;
-  main_cashier_open: boolean;
-  main_cashier_configured: boolean;
-}
-
 export interface POSOpeningPermissions {
   create: boolean;
   submit: boolean;
@@ -54,7 +48,6 @@ export interface POSOpeningContext {
   rooms?: string[];
   session_start?: string;
   daily_close_pending: boolean;
-  multi_cashier: POSOpeningMultiCashierFlags;
   permissions: POSOpeningPermissions;
 }
 
@@ -120,8 +113,7 @@ export const parseFrappeError = (error: unknown): string | null => {
  * Check whether the current user already has an open POS Opening Entry.
  *
  * Uses ERPNext's user-wide `check_opening_entry` rather than the branch-wide
- * URY `posOpening()` method, so multi-cashier branches still require each
- * cashier to open their own session.
+ * URY `posOpening()` method, so each cashier opens their own session.
  */
 export const checkPOSOpening = async (user?: string): Promise<POSOpeningResponse> => {
   try {
@@ -175,8 +167,8 @@ export const getPOSOpeningContext = async (posProfile?: string): Promise<POSOpen
 
 /**
  * Create and submit a POS Opening Entry atomically via ERPNext's
- * `create_opening_voucher`. URY hooks (room assignment, multi-cashier checks,
- * last-invoice seeding) fire automatically through DocType events.
+ * `create_opening_voucher`. URY hooks (room assignment, last-invoice seeding)
+ * fire automatically through DocType events.
  */
 export const createPOSOpening = async (data: POSOpeningPayload): Promise<POSOpeningEntry> => {
   try {

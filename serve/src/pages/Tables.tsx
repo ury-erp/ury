@@ -19,7 +19,6 @@ import {
   getTables,
   getVacantTablesForBranch,
   mergeTablesBatch,
-  resolveAllowedRooms,
   unmergeTables,
   type Room,
   type Table,
@@ -67,7 +66,6 @@ export default function TablesPage() {
   const canAccessOther = Boolean(capabilities?.canAccessOtherCaptainsTables)
   const canTransferCaptain = Boolean(capabilities?.canTransferCaptain)
   const hasTableTransferRole = Boolean(capabilities?.canTransferTable)
-  const multipleCashier = Boolean(context?.pos_profile?.custom_enable_multiple_cashier)
 
   // Attention badge threshold comes from the REAL cached POS Profile in the
   // serve store (`getCombinedPosProfile()` → `tableAttention`), NOT from
@@ -137,34 +135,21 @@ export default function TablesPage() {
     void loadBranchRooms(branch)
   }, [branch, roomsReloadKey, loadBranchRooms])
 
-  const selectableRooms = useMemo(
-    () =>
-      resolveAllowedRooms({
-        multipleCashier,
-        assignedRooms: assignedRooms.map((room) => ({
-          name: room.name ?? null,
-          branch: room.branch,
-        })),
-        branchRooms,
-      }),
-    [multipleCashier, assignedRooms, branchRooms]
-  )
-
   useEffect(() => {
-    if (selectableRooms.length === 0) {
+    if (branchRooms.length === 0) {
       setSelectedRoom(null)
       return
     }
-    if (selectedRoom && selectableRooms.some((room) => room.name === selectedRoom)) {
+    if (selectedRoom && branchRooms.some((room) => room.name === selectedRoom)) {
       return
     }
     const browsedRoom =
-      selectableRooms.find((room) => room.name === lastBrowsedRoom) ?? null
+      branchRooms.find((room) => room.name === lastBrowsedRoom) ?? null
     const assignedName = assignedRooms.find((room) => room.name)?.name ?? null
     const defaultRoom =
-      browsedRoom ?? selectableRooms.find((room) => room.name === assignedName) ?? selectableRooms[0]
+      browsedRoom ?? branchRooms.find((room) => room.name === assignedName) ?? branchRooms[0]
     setSelectedRoom(defaultRoom.name)
-  }, [selectableRooms, assignedRooms, selectedRoom, lastBrowsedRoom])
+  }, [branchRooms, assignedRooms, selectedRoom, lastBrowsedRoom])
 
   const loadTables = useCallback(async (roomName: string) => {
     const requestId = ++tablesRequestIdRef.current
@@ -467,7 +452,7 @@ export default function TablesPage() {
       .map((table) => ({ name: table.name, occupied: table.occupied }))
   }, [mergeSource, tables])
 
-  const isLoading = contextLoading || (roomsLoading && selectableRooms.length === 0 && !roomsError)
+  const isLoading = contextLoading || (roomsLoading && branchRooms.length === 0 && !roomsError)
 
   if (isLoading) {
     return (
@@ -553,9 +538,9 @@ export default function TablesPage() {
           </div>
         )}
 
-        {selectableRooms.length > 0 && (
+        {branchRooms.length > 0 && (
           <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
-            {selectableRooms.map((room) => (
+            {branchRooms.map((room) => (
               <Button
                 key={room.name}
                 variant="tab"
@@ -575,7 +560,7 @@ export default function TablesPage() {
       </div>
 
       <div className="flex-1 p-3">
-        {selectableRooms.length === 0 ? (
+        {branchRooms.length === 0 ? (
           <div className="flex flex-col items-center gap-2 py-16 text-gray-500">
             <AlertTriangle className="h-8 w-8" />
             <p className="text-sm">No rooms available for your account.</p>

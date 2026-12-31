@@ -38,7 +38,6 @@ export const useInvoiceDataStore = defineStore("invoiceData", {
     print_format: null,
     cancelReason: null,
     invoiceNumber: null,
-    multipleCashier:null,
     tableInvoiceNo: null,
     tableAttention: null,
     modeOfPaymentList: null,
@@ -87,7 +86,6 @@ export const useInvoiceDataStore = defineStore("invoiceData", {
           this.disableRoundedTotal = this.invoiceDetails.disable_rounded_total;
           this.enableDiscount = this.invoiceDetails.enable_discount;
           this.enableKotReprint=this.invoiceDetails.enable_kot_reprint;
-          this.multipleCashier=this.invoiceDetails.multiple_cashier
           this.editOrderType=this.invoiceDetails.edit_order_type
           if (this.qz_host) {
             loadQzPrinter(this.qz_host);
@@ -157,9 +155,7 @@ export const useInvoiceDataStore = defineStore("invoiceData", {
         this.recentOrders.draftInvoice ||
         this.table.invoiceNo ||
         null;
-      let cashier= this.table.cashier ||
-        this.cashier ||
-        this.cashier;
+      let cashier = this.cashier;
 
       selectedTables =
         this.table.selectedTable || this.recentOrders.restaurantTable;
@@ -362,7 +358,6 @@ export const useInvoiceDataStore = defineStore("invoiceData", {
         item.comment = "";
         item.qty = "";
       });
-      this.table.cashier=""
       this.table.takeAwayTable = 0;
       this.recentOrders.restaurantTable = "";
       this.table.selectedTable = "";
@@ -510,7 +505,7 @@ export const useInvoiceDataStore = defineStore("invoiceData", {
             }
           }
         } else if (this.print_type === "network") {
-          if (this.auth.cashier && !this.multipleCashier) {
+          if (this.auth.cashier) {
             const sendObj = {
               doctype: "POS Invoice",
               name: invoiceNo,

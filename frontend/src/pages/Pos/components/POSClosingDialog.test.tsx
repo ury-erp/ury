@@ -12,7 +12,6 @@ vi.mock("../i18n", () => ({
 const { mockPosProfile, mockUser } = vi.hoisted(() => ({
   mockPosProfile: {
     name: "POS-001",
-    multiple_cashier: 0,
     owner: "test_user",
     branch: "Kozhikode",
     company: "URY",
@@ -38,12 +37,9 @@ vi.mock("../lib/pos-closing-api", () => ({
     user: "test_user",
     period_start_date: "2026-09-09 06:00:00",
   }]),
-  getMainCashierPosInvoices: vi.fn().mockResolvedValue([]),
-  getSubCashierPosInvoices: vi.fn().mockResolvedValue([]),
+  getPosClosingInvoices: vi.fn().mockResolvedValue([]),
   createPosClosingEntry: vi.fn().mockResolvedValue({ name: "PCE-001" }),
   submitPosClosingEntry: vi.fn().mockResolvedValue({}),
-  createSubPosClosing: vi.fn().mockResolvedValue({ name: "SPC-001" }),
-  submitSubPosClosing: vi.fn().mockResolvedValue({}),
 }));
 
 vi.mock("@ury/core", () => ({
@@ -169,7 +165,7 @@ describe("POSClosingDialog", () => {
   it("computes expected_amount as opening + sales for pre-aggregated payments (ERPNext v16)", async () => {
     // ERPNext v16 get_invoices returns {invoices, payments, taxes} with
     // payments pre-aggregated by mode and change_amount already deducted.
-    (posClosingApi.getMainCashierPosInvoices as any).mockResolvedValueOnce({
+    (posClosingApi.getPosClosingInvoices as any).mockResolvedValueOnce({
       invoices: [
         {
           name: "SI-001",
@@ -196,7 +192,7 @@ describe("POSClosingDialog", () => {
   it("computes expected_amount as opening + sales for per-invoice payments", async () => {
     // Legacy shape: bare invoice list; change_amount is deducted client-side
     // when the payment account matches account_for_change_amount.
-    (posClosingApi.getMainCashierPosInvoices as any).mockResolvedValueOnce([
+    (posClosingApi.getPosClosingInvoices as any).mockResolvedValueOnce([
       {
         name: "SI-001",
         grand_total: 1000,
@@ -237,7 +233,6 @@ describe("POSClosingDialog", () => {
       expect(screen.getByTestId("checklist-gate-dialog")).toBeInTheDocument();
     });
     expect(posClosingApi.createPosClosingEntry).not.toHaveBeenCalled();
-    expect(posClosingApi.createSubPosClosing).not.toHaveBeenCalled();
 
     // Completing the checklist resumes the close submission.
     await user.click(screen.getByRole("button", { name: "Complete" }));

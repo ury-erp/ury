@@ -54,7 +54,6 @@ const baseProfile: PosProfileCombined = {
   tableAttention: 0,
   disable_rounded_total: 0,
   enable_discount: 0,
-  multiple_cashier: 0,
   remove_items: 1,
   show_image: 1,
   custom_enable_kot_reprint: 1,
