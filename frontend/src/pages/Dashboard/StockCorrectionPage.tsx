@@ -45,6 +45,7 @@ const statusVariant = (status: string): 'success' | 'danger' | 'pending' | 'seco
 const toDraft = (doc: StockCorrectionDoc): EntryDraft => ({
   name: doc.name,
   department: doc.department ?? '',
+  correctionType: doc.correction_type,
   items: doc.items.map(({ item_code, qty }) => ({ item_code, qty })),
   ...(doc.edit_posting_date
     ? { postingDate: doc.posting_date, postingTime: normalizeFrappeTime(doc.posting_time) }
@@ -174,6 +175,11 @@ export const StockCorrectionPage: React.FC = () => {
     },
     { key: 'posting_date', header: __('Date') },
     { key: 'department', header: __('Department'), render: (row) => departmentName(row.department) },
+    {
+      key: 'correction_type',
+      header: __('Type'),
+      render: (row) => (row.correction_type ? __(row.correction_type) : '-'),
+    },
     { key: 'item_count', header: __('Items'), align: 'right' },
     {
       key: 'status',
@@ -322,6 +328,7 @@ export const StockCorrectionPage: React.FC = () => {
               }
             />
             <KeyValueRow label={__('Department')} value={departmentName(doc.department)} />
+            <KeyValueRow label={__('Type')} value={doc.correction_type ? __(doc.correction_type) : '-'} />
             <KeyValueRow label={__('Warehouse')} value={doc.set_warehouse || '-'} />
             <KeyValueRow
               label={__('Posting date')}

@@ -18,6 +18,8 @@ export interface EntryDraft {
   name: string;
   department: string;
   items: EntryItem[];
+  /** Set in Desk: Raw or Processed. Items of the other type are refused on save. */
+  correctionType?: string;
   reasonCategory?: string;
   reasonNotes?: string;
   /** Set when the draft was saved with its own posting date. */
@@ -254,6 +256,12 @@ export const DepartmentEntryDrawer: React.FC<DepartmentEntryDrawerProps> = ({
             {__('Warehouse')}
             <span className="flex h-9 items-center text-[13px] text-foreground">{warehouse ?? '-'}</span>
           </div>
+          {draft?.correctionType && (
+            <div className={`${fieldLabel} sm:col-span-2`}>
+              {__('Type')}
+              <span className="text-[13px] text-foreground">{__(draft.correctionType)}</span>
+            </div>
+          )}
 
           {isCorrection ? (
             <>

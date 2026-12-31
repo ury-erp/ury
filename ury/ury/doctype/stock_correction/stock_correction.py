@@ -1,7 +1,7 @@
 import frappe
 from frappe import _, bold, json, msgprint
 from frappe.query_builder.functions import CombineDatetime, Sum
-from frappe.utils import add_to_date, cint, cstr, flt
+from frappe.utils import add_to_date, cint, cstr, flt, strip_html
 from erpnext.controllers.queries import item_query
 from erpnext.controllers.stock_controller import StockController
 from datetime import datetime, timedelta
@@ -416,6 +416,11 @@ def correction_item_query(
 	return item_query(doctype, txt, searchfield, start, page_len, item_filters)
 
 
+def get_plain_error(error):
+	"""The message of an exception for the `error` field, which shows HTML as typed."""
+	return strip_html(cstr(error).replace("<br>", "\n"))
+
+
 def get_fallback_rate(item_code):
 	bom = frappe.db.get_value("BOM", {"item": item_code, "is_active": 1}, ["total_cost", "quantity"], as_dict=True)
 	if bom and flt(bom.quantity):
@@ -464,7 +469,7 @@ def create_stock_entries_job(correction, attempt=1):
 		frappe.db.set_value(
 			"Stock Correction",
 			correction,
-			{"status": "Failed", "error": _("Could not create the Stock Entries: {0}").format(cstr(e))},
+			{"status": "Failed", "error": _("Could not create the Stock Entries: {0}").format(get_plain_error(e))},
 			update_modified=False,
 		)
 

@@ -13,6 +13,7 @@ from unittest.mock import patch
 import frappe
 from frappe.utils import today
 
+from ury.ury.api.ury_department_stock_entry import list_stock_corrections
 from ury.ury.doctype.stock_correction import stock_correction
 from ury.ury.hooks.ury_pos_closing_entry import process_stock_correction
 
@@ -130,7 +131,15 @@ class TestCorrectionType(unittest.TestCase):
 			process_stock_correction("ZZ-CLOSING", doc.name, None, today())
 		doc.reload()
 		self.assertEqual((doc.docstatus, doc.status), (0, "Failed"))
-		self.assertIn("ZZ-TYPE-MTO", doc.error)
+		self.assertEqual(
+			doc.error, "These items do not belong to a Processed correction:\nRow #1: ZZ-TYPE-MTO"
+		)
+
+	def test_dashboard_list_includes_the_type(self):
+		name = self._correction("ZZ-TYPE-PRE", "Processed").insert().name
+		self.assertEqual(
+			[(row.name, row.correction_type) for row in list_stock_corrections(self.branch)], [(name, "Processed")]
+		)
 
 	def test_report_filters_by_type_and_shows_the_latest(self):
 		self._correction("ZZ-TYPE-FLOUR", posting_time="08:00:00").insert().submit()

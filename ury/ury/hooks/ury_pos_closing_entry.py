@@ -2,6 +2,7 @@ import frappe
 from frappe.utils import get_datetime, get_time, getdate
 from frappe import _
 from datetime import datetime, timedelta
+from ury.ury.doctype.stock_correction.stock_correction import get_plain_error
 
 from ury.ury_pos.api import (
 	_validate_checklist_branch,
@@ -404,6 +405,6 @@ def process_stock_correction(closing_entry, stock_correction_name, pos_profile, 
 		error_msg = f"Stock Correction Failed for POS Closing Entry {closing_entry}: {str(e)}"
 		sc_doc = frappe.get_doc("Stock Correction", stock_correction_name)
 		sc_doc.db_set("status", "Failed")
-		sc_doc.db_set("error", str(e))
+		sc_doc.db_set("error", get_plain_error(e))
 		frappe.log_error("Stock Correction Failed", error_msg)
 		frappe.db.commit()

@@ -61,6 +61,7 @@ export interface StockCorrectionRow {
   docstatus: number;
   owner: string;
   item_count: number;
+  correction_type?: string | null;
   amount_difference: number | null;
 }
 
@@ -68,6 +69,7 @@ export interface StockCorrectionDoc {
   name: string;
   department?: string;
   set_warehouse?: string;
+  correction_type?: string;
   posting_date: string;
   posting_time: string;
   edit_posting_date: number;
