@@ -15,9 +15,10 @@ frappe.ui.form.on("Stock Correction", {
 
 		frm.set_query("item_code", "items", function (doc, cdt, cdn) {
 			return {
-				query: "erpnext.controllers.queries.item_query",
+				query: "ury.ury.doctype.stock_correction.stock_correction.correction_item_query",
 				filters: {
-					is_stock_item: 1,
+					correction_type: doc.correction_type,
+					branch: doc.branch,
 				},
 			};
 		});
@@ -99,6 +100,20 @@ frappe.ui.form.on("Stock Correction", {
 					cost_center: "",
 				});
 			});
+	},
+
+	correction_type: function (frm) {
+		// A new form starts with an empty row, which needs no question.
+		if (!frm.doc.correction_type || !frm.doc.items?.some((row) => row.item_code)) return;
+		frappe.confirm(
+			__("Items that are not {0} cannot be saved on this correction. Clear the items table?", [
+				__(frm.doc.correction_type),
+			]),
+			() => {
+				frm.clear_table("items");
+				frm.refresh_field("items");
+			}
+		);
 	},
 
 	set_warehouse: function (frm) {
