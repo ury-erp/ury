@@ -1,5 +1,6 @@
 import json
 import re
+from urllib.parse import urlencode
 
 import frappe
 import frappe.sessions
@@ -33,8 +34,8 @@ def get_context(context):
 		frappe.throw(_("You do not have access to this page."), frappe.PermissionError)
 
 	if frappe.session.user == "Guest":
-		frappe.local.flags.redirect_location = "/login"
-		raise frappe.Redirect
+		frappe.local.flags.redirect_location = "/login?" + urlencode({"redirect-to": frappe.request.path})
+		raise frappe.Redirect(302)
 
 	csrf_token = frappe.sessions.get_csrf_token()
 	# Manually commit the CSRF token here
