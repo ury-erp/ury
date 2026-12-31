@@ -17,7 +17,7 @@ import frappe
 from frappe import _
 
 from ury.ury.api.ury_chat import _get_agent_name
-from ury.ury.report_api.utils import require_manager
+from ury.ury.report_api.utils import is_manager, require_manager
 
 
 def _huf_installed():
@@ -32,7 +32,11 @@ def _coerce_bool(value):
 
 @frappe.whitelist(methods=["GET"])
 def get_ai_settings():
-	require_manager()
+	# Both apps call this on every load, for every user. The chat endpoints are
+	# manager-only, so report the assistant as off for everyone else instead of
+	# answering 403.
+	if not is_manager():
+		return {"enabled": False}
 	return {"enabled": bool(frappe.db.get_single_value("URY AI Settings", "enabled"))}
 
 
