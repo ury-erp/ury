@@ -14,13 +14,23 @@
    "title": "URY"
   },
   {
+   "added": 0,
+   "hidden": 0,
+   "icon": "chart-column",
+   "link_to": "URY Analytics",
+   "link_type": "Sidebar",
+   "title": "Analytics"
+  },
+  {
+   "added": 0,
+   "hidden": 1,
    "icon": "chart-no-axes-combined",
    "link_to": "URY Analytics Owner",
    "link_type": "Workspace",
    "title": "Analytics"
   }
  ],
- "modified": "2026-11-03 07:11:13.858912",
+ "modified": "2026-12-08 12:00:00.000000",
  "modified_by": "Administrator",
  "name": "ury",
  "owner": "Administrator",

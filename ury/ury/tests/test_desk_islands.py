@@ -28,6 +28,9 @@ class FakeDoc(dict):
 	def append(self, k, v):
 		self.setdefault(k, []).append(FakeDoc(self._store, v))
 
+	def remove(self, row):
+		self["items"] = [i for i in self.get("items", []) if i is not row]
+
 	def _key(self):
 		d = self["doctype"]
 		return (d, self.get("dashboard_name") or self.get("module_name") or self.get("title") or self["name"])
@@ -134,10 +137,18 @@ class DeskIslandsTest(unittest.TestCase):
 
 	def test_table_integrity(self):
 		rows = self.mod.DASHBOARDS
-		self.assertEqual(len(rows), 16)
+		self.assertEqual(len(rows), 17)
 		for key in ("desk_name", "label", "insights_title"):
-			self.assertEqual(len({r[key] for r in rows}), 16, key)
+			self.assertEqual(len({r[key] for r in rows}), 17, key)
 		self.assertTrue(all(r["description"] for r in rows))
+
+	def test_sidebar_starts_in_the_owner_reading_order(self):
+		first = [r["insights_title"] for r in self.mod.DASHBOARDS[:6]]
+		self.assertEqual(
+			first,
+			["Owner overview", "Sales deep-dive", "Margin and cost", "Staff performance", "Customer analysis", "Data readiness"],
+		)
+		self.assertEqual([r["label"][:2] for r in self.mod.DASHBOARDS], ["%02d" % n for n in range(1, 18)])
 
 	def test_titles_match_spec_files(self):
 		if not os.path.isdir(SPEC_DIR):
@@ -157,10 +168,10 @@ class DeskIslandsTest(unittest.TestCase):
 		s.install()
 		first = self.mod.setup()
 		self.assertTrue(first["supported"])
-		self.assertEqual(len(first["dashboards_created"]), 16)
+		self.assertEqual(len(first["dashboards_created"]), 17)
 		self.assertEqual(first["sidebar"], "created")
 		self.assertEqual(first["dock"], "created")
-		self.assertEqual(len(s.docs[("Sidebar", "URY Analytics")]["items"]), 16)
+		self.assertEqual(len(s.docs[("Sidebar", "URY Analytics")]["items"]), 17)
 		dock_items = s.docs[("Dock", "frappe")]["items"]
 		self.assertEqual(len(dock_items), 2)
 		self.assertEqual(dock_items[-1]["icon"], self.mod.ICON)
@@ -178,7 +189,7 @@ class DeskIslandsTest(unittest.TestCase):
 		s.install()
 		out = self.mod.setup()
 		self.assertEqual(out["skipped"], ["ury-owner-overview"])
-		self.assertEqual(len(s.docs[("Sidebar", "URY Analytics")]["items"]), 15)
+		self.assertEqual(len(s.docs[("Sidebar", "URY Analytics")]["items"]), 16)
 
 	def test_updates_only_changed_fields_and_never_deletes(self):
 		s = FakeStore(titles=self.titles)
@@ -188,7 +199,22 @@ class DeskIslandsTest(unittest.TestCase):
 		s.docs[("Sidebar", "URY Analytics")].append("items", {"link_type": "Dashboard", "link_to": "custom"})
 		out = self.mod.setup()
 		self.assertEqual(out["dashboards_updated"], ["ury-branch-daily"])
-		self.assertEqual(len(s.docs[("Sidebar", "URY Analytics")]["items"]), 17)
+		self.assertEqual(len(s.docs[("Sidebar", "URY Analytics")]["items"]), 18)
+
+	def test_a_second_sidebar_row_for_the_same_dashboard_is_dropped(self):
+		s = FakeStore(titles=self.titles)
+		s.install()
+		self.mod.setup()
+		sidebar = s.docs[("Sidebar", "URY Analytics")]
+		sidebar.append("items", {"link_type": "Dashboard", "link_to": "ury-owner-overview", "label": "stale copy"})
+		self.assertEqual(len(sidebar["items"]), 18)
+		out = self.mod.setup()
+		self.assertEqual(out["sidebar"], "updated")
+		items = s.docs[("Sidebar", "URY Analytics")]["items"]
+		self.assertEqual(len(items), 17)
+		self.assertEqual(len({i["link_to"] for i in items}), 17)
+		self.assertEqual(items[0]["link_to"], "ury-owner-overview")
+		self.assertEqual(items[0]["label"], "01 Owner overview")
 
 	def test_after_migrate_never_raises_and_logs_with_title_first(self):
 		s = FakeStore(titles=self.titles)

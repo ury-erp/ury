@@ -40,6 +40,8 @@ app_include_js = [
     "/assets/ury/js/ury_order_checklist.js",
     "/assets/ury/js/autofetch_fields.js",
     "/assets/ury/js/insights_guard.js",
+    # Touch screens: hide the Insights chart tooltip on scroll instead of leaving it pinned.
+    "/assets/ury/js/island_chart_tooltip_touch.js",
 ]
 
 # include js, css files in header of web template
@@ -233,7 +235,8 @@ override_doctype_class = {
 after_migrate = [
     "ury.ury.ai_tools.agent_seeding.after_migrate",
     "ury.setup_customizations.hide_setup_sidebar_options",
-    "ury.ury.desk_islands.after_migrate",
+    # URY Analytics desk section: Insights claim field, missing dashboards, desk wiring, workspace shortcuts, access
+    "ury.ury.analytics_setup.after_migrate",
     "ury.ury.brief_admin.ensure_default",
 ]
 
@@ -243,6 +246,9 @@ after_migrate = [
 # BEFORE running after_migrate hooks, so seeding these in after_migrate would be
 # too late on a fresh site -- before_migrate runs first, ahead of fixture sync.
 before_migrate = ["ury.ury.workflow.ury_sales_plan.install.before_migrate"]
+
+# Insights installed after URY: set up the URY Analytics section then (see ury/ury/analytics_setup.py)
+after_app_install = "ury.ury.analytics_setup.after_app_install"
 
 # Document Events
 # ---------------
@@ -385,6 +391,10 @@ scheduler_events = {
 		],
 		"*/5 * * * *":[
 			"ury.ury.services.food_cost_alerts.notify_high_food_cost"
+		],
+		# After Insights' nightly warehouse sync (about 00:25): keep the analytics dashboards' Date filter on the last day with sales.
+		"45 0 * * *":[
+			"ury.ury.analytics.tools.import_dashboards.refresh_latest_day_defaults",
 		],
 		# Backstop only. Reservations are normally closed out at the
 		# consolidated Sales Invoice submit (sale) or on cancellation; this
