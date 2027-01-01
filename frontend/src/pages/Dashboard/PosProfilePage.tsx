@@ -91,7 +91,10 @@ export const PosProfilePage: React.FC = () => {
   const otherCounters = profiles
     .filter((p) => inBranch(p) && p.name !== selectedProfile?.name && !p.disabled)
     .map((p) => p.name);
-  const branchRooms: string[] = options.rooms.filter(inBranch).map((r: any) => r.name);
+  // A disabled room shows only while it is selected, so it can be switched off.
+  const branchRooms: string[] = options.rooms
+    .filter((r: any) => inBranch(r) && (!r.disabled || profileForm.custom_rooms?.some((row: any) => row.room === r.name)))
+    .map((r: any) => r.name);
   const [modesWithoutAccounts, setModesWithoutAccounts] = useState<Set<string>>(new Set());
 
   useEffect(() => {
@@ -123,7 +126,7 @@ export const PosProfilePage: React.FC = () => {
         call<any>('frappe.client.get_list', { doctype: 'Warehouse', fields: ['name'] }),
         call<any>('frappe.client.get_list', { doctype: 'User', filters: [['name', 'not in', ['Administrator', 'Guest']]], fields: ['name', 'full_name'], limit_page_length: 0 }),
         call<any>('frappe.client.get_list', { doctype: 'Mode of Payment', fields: ['name'] }),
-        call<any>('frappe.client.get_list', { doctype: 'URY Room', fields: ['name', 'branch'], limit_page_length: 0 }),
+        call<any>('frappe.client.get_list', { doctype: 'URY Room', fields: ['name', 'branch', 'disabled'], limit_page_length: 0 }),
       ]);
       setOptions({
         companies: companies.message || companies || [],
@@ -263,7 +266,7 @@ export const PosProfilePage: React.FC = () => {
           'custom_edit_order_type',
           'custom_enable_payment_without_printing',
           'paid_limit', 'table_attention_time', 'custom_reset_order_number_daily', 'disabled'],
-        limit: 50,
+        limit_page_length: 0,
       });
       const records = list.message || list || [];
       setProfiles(records);

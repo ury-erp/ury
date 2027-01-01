@@ -11,6 +11,15 @@ def validate(doc, method):
     validate_order_type_customers(doc, method)
     validate_exclude_production_units_from_kot_print(doc, method)
     validate_cash_discount_account(doc, method)
+    validate_rooms(doc)
+
+
+def validate_rooms(doc):
+    """Rooms of another branch would leave the counter's users without tables."""
+    rooms = [row.room for row in doc.get("custom_rooms") or []]
+    others = rooms and frappe.get_all("URY Room", {"name": ["in", rooms], "branch": ["!=", doc.branch]}, pluck="name")
+    if others:
+        frappe.throw(_("Rooms: {0} not in branch {1}.").format(", ".join(others), doc.branch))
 
 
 def validate_cash_discount_account(doc, method=None):

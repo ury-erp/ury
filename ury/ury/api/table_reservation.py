@@ -16,7 +16,7 @@ from frappe.utils import (
 )
 from datetime import datetime, timedelta, time
 from ury.ury.api.table_occupancy import publish_table_occupancy_updates
-from ury.ury_pos.api import get_user_rooms
+from ury.ury_pos.api import check_room_access, get_user_rooms
 from ury.ury.report.average_table_time.average_table_time import (
     get_branch_last_day_avg_time,
     get_branch_last_week_avg_time,
@@ -465,6 +465,7 @@ def create_table_reservation(
     Creates a new table reservation with status 'Confirmed' after validating conflicts.
     Associates the reservation with the active POS session if one exists.
     """
+    check_room_access(table)
     if isinstance(reserved_at, str) and "T" in reserved_at:
         reserved_at = reserved_at.replace("T", " ")
 
@@ -524,6 +525,8 @@ def update_table_reservation(
         frappe.throw(_("Cannot edit reservation in {0} status.").format(doc.status))
 
     if table:
+        if table != doc.reserved_table:
+            check_room_access(table)
         doc.reserved_table = table
         if not branch:
             doc.branch = frappe.db.get_value("URY Table", table, "branch")

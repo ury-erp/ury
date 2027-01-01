@@ -97,6 +97,7 @@ const mockBackend = () => {
           { name: "Garden", branch: "Kozhikode" },
           { name: "Hall", branch: "Kozhikode" },
           { name: "Beach", branch: "Kochi" },
+          { name: "Closed", branch: "Kozhikode", disabled: 1 },
         ],
       });
     }
@@ -191,6 +192,7 @@ describe("PosProfilePage", () => {
     expect(document.getElementById("custom_rooms_Garden")).toHaveAttribute("aria-checked", "true");
     expect(document.getElementById("custom_rooms_Hall")).toHaveAttribute("aria-checked", "false");
     expect(document.getElementById("custom_rooms_Beach")).toBeNull();
+    expect(document.getElementById("custom_rooms_Closed")).toBeNull();
     expect((document.getElementById("captain_0") as HTMLSelectElement).value).toBe("cap1");
   });
 

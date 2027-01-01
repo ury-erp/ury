@@ -337,3 +337,34 @@ class TestRooms(FrappeTestCase):
         self.assertEqual(
             get_list.call_args.kwargs["filters"], {"branch": "Branch A", "disabled": 0, "name": ["in", ["Garden"]]}
         )
+
+    def test_joining_and_reserving_outside_the_rooms_is_refused(self):
+        from ury.ury.api import table_reservation
+        from ury.ury.doctype.ury_order import ury_order
+
+        refuse = frappe.PermissionError("outside")
+        with (
+            patch.object(ury_order, "_check_table_access"),
+            patch.object(ury_order.frappe.db, "get_value", return_value="Hall"),
+            patch.object(ury_order, "check_room_access", side_effect=refuse) as check,
+        ):
+            self.assertRaisesRegex(frappe.PermissionError, "outside", ury_order.merge_tables_batch, "T1", ["T2"])
+            check.assert_called_once_with("T1")
+        booked = frappe._dict(status="Confirmed", reserved_table="T1")
+        with (
+            patch.object(table_reservation, "check_room_access", side_effect=refuse),
+            patch.object(table_reservation.frappe, "get_doc", return_value=booked),
+        ):
+            self.assertRaisesRegex(
+                frappe.PermissionError, "outside", table_reservation.create_table_reservation, "T2", "Guest", "2027-01-01 20:00"
+            )
+            self.assertRaisesRegex(frappe.PermissionError, "outside", table_reservation.update_table_reservation, "R1", "T2")
+
+    def test_a_room_of_another_branch_cannot_be_set(self):
+        from ury.ury.hooks.ury_pos_profile import validate_rooms
+
+        profile = frappe._dict(branch="Branch A", custom_rooms=[frappe._dict(room="Garden")])
+        with patch("ury.ury.hooks.ury_pos_profile.frappe.get_all", return_value=[]):
+            validate_rooms(profile)
+        with patch("ury.ury.hooks.ury_pos_profile.frappe.get_all", return_value=["Garden"]):
+            self.assertRaisesRegex(frappe.ValidationError, "Garden not in branch Branch A", validate_rooms, profile)

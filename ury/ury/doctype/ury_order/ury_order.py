@@ -106,6 +106,7 @@ def merge_tables_batch(anchor_table, tables):
         frappe.throw(
             _("Table not found.")
         )
+    check_room_access(anchor_table)
 
     # Start from anchor cluster only
     cluster, table_map = _get_merge_cluster(
