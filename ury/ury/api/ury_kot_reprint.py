@@ -20,7 +20,7 @@ from frappe import _
 from frappe.utils import cint
 
 from ury.ury.api.ury_kot_routing import RoutingError, resolve_production_units
-from ury.ury_pos.api import getBranch
+from ury.ury_pos.api import check_counter_access, getBranch
 from ury.ury.doctype.ury_order.ury_order import _order_ownership_flags
 
 PRINTER_SETTINGS = "URY Printer Settings"
@@ -54,6 +54,7 @@ def reprint_kot(invoice_number):
             _("Not permitted to reprint KOT for orders outside your active branch"),
             frappe.PermissionError,
         )
+    check_counter_access(pos_invoice)
 
     if not pos_invoice.pos_profile:
         frappe.throw(_("POS Profile not found for Invoice {0}.").format(invoice_number))

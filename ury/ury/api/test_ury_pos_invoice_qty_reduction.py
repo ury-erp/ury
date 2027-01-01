@@ -151,6 +151,21 @@ def _kot_doc_recorder():
 class TestQtyReductionOnAllowedOrderType(FrappeTestCase):
 	"""Test successful qty reduction on an order type explicitly allowed by POS Profile."""
 
+	def setUp(self):
+		patcher = patch(f"{MODULE}.check_counter_access")
+		self.check_counter_access = patcher.start()
+		self.addCleanup(patcher.stop)
+
+	def test_order_of_another_counter_is_refused(self):
+		self.check_counter_access.side_effect = frappe.PermissionError
+		invoice = _pos_invoice_doc(order_type="Dine In", items=[])
+		with patch(f"{MODULE}.frappe.db.exists", return_value=True), \
+		     patch(f"{MODULE}.frappe.get_doc", return_value=invoice), \
+		     patch(f"{MODULE}.frappe.has_permission", return_value=True):
+			with self.assertRaises(frappe.PermissionError):
+				reduce_order_item_qty("INV-001", "ROW-001", 1)
+		self.check_counter_access.assert_called_once_with(invoice)
+
 	def test_reduce_qty_creates_partial_cancel_kot_with_correct_delta(self):
 		"""Reducing item qty from 2 to 1 should:
 		1. Update invoice item qty to 1
@@ -965,6 +980,11 @@ class TestActorAuthority(FrappeTestCase):
 	"""Test that the actor recorded/authorized is always frappe.session.user,
 	never a client-supplied value -- the actor-as-authority permission bug.
 	"""
+
+	def setUp(self):
+		patcher = patch(f"{MODULE}.check_counter_access")
+		patcher.start()
+		self.addCleanup(patcher.stop)
 
 	def test_actor_is_always_session_user(self):
 		"""The returned `actor` must be frappe.session.user."""

@@ -197,7 +197,7 @@ class TestKotListBranch(FrappeTestCase):
 			if doctype == "URY Production Unit":
 				return {"Bar B": "Branch B"}.get(filters)
 			if doctype == "POS Profile":
-				return (filters.get("branch"), fieldname)
+				return (filters.get("name"), fieldname)
 			return real_get_value(doctype, filters, fieldname, *args, **kw)
 
 		with (
@@ -206,6 +206,7 @@ class TestKotListBranch(FrappeTestCase):
 			patch(f"{MODULE}.frappe.get_roles", return_value=roles),
 			patch(f"{MODULE}.frappe.get_list", return_value=[]) as get_list,
 			patch(f"{MODULE}.getBranch", return_value="Branch A"),
+			patch(f"{MODULE}.get_branch_pos_profile", side_effect=lambda branch: f"{branch} profile"),
 			patch(f"{MODULE}.frappe.has_permission", return_value=True),
 		):
 			result = kot_list(**kwargs)
@@ -216,7 +217,7 @@ class TestKotListBranch(FrappeTestCase):
 			with self.subTest(user=user):
 				result, filters = self._kot_list(user, roles, production="Bar B")
 				self.assertEqual(result["Branch"], "Branch B")
-				self.assertEqual(result["audio_alert"], ("Branch B", "custom_kot_alert"))
+				self.assertEqual(result["audio_alert"], ("Branch B profile", "custom_kot_alert"))
 				self.assertNotIn("branch", filters)
 
 	def test_admin_without_a_unit_is_unchanged(self):

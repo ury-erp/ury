@@ -1,3 +1,4 @@
+import { forgetCounter } from '../captain/lib/last-counter';
 import { useState, useEffect, useRef } from 'react';
 import { t, tUser } from '../i18n';
 import { useLocation } from 'react-router-dom';
@@ -96,6 +97,9 @@ const Header = () => {
   const handleLogout = async () => {
     try {
       await logout();
+      sessionStorage.removeItem('posProfile');
+      sessionStorage.removeItem('payment_modes');
+      forgetCounter();
       window.location.href = '/login?redirect-to=%2Fpos';
     } catch (error) {
       showToast.error(t('errors.failed_logout'));

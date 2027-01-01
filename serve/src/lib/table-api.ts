@@ -9,13 +9,6 @@ export interface Room {
   disabled?: number | null;
 }
 
-/** Assignment row from `getRoom()` / `get_captain_context().rooms` (room may be null). */
-export interface AssignedRoom {
-  name: string | null;
-  branch?: string | null;
-  disabled?: number | null;
-}
-
 export interface Table {
   name: string;
   occupied: number;
@@ -32,53 +25,6 @@ export interface Table {
   disabled?: number;
 }
 
-/**
- * RN `MenuContext.getRooms` parity for the Serve room tabs.
- *
- * - Single-cashier: all branch rooms.
- * - Multi-cashier: only `getRoom()` assignments.
- * - Multi-cashier + null/empty assignment name: branch-wide → all rooms
- *   (same meaning as backend `_enforce_order_access` / `get_table_order_context`).
- */
-export function resolveAllowedRooms(params: {
-  multipleCashier: boolean;
-  assignedRooms: AssignedRoom[];
-  branchRooms: Room[];
-}): Room[] {
-  const { multipleCashier, assignedRooms, branchRooms } = params;
-  const enabledAssignments = assignedRooms.filter((room) => Number(room.disabled) !== 1)
-
-  if (!multipleCashier) {
-    return branchRooms;
-  }
-
-  const hasBranchWideAccess = enabledAssignments.some(
-    (room) => room.name == null || room.name === ''
-  );
-  if (hasBranchWideAccess) {
-    return branchRooms;
-  }
-
-  const allowedNames = new Set(
-    enabledAssignments
-      .map((room) => room.name)
-      .filter((name): name is string => Boolean(name))
-  );
-  if (allowedNames.size === 0) {
-    return [];
-  }
-
-  const fromBranch = branchRooms.filter((room) => allowedNames.has(room.name));
-  if (fromBranch.length > 0) {
-    return fromBranch;
-  }
-
-  return [...allowedNames].map((name) => ({
-    name,
-    branch: enabledAssignments.find((room) => room.name === name)?.branch ?? '',
-  }));
-}
-
 export async function getRestaurantMenu(posProfile: string, room?: string | null) {
   const params: Record<string, string> = { pos_profile: posProfile };
   if (room) {
@@ -88,14 +34,10 @@ export async function getRestaurantMenu(posProfile: string, room?: string | null
   return res.message;
 }
 
+/** The enabled rooms of the branch that the user's counter covers. */
 export async function getRooms(branch: string): Promise<Room[]> {
-  const rooms = await db.getDocList(DOCTYPES.URY_ROOM, {
-    fields: ['name', 'branch', 'disabled'],
-    filters: [['branch', 'like', branch], ['disabled', '=', 0]],
-    limit: 0,
-    asDict: true,
-  });
-  return rooms as Room[];
+  const response = await call.get<{ message: Room[] }>('ury.ury_pos.api.getRoom', { branch });
+  return response.message;
 }
 
 export async function getTableCount(room: string, branch?: string): Promise<number> {
@@ -149,9 +91,10 @@ export async function getVacantTablesForBranch(
   branch: string,
   excludeTable?: string
 ): Promise<Table[]> {
-  const filters: Array<[string, string, string | number]> = [
+  const filters: Array<[string, string, string | number | string[]]> = [
     ['branch', '=', branch],
     ['occupied', '=', 0],
+    ['restaurant_room', 'in', (await getRooms(branch)).map((room) => room.name)],
   ];
 
   const tables = await db.getDocList(DOCTYPES.URY_TABLE, {

@@ -46,6 +46,7 @@ class TestPaymentProfile(FrappeTestCase):
 			self.check("Branch B")
 
 
+@patch(f"{ORDER}.is_other_counter", new=lambda invoice: False)
 @patch(f"{ORDER}.release_order_reservations")
 @patch(f"{ORDER}.cancel_kot")
 @patch(f"{ORDER}.getBranch", return_value="Branch A")
@@ -81,6 +82,11 @@ class TestCancelPaidBill(FrappeTestCase):
 	def test_reason_is_required(self, *_):
 		for reason in ("", "  ", None):
 			self.assert_refused(_bill(), ["URY Manager"], error=frappe.ValidationError, reason=reason)
+
+	def test_bill_of_another_counter_is_neither_offered_nor_cancelled(self, *_):
+		with patch(f"{ORDER}.is_other_counter", new=lambda invoice: True):
+			self.assert_refused(_bill(), ["URY Manager"])
+			self.assertFalse(self.offered(_bill(), "URY Manager"))
 
 	def test_consolidated_bill_cannot_be_cancelled(self, *_):
 		self.assert_refused(_bill(consolidated_invoice="SINV-1"), ["URY Manager"])

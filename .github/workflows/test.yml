@@ -191,8 +191,6 @@ jobs:
               ury.ury.doctype.stock_correction.test_stock_correction
               ury.ury.doctype.bulk_production.test_bulk_production
               ury.ury.doctype.menu_for_room.test_menu_for_room
-              ury.ury.doctype.sub_pos_closing.test_sub_pos_closing
-              ury.ury.doctype.sub_pos_closing.test_sub_pos_closing_lookups
               ury.ury.doctype.ury_commission_settings.test_ury_commission_settings
               ury.ury.doctype.ury_daily_p_and_l.test_ury_daily_p_and_l
               ury.ury.doctype.ury_daily_p_and_l.test_ury_daily_p_and_l_get_profit_loss_details

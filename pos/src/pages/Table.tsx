@@ -346,6 +346,10 @@ const TableView = () => {
     // Check if table has an ongoing active order first
     try {
       const orderResponse = await getTableOrder(tableName);
+      if (orderResponse.error) {
+        showToast.error(orderResponse.error);
+        return;
+      }
       const existingInvoice = orderResponse?.message;
       if (
         existingInvoice &&
@@ -444,7 +448,7 @@ const TableView = () => {
       const invoiceId = orderResponse.message?.name;
 
       if (!invoiceId) {
-        showToast.error(t('tables.no_active_order'));
+        showToast.error(orderResponse.error || t('tables.no_active_order'));
         return;
       }
 

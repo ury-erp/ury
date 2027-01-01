@@ -1,4 +1,4 @@
-import { render, screen, waitFor, fireEvent } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import POSOpeningProvider from "./POSOpeningProvider";
 
@@ -12,7 +12,8 @@ vi.mock("react-router-dom", async () => {
   };
 });
 
-const { mockCheckPOSOpening, mockValidatePOSClose, mockGetChecklist, mockPosProfile } = vi.hoisted(() => ({
+const { mockCheckPOSOpening, mockValidatePOSClose, mockGetChecklist, mockPosProfile, mockSelectCounter } = vi.hoisted(() => ({
+  mockSelectCounter: vi.fn(),
   mockCheckPOSOpening: vi.fn(),
   mockValidatePOSClose: vi.fn(),
   mockGetChecklist: vi.fn(),
@@ -63,6 +64,7 @@ vi.mock("./POSClosingDialog", () => ({
 vi.mock("../store/pos-store", () => ({
   usePOSStore: () => ({
     posProfile: mockPosProfile,
+    selectCounter: mockSelectCounter,
     showVoluntaryClosing: false,
     setShowVoluntaryClosing: vi.fn(),
   }),
@@ -147,12 +149,9 @@ describe("POSOpeningProvider", () => {
     expect(screen.queryByText("Test Content")).not.toBeInTheDocument();
   });
 
-  it("gates the opening screen on a pending Opening checklist when check_opening_entry returns [] (ERPNext v16)", async () => {
+  it("shows the opening screen before any checklist, as the counter is picked there", async () => {
     mockCheckPOSOpening.mockResolvedValue({ message: [] });
-    mockValidatePOSClose.mockResolvedValue({ message: "Success" });
-    mockGetChecklist
-      .mockResolvedValueOnce({ logStatus: null })
-      .mockResolvedValue({ logStatus: "Complete" });
+    mockGetChecklist.mockResolvedValue({ logStatus: null });
 
     render(
       <POSOpeningProvider>
@@ -160,42 +159,8 @@ describe("POSOpeningProvider", () => {
       </POSOpeningProvider>
     );
 
-    await waitFor(() => {
-      expect(screen.getByTestId("checklist-dialog")).toBeInTheDocument();
-    });
-
-    fireEvent.click(await screen.findByRole("button", { name: "Complete" }));
-    await waitFor(() => {
-      expect(screen.getByTestId("opening-screen")).toBeInTheDocument();
-    });
-  });
-
-  it("gates the opening screen on a pending Opening checklist (no entry yet)", async () => {
-    mockCheckPOSOpening.mockResolvedValue({ message: 1 });
-    mockValidatePOSClose.mockResolvedValue({ message: "Success" });
-    // First poll: checklist pending (role-based Dependent Checklist goal
-    // without a Quality Review). After completion: Complete.
-    mockGetChecklist
-      .mockResolvedValueOnce({ logStatus: null })
-      .mockResolvedValue({ logStatus: "Complete" });
-
-    render(
-      <POSOpeningProvider>
-        <div>Test Content</div>
-      </POSOpeningProvider>
-    );
-
-    await waitFor(() => {
-      expect(screen.getByTestId("checklist-dialog")).toBeInTheDocument();
-    });
-    expect(screen.queryByTestId("opening-screen")).not.toBeInTheDocument();
-
-    // Completing the checklist re-runs the status check and lands on the
-    // opening screen.
-    fireEvent.click(await screen.findByRole("button", { name: "Complete" }));
-    await waitFor(() => {
-      expect(screen.getByTestId("opening-screen")).toBeInTheDocument();
-    });
+    expect(await screen.findByTestId("opening-screen")).toBeInTheDocument();
+    expect(screen.queryByTestId("checklist-dialog")).not.toBeInTheDocument();
   });
 
   it("shows dialog when permission denied", async () => {
@@ -247,7 +212,9 @@ describe("POSOpeningProvider", () => {
 
   it("does not show blocking dialog on /dashboard when daily close pending", async () => {
     mockPathname = "/dashboard";
-    mockCheckPOSOpening.mockResolvedValueOnce({ message: 1 });
+    mockCheckPOSOpening.mockResolvedValueOnce({
+      message: [{ name: "OPEN-001", pos_profile: "POS-001", company: "Test" }],
+    });
     mockValidatePOSClose.mockResolvedValueOnce({ message: "Failed" });
     mockPosProfile.custom_daily_pos_close = 1;
 
@@ -296,5 +263,45 @@ describe("POSOpeningProvider", () => {
       expect(screen.getByTestId("opening-screen")).toBeInTheDocument();
     });
     expect(screen.queryByText("Orders Content")).not.toBeInTheDocument();
+  });
+});
+
+describe("POSOpeningProvider with two counters", () => {
+  const openOn = (posProfile: string) =>
+    mockCheckPOSOpening.mockResolvedValue({
+      message: [{ name: "OPEN-1", company: "Test", pos_profile: posProfile }],
+    });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockPathname = "/register";
+    mockGetChecklist.mockResolvedValue({ logStatus: "Complete" });
+  });
+
+  it("loads the counter of the open shift instead of blocking", async () => {
+    mockSelectCounter.mockResolvedValue(undefined);
+    openOn("POS-002");
+    render(<POSOpeningProvider><div>app</div></POSOpeningProvider>);
+
+    await waitFor(() => expect(mockSelectCounter).toHaveBeenCalledWith("POS-002"));
+    expect(screen.queryByTestId("opening-dialog")).not.toBeInTheDocument();
+  });
+
+  it("stays blocked when the counter of the shift may not be used", async () => {
+    mockSelectCounter.mockRejectedValue(new Error("not permitted"));
+    openOn("OTHER");
+    render(<POSOpeningProvider><div>app</div></POSOpeningProvider>);
+
+    expect(await screen.findByTestId("opening-dialog")).toHaveTextContent("crossCompanyOpen");
+  });
+
+  it("leaves the counter alone on captain screens", async () => {
+    mockPathname = "/order";
+    openOn("POS-002");
+    render(<POSOpeningProvider><div>captain</div></POSOpeningProvider>);
+
+    expect(screen.getByText("captain")).toBeInTheDocument();
+    expect(mockCheckPOSOpening).not.toHaveBeenCalled();
+    expect(mockSelectCounter).not.toHaveBeenCalled();
   });
 });

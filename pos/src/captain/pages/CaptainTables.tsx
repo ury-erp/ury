@@ -8,6 +8,7 @@ import { getTableOrder } from '../../lib/order-api';
 import { getMergeGroupMembers, sortTablesByMergeGroups, formatReservationTime, isReservationLockWindowActive, filterOperationalTables } from '../../lib/table-utils';
 import { resolveAttentionThreshold, useAttentionClock } from '../../lib/table-attention';
 import { usePOSStore } from '../../store/pos-store';
+import { parseFrappeError } from '../../lib/pos-opening-api';
 import { applyTableOccupancyUpdate, subscribeTableOccupancy, type TableOccupancyUpdate } from '@ury/core';
 import { t } from '../../i18n';
 import {
@@ -18,6 +19,8 @@ import {
 import CaptainTableCard, {
   type CaptainTableOwnership,
 } from '../components/CaptainTableCard';
+import CounterDialog from '../components/CounterDialog';
+import { lastCounter, rememberCounter } from '../lib/last-counter';
 
 /**
  * Captain "Tables" home screen (`/order`). See PLAN.md §5/§6 for the
@@ -31,7 +34,6 @@ export default function CaptainTables() {
     context,
     capabilities,
     branch,
-    rooms,
     isLoading: contextLoading,
     error: contextError,
   } = useCaptainContext();
@@ -49,6 +51,9 @@ export default function CaptainTables() {
   const posProfile = usePOSStore((state) => state.posProfile);
   const attentionThresholdMinutes = resolveAttentionThreshold(posProfile?.tableAttention);
   const attentionClock = useAttentionClock();
+  const selectCounter = usePOSStore((state) => state.selectCounter);
+  // Table whose new order is waiting for a counter to be chosen.
+  const [pickingFor, setPickingFor] = useState<string | null>(null);
 
   const [selectedRoom, setSelectedRoom] = useState<string | null>(null);
   const [branchRooms, setBranchRooms] = useState<Room[]>([]);
@@ -59,16 +64,6 @@ export default function CaptainTables() {
   const [tablesLoading, setTablesLoading] = useState(false);
   const [tablesError, setTablesError] = useState<string | null>(null);
 
-  // `get_captain_context()`'s `rooms` field (from `getRoom()` in
-  // `ury/ury_pos/api.py`) reflects the Captain's own room *assignment*, not
-  // "which rooms exist" — a Captain assigned at the branch level (not a
-  // specific room) gets back a row with `name: null`, which is not a usable
-  // room selector value. The Cashier `Table.tsx` doesn't use `getRoom()` for
-  // its room selector at all; it lists ALL branch rooms via `getRooms(branch)`
-  // and lets the user pick. Match that pattern here — every table needs to be
-  // reachable regardless of whether this Captain has a narrow room
-  // assignment. Disabled rooms are excluded by getRooms; existing orders
-  // remain available through their direct/order-history workflows.
   useEffect(() => {
     if (!branch) return;
     let cancelled = false;
@@ -89,19 +84,15 @@ export default function CaptainTables() {
     };
   }, [branch]);
 
-  // Default the selected tab to the Captain's own assigned room if they have
-  // one (a real, non-null room name from get_captain_context), else the
-  // first enabled branch room.
+  // Default the selected tab to the first room.
   useEffect(() => {
     if (branchRooms.length === 0) {
       if (selectedRoom) setSelectedRoom(null);
       return;
     }
     if (selectedRoom && branchRooms.some((room) => room.name === selectedRoom)) return;
-    const assignedRoomName = rooms.find((r) => r.name)?.name;
-    const defaultRoom = branchRooms.find((r) => r.name === assignedRoomName) ?? branchRooms[0];
-    setSelectedRoom(defaultRoom.name);
-  }, [branchRooms, rooms, selectedRoom]);
+    setSelectedRoom(branchRooms[0].name);
+  }, [branchRooms, selectedRoom]);
 
   const loadTables = useCallback(async (roomName: string) => {
     setTablesLoading(true);
@@ -206,6 +197,25 @@ export default function CaptainTables() {
     [currentUser]
   );
 
+  const openNewOrder = async (tableName: string, counter?: string) => {
+    setPickingFor(null);
+    try {
+      if (counter) {
+        await selectCounter(counter);
+        rememberCounter(counter);
+      }
+      navigate(`/order/table/${tableName}`);
+    } catch (err) {
+      showToast.error(parseFrappeError(err) || t('captain.api_error'));
+    }
+  };
+
+  const startNewOrder = (tableName: string) => {
+    const counters = context?.counters ?? [];
+    if (counters.length > 1) setPickingFor(tableName);
+    else openNewOrder(tableName, counters[0]);
+  };
+
   const handleTableTap = async (table: Table, order: ActiveTableOrder | undefined) => {
     const ownership = resolveOwnership(table, order);
 
@@ -238,7 +248,7 @@ export default function CaptainTables() {
       } catch (err) {
         console.error(err);
       }
-      navigate(`/order/table/${table.name}`);
+      startNewOrder(table.name);
       return;
     }
 
@@ -290,7 +300,7 @@ export default function CaptainTables() {
       }
 
       // Any permitted Order Taker can access and take the order
-      navigate(`/order/table/${table.name}`);
+      startNewOrder(table.name);
       return;
     }
 
@@ -402,6 +412,14 @@ export default function CaptainTables() {
           </div>
         )}
       </div>
+
+      <CounterDialog
+        open={pickingFor !== null}
+        counters={context?.counters ?? []}
+        lastCounter={lastCounter()}
+        onSelect={(counter) => pickingFor && openNewOrder(pickingFor, counter)}
+        onClose={() => setPickingFor(null)}
+      />
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import json
 import frappe
-from ury.ury_pos.api import getBranch
+from ury.ury_pos.api import get_branch_pos_profile, getBranch
 from frappe.utils import get_datetime
 from frappe import _
 
@@ -308,7 +308,7 @@ def kot_list(production: str | None = None):
 
     pos_profile_filters = {}
     if display_branch:
-        pos_profile_filters["branch"] = display_branch
+        pos_profile_filters["name"] = get_branch_pos_profile(display_branch)
 
     kot_alert_time = frappe.db.get_value(
         "POS Profile", pos_profile_filters, "custom_kot_warning_time"
@@ -379,7 +379,7 @@ def served_kot_list():
 
     pos_profile_filters = {}
     if branch:
-        pos_profile_filters["branch"] = branch
+        pos_profile_filters["name"] = get_branch_pos_profile(branch)
 
     kot_alert_time = frappe.db.get_value(
         "POS Profile", pos_profile_filters, "custom_kot_warning_time"

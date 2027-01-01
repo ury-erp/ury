@@ -2,6 +2,8 @@ import frappe
 import json
 from frappe import _
 from datetime import date, datetime, timedelta
+from frappe.query_builder import Order
+from frappe.query_builder.functions import Coalesce
 from frappe.utils import flt, validate_phone_number
 
 from ury.ury_pos.default_customer import get_default_customer_config
@@ -100,60 +102,213 @@ def getBranch():
 
     return branch_name
 
-@frappe.whitelist()
-def getBranchRoom():
-    user = frappe.session.user
-    sql_query = """
-        SELECT b.branch , a.room
-        FROM `tabURY User` AS a
-        INNER JOIN `tabBranch` AS b ON a.parent = b.name
-        WHERE a.user = %s
+def _session_branch():
+    """The session user's branch, or None for a user on no branch."""
+    try:
+        return getBranch()
+    except frappe.ValidationError:
+        return None
+
+
+def get_branch_pos_profile(branch):
+    """The branch's oldest enabled POS Profile, for code that runs with no user."""
+    return frappe.db.get_value(
+        "POS Profile", {"branch": branch, "disabled": 0}, order_by="creation asc"
+    )
+
+
+def _branch_pos_profiles(branch):
+    return frappe.get_all(
+        "POS Profile",
+        filters={"branch": branch, "disabled": 0},
+        pluck="name",
+        order_by="creation asc",
+    )
+
+
+def get_user_pos_profiles(branch):
+    """The branch's counters the session user may use.
+
+    Those listing the user in Applicable for Users or Captains; all of them for
+    Administrator and for a user listed on none.
     """
-    branch_array = frappe.db.sql(sql_query, user, as_dict=True)
-    
-    branch_name = branch_array[0].get("branch")
-    room_name = branch_array[0].get("room")
-
-    if not branch_name:
-        frappe.throw("Branch information is missing for the user. Please contact your administrator.")
-
-    if not room_name:
-        frappe.throw("No room assigned to this user. Please contact your administrator.")
-
-    return [{
-        "name":room_name ,
-        "branch": branch_name,
-    }]
-
-@frappe.whitelist()
-def getRoom():
+    profiles = _branch_pos_profiles(branch)
     user = frappe.session.user
-    sql_query = """
-        SELECT b.branch, a.room, r.disabled
-        FROM `tabURY User` AS a
-        INNER JOIN `tabBranch` AS b ON a.parent = b.name
-        LEFT JOIN `tabURY Room` AS r ON r.name = a.room
-        WHERE a.user = %s
-    """
-    branch_array = frappe.db.sql(sql_query, user, as_dict=True)
-    
-    if not branch_array:
-        frappe.throw("No branch or room information found for the user. Please contact your administrator.")
-    
-    room_details = [
+    if user == "Administrator":
+        return profiles
+    listed = set()
+    for child in ("POS Profile User", "POS Profile Captain"):
+        listed.update(
+            frappe.get_all(
+                child,
+                filters={"parent": ["in", profiles], "parenttype": "POS Profile", "user": user},
+                pluck="parent",
+            )
+        )
+    return [name for name in profiles if name in listed] or profiles
+
+
+def get_open_pos_profiles(profiles):
+    """Those of `profiles` that have an open shift, in the same order."""
+    opened = set(
+        frappe.get_all(
+            "POS Opening Entry",
+            filters={"pos_profile": ["in", profiles], "status": "Open", "docstatus": 1},
+            pluck="pos_profile",
+        )
+    )
+    return [name for name in profiles if name in opened]
+
+
+def _own_shift_pos_profile(profiles):
+    """The one of `profiles` the session user has an open shift on."""
+    return frappe.db.get_value(
+        "POS Opening Entry",
         {
-            "name": row.get("room"),
-            "branch": row.get("branch"),
-            "disabled": row.get("disabled"),
-        }
-        for row in branch_array
-    ]
+            "user": frappe.session.user,
+            "pos_profile": ["in", profiles],
+            "status": "Open",
+            "docstatus": 1,
+        },
+        "pos_profile",
+    )
 
-    return room_details
+
+def get_user_pos_profile(branch, pos_profile=None):
+    """The counter the session user works on now. A requested one must be theirs."""
+    profiles = get_user_pos_profiles(branch)
+    if pos_profile:
+        if pos_profile not in profiles:
+            frappe.throw(
+                _("You do not have access to POS Profile {0}.").format(pos_profile),
+                frappe.PermissionError,
+            )
+        return pos_profile
+
+    own_shift = _own_shift_pos_profile(profiles)
+    if own_shift:
+        return own_shift
+
+    user = frappe.session.user
+    defaults = frappe.get_all(
+        "POS Profile User",
+        filters={"parent": ["in", profiles], "parenttype": "POS Profile", "user": user, "default": 1},
+        pluck="parent",
+    )
+    candidates = get_open_pos_profiles(profiles) or profiles
+    return next(iter([name for name in candidates if name in defaults] or candidates), None)
+
+
+def get_settling_pos_profile(invoice, pos_profile):
+    """The counter whose closing gets a payment: the payer's own shift, else the bill's
+    open counter, else the requested one."""
+    own_shift = _own_shift_pos_profile(get_user_pos_profiles(invoice.branch))
+    if own_shift:
+        return own_shift
+    if get_open_pos_profiles([invoice.pos_profile]):
+        return invoice.pos_profile
+    return get_user_pos_profile(invoice.branch, pos_profile)
+
+
+def get_requested_pos_profile(branch, pos_profile=None):
+    """The counter whose settings a screen reads.
+
+    A named one may be any of the branch: an order of another counter is shown
+    with that counter's settings. Ordering and payment use `get_user_pos_profile`.
+    """
+    if not pos_profile:
+        return get_user_pos_profile(branch)
+    if frappe.db.get_value("POS Profile", pos_profile, "branch") != branch:
+        frappe.throw(_("Not permitted to view this POS Profile"), frappe.PermissionError)
+    return pos_profile
+
+
+def get_visible_pos_profiles(branch):
+    """The counters whose bills the session user sees; None for the whole branch."""
+    if "System Manager" in frappe.get_roles():
+        return None
+    own = get_user_pos_profiles(branch)
+    linked = frappe.get_all(
+        "POS Profile Link",
+        filters={"parent": ["in", own], "parenttype": "POS Profile"},
+        pluck="pos_profile",
+    )
+    counters = _branch_pos_profiles(branch)
+    visible = [name for name in counters if name in own or name in linked]
+    return None if visible == counters else visible
+
+
+def is_other_counter(invoice):
+    """Whether the bill is hidden from the session user. Its waiter always sees it."""
+    if invoice.get("waiter") == frappe.session.user:
+        return False
+    visible = get_visible_pos_profiles(invoice.get("branch"))
+    return visible is not None and invoice.get("pos_profile") not in visible
+
+
+def check_counter_access(invoice):
+    if is_other_counter(invoice):
+        frappe.throw(_("This order belongs to another counter."), frappe.PermissionError)
+
+
+def get_open_shift_user(pos_profile):
+    """User of the counter's open shift, preferring the session user's own; else None."""
+    open_users = frappe.get_all(
+        "POS Opening Entry",
+        filters={"pos_profile": pos_profile, "status": "Open", "docstatus": 1},
+        order_by="period_start_date desc",
+        pluck="user",
+    )
+    if frappe.session.user in open_users:
+        return frappe.session.user
+    return open_users[0] if open_users else None
+
+
+def get_counter_cashier(pos_profile):
+    """The open shift's user, else the first user listed on the POS Profile doc."""
+    return get_open_shift_user(pos_profile.name) or next(
+        (row.user for row in pos_profile.applicable_for_users), None
+    )
+
+
+def get_user_rooms(branch):
+    """The rooms the session user is limited to; None for every room.
+
+    Those of the user's counters together. A counter with no rooms set covers
+    all of them, and managers (Role Permitted For Captain Transfer) have no limit.
+    """
+    roles = set(frappe.get_roles())
+    if "System Manager" in roles:
+        return None
+    rooms = set()
+    for name in get_user_pos_profiles(branch):
+        profile = frappe.get_cached_doc("POS Profile", name)
+        if not profile.custom_rooms or roles & {row.role for row in profile.transfer_role_permissions}:
+            return None
+        rooms.update(row.room for row in profile.custom_rooms)
+    return rooms or None
+
+
+def check_room_access(table):
+    branch, room = frappe.db.get_value("URY Table", table, ["branch", "restaurant_room"])
+    rooms = get_user_rooms(branch)
+    if rooms and room not in rooms:
+        frappe.throw(_("This table is outside your counter's rooms."), frappe.PermissionError)
+
 
 @frappe.whitelist()
-def getModeOfPayment():
-    posDetails = getPosProfile()
+def getRoom(branch=None):
+    """The enabled rooms the session user may use."""
+    branch = branch or getBranch()
+    filters = {"branch": branch, "disabled": 0}
+    rooms = get_user_rooms(branch)
+    if rooms:
+        filters["name"] = ["in", list(rooms)]
+    return frappe.get_list("URY Room", filters=filters, fields=["name", "branch", "disabled"], limit=0)
+
+@frappe.whitelist()
+def getModeOfPayment(pos_profile=None):
+    posDetails = getPosProfile(pos_profile)
     posProfile = posDetails["pos_profile"]
     posProfiles = frappe.get_doc("POS Profile", posProfile)
     mode_of_payments = posProfiles.payments
@@ -297,6 +452,7 @@ def get_split_group(invoice):
     user_branch = getBranch()
     if pos_invoice.branch and user_branch and pos_invoice.branch != user_branch:
         frappe.throw(frappe._("Not permitted to view orders outside your active branch"), frappe.PermissionError)
+    check_counter_access(pos_invoice)
 
     group = pos_invoice.custom_split_group
     if not group:
@@ -329,6 +485,7 @@ def get_split_group(invoice):
         "total_taxes_and_charges",
         "creation",
         "branch",
+        "pos_profile",
         "additional_discount_percentage",
         "discount_amount",
     ]
@@ -362,6 +519,8 @@ def get_split_group(invoice):
             continue
         if not frappe.has_permission("POS Invoice", "read", doc=inv.get("name")):
             continue
+        if is_other_counter(inv):
+            continue
         valid_invoices.append(inv)
     invoices = valid_invoices
 
@@ -373,6 +532,16 @@ def get_split_group(invoice):
         inv["split_siblings"] = [row["name"] for row in invoices if row["name"] != inv["name"]]
 
     return {"invoices": invoices, "current": invoice, "group": group}
+
+
+INVOICE_LIST_FIELDS = (
+    "name", "invoice_printed", "custom_printing_time", "grand_total", "restaurant_table",
+    "custom_merged_tables", "cashier", "waiter", "net_total", "posting_time",
+    "total_taxes_and_charges", "customer", "status", "mobile_number", "posting_date",
+    "rounded_total", "order_type", "custom_split_group", "custom_split_from",
+    "custom_merged_pos_invoice", "custom_merged_total", "additional_discount_percentage",
+    "discount_amount",
+)
 
 
 def _trim_to_requested_limit(rows, fetched_limit, status):
@@ -393,190 +562,39 @@ def _trim_to_requested_limit(rows, fetched_limit, status):
 
 
 @frappe.whitelist()
-def getInvoiceForCashier(status, cashier, limit, limit_start):
-    # U27: `cashier` was previously accepted as-is from the caller, so any
-    # authenticated user in a branch could read another cashier's invoices.
-    # Only an elevated role may look up someone else's invoices; everyone
-    # else is scoped to their own session user regardless of what they pass.
-    if cashier != frappe.session.user:
-        elevated_roles = {"System Manager", "URY Manager", "URY Captain"}
-        if not elevated_roles.intersection(frappe.get_roles()):
-            cashier = frappe.session.user
-    branch = getBranch()
-    updatedlist = []
-    limit = int(limit)+1
-    limit_start = int(limit_start)
-    if status == "Draft":
-        invoices = frappe.db.sql(
-            """
-            SELECT 
-                name, invoice_printed, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
-                cashier, waiter, net_total, posting_time, 
-                total_taxes_and_charges, customer, status, mobile_number, 
-                posting_date, rounded_total, order_type 
-            FROM `tabPOS Invoice` 
-            WHERE branch = %s AND status = %s AND cashier = %s
-            AND (invoice_printed = 1 OR (invoice_printed = 0 AND COALESCE(restaurant_table, '') = ''))
-            ORDER BY modified desc
-            LIMIT %s OFFSET %s
-            """,
-            (branch, status, cashier, limit,limit_start),
-            as_dict=True,
-        )
-        updatedlist.extend(invoices)
-    elif status == "Unbilled":
-        
-        docstatus = "Draft"
-        invoices = frappe.db.sql(
-            """
-            SELECT 
-                name, invoice_printed, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
-                cashier, waiter, net_total, posting_time, 
-                total_taxes_and_charges, customer, status, mobile_number, 
-                posting_date, rounded_total, order_type 
-            FROM `tabPOS Invoice` 
-            WHERE branch = %s AND status = %s AND cashier = %s
-            AND (invoice_printed = 0 AND restaurant_table IS NOT NULL)
-            ORDER BY modified desc
-            LIMIT %s OFFSET %s
-            """,
-            (branch, docstatus, cashier, limit, limit_start),
-            as_dict=True,
-        )
-        updatedlist.extend(invoices)
-    elif status == "Recently Paid":
-        docstatus = "Paid"
-        invoices = frappe.db.sql(
-            """
-            SELECT 
-                name, invoice_printed, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
-                cashier, waiter, net_total, posting_time, 
-                total_taxes_and_charges, customer, status, mobile_number,
-                posting_date, rounded_total, order_type,additional_discount_percentage,discount_amount 
-            FROM `tabPOS Invoice` 
-            WHERE branch = %s AND status = %s AND cashier = %s
-            ORDER BY modified desc
-            LIMIT %s OFFSET %s
-            """,
-            (branch, docstatus, cashier, limit, limit_start),
-            as_dict=True,
-        )
-        updatedlist.extend(invoices)    
-    else:
-        
-        invoices = frappe.db.sql(
-            """
-            SELECT 
-                name, invoice_printed, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
-                cashier, waiter, net_total, posting_time, 
-                total_taxes_and_charges, customer, status, mobile_number,
-                posting_date, rounded_total, order_type,additional_discount_percentage,discount_amount
-            FROM `tabPOS Invoice` 
-            WHERE branch = %s AND status = %s AND cashier = %s
-            ORDER BY modified desc
-            LIMIT %s OFFSET %s
-            """,
-            (branch, status, cashier, limit, limit_start),
-            as_dict=True,
-        )
-
-        updatedlist.extend(invoices)
-    next = _trim_to_requested_limit(updatedlist, limit, status)
-    return  { "data":updatedlist,"next":next}
-
-
-
-@frappe.whitelist()
 def getPosInvoice(status, limit, limit_start):
     branch = getBranch()
-    updatedlist = []
     limit = int(limit)+1
     limit_start = int(limit_start)
-    if status == "Draft":
-        invoices = frappe.db.sql(
-            """
-            SELECT 
-                name, invoice_printed, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
-                cashier, waiter, net_total, posting_time, 
-                total_taxes_and_charges, customer, status, mobile_number, 
-                posting_date, rounded_total, order_type,
-                custom_split_group, custom_split_from,
-                custom_merged_pos_invoice, custom_merged_total,
-                additional_discount_percentage, discount_amount
-            FROM `tabPOS Invoice` 
-            WHERE branch = %s AND status = %s 
-            AND (invoice_printed = 1 OR (invoice_printed = 0 AND COALESCE(restaurant_table, '') = ''))
-            ORDER BY modified desc
-            LIMIT %s OFFSET %s
-            """,
-            (branch, status, limit,limit_start),
-            as_dict=True,
-        )
-        updatedlist.extend(invoices)
-    elif status == "Unbilled":
-        
-        docstatus = "Draft"
-        invoices = frappe.db.sql(
-            """
-            SELECT 
-                name, invoice_printed, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
-                cashier, waiter, net_total, posting_time, 
-                total_taxes_and_charges, customer, status, mobile_number, 
-                posting_date, rounded_total, order_type,
-                custom_split_group, custom_split_from,
-                custom_merged_pos_invoice, custom_merged_total,
-                additional_discount_percentage, discount_amount
-            FROM `tabPOS Invoice` 
-            WHERE branch = %s AND status = %s 
-            AND (invoice_printed = 0 AND restaurant_table IS NOT NULL)
-            ORDER BY modified desc
-            LIMIT %s OFFSET %s
-            """,
-            (branch, docstatus, limit, limit_start),
-            as_dict=True,
-        )
-        updatedlist.extend(invoices)
-    elif status == "Recently Paid":
-        docstatus = "Paid"
-        invoices = frappe.db.sql(
-            """
-            SELECT 
-                name, invoice_printed, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
-                cashier, waiter, net_total, posting_time, 
-                total_taxes_and_charges, customer, status, mobile_number,
-                posting_date, rounded_total, order_type, additional_discount_percentage,
-                discount_amount, custom_split_group, custom_split_from,
-                custom_merged_pos_invoice, custom_merged_total
-            FROM `tabPOS Invoice` 
-            WHERE branch = %s AND status = %s 
-            ORDER BY modified desc
-            LIMIT %s OFFSET %s
-            """,
-            (branch, docstatus, limit, limit_start),
-            as_dict=True,
-        )
-        updatedlist.extend(invoices)    
-    else:
-        
-        invoices = frappe.db.sql(
-            """
-            SELECT 
-                name, invoice_printed, custom_printing_time, grand_total, restaurant_table, custom_merged_tables,
-                cashier, waiter, net_total, posting_time, 
-                total_taxes_and_charges, customer, status, mobile_number,
-                posting_date, rounded_total, order_type, additional_discount_percentage,
-                discount_amount, custom_split_group, custom_split_from,
-                custom_merged_pos_invoice, custom_merged_total
-            FROM `tabPOS Invoice` 
-            WHERE branch = %s AND status = %s 
-            ORDER BY modified desc
-            LIMIT %s OFFSET %s
-            """,
-            (branch, status, limit, limit_start),
-            as_dict=True,
-        )
 
-        updatedlist.extend(invoices)
+    PInv = frappe.qb.DocType("POS Invoice")
+    if status == "Draft":
+        condition = (PInv.status == status) & (
+            (PInv.invoice_printed == 1)
+            | ((PInv.invoice_printed == 0) & (Coalesce(PInv.restaurant_table, "") == ""))
+        )
+    elif status == "Unbilled":
+        condition = (
+            (PInv.status == "Draft")
+            & (PInv.invoice_printed == 0)
+            & PInv.restaurant_table.notnull()
+        )
+    else:
+        condition = PInv.status == ("Paid" if status == "Recently Paid" else status)
+
+    query = (
+        frappe.qb.from_(PInv)
+        .select(*(PInv[field] for field in INVOICE_LIST_FIELDS))
+        .where((PInv.branch == branch) & condition)
+        .orderby(PInv.modified, order=Order.desc)
+        .limit(limit)
+        .offset(limit_start)
+    )
+    visible = get_visible_pos_profiles(branch)
+    if visible is not None:
+        query = query.where(PInv.pos_profile.isin(visible))
+
+    updatedlist = list(query.run(as_dict=True))
     next = _trim_to_requested_limit(updatedlist, limit, status)
     updatedlist = _enrich_split_group_meta(updatedlist)
     return  { "data":updatedlist,"next":next}
@@ -599,6 +617,9 @@ def searchPosInvoice(query,status):
             
     if branch:
         filters["branch"] = branch
+        visible = get_visible_pos_profiles(branch)
+        if visible is not None:
+            filters["pos_profile"] = ["in", visible]
 
     # Add additional conditions for Unbilled status
     if status == "Unbilled":
@@ -690,29 +711,7 @@ def fav_items(customer):
     return favorite_items
 
 @frappe.whitelist()
-def getCashier(room):
-    branch = getBranch()
-    cashier = None
-    pos_opening_list = frappe.db.sql("""
-        SELECT DISTINCT `tabPOS Opening Entry`.name 
-        FROM `tabPOS Opening Entry`
-        INNER JOIN `tabMultiple Rooms` 
-        ON `tabMultiple Rooms`.parent = `tabPOS Opening Entry`.name
-        WHERE `tabPOS Opening Entry`.branch = %s
-        AND `tabPOS Opening Entry`.status = 'Open'
-        AND `tabPOS Opening Entry`.docstatus = 1
-        AND `tabMultiple Rooms`.room = %s
-    """, (branch, room), as_dict=True)
-    if pos_opening_list:
-        cashier = frappe.db.get_value(
-            "POS Opening Entry",
-            {"name": pos_opening_list[0].name},
-            "user",)
-    return cashier       
-    
-
-@frappe.whitelist()
-def getPosProfile():
+def getPosProfile(pos_profile=None):
     branchName = getBranch()
     waiter = frappe.session.user
     bill_present = False
@@ -720,7 +719,7 @@ def getPosProfile():
     printer = None
     cashier = None
     owner = None
-    posProfile = frappe.db.exists("POS Profile", {"branch": branchName})
+    posProfile = get_requested_pos_profile(branchName, pos_profile)
     pos_profiles = frappe.get_doc("POS Profile", posProfile)
     global_defaults = frappe.get_single('Global Defaults')
     disable_rounded_total = global_defaults.disable_rounded_total
@@ -732,52 +731,18 @@ def getPosProfile():
         branch = pos_profiles.branch
         company = pos_profiles.company
         tableAttention = pos_profiles.table_attention_time
-        get_cashier = frappe.get_doc("POS Profile", pos_profile_name)
         print_format = pos_profiles.print_format
         paid_limit=pos_profiles.paid_limit
         enable_discount = pos_profiles.custom_enable_discount
-        multiple_cashier = pos_profiles.custom_enable_multiple_cashier
         edit_order_type = pos_profiles.custom_edit_order_type
         enable_kot_reprint = pos_profiles.custom_enable_kot_reprint
         invoice_warning_time = pos_profiles.custom_invoice_warning_time or 0
         enable_payment_without_printing = pos_profiles.get("custom_enable_payment_without_printing") or 0
         disable_print_status_tracking = getattr(pos_profiles, "custom_disable_print_status_tracking", 0)
         disable_cart_kot_status = getattr(pos_profiles, "custom_disable_cart_kot_status", 0)
-        if multiple_cashier:
-            details = getBranchRoom()
-            room = details[0].get('name') 
-            branch = details[0].get('branch')
+        cashier = get_counter_cashier(pos_profiles)
+        owner = cashier
 
-            pos_opening_list = frappe.db.sql("""
-                SELECT DISTINCT `tabPOS Opening Entry`.name 
-                FROM `tabPOS Opening Entry`
-                INNER JOIN `tabMultiple Rooms` 
-                ON `tabMultiple Rooms`.parent = `tabPOS Opening Entry`.name
-                WHERE `tabPOS Opening Entry`.branch = %s
-                AND `tabPOS Opening Entry`.status = 'Open'
-                AND `tabPOS Opening Entry`.docstatus = 1
-                AND `tabMultiple Rooms`.room = %s
-            """, (branch, room), as_dict=True)
-            if pos_opening_list:
-                pos_opened_cashier = frappe.db.get_value(
-                    "POS Opening Entry",
-                    {"name": pos_opening_list[0].name},
-                    "user",)
-            else:
-                pos_opened_cashier = None
-            for user_details in get_cashier.applicable_for_users:
-                if user_details.custom_main_cashier:
-                    owner = user_details.user
-                
-                if frappe.session.user == owner:
-                    cashier = owner
-                else:
-                    cashier = pos_opened_cashier    
-                
-        else:    
-            cashier = get_cashier.applicable_for_users[0].user
-            owner = get_cashier.applicable_for_users[0].user
-        
         qz_print = pos_profiles.qz_print
         print_type = None
 
@@ -819,7 +784,6 @@ def getPosProfile():
         "disable_rounded_total":disable_rounded_total,
         "enable_discount":enable_discount,
         "max_discount_percentage": flt(pos_profiles.get("custom_max_discount_percentage")),
-        "multiple_cashier":multiple_cashier,
         "owner":owner,
         "edit_order_type":edit_order_type,
         "enable_kot_reprint":enable_kot_reprint,
@@ -897,6 +861,7 @@ def getPosInvoiceItems(invoice):
     user_branch = getBranch()
     if orderdItems.branch and user_branch and orderdItems.branch != user_branch:
         frappe.throw(frappe._("Not permitted to view orders outside your active branch"), frappe.PermissionError)
+    check_counter_access(orderdItems)
 
     posItems = orderdItems.items
     for items in posItems:
@@ -1052,7 +1017,7 @@ def create_customer(customer_name, mobile_number=None, customer_group="Individua
         try:
             branch = getBranch()
             if branch:
-                pos_profile_name = frappe.db.get_value("POS Profile", {"branch": branch}, "name")
+                pos_profile_name = get_branch_pos_profile(branch)
                 if pos_profile_name:
                     country = frappe.db.get_value("POS Profile", pos_profile_name, "country")
                     if not country:
@@ -1194,12 +1159,14 @@ def validate_pos_close(pos_profile):
     return "Failed" if unclosed_pos_opening else "Success"
 
 
-def _get_allowed_pos_profiles(company: str, user: str) -> list:
+def _get_allowed_pos_profiles(company: str, user: str, branch: str | None = None) -> list:
     """Return POS Profiles the user may open for the given company.
 
     Replicates ``erpnext.accounts.doctype.pos_profile.pos_profile.pos_profile_query``:
     non-disabled profiles for the company where the user is listed in
-    ``applicable_for_users`` or where ``applicable_for_users`` is empty.
+    ``applicable_for_users`` or where ``applicable_for_users`` is empty. Also
+    limited to ``branch`` when given, and leaves out a profile that lists the
+    user only as a captain.
 
     Returns a list of ``{"name": ..., "label": ...}`` dicts suitable for the
     ORI POS Opening screen.
@@ -1207,11 +1174,10 @@ def _get_allowed_pos_profiles(company: str, user: str) -> list:
     if not company or not user:
         return []
 
-    profiles = frappe.get_all(
-        "POS Profile",
-        filters={"company": company, "disabled": 0},
-        fields=["name"],
-    )
+    filters = {"company": company, "disabled": 0}
+    if branch:
+        filters["branch"] = branch
+    profiles = frappe.get_all("POS Profile", filters=filters, fields=["name"])
     if not profiles:
         return []
 
@@ -1228,61 +1194,25 @@ def _get_allowed_pos_profiles(company: str, user: str) -> list:
     for row in user_rows:
         profile_users.setdefault(row["parent"], set()).add(row["user"])
 
+    captain_of = set(
+        frappe.get_all(
+            "POS Profile Captain",
+            filters={"parent": ["in", profile_names], "parenttype": "POS Profile", "user": user},
+            pluck="parent",
+        )
+    )
+
     allowed_names = [
         name
         for name in profile_names
-        if not profile_users.get(name) or user in profile_users[name]
+        if user in profile_users.get(name, ())
+        or (not profile_users.get(name) and name not in captain_of)
     ]
 
     if not allowed_names:
         return []
 
     return [{"name": name, "label": name} for name in sorted(allowed_names)]
-
-
-def _get_main_cashier_status(pos_profile_name: str) -> dict:
-    """Return multi-cashier status for the given POS Profile.
-
-    Returns ``{"enabled": bool, "main_cashier_configured": bool,
-    "main_cashier_open": bool}``.
-    """
-    if not pos_profile_name:
-        return {"enabled": False, "main_cashier_configured": False, "main_cashier_open": False}
-
-    try:
-        pos_profile_doc = frappe.get_doc("POS Profile", pos_profile_name)
-        enabled = bool(pos_profile_doc.custom_enable_multiple_cashier)
-
-        main_cashier = None
-        for user_row in pos_profile_doc.applicable_for_users:
-            if user_row.custom_main_cashier:
-                main_cashier = user_row.user
-                break
-
-        main_cashier_configured = bool(main_cashier)
-        main_cashier_open = False
-        if main_cashier:
-            today = frappe.utils.today()
-            main_cashier_open = bool(
-                frappe.db.exists(
-                    "POS Opening Entry",
-                    {
-                        "user": main_cashier,
-                        "pos_profile": pos_profile_name,
-                        "posting_date": today,
-                        "status": "Open",
-                        "docstatus": 1,
-                    },
-                )
-            )
-
-        return {
-            "enabled": enabled,
-            "main_cashier_configured": main_cashier_configured,
-            "main_cashier_open": main_cashier_open,
-        }
-    except Exception:
-        return {"enabled": False, "main_cashier_configured": False, "main_cashier_open": False}
 
 
 @frappe.whitelist()
@@ -1322,6 +1252,10 @@ def create_pos_opening_entry(pos_profile: str, company: str = None, balance_deta
     # value that may not match the profile at all.
     company = pos_profile_doc.company
 
+    allowed = _get_allowed_pos_profiles(company, frappe.session.user, _session_branch())
+    if pos_profile not in [row["name"] for row in allowed]:
+        frappe.throw(_("Not permitted to use this POS Profile."), frappe.PermissionError)
+
     for entry in balance_details or []:
         opening_amount = entry.get("opening_amount") if isinstance(entry, dict) else None
         if opening_amount is not None and frappe.utils.flt(opening_amount) < 0:
@@ -1345,19 +1279,18 @@ def create_pos_opening_entry(pos_profile: str, company: str = None, balance_deta
 
 
 @frappe.whitelist()
-def get_pos_opening_screen_data() -> dict:
+def get_pos_opening_screen_data(pos_profile: str | None = None) -> dict:
     """Return the full context needed by the ORI native POS Opening screen.
 
     This is a read-only, permission-aware context call. It aggregates the
     current user/company, the POS Profiles the user may open, the active
-    POS Profile data (including branch and multi-cashier flags),
+    POS Profile data (including branch),
     payment modes seeded with an opening amount of zero, the daily-close
     pre-check status, create/submit permission flags, and any existing open
     POS Opening Entry for the current user.
 
     The method does not create or mutate any document; submit-time
-    validations (payment accounts, duplicate entries, multi-cashier rules)
-    remain on the server.
+    validations (payment accounts, duplicate entries) remain on the server.
     """
     user = frappe.session.user
 
@@ -1366,20 +1299,27 @@ def get_pos_opening_screen_data() -> dict:
     if not company:
         company = frappe.db.get_default("Company")
 
-    allowed_profiles = _get_allowed_pos_profiles(company, user)
+    allowed_profiles = _get_allowed_pos_profiles(company, user, _session_branch())
+    allowed_names = [row["name"] for row in allowed_profiles]
 
-    # Resolve the active POS Profile. Prefer the existing URY helper; fall
-    # back to the first allowed profile if the helper cannot resolve one.
+    if pos_profile not in allowed_names:
+        # Offer a counter that is still free when another one is already open.
+        opened = get_open_pos_profiles(allowed_names)
+        free = [name for name in allowed_names if name not in opened]
+        pos_profile = free[0] if opened and free else None
+
+    # Resolve the active POS Profile: the requested or free one,
+    # else the existing URY helper's, else the first allowed profile.
     pos_profile_data = None
     pos_profile_name = None
     try:
-        pos_profile_data = getPosProfile()
+        pos_profile_data = getPosProfile(pos_profile)
         pos_profile_name = pos_profile_data.get("pos_profile")
     except Exception:
         pos_profile_data = None
         pos_profile_name = None
 
-    if not pos_profile_name and allowed_profiles:
+    if allowed_names and pos_profile_name not in allowed_names:
         pos_profile_name = allowed_profiles[0]["name"]
         try:
             pos_profile_doc = frappe.get_doc("POS Profile", pos_profile_name)
@@ -1391,7 +1331,6 @@ def get_pos_opening_screen_data() -> dict:
                 "restaurant": pos_profile_doc.branch,
                 "warehouse": pos_profile_doc.warehouse,
                 "cashier": user,
-                "multiple_cashier": pos_profile_doc.custom_enable_multiple_cashier,
                 "custom_daily_pos_close": pos_profile_doc.custom_daily_pos_close,
             }
         except Exception:
@@ -1416,9 +1355,6 @@ def get_pos_opening_screen_data() -> dict:
             daily_close_pending = validate_pos_close(pos_profile_name) == "Failed"
         except Exception:
             daily_close_pending = False
-
-    # Multi-cashier status for the selected POS Profile.
-    multi_cashier = _get_main_cashier_status(pos_profile_name)
 
     # DocType permission flags for POS Opening Entry.
     can_create = bool(frappe.has_permission("POS Opening Entry", "create"))
@@ -1476,7 +1412,6 @@ def get_pos_opening_screen_data() -> dict:
         "restaurant": pos_profile_data.get("branch") if pos_profile_data else None,
         "payment_modes": payment_modes,
         "daily_close_pending": daily_close_pending,
-        "multi_cashier": multi_cashier,
         "permissions": {"create": can_create, "submit": can_submit},
         "open_entries": open_entries,
     }
@@ -1976,6 +1911,9 @@ def merge_bills(primary_invoice, secondary_invoice):
                 "You do not have permission to merge the selected bill.",
                 frappe.PermissionError,
             )
+
+        check_counter_access(primary_doc)
+        check_counter_access(secondary_doc)
 
           # Prevent cross-branch merging
         if primary_doc.branch != secondary_doc.branch:

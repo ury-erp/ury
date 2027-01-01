@@ -1,3 +1,4 @@
+import { lastCounter } from '../lib/last-counter';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { usePOSStore, OrderItem } from '../../store/pos-store';
 import {
@@ -87,7 +88,7 @@ export const useTableOrderContext = (table: string | undefined): UseTableOrderCo
     try {
       setIsContextLoading(true);
       setContextError(null);
-      const result = await getTableOrderContext(table);
+      const result = await getTableOrderContext(table, lastCounter() ?? usePOSStore.getState().posProfile?.name);
       setContext(result);
     } catch (err) {
       setContextError((err as Error).message || 'Failed to load table order context.');
@@ -111,7 +112,10 @@ export const useTableOrderContext = (table: string | undefined): UseTableOrderCo
       setIsContextLoading(true);
       setContextError(null);
       try {
-        const result = await getTableOrderContext(table);
+        const result = await getTableOrderContext(table, lastCounter() ?? usePOSStore.getState().posProfile?.name);
+        if (result.permissions.view && result.pos_profile) {
+          await usePOSStore.getState().selectCounter(result.pos_profile);
+        }
         if (cancelled) return;
         setContext(result);
         if (result.permissions.view) {

@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { showToast } from '@ury/ui';
 import { v4 as uuidv4 } from 'uuid';
 import { storage, siteCurrencyCode, currencyDisplaySymbol } from '@ury/core';
 // Subpath import: keeps this pure helper independent of tests that mock the '@ury/core' barrel.
@@ -164,6 +165,8 @@ interface POSStore extends POSState {
   processPayment: (paymentMode: string, amount: number) => Promise<void>;
   updateOrderStatus: (orderId: string, status: Order['status']) => Promise<void>;
   fetchPosProfile: () => Promise<void>;
+  /** Runs the POS on this counter (POS Profile): settings, printing and payment modes. */
+  selectCounter: (counter: string) => Promise<void>;
   fetchCustomerGroups: () => Promise<void>;
   fetchTerritories: () => Promise<void>;
   fetchCurrencySymbol: () => Promise<void>;
@@ -205,6 +208,25 @@ const calculateItemPrice = (item: OrderItem): number => {
   const basePrice = item.selectedVariant?.price || item.price;
   const addonsTotal = item.selectedAddons?.reduce((sum, addon) => sum + addon.price, 0) || 0;
   return basePrice + addonsTotal;
+};
+
+// Only the newest profile request may set the counter.
+let profileRequest = 0;
+
+const applyProfile = (
+  profile: PosProfileCombined,
+  set: (state: Partial<POSStore>) => void,
+  get: () => POSStore,
+) => {
+  const previous = get().posProfile?.name;
+  sessionStorage.setItem('posProfile', JSON.stringify(profile));
+  set({
+    posProfile: profile,
+    profileLoading: false,
+    currency: profile.currency || siteCurrencyCode() || 'INR'
+  });
+  get().applyAutoCustomer();
+  if (previous && previous !== profile.name) get().fetchPaymentModes();
 };
 
 export const usePOSStore = create<POSStore>((set, get) => ({
@@ -304,15 +326,10 @@ export const usePOSStore = create<POSStore>((set, get) => ({
       if (!get().posProfile) {
         set({ profileLoading: true, error: null });
       }
+      const request = ++profileRequest;
       const combinedProfile = await getCombinedPosProfile();
-
-      sessionStorage.setItem('posProfile', JSON.stringify(combinedProfile));
-      set({
-        posProfile: combinedProfile,
-        profileLoading: false,
-        currency: combinedProfile.currency || siteCurrencyCode() || 'INR'
-      });
-      get().applyAutoCustomer();
+      if (request !== profileRequest) return;
+      applyProfile(combinedProfile, set, get);
 
       if (!currencySymbolHandled && !storage.getItem('currencySymbol')) {
         await get().ensureCurrencySymbol();
@@ -324,6 +341,14 @@ export const usePOSStore = create<POSStore>((set, get) => ({
         profileLoading: false
       });
     }
+  },
+
+  selectCounter: async (counter: string) => {
+    // Counted even when nothing changes, so a slower earlier read cannot undo this choice.
+    const request = ++profileRequest;
+    if (get().posProfile?.name === counter) return;
+    const profile = await getCombinedPosProfile(counter);
+    if (request === profileRequest) applyProfile(profile, set, get);
   },
 
   // The cached symbol is tagged with the currency it belongs to, so loading a
@@ -430,7 +455,10 @@ export const usePOSStore = create<POSStore>((set, get) => ({
 
   fetchPaymentModes: async () => {
     try {
-      const modes = await getPaymentModes();
+      const counter = get().posProfile?.name;
+      const modes = await getPaymentModes(counter);
+      // The counter was switched while its modes were loading.
+      if (counter && counter !== get().posProfile?.name) return;
       set({ paymentModes: modes });
     } catch (error) {
       console.error('Failed to fetch payment modes:', error);
@@ -707,6 +735,11 @@ export const usePOSStore = create<POSStore>((set, get) => ({
     try {
       set({ orderLoading: true, error: null });
       const response = await getTableOrder(table);
+      if (response.error) {
+        showToast.error(response.error);
+        get().setSelectedTable(null, null);
+        return;
+      }
       const order = response.message;
       if (order && order.name && order.items && order.items.length > 0) {
         const orderItems: OrderItem[] = order.items.map(item => {

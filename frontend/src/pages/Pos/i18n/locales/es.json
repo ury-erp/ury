@@ -385,5 +385,9 @@
     "submitting": "Abriendo...",
     "load_failed": "Error al cargar los modos de pago. Inténtalo de nuevo.",
     "submit_failed": "Error al abrir el POS. Inténtalo de nuevo."
+  },
+  "captain": {
+    "which_counter": "¿Qué caja?",
+    "other_counter": "Este pedido pertenece a otra caja."
   }
 }

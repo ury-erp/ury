@@ -1,5 +1,5 @@
 import { DOCTYPES } from '../data/doctypes';
-import { db, naturalCompare } from '@ury/core';
+import { call, db, naturalCompare } from '@ury/core';
 
 export interface Room {
   name: string;
@@ -25,7 +25,6 @@ export interface Table {
 
 
 export async function getRestaurantMenu(posProfile: string, room?: string | null) {
-  const { call } = await import('@ury/core');
   const params: Record<string, string> = { pos_profile: posProfile };
   if (room) {
     params.room = room;
@@ -34,14 +33,10 @@ export async function getRestaurantMenu(posProfile: string, room?: string | null
   return res.message;
 }
 
+/** The enabled rooms of the branch that the user's counter covers. */
 export async function getRooms(branch: string): Promise<Room[]> {
-  const rooms = await db.getDocList(DOCTYPES.URY_ROOM, {
-    fields: ['name', 'branch', 'disabled'],
-    filters: [['branch', 'like', branch], ['disabled', '=', 0]],
-    limit: "*" as unknown as number,
-    asDict: true,
-  });
-  return rooms as Room[];
+  const response = await call.get<{ message: Room[] }>('ury.ury_pos.api.getRoom', { branch });
+  return response.message;
 }
 
 export async function getTableCount(room: string, branch?: string): Promise<number> {
@@ -103,9 +98,10 @@ export async function getVacantTablesForBranch(
   branch: string,
   excludeTable?: string
 ): Promise<Table[]> {
-  const filters: Array<[string, string, string | number]> = [
+  const filters: Array<[string, string, string | number | string[]]> = [
     ['branch', '=', branch],
     ['occupied', '=', 0],
+    ['restaurant_room', 'in', (await getRooms(branch)).map((room) => room.name)],
   ];
 
   const tables = await db.getDocList(DOCTYPES.URY_TABLE, {
@@ -134,7 +130,6 @@ export async function updateTableLayout(name: string, data: Partial<Table>) {
 }
 
 export async function mergeTablesBatch(anchor: string, tables: string[]) {
-  const { call } = await import('@ury/core');
   return call.post('ury.ury.doctype.ury_order.ury_order.merge_tables_batch', {
     anchor_table: anchor,
     tables,
@@ -142,7 +137,6 @@ export async function mergeTablesBatch(anchor: string, tables: string[]) {
 }
 
 export async function unmergeTables(table: string) {
-  const { call } = await import('@ury/core');
   return call.post('ury.ury.doctype.ury_order.ury_order.unmerge_tables', {
     table,
   });

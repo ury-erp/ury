@@ -34,7 +34,6 @@ interface PosProfileRecord {
   selling_price_list?: string;
   print_format?: string;
   custom_enable_discount?: number;
-  custom_enable_multiple_cashier?: number;
   custom_enable_kot_reprint?: number;
   custom_daily_pos_close?: number;
   validate_outdated_pos_opening?: number;
@@ -43,8 +42,11 @@ interface PosProfileRecord {
   paid_limit?: number;
   table_attention_time?: number;
   custom_reset_order_number_daily?: number;
+  custom_visible_counters?: { pos_profile: string }[];
+  custom_rooms?: { room: string }[];
   disabled?: number;
   applicable_for_users?: ApplicableUser[];
+  custom_captains?: CaptainUser[];
   payments?: PaymentMode[];
 }
 
@@ -57,6 +59,11 @@ interface ApplicableUser {
   name?: string;
   user?: string;
   default?: number;
+}
+
+interface CaptainUser {
+  name?: string;
+  user?: string;
 }
 
 type DetailTab = 'details' | 'print_settings' | 'users_payments';
@@ -79,7 +86,15 @@ export const PosProfilePage: React.FC = () => {
     selling_price_list: '', print_format: '',
     applicable_for_users: [{ user: '', default: 0 }], payments: [{ mode_of_payment: '', default: 0 }]
   });
-  const [options, setOptions] = useState<any>({ companies: [], warehouses: [], users: [], payments: [] });
+  const [options, setOptions] = useState<any>({ companies: [], warehouses: [], users: [], payments: [], rooms: [] });
+  const inBranch = (r: any) => r.branch === selectedProfile?.branch;
+  const otherCounters = profiles
+    .filter((p) => inBranch(p) && p.name !== selectedProfile?.name && !p.disabled)
+    .map((p) => p.name);
+  // A disabled room shows only while it is selected, so it can be switched off.
+  const branchRooms: string[] = options.rooms
+    .filter((r: any) => inBranch(r) && (!r.disabled || profileForm.custom_rooms?.some((row: any) => row.room === r.name)))
+    .map((r: any) => r.name);
   const [modesWithoutAccounts, setModesWithoutAccounts] = useState<Set<string>>(new Set());
 
   useEffect(() => {
@@ -106,17 +121,19 @@ export const PosProfilePage: React.FC = () => {
 
   const fetchOptions = async () => {
     try {
-      const [companies, warehouses, users, payments] = await Promise.all([
+      const [companies, warehouses, users, payments, rooms] = await Promise.all([
         call<any>('frappe.client.get_list', { doctype: 'Company', fields: ['name'] }),
         call<any>('frappe.client.get_list', { doctype: 'Warehouse', fields: ['name'] }),
-        call<any>('frappe.client.get_list', { doctype: 'User', filters: [['name', 'not in', ['Administrator', 'Guest']]], fields: ['name', 'full_name'] }),
+        call<any>('frappe.client.get_list', { doctype: 'User', filters: [['name', 'not in', ['Administrator', 'Guest']]], fields: ['name', 'full_name'], limit_page_length: 0 }),
         call<any>('frappe.client.get_list', { doctype: 'Mode of Payment', fields: ['name'] }),
+        call<any>('frappe.client.get_list', { doctype: 'URY Room', fields: ['name', 'branch', 'disabled'], limit_page_length: 0 }),
       ]);
       setOptions({
         companies: companies.message || companies || [],
         warehouses: warehouses.message || warehouses || [],
         users: users.message || users || [],
-        payments: payments.message || payments || []
+        payments: payments.message || payments || [],
+        rooms: rooms.message || rooms || []
       });
     } catch (e) {
       console.error('Failed to load options', e);
@@ -244,12 +261,12 @@ export const PosProfilePage: React.FC = () => {
         doctype: 'POS Profile',
         filters: activeBranchId !== 'all' ? [['branch', '=', activeBranchId]] : [],
         fields: ['name', 'branch', 'company', 'warehouse', 'selling_price_list', 'print_format',
-          'custom_enable_discount', 'custom_enable_multiple_cashier',
+          'custom_enable_discount',
           'custom_enable_kot_reprint', 'custom_daily_pos_close', 'validate_outdated_pos_opening',
           'custom_edit_order_type',
           'custom_enable_payment_without_printing',
           'paid_limit', 'table_attention_time', 'custom_reset_order_number_daily', 'disabled'],
-        limit: 50,
+        limit_page_length: 0,
       });
       const records = list.message || list || [];
       setProfiles(records);
@@ -275,7 +292,6 @@ export const PosProfilePage: React.FC = () => {
         print_format: profile.print_format || '',
         custom_enable_discount: profile.custom_enable_discount || 0,
         custom_enable_kot_reprint: profile.custom_enable_kot_reprint || 0,
-        custom_enable_multiple_cashier: profile.custom_enable_multiple_cashier || 0,
         custom_daily_pos_close: profile.custom_daily_pos_close || 0,
         validate_outdated_pos_opening: profile.validate_outdated_pos_opening || 0,
         custom_edit_order_type: profile.custom_edit_order_type || 0,
@@ -283,7 +299,10 @@ export const PosProfilePage: React.FC = () => {
         paid_limit: profile.paid_limit || '',
         table_attention_time: profile.table_attention_time || '',
         custom_reset_order_number_daily: profile.custom_reset_order_number_daily || 0,
+        custom_visible_counters: profile.custom_visible_counters || [],
+        custom_rooms: profile.custom_rooms || [],
         applicable_for_users: profile.applicable_for_users || [],
+        custom_captains: profile.custom_captains || [],
         payments: profile.payments || [],
       };
       setProfileForm(initialForm);
@@ -354,7 +373,6 @@ export const PosProfilePage: React.FC = () => {
         print_format: form.print_format || '',
         custom_enable_discount: form.custom_enable_discount ? 1 : 0,
         custom_enable_kot_reprint: form.custom_enable_kot_reprint ? 1 : 0,
-        custom_enable_multiple_cashier: form.custom_enable_multiple_cashier ? 1 : 0,
         custom_daily_pos_close: form.custom_daily_pos_close ? 1 : 0,
         validate_outdated_pos_opening: form.validate_outdated_pos_opening ? 1 : 0,
         custom_edit_order_type: form.custom_edit_order_type ? 1 : 0,
@@ -362,9 +380,14 @@ export const PosProfilePage: React.FC = () => {
         paid_limit: form.paid_limit || '',
         table_attention_time: form.table_attention_time || '',
         custom_reset_order_number_daily: form.custom_reset_order_number_daily ? 1 : 0,
+        custom_visible_counters: (form.custom_visible_counters || []).map((c: any) => c.pos_profile).sort(),
+        custom_rooms: (form.custom_rooms || []).map((r: any) => r.room).sort(),
         applicable_for_users: (form.applicable_for_users || [])
           .filter((u: any) => u.user)
           .map((u: any) => ({ user: u.user, default: u.default ? 1 : 0 })),
+        custom_captains: (form.custom_captains || [])
+          .filter((u: any) => u.user)
+          .map((u: any) => ({ user: u.user })),
         payments: (form.payments || [])
           .filter((p: any) => p.mode_of_payment)
           .map((p: any) => ({ mode_of_payment: p.mode_of_payment, default: p.default ? 1 : 0 })),
@@ -437,7 +460,6 @@ export const PosProfilePage: React.FC = () => {
           print_format: profileForm.print_format,
           custom_enable_discount: profileForm.custom_enable_discount,
           custom_enable_kot_reprint: profileForm.custom_enable_kot_reprint,
-          custom_enable_multiple_cashier: profileForm.custom_enable_multiple_cashier,
           custom_daily_pos_close: profileForm.custom_daily_pos_close,
           validate_outdated_pos_opening: profileForm.validate_outdated_pos_opening,
           custom_edit_order_type: profileForm.custom_edit_order_type,
@@ -445,6 +467,9 @@ export const PosProfilePage: React.FC = () => {
           paid_limit: profileForm.paid_limit,
           table_attention_time: profileForm.table_attention_time,
           custom_reset_order_number_daily: profileForm.custom_reset_order_number_daily,
+          custom_visible_counters: profileForm.custom_visible_counters,
+          custom_rooms: profileForm.custom_rooms,
+          custom_captains: (profileForm.custom_captains || []).filter((u: any) => u.user),
           write_off_account: writeOffAccount || `Write Off - ${profileForm.company}`,
           write_off_cost_center: defaultCostCenter || `Main - ${profileForm.company}`,
         },
@@ -478,6 +503,36 @@ export const PosProfilePage: React.FC = () => {
     } finally {
       setSaving(false);
     }
+  };
+
+  /** One switch per name; the names switched on are the rows of the `field` table. */
+  const switchList = ({ title, note, field, linkField, names }: {
+    title: string; note?: string; field: string; linkField: string; names: string[];
+  }) => {
+    if (names.length === 0) return null;
+    const rows: any[] = profileForm[field] || [];
+    return (
+      <div>
+        <h4 className="font-bold text-foreground text-xs uppercase tracking-wider mb-3 pb-2 border-b border-border">{title}</h4>
+        {note && <p className="text-xs text-muted-foreground mb-3">{note}</p>}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          {names.map((name) => (
+            <div key={name} className="flex items-center gap-2 p-3 rounded-lg border border-border bg-muted/50">
+              <Switch
+                id={`${field}_${name}`}
+                disabled={!isEditMode}
+                checked={rows.some((row) => row[linkField] === name)}
+                onCheckedChange={(checked) => setProfileForm(p => ({
+                  ...p,
+                  [field]: checked ? [...rows, { [linkField]: name }] : rows.filter((row) => row[linkField] !== name),
+                }))}
+              />
+              <label htmlFor={`${field}_${name}`} className="font-medium text-foreground cursor-pointer text-xs">{name}</label>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
   };
 
   // Render POS Profile Detail Page View
@@ -624,7 +679,6 @@ export const PosProfilePage: React.FC = () => {
                       { key: 'custom_enable_discount', label: __('Enable Item Discounts') },
                       { key: 'custom_enable_payment_without_printing', label: __('Enable Payment Without Printing') },
                       { key: 'custom_enable_kot_reprint', label: __('Enable KOT Reprint') },
-                      { key: 'custom_enable_multiple_cashier', label: __('Enable Multiple Cashier Configuration') },
                       { key: 'custom_daily_pos_close', label: __('Require Daily POS Closing') },
                       { key: 'validate_outdated_pos_opening', label: __('Validate Outdated POS Opening Entry') },
                       { key: 'custom_edit_order_type', label: __('Enable Order Type Edit') },
@@ -773,6 +827,63 @@ export const PosProfilePage: React.FC = () => {
                     </Button>
                   )}
                 </div>
+
+                {/* Captains */}
+                <div>
+                  <h4 className="font-bold text-foreground text-xs uppercase tracking-wider mb-3 pb-2 border-b border-border">
+                    {__('Captains')}
+                  </h4>
+                  <div className="space-y-2 mb-3">
+                    {(profileForm.custom_captains || []).map((row: any, idx: number) => (
+                      <div key={idx} className="flex gap-2 items-center">
+                        <div className="flex-1">
+                          <SearchableSelect
+                            id={`captain_${idx}`}
+                            disabled={!isEditMode}
+                            value={row.user || ''}
+                            onChange={(_, val) => {
+                              const newRows = [...(profileForm.custom_captains || [])];
+                              newRows[idx].user = val;
+                              setProfileForm({ ...profileForm, custom_captains: newRows });
+                            }}
+                            options={[
+                              { value: '', label: __('Select User') },
+                              ...options.users.map((u: any) => ({ value: u.name, label: u.full_name || u.name }))
+                            ]}
+                            placeholder={__('Select User')}
+                          />
+                        </div>
+                        {isEditMode && (
+                          <button type="button" className="text-muted-foreground hover:text-red-500 p-1" onClick={() => {
+                            const newRows = (profileForm.custom_captains || []).filter((_: any, i: number) => i !== idx);
+                            setProfileForm({ ...profileForm, custom_captains: newRows });
+                          }}>
+                            <X className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                  {isEditMode && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="text-primary border-primary/20 hover:bg-primary/5 text-xs flex items-center gap-1"
+                      onClick={() => setProfileForm({ ...profileForm, custom_captains: [...(profileForm.custom_captains || []), { user: '' }] })}
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{__('Add Captain')}</span>
+                    </Button>
+                  )}
+                </div>
+
+                {switchList({
+                  title: __('Can Also See Bills Of'), field: 'custom_visible_counters', linkField: 'pos_profile', names: otherCounters,
+                })}
+                {switchList({
+                  title: __('Rooms'), field: 'custom_rooms', linkField: 'room', names: branchRooms,
+                  note: __('Users of this counter get only the selected rooms. None selected: all rooms.'),
+                })}
 
                 {/* Mode of Payment */}
                 <div>

@@ -304,14 +304,8 @@ doc_events = {
     },
     "Item Price": {"validate": "ury.ury.hooks.ury_item_price.validate"},
     "POS Opening Entry": {
-        "validate":[
-            "ury.ury.hooks.ury_pos_opening_entry.set_cashier_room",
-            "ury.ury.utils.stock_count_gate.validate_pos_opening_entry",
-        ],
-        "before_save": [
-            "ury.ury.hooks.ury_pos_opening_entry.before_save",
-            "ury.ury.hooks.pos_opening.update_daily_checklists",
-        ],
+        "validate": "ury.ury.utils.stock_count_gate.validate_pos_opening_entry",
+        "before_save": "ury.ury.hooks.pos_opening.update_daily_checklists",
         # v16 runs `before_save` hooks ONLY for the save action: the POS
         # opening screen creates the entry with .submit() (action "submit"
         # runs validate + before_submit, skipping before_save), so the
@@ -321,7 +315,6 @@ doc_events = {
         "on_submit": "ury.ury.api.ury_kot_order_number.create_order_series",
         },
     "POS Closing Entry": {
-        "before_save": "ury.ury.hooks.ury_pos_closing_entry.before_save",
         "validate":[
             "ury.ury.hooks.ury_pos_closing_entry.validate",
             "ury.ury.utils.stock_count_gate.validate_pos_closing_entry",
@@ -739,6 +732,10 @@ fixtures = [
                     "POS Closing Entry-branch",
                     "POS Profile-custom_edit_order_type",
                     "POS Profile-custom_order_type_customers",
+                    "POS Profile-custom_captains",
+                    "POS Profile-custom_visible_counters",
+                    "POS Profile-custom_rooms",
+                    "POS Opening Entry-custom_order_series_shift",
                     "Printer Settings-kot_print_format_",
                     "Printer Settings-kot",
                     "POS Profile-kot_naming_series",

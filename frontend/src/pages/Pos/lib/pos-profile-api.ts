@@ -20,7 +20,6 @@ export interface PosProfileLimited {
   paid_limit: number;
   disable_rounded_total: number;
   enable_discount: number;
-  multiple_cashier: number;
   owner: string;
   edit_order_type?: number;
   /** Computed server-side from printer rows opted in to KOT reprint. */
@@ -98,7 +97,6 @@ export interface PosProfileCombined extends PosProfileFull {
   paid_limit: number;
   disable_rounded_total: number;
   enable_discount: number;
-  multiple_cashier: number;
   edit_order_type?: number;
   /** Computed server-side from printer rows opted in to KOT reprint. */
   enable_kot_reprint?: number;
@@ -122,8 +120,8 @@ export interface PosProfileFullResponse {
   message: PosProfileFull;
 }
 
-export async function getPosProfileLimitedFields(): Promise<PosProfileLimited> {
-  const res = await call.get('ury.ury_pos.api.getPosProfile');
+export async function getPosProfileLimitedFields(posProfile?: string): Promise<PosProfileLimited> {
+  const res = await call.get('ury.ury_pos.api.getPosProfile', posProfile ? { pos_profile: posProfile } : undefined);
   return res.message;
 }
 
@@ -136,9 +134,9 @@ export async function getPosProfileFull(posProfileName: string): Promise<PosProf
   return res.message;
 }
 
-export async function getCombinedPosProfile(): Promise<PosProfileCombined> {
+export async function getCombinedPosProfile(posProfile?: string): Promise<PosProfileCombined> {
   // Get limited fields first
-  const limitedProfile = await getPosProfileLimitedFields();
+  const limitedProfile = await getPosProfileLimitedFields(posProfile);
   console.log('limitedProfile', limitedProfile);
   
   // Get full profile using the pos_profile name from limited profile
@@ -168,7 +166,6 @@ export async function getCombinedPosProfile(): Promise<PosProfileCombined> {
     paid_limit: limitedProfile.paid_limit,
     disable_rounded_total: limitedProfile.disable_rounded_total,
     enable_discount: limitedProfile.enable_discount,
-    multiple_cashier: limitedProfile.multiple_cashier,
     edit_order_type: limitedProfile.edit_order_type,
     enable_kot_reprint: limitedProfile.enable_kot_reprint,
     custom_invoice_warning_time: limitedProfile.custom_invoice_warning_time ?? 0,

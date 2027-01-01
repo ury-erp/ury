@@ -42,7 +42,6 @@ const baseContext = {
   user: 'captain@example.com',
   roles: ['URY Captain'],
   branch: 'Test Branch',
-  rooms: [{ name: 'Main Hall', branch: 'Test Branch' }],
   pos_profile: {
     name: 'POS-MAIN',
     transfer_role_permissions: false,
@@ -52,7 +51,6 @@ const baseContext = {
     remove_items: false,
     show_image: false,
     custom_enable_kot_reprint: false,
-    custom_enable_multiple_cashier: false,
   },
   role_restricted_for_table_order: false,
   opening_state: { pos_open: true },
@@ -158,6 +156,19 @@ describe('ServeRouteGuard', () => {
     ).toBeInTheDocument()
   })
 
+  it('checks the first counter offered, not the default one', async () => {
+    mockCaptain({ context: { ...baseContext, counters: ['POS-BAR'] } })
+    validatePOSCloseMock.mockResolvedValue({ message: 'Success' })
+
+    render(
+      <ServeRouteGuard>
+        <div>Protected</div>
+      </ServeRouteGuard>
+    )
+
+    await waitFor(() => expect(validatePOSCloseMock).toHaveBeenCalledWith('POS-BAR'))
+  })
+
   it('offers the opening checklist before the POS is open (checklist is part of opening)', async () => {
     // The opening hierarchy (RM -> Cashier -> Order Taker) must be submittable
     // while the POS is still closed -- the user can never reach their own
@@ -176,7 +187,7 @@ describe('ServeRouteGuard', () => {
     expect(screen.queryByText(/POS is not open/i)).not.toBeInTheDocument()
   })
 
-  it('blocks when POS is not open (multi-cashier room gate surfaces here)', async () => {
+  it('blocks when POS is not open', async () => {
     const user = userEvent.setup()
     mockCaptain({ openingState: { pos_open: false } })
 

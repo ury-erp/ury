@@ -213,8 +213,6 @@
     "posOpening": {
       "permission_denied": "You don't have permission to open a session. Contact your manager.",
       "daily_close_pending": "Yesterday's session was never closed. Contact your manager to close it before opening today.",
-      "main_cashier_not_open": "The main cashier hasn't opened the register yet. Please wait or contact your main cashier.",
-      "main_cashier_not_configured": "No main cashier is set up for this terminal. Contact your manager.",
       "no_payment_modes": "This terminal has no payment methods configured. Contact your manager.",
       "payment_mode_missing_account": "A payment method is not fully configured ({{mode}}). Contact your manager.",
       "session_exists": "A session is already open for this terminal.",
@@ -242,6 +240,9 @@
     }
   },
   "tables": {
+    "which_counter": "Which counter?",
+    "other_counter": "This order belongs to another counter.",
+    "counter_closed": "{{counter}} is closed. Your items are kept.",
     "layout_view": "Layout View",
     "grid_view": "Grid View",
     "edit_layout": "Edit Layout",
@@ -435,8 +436,6 @@
     "no_payment_modes": "This terminal has no payment methods configured. Contact your manager.",
     "no_permission": "You don't have permission to open a session. Contact your manager.",
     "previous_day_not_closed": "Yesterday's session was never closed. Contact your manager to close it before opening today.",
-    "main_cashier_not_open": "The main cashier hasn't opened the register yet. Please wait or contact your main cashier.",
-    "main_cashier_not_configured": "No main cashier is set up for this terminal. Contact your manager.",
     "session_already_open": "A session is already open for this terminal.",
     "user_already_assigned": "You already have an open session elsewhere.",
     "payment_mode_misconfigured": "A payment method is not fully configured. Contact your manager.",

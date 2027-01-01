@@ -1,4 +1,5 @@
 import frappe
+from ury.ury_pos.api import get_branch_pos_profile
 from datetime import datetime, timedelta
 
 
@@ -21,7 +22,7 @@ def execute(filters=None):
 		frappe.throw("Branch is required.")
 
 	# Get POS Profile for the branch
-	pos_profile_name = frappe.db.exists("POS Profile", {"branch": branch})
+	pos_profile_name = get_branch_pos_profile(branch)
 	if not pos_profile_name:
 		frappe.throw(f"No POS Profile found for branch: {branch}")
 

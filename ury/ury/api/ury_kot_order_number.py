@@ -23,10 +23,15 @@ def _set_invoice_order_number(doc, order_number):
     doc.custom_ury_order_number = order_number
 
 
-def _order_series(opening_entry, aggregator=False):
-    """Return the Series key that counts one shift's orders."""
-    key = f"URY-ORDER-NO-{opening_entry}"
+def _order_series(shift, aggregator=False):
+    """Return the Series key that counts the orders numbered under `shift`."""
+    key = f"URY-ORDER-NO-{shift}"
     return f"{key}-AGR" if aggregator else key
+
+
+def _series_shift(shift):
+    """Return the shift whose counter this one uses: a shared one, else its own."""
+    return shift.custom_order_series_shift or shift.name
 
 
 def ensure_series(key, current=0):
@@ -42,24 +47,37 @@ def set_order_number(doc, event):
         return
 
     aggregator = doc.order_type == "Aggregators"
-    opening_entry = frappe.db.get_value(
+    shift = frappe.db.get_value(
         "POS Opening Entry",
         {"pos_profile": doc.pos_profile, "status": "Open", "docstatus": 1},
-        "name",
+        ["name", "custom_order_series_shift"],
+        as_dict=True,
     )
-    if not opening_entry:
+    if not shift:
         _set_invoice_order_number(doc, "AGR - 1" if aggregator else "1")
         return
 
-    number = getseries(_order_series(opening_entry, aggregator), 1)
+    number = getseries(_order_series(_series_shift(shift), aggregator), 1)
     _set_invoice_order_number(doc, "AGR - " + number if aggregator else number)
 
 
 def create_order_series(doc, event=None):
-    """Create both order counters when a POS Opening Entry is submitted.
+    """Give a submitted POS Opening Entry the order counter of its branch.
+
+    While another POS Profile of the branch is open, the new shift joins its
+    counter, so their orders are numbered together; otherwise it starts its own.
 
     Done on submit rather than on the first order: two first orders that
     arrive together would otherwise both try to insert the rows.
     """
+    other = frappe.db.get_value(
+        "POS Opening Entry",
+        {"branch": doc.branch, "status": "Open", "docstatus": 1, "name": ["!=", doc.name]},
+        ["name", "custom_order_series_shift"],
+        as_dict=True,
+        order_by="creation asc",
+    )
+    shift = _series_shift(other) if other else doc.name
+    doc.db_set("custom_order_series_shift", shift, update_modified=False)
     for aggregator in (False, True):
-        ensure_series(_order_series(doc.name, aggregator))
+        ensure_series(_order_series(shift, aggregator))

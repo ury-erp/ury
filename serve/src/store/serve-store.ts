@@ -6,6 +6,7 @@ import { getRestaurantMenu, type MenuItem as APIMenuItem } from '../lib/menu-api
 import { getCurrencyInfo, getCombinedPosProfile, type PosProfileCombined } from '../lib/pos-profile-api'
 import { getTableOrder, type TableOrder } from '../lib/order-api'
 import { getCustomerGroups, getCustomerTerritories } from '../lib/customer-api'
+import { lastCounter } from '../lib/last-counter'
 import { DEFAULT_ORDER_TYPE, DELIVERY, DINE_IN, TAKEAWAY, type OrderType } from '../data/order-types'
 
 const MIN_QUANTITY = 0.001
@@ -176,7 +177,9 @@ interface ServeState {
   draftBaseline: DraftBaseline | null
 
   initializeApp: () => Promise<void>
-  fetchPosProfile: () => Promise<void>
+  fetchPosProfile: (counter?: string) => Promise<void>
+  /** Switch to another counter's POS Profile; no-op when it is already loaded. */
+  selectCounter: (counter: string) => Promise<void>
   fetchMenuItems: () => Promise<void>
   addToOrder: (item: OrderItem) => Promise<void>
   removeFromOrder: (uniqueId: string) => Promise<void>
@@ -254,6 +257,9 @@ function baselinesDiffer(baseline: DraftBaseline, state: {
   return false
 }
 
+// Only the newest profile request may set the counter.
+let profileRequest = 0
+
 export const useServeStore = create<ServeState>((set, get) => ({
   menuItems: [],
   categories: [],
@@ -294,7 +300,13 @@ export const useServeStore = create<ServeState>((set, get) => ({
   initializeApp: async () => {
     set({ isInitializing: true, error: null })
     try {
-      await get().fetchPosProfile()
+      const counter = lastCounter() ?? undefined
+      await get()
+        .fetchPosProfile(counter)
+        .catch((error) => {
+          if (!counter) throw error
+          return get().fetchPosProfile()
+        })
       if (get().posProfile?.name) {
         await get().fetchMenuItems()
       }
@@ -305,10 +317,18 @@ export const useServeStore = create<ServeState>((set, get) => ({
     }
   },
 
-  fetchPosProfile: async () => {
+  selectCounter: async (counter) => {
+    // Counted even when nothing changes, so a slower earlier read cannot undo this choice.
+    profileRequest++
+    if (counter !== get().posProfile?.name) await get().fetchPosProfile(counter)
+  },
+
+  fetchPosProfile: async (counter) => {
+    const request = ++profileRequest
     set({ profileLoading: true })
     try {
-      const profile = await getCombinedPosProfile()
+      const profile = await getCombinedPosProfile(counter)
+      if (request !== profileRequest) return
       set({ posProfile: profile })
       get().applyAutoCustomer()
       if (profile.currency) {

@@ -29,7 +29,7 @@ Reports / endpoints this feeds (all grounded in ury/ury/ury source):
 
 NOT targeted: "Wastage and Damage Report" (URY Issue Wastage) -- it needs a
 Sales Plan -> Issue Authorization chain that is out of scope for this seed.
-There is no cash short/excess report (Sub POS Closing / POS Closing Entry)
+There is no cash short/excess report (POS Closing Entry)
 in this source tree.
 
 Idempotency:

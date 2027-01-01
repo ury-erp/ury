@@ -36,7 +36,6 @@ describe('useCaptainContext', () => {
       user: 'captain@example.com',
       roles: ['URY Captain'],
       branch: 'Test Branch',
-      rooms: [{ name: 'Main Hall', branch: 'Test Branch' }],
       pos_profile: {
         name: 'POS-MAIN',
         transfer_role_permissions: true,
@@ -46,7 +45,6 @@ describe('useCaptainContext', () => {
         remove_items: false,
         show_image: false,
         custom_enable_kot_reprint: false,
-        custom_enable_multiple_cashier: true,
       },
       role_restricted_for_table_order: false,
       opening_state: { pos_open: true },
@@ -58,7 +56,6 @@ describe('useCaptainContext', () => {
 
     expect(result.current.error).toBeNull()
     expect(result.current.openingState).toEqual({ pos_open: true })
-    expect(result.current.context?.pos_profile?.custom_enable_multiple_cashier).toBe(true)
     expect(derivePOSCapabilitiesMock).toHaveBeenCalled()
     const caps = result.current.capabilities
     expect(caps?.canOpenPOS).toBe(false)
@@ -92,7 +89,6 @@ describe('useCaptainContext', () => {
       user: 'manager@example.com',
       roles: ['URY Manager'],
       branch: 'Test Branch',
-      rooms: [],
       pos_profile: {
         name: 'POS-MAIN',
         transfer_role_permissions: true,
@@ -102,7 +98,6 @@ describe('useCaptainContext', () => {
         remove_items: false,
         show_image: false,
         custom_enable_kot_reprint: false,
-        custom_enable_multiple_cashier: false,
       },
       role_restricted_for_table_order: false,
       opening_state: { pos_open: true },
@@ -120,7 +115,6 @@ describe('useCaptainContext', () => {
       user: 'captain@example.com',
       roles: ['URY Captain'],
       branch: 'Test Branch',
-      rooms: [],
       pos_profile: {
         name: 'POS-MAIN',
         transfer_role_permissions: false,
@@ -130,7 +124,6 @@ describe('useCaptainContext', () => {
         remove_items: false,
         show_image: false,
         custom_enable_kot_reprint: false,
-        custom_enable_multiple_cashier: false,
       },
       role_restricted_for_table_order: false,
       opening_state: { pos_open: true },

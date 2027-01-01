@@ -47,6 +47,7 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
+from ury.ury_pos.api import check_counter_access
 from ury.ury.api.ury_kot_generate import (
 	create_order_items,
 	process_items_for_cancel_kot,
@@ -133,6 +134,7 @@ def reduce_order_item_qty(invoice_id, item_row_name, new_qty, item_code=None, re
 		raise QtyReductionError(
 			NOT_PERMITTED, _("Not permitted to modify invoice {0}").format(invoice_id)
 		)
+	check_counter_access(pos_invoice)
 
 	order_type = pos_invoice.get("order_type")
 	pos_profile = frappe.get_doc("POS Profile", pos_invoice.pos_profile)

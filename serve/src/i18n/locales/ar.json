@@ -172,6 +172,9 @@
     }
   },
   "tables": {
+    "which_counter": "أي كاونتر؟",
+    "other_counter": "هذا الطلب تابع لكاونتر آخر.",
+    "counter_closed": "{{counter}} مغلق. تم الاحتفاظ بأصنافك.",
     "layout_view": "عرض المخطط",
     "grid_view": "عرض الشبكة",
     "edit_layout": "تعديل المخطط",

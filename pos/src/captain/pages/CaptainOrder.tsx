@@ -587,13 +587,13 @@ export default function CaptainOrder() {
     </div>
   );
 
-  if (isContextLoading || !isOrderReady) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-gray-50">
-        <Spinner message={t('captain.loading_table')} />
-      </div>
-    );
-  }
+  const loading = (
+    <div className="min-h-screen flex items-center justify-center bg-gray-50">
+      <Spinner message={t('captain.loading_table')} />
+    </div>
+  );
+
+  if (isContextLoading) return loading;
 
   if (contextError) {
     return (
@@ -615,7 +615,7 @@ export default function CaptainOrder() {
         <div className="text-center max-w-sm">
           <p className="text-lg font-semibold text-gray-900 mb-2">{t('captain.not_permitted')}</p>
           <p className="text-gray-600 text-sm">
-            {t('captain.no_access_table')}
+            {context?.other_counter ? t('captain.other_counter') : t('captain.no_access_table')}
           </p>
           <Button onClick={() => navigate('/order')} variant="outline" className="mt-4">
             {t('captain.back_to_tables')}
@@ -624,6 +624,9 @@ export default function CaptainOrder() {
       </div>
     );
   }
+
+  // After the access checks: a table that may not be viewed never loads its order.
+  if (!isOrderReady) return loading;
 
   return (
     <div className="min-h-screen bg-gray-50 flex flex-col">

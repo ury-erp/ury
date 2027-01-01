@@ -18,7 +18,6 @@ const derivePOSCapabilitiesMock = vi.fn(() => ({
   canTransfer: false,
   showImage: true,
   canReprint: false,
-  multipleCashier: false,
 }))
 
 vi.mock('@ury/core', () => ({
@@ -32,7 +31,6 @@ const buildContext = (overrides: Partial<CaptainContext> = {}): CaptainContext =
   user: 'waiter@example.com',
   roles: ['Captain'],
   branch: 'Kozhikode',
-  rooms: [{ name: 'Main Hall', branch: 'Kozhikode' }],
   pos_profile: {
     name: 'Kozhikode POS',
     transfer_role_permissions: true,
@@ -41,7 +39,6 @@ const buildContext = (overrides: Partial<CaptainContext> = {}): CaptainContext =
     remove_items: false,
     show_image: true,
     custom_enable_kot_reprint: false,
-    custom_enable_multiple_cashier: false,
   },
   role_restricted_for_table_order: false,
   opening_state: { pos_open: true },
@@ -64,7 +61,7 @@ describe('useCaptainContext', () => {
     expect(result.current.capabilities).toBeNull()
   })
 
-  it('fetches on mount and exposes user/roles/branch/rooms/openingState from the response', async () => {
+  it('fetches on mount and exposes user/roles/branch/openingState from the response', async () => {
     const ctx = buildContext()
     getCaptainContextMock.mockResolvedValueOnce(ctx)
 
@@ -75,7 +72,6 @@ describe('useCaptainContext', () => {
     expect(result.current.user).toEqual({ name: 'waiter@example.com', roles: ['Captain'] })
     expect(result.current.roles).toEqual(['Captain'])
     expect(result.current.branch).toBe('Kozhikode')
-    expect(result.current.rooms).toEqual(ctx.rooms)
     expect(result.current.openingState).toEqual({ pos_open: true })
     expect(result.current.error).toBeNull()
   })
@@ -91,7 +87,6 @@ describe('useCaptainContext', () => {
         remove_items: true,
         show_image: false,
         custom_enable_kot_reprint: true,
-        custom_enable_multiple_cashier: true,
       },
     })
     getCaptainContextMock.mockResolvedValueOnce(ctx)
@@ -108,7 +103,6 @@ describe('useCaptainContext', () => {
       remove_items: 1,
       show_image: 0,
       custom_enable_kot_reprint: 1,
-      multiple_cashier: 1,
     })
 
     expect(derivePOSCapabilitiesMock).toHaveBeenCalledWith(
@@ -141,7 +135,6 @@ describe('useCaptainContext', () => {
     expect(result.current.user).toBeNull()
     expect(result.current.capabilities).toBeNull()
     expect(result.current.roles).toEqual([])
-    expect(result.current.rooms).toEqual([])
   })
 
   it('falls back to a generic error message when the rejection has no message', async () => {

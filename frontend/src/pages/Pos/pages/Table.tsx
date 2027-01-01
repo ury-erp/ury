@@ -258,7 +258,7 @@ const TableView = () => {
       const invoiceId = orderResponse.message?.name;
 
       if (!invoiceId) {
-        showToast.error('No active order found for this table');
+        showToast.error(orderResponse.error || 'No active order found for this table');
         return;
       }
 

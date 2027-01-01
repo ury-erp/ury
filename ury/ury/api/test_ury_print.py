@@ -19,7 +19,17 @@ from ury.ury.api.ury_print import (
 from ury.ury.api.test_realtime import direct_publish
 
 
+def _own_counter(case):
+	"""The bill is on a counter the user sees."""
+	patcher = patch("ury.ury.api.ury_print.check_counter_access")
+	patcher.start()
+	case.addCleanup(patcher.stop)
+
+
 class TestNetworkPrinting(FrappeTestCase):
+	def setUp(self):
+		_own_counter(self)
+
 	@patch("ury.ury.api.ury_print.validate_print_permission")
 	@patch("ury.ury.api.ury_print.frappe.get_doc")
 	def test_network_printing_success(
@@ -88,6 +98,9 @@ class TestNetworkPrinting(FrappeTestCase):
 
 
 class TestSelectNetworkPrinter(FrappeTestCase):
+	def setUp(self):
+		_own_counter(self)
+
 	@patch("ury.ury.api.ury_print.network_printing")
 	@patch("ury.ury.api.ury_print.frappe.get_all")
 	@patch("ury.ury.api.ury_print.frappe.db.get_value")
@@ -178,6 +191,9 @@ class TestSelectNetworkPrinter(FrappeTestCase):
 
 
 class TestQzPrintUpdate(FrappeTestCase):
+	def setUp(self):
+		_own_counter(self)
+
 	@patch("ury.ury.api.ury_print.frappe.db.set_value")
 	@patch("ury.ury.api.ury_print.frappe.db.get_value")
 	@patch("ury.ury.api.ury_print.frappe.get_doc")
@@ -272,6 +288,9 @@ class TestQzPrintUpdate(FrappeTestCase):
 
 @patch("ury.ury.api.ury_print.publish_to_branch", new=direct_publish)
 class TestPrintPosPage(FrappeTestCase):
+	def setUp(self):
+		_own_counter(self)
+
 	@patch("ury.ury.api.ury_print.frappe.db.commit")
 	@patch("ury.ury.api.ury_print._get_table_group", side_effect=lambda t: [t])
 	@patch("ury.ury.api.ury_print.release_tables_without_open_order")
@@ -372,6 +391,9 @@ class TestPrintPosPage(FrappeTestCase):
 
 
 class TestQzCertificate(FrappeTestCase):
+	def setUp(self):
+		_own_counter(self)
+
 	@patch("ury.ury.api.ury_print.frappe.get_site_config")
 	def test_qz_certificate_returns_cert(self, mock_get_config):
 		"""Test qz_certificate returns certificate from config."""
@@ -400,6 +422,9 @@ class TestQzCertificate(FrappeTestCase):
 
 
 class TestSignaturePromise(FrappeTestCase):
+	def setUp(self):
+		_own_counter(self)
+
 	@patch("ury.ury.api.ury_print.frappe.get_roles")
 	@patch("ury.ury.api.ury_print._get_qz_private_key")
 	def test_signature_promise_success(self, mock_get_key, mock_get_roles):
@@ -458,6 +483,9 @@ class TestSignaturePromise(FrappeTestCase):
 
 
 class TestGetQzPrivateKey(FrappeTestCase):
+	def setUp(self):
+		_own_counter(self)
+
 	@patch("ury.ury.api.ury_print.frappe.get_site_config")
 	def test_get_qz_private_key_from_pem_content(self, mock_get_config):
 		"""Test _get_qz_private_key reads PEM content directly."""
@@ -486,6 +514,9 @@ class TestGetQzPrivateKey(FrappeTestCase):
 
 
 class TestQzSigningRoles(FrappeTestCase):
+	def setUp(self):
+		_own_counter(self)
+
 	def test_qz_signing_roles_contains_expected_roles(self):
 		"""Test that QZ_SIGNING_ROLES contains expected administrator roles."""
 		self.assertIn("Administrator", QZ_SIGNING_ROLES)
@@ -496,6 +527,9 @@ class TestQzSigningRoles(FrappeTestCase):
 
 
 class TestMarkInvoicePrinted(FrappeTestCase):
+	def setUp(self):
+		_own_counter(self)
+
 	@patch("ury.ury.api.ury_print.frappe.utils.now_datetime", return_value="2026-11-03 10:15:00")
 	@patch("ury.ury.api.ury_print.frappe.db.set_value")
 	def test_first_print_records_printing_time(self, mock_set_value, _mock_now):
@@ -548,6 +582,9 @@ def _bill_copies_get_value(order_type):
 
 
 class TestBillCopiesPrinting(FrappeTestCase):
+	def setUp(self):
+		_own_counter(self)
+
 	@patch("ury.ury.api.ury_print.validate_print_permission")
 	@patch("ury.ury.api.ury_print.frappe.get_doc")
 	@patch("frappe.db.get_value")
@@ -590,3 +627,25 @@ class TestBillCopiesPrinting(FrappeTestCase):
 
 		self.assertEqual(get_bill_print_copies_api("INV-001"), 3)
 		invoice_doc.check_permission.assert_called_once_with("read")
+
+
+class TestPrintingAnotherCountersBill(FrappeTestCase):
+	def test_every_print_call_by_invoice_name_is_refused(self):
+		refused = frappe.PermissionError("This order belongs to another counter.")
+		with (
+			patch("ury.ury.api.ury_print.frappe.get_doc"),
+			patch("ury.ury.api.ury_print.frappe.has_permission", return_value=True),
+			patch("ury.ury.api.ury_print.validate_print_permission"),
+			patch("ury.ury.api.ury_print.check_counter_access", side_effect=refused),
+			patch("ury.ury.api.ury_print._mark_invoice_printed") as mark,
+		):
+			for call in (
+				lambda: network_printing("POS Invoice", "INV-001", "Printer-1"),
+				lambda: select_network_printer("POS-1", "INV-001"),
+				lambda: get_bill_print_copies_api("INV-001"),
+				lambda: qz_print_update("INV-001"),
+				lambda: print_pos_page("POS Invoice", "INV-001", "Standard"),
+			):
+				with self.assertRaisesRegex(frappe.PermissionError, "another counter"):
+					call()
+			mark.assert_not_called()

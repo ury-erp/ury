@@ -29,12 +29,14 @@ def _send(open_items, items, billing=True, printed=0, remove_items=1, **kwargs):
     profile = MagicMock(
         role_allowed_for_billing=[frappe._dict(role="URY Cashier")],
         transfer_role_permissions=[],
-        custom_enable_multiple_cashier=0,
         remove_items=remove_items,
     )
     roles = ["URY Cashier"] if billing else ["URY Captain"]
     ownership = {"has_elevated_access": False, "is_billing_user": billing, "can_modify": True, "can_view": True}
     with (
+        patch(f"{MODULE}._sync_pos_profile", return_value="Profile"),
+        patch(f"{MODULE}.check_counter_access"),
+        patch(f"{MODULE}.get_counter_cashier", return_value=None),
         patch(f"{MODULE}.request_doc", return_value=profile),
         patch(f"{MODULE}.get_order_invoice", return_value=invoice),
         patch(f"{MODULE}._resolve_order_type_change", return_value=None),

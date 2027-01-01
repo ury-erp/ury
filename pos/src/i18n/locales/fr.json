@@ -182,8 +182,6 @@
     "posOpening": {
       "permission_denied": "Vous n'avez pas la permission d'ouvrir une session. Contactez votre responsable.",
       "daily_close_pending": "La session d'hier n'a pas été fermée. Contactez votre responsable pour la fermer avant d'ouvrir aujourd'hui.",
-      "main_cashier_not_open": "Le caissier principal n'a pas encore ouvert la caisse. Veuillez patienter ou contacter votre caissier principal.",
-      "main_cashier_not_configured": "Aucun caissier principal n'est configuré pour ce terminal. Contactez votre responsable.",
       "no_payment_modes": "Aucun mode de paiement n'est configuré pour ce terminal. Contactez votre responsable.",
       "payment_mode_missing_account": "Un mode de paiement n'est pas entièrement configuré ({{mode}}). Contactez votre responsable.",
       "session_exists": "Une session est déjà ouverte pour ce terminal.",
@@ -488,8 +486,6 @@
     "no_payment_modes": "Aucun mode de paiement n'est configuré sur ce terminal. Contactez votre responsable.",
     "no_permission": "Vous n'avez pas la permission d'ouvrir une session. Contactez votre responsable.",
     "previous_day_not_closed": "La session d'hier n'a pas été fermée. Contactez votre responsable pour la fermer avant d'ouvrir aujourd'hui.",
-    "main_cashier_not_open": "Le caissier principal n'a pas encore ouvert la caisse. Veuillez patienter ou contacter votre caissier principal.",
-    "main_cashier_not_configured": "Aucun caissier principal n'est configuré pour ce terminal. Contactez votre responsable.",
     "session_already_open": "Une session est déjà ouverte pour ce terminal.",
     "user_already_assigned": "Vous avez déjà une session ouverte ailleurs.",
     "payment_mode_misconfigured": "Un mode de paiement n'est pas entièrement configuré. Contactez votre responsable.",
@@ -619,5 +615,9 @@
     "eta_holds": "En attente",
     "session_ago_mins": "il y a {{m}} min",
     "session_ago_hours": "il y a {{h}} h {{m}} min"
+  },
+  "captain": {
+    "which_counter": "Quelle caisse ?",
+    "other_counter": "Cette commande appartient à une autre caisse."
   }
 }

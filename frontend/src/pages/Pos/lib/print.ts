@@ -15,7 +15,7 @@ interface PrintOrderParams {
 }
 
 export async function printOrder({ orderId, posProfile, printFormat }: PrintOrderParams): Promise<'qz' | 'network' | 'socket'> {
-  const { print_type, qz_host, print_format, printer, name, cashier, multiple_cashier } = posProfile;
+  const { print_type, qz_host, print_format, printer, name, cashier } = posProfile;
   const format = printFormat || print_format || '';
 
   if (print_type === 'qz') {
@@ -27,7 +27,7 @@ export async function printOrder({ orderId, posProfile, printFormat }: PrintOrde
     await updatePrintStatus(orderId);
     return 'qz';
   } else if (print_type === 'network') {
-    if (cashier && !multiple_cashier) {
+    if (cashier) {
       await networkPrint(orderId, printer as string, format as string);
     } else {
       await selectNetworkPrinter(orderId, name, format);

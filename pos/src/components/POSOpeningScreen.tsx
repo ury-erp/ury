@@ -10,13 +10,14 @@ import {
   POSOpeningContext,
   POSOpeningPayment,
 } from '../lib/pos-opening-api';
+import { getChecklist } from '../lib/checklist-api';
+import ChecklistGateDialog from './ChecklistGateDialog';
 import { t } from '../i18n';
 import POSOpeningPaymentTable from './POSOpeningPaymentTable';
 
 type OpeningBlockingState =
   | 'permissionDenied'
   | 'dailyClosePending'
-  | 'mainCashierNotOpen'
   | 'crossCompanyOpen'
   | 'genericError';
 
@@ -32,9 +33,7 @@ type BlockingErrorKey =
   | 'no_profiles'
   | 'no_payment_modes'
   | 'no_permission'
-  | 'daily_close_pending'
-  | 'main_cashier_not_open'
-  | 'main_cashier_not_configured';
+  | 'daily_close_pending';
 
 const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
   const { user } = useRootStore();
@@ -45,6 +44,7 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
   const [error, setError] = useState<string | null>(null);
   const [balances, setBalances] = useState<POSOpeningPayment[]>([]);
   const [zeroBalanceConfirmed, setZeroBalanceConfirmed] = useState(false);
+  const [needsChecklist, setNeedsChecklist] = useState(false);
 
   const sessionStart = useMemo(() => {
     const timestamp = context?.session_start || new Date().toISOString();
@@ -57,6 +57,13 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
     try {
       const data = await getPOSOpeningContext(posProfile);
       setContext(data);
+      setBalances(
+        data.payment_modes.map((mode) => ({
+          mode_of_payment: mode.mode_of_payment,
+          opening_amount: mode.opening_amount ?? 0,
+        }))
+      );
+      setZeroBalanceConfirmed(false);
     } catch (err) {
       const message = parseFrappeError(err);
       setError(message || t('pos_opening.error_loading'));
@@ -73,18 +80,6 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
   useEffect(() => {
     loadContext();
   }, []);
-
-  useEffect(() => {
-    if (!context) return;
-
-    setBalances(
-      context.payment_modes.map((mode) => ({
-        mode_of_payment: mode.mode_of_payment,
-        opening_amount: mode.opening_amount ?? 0,
-      }))
-    );
-    setZeroBalanceConfirmed(false);
-  }, [context]);
 
   const handleProfileChange = async (value: string) => {
     if (value === context?.selected_profile) return;
@@ -115,15 +110,6 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
       return 'daily_close_pending';
     }
 
-    if (context.multi_cashier.enabled) {
-      if (!context.multi_cashier.main_cashier_configured) {
-        return 'main_cashier_not_configured';
-      }
-      if (!context.multi_cashier.main_cashier_open) {
-        return 'main_cashier_not_open';
-      }
-    }
-
     return BLOCKING_ERROR_NONE;
   }, [context, isLoading]);
 
@@ -140,9 +126,6 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
     }
     if (lower.includes('cannot assign cashier') || lower.includes('already assigned')) {
       return t('pos_opening.user_already_assigned');
-    }
-    if (lower.includes('main cashier pos must be open')) {
-      return t('pos_opening.main_cashier_not_open');
     }
     if (lower.includes('no payment modes') || lower.includes('no mode of payment')) {
       return t('pos_opening.no_payment_modes');
@@ -165,6 +148,13 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
     setError(null);
 
     try {
+      // The server refuses the opening until the counter's checklist is done.
+      const { logStatus } = await getChecklist(context.selected_profile, 'Opening');
+      if (logStatus !== 'Complete') {
+        setNeedsChecklist(true);
+        return;
+      }
+
       await createPOSOpening({
         pos_profile: context.selected_profile,
         company: context.company,
@@ -181,8 +171,6 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
       const status = (err as { httpStatus?: number })?.httpStatus;
       if (status === 403 || /permission/i.test(serverMessage || '')) {
         onError?.('permissionDenied', serverMessage || undefined);
-      } else if (/main cashier/i.test(serverMessage || '')) {
-        onError?.('mainCashierNotOpen', serverMessage || undefined);
       }
     } finally {
       setIsSubmitting(false);
@@ -219,20 +207,6 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
             <p className="text-orange-700 text-sm">{t('pos_opening.previous_day_not_closed')}</p>
           </div>
         );
-      case 'main_cashier_not_configured':
-        return (
-          <div className="flex items-start gap-3 p-4 bg-orange-50 border border-orange-200 rounded-lg">
-            <AlertTriangle className="w-5 h-5 text-orange-600 mt-0.5 shrink-0" />
-            <p className="text-orange-700 text-sm">{t('pos_opening.main_cashier_not_configured')}</p>
-          </div>
-        );
-      case 'main_cashier_not_open':
-        return (
-          <div className="flex items-start gap-3 p-4 bg-orange-50 border border-orange-200 rounded-lg">
-            <AlertTriangle className="w-5 h-5 text-orange-600 mt-0.5 shrink-0" />
-            <p className="text-orange-700 text-sm">{t('pos_opening.main_cashier_not_open')}</p>
-          </div>
-        );
       default:
         return null;
     }
@@ -243,6 +217,16 @@ const POSOpeningScreen = ({ onSuccess, onError }: POSOpeningScreenProps) => {
       <div className="fixed inset-0 bg-white flex items-center justify-center z-50">
         <Spinner message={t('pos_opening.loading')} />
       </div>
+    );
+  }
+
+  if (needsChecklist && context?.selected_profile) {
+    return (
+      <ChecklistGateDialog
+        posProfile={context.selected_profile}
+        checklistType="Opening"
+        onComplete={() => setNeedsChecklist(false)}
+      />
     );
   }
 

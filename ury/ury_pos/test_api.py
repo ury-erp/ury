@@ -414,13 +414,7 @@ class TestGetAllowedPosProfiles(unittest.TestCase):
         mock_get_all.side_effect = [
             [{"name": "POS-Profile-1"}],
             [],
-            [{
-                "name": "POS-Profile-1",
-                "company": "Test Co",
-                "branch": "Branch A",
-                "custom_enable_multiple_cashier": 0,
-                "custom_daily_pos_close": 0,
-            }],
+            [],
         ]
 
         result = _get_allowed_pos_profiles("Test Co", "cashier@example.com")
@@ -434,13 +428,7 @@ class TestGetAllowedPosProfiles(unittest.TestCase):
         mock_get_all.side_effect = [
             [{"name": "POS-Profile-1"}],
             [{"parent": "POS-Profile-1", "user": "cashier@example.com"}],
-            [{
-                "name": "POS-Profile-1",
-                "company": "Test Co",
-                "branch": "Branch A",
-                "custom_enable_multiple_cashier": 0,
-                "custom_daily_pos_close": 0,
-            }],
+            [],
         ]
 
         result = _get_allowed_pos_profiles("Test Co", "cashier@example.com")
@@ -490,7 +478,6 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
             "pos_profile": "POS-Profile-1",
             "branch": "Branch A",
             "company": "Test Co",
-            "multiple_cashier": 1,
             "owner": "owner@example.com",
             "custom_daily_pos_close": 1,
         }
@@ -507,22 +494,16 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
             return MagicMock()
 
         with patch(
-            "ury.ury_pos.api._get_main_cashier_status"
-        ) as mock_multi_cashier, patch(
             "ury.ury_pos.api.frappe.get_doc", side_effect=get_doc_side_effect
         ):
             mock_validate_close.return_value = "Success"
             mock_has_permission.side_effect = lambda doctype, perm: perm == "create" or perm == "submit"
-            mock_multi_cashier.return_value = {
-                "enabled": True,
-                "main_cashier_configured": True,
-                "main_cashier_open": True,
-            }
             mock_get_all.return_value = [
                 {"name": "POS-OPE-0001", "company": "Test Co", "pos_profile": "POS-Profile-1", "status": "Open"}
             ]
 
-            result = get_pos_opening_screen_data()
+            with patch("ury.ury_pos.api.get_open_pos_profiles", return_value=[]):
+                result = get_pos_opening_screen_data()
 
         self.assertEqual(result["user"], "cashier@example.com")
         self.assertEqual(result["company"], "Test Co")
@@ -532,9 +513,6 @@ class TestGetPOSOpeningScreenData(unittest.TestCase):
         self.assertEqual(result["branch"], "Branch A")
         # `restaurant` is a deprecated alias of `branch` (no URY Restaurant lookup).
         self.assertEqual(result["restaurant"], "Branch A")
-        self.assertTrue(result["multi_cashier"]["enabled"])
-        self.assertTrue(result["multi_cashier"]["main_cashier_configured"])
-        self.assertTrue(result["multi_cashier"]["main_cashier_open"])
         self.assertEqual(len(result["payment_modes"]), 2)
         self.assertEqual(result["payment_modes"][0]["opening_amount"], 0.0)
         self.assertFalse(result["daily_close_pending"])
@@ -1528,8 +1506,8 @@ class TestPhaseHierarchyHooks(FrappeTestCase):
 		`before_submit`. The gate must therefore fire on before_submit too
 		(wired in ury/hooks.py), or the cashier can open the shift before
 		the Order Taker submitted."""
-		# Real profile name: the other validate hooks (set_cashier_room,
-		# stock_count_gate) resolve it through cached paths the mock cannot
+		# Real profile name: the other validate hook
+		# (stock_count_gate) resolves it through cached paths the mock cannot
 		# cover; the checklist assertions below only depend on the rows and
 		# review-existence mocks.
 		doc = frappe.get_doc({

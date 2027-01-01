@@ -40,16 +40,23 @@ export interface TableOrderContext {
   order: POSInvoice | null;
   assignment: TableOrderContextAssignment | null;
   permissions: TableOrderPermissions;
+  /** The order's own POS Profile, or the one resolved for a free table. */
+  pos_profile?: string;
+  /** The table is held by an order of a counter this user does not serve. */
+  other_counter?: boolean;
 }
 
 export interface TableOrderContextResponse {
   message: TableOrderContext;
 }
 
-export const getTableOrderContext = async (table: string): Promise<TableOrderContext> => {
+export const getTableOrderContext = async (
+  table: string,
+  posProfile?: string
+): Promise<TableOrderContext> => {
   const res = await call.get<TableOrderContextResponse>(
     'ury.ury.doctype.ury_order.ury_order.get_table_order_context',
-    { table }
+    { table, pos_profile: posProfile }
   );
   return res.message;
 };

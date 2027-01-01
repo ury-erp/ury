@@ -5,11 +5,8 @@ import POSClosingDialog from "./POSClosingDialog";
 import { shouldMaskAmounts } from "@ury/core";
 
 const getOpenPosOpeningEntriesMock = vi.fn();
-const getSubCashierPosInvoicesMock = vi.fn();
-const getMainCashierPosInvoicesMock = vi.fn();
+const getPosClosingInvoicesMock = vi.fn();
 const getUnpaidBillCountMock = vi.fn(async () => 0);
-const createSubPosClosingMock = vi.fn();
-const submitSubPosClosingMock = vi.fn();
 const createPosClosingEntryMock = vi.fn();
 const submitPosClosingEntryMock = vi.fn();
 const getChecklistMock = vi.fn();
@@ -22,18 +19,14 @@ const { mockPosProfile, mockUser } = vi.hoisted(() => ({
     name: "POS-1",
     company: "Test Company",
     owner: "test_user",
-    multiple_cashier: 0,
   },
   mockUser: { name: "test_user", full_name: "Test User" },
 }));
 
 vi.mock("../lib/pos-closing-api", () => ({
   getOpenPosOpeningEntries: (...args: any[]) => getOpenPosOpeningEntriesMock(...args),
-  getSubCashierPosInvoices: (...args: any[]) => getSubCashierPosInvoicesMock(...args),
-  getMainCashierPosInvoices: (...args: any[]) => getMainCashierPosInvoicesMock(...args),
   getUnpaidBillCount: () => getUnpaidBillCountMock(),
-  createSubPosClosing: (...args: any[]) => createSubPosClosingMock(...args),
-  submitSubPosClosing: (...args: any[]) => submitSubPosClosingMock(...args),
+  getPosClosingInvoices: (...args: any[]) => getPosClosingInvoicesMock(...args),
   createPosClosingEntry: (...args: any[]) => createPosClosingEntryMock(...args),
   submitPosClosingEntry: (...args: any[]) => submitPosClosingEntryMock(...args),
 }));
@@ -45,9 +38,7 @@ vi.mock("../lib/checklist-api", () => ({
 vi.mock("@ury/core", () => ({
   shouldMaskAmounts: vi.fn(() => false),
   call: {
-    get: vi.fn().mockResolvedValue({
-      message: { owner: "test_user", multiple_cashier: 0 },
-    }),
+    get: vi.fn().mockResolvedValue({ message: "2024-01-01T10:00:00.000000" }),
   },
   db: {
     getDoc: vi.fn().mockResolvedValue({
@@ -127,8 +118,7 @@ describe("POSClosingDialog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     getOpenPosOpeningEntriesMock.mockResolvedValue([mockOpeningEntry]);
-    getSubCashierPosInvoicesMock.mockResolvedValue(mockInvoices);
-    getMainCashierPosInvoicesMock.mockResolvedValue(mockInvoices);
+    getPosClosingInvoicesMock.mockResolvedValue(mockInvoices);
     getChecklistMock.mockResolvedValue({ logStatus: "Complete" });
   });
 
@@ -155,7 +145,7 @@ describe("POSClosingDialog", () => {
 
     await waitFor(() => {
       expect(getOpenPosOpeningEntriesMock).toHaveBeenCalled();
-      expect(getMainCashierPosInvoicesMock).toHaveBeenCalled();
+      expect(getPosClosingInvoicesMock).toHaveBeenCalled();
     });
   });
 
@@ -293,7 +283,7 @@ describe("POSClosingDialog", () => {
   it("computes expected_amount as opening + sales for pre-aggregated payments (ERPNext v16)", async () => {
     // ERPNext v16 get_invoices returns {invoices, payments, taxes} with
     // payments pre-aggregated by mode and change_amount already deducted.
-    getMainCashierPosInvoicesMock.mockResolvedValueOnce({
+    getPosClosingInvoicesMock.mockResolvedValueOnce({
       invoices: [
         {
           name: "SI-001",
@@ -325,7 +315,7 @@ describe("POSClosingDialog", () => {
   it("computes expected_amount as opening + sales for per-invoice payments", async () => {
     // Legacy shape: bare invoice list; change_amount is deducted client-side
     // when the payment account matches account_for_change_amount.
-    getMainCashierPosInvoicesMock.mockResolvedValueOnce([
+    getPosClosingInvoicesMock.mockResolvedValueOnce([
       {
         name: "SI-001",
         grand_total: 1000,
@@ -392,7 +382,6 @@ describe("POSClosingDialog", () => {
     // The checklist gate fires BEFORE any closing doc is created.
     await screen.findByRole("button", { name: "Complete Checklist" });
     expect(createPosClosingEntryMock).not.toHaveBeenCalled();
-    expect(createSubPosClosingMock).not.toHaveBeenCalled();
 
     // Completing the checklist resumes the close submission.
     await userEvent.click(
@@ -460,21 +449,39 @@ describe("POSClosingDialog", () => {
 
   it("drops the draft when a bill was paid after it, keeping the counted cash", async () => {
     await submitAndFail();
-    getMainCashierPosInvoicesMock.mockResolvedValue([...mockInvoices, mockInvoices[0]]);
+    getPosClosingInvoicesMock.mockResolvedValue([...mockInvoices, mockInvoices[0]]);
 
     await submit();
-    await waitFor(() => expect(getMainCashierPosInvoicesMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(getPosClosingInvoicesMock).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getByTestId("Cash")).toHaveValue(1000));
     await submit();
 
     await waitFor(() => expect(createPosClosingEntryMock).toHaveBeenCalledTimes(2));
   });
 
+  it("creates a POS Closing Entry draft and submits it", async () => {
+    createPosClosingEntryMock.mockResolvedValue({ name: "PCE-1" });
+    submitPosClosingEntryMock.mockResolvedValue({ name: "PCE-1" });
+    const onOpenChange = vi.fn();
+    render(<POSClosingDialog open={true} onOpenChange={onOpenChange} />);
+    await waitFor(() => expect(screen.getByTestId("Cash")).toBeInTheDocument());
+    await userEvent.type(screen.getByTestId("Cash"), "1000");
+
+    await submit();
+
+    await waitFor(() => expect(submitPosClosingEntryMock).toHaveBeenCalledWith("PCE-1"));
+    expect(createPosClosingEntryMock).toHaveBeenCalledTimes(1);
+    expect(createPosClosingEntryMock.mock.invocationCallOrder[0]).toBeLessThan(
+      submitPosClosingEntryMock.mock.invocationCallOrder[0]
+    );
+    await waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+  });
+
   it("submits the same draft again when no bill was paid since", async () => {
     await submitAndFail();
 
     await submit();
-    await waitFor(() => expect(getMainCashierPosInvoicesMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(getPosClosingInvoicesMock).toHaveBeenCalledTimes(2));
     await submit();
 
     await waitFor(() => expect(submitPosClosingEntryMock).toHaveBeenCalledTimes(2));

@@ -3,6 +3,8 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BrowserRouter } from "react-router-dom";
 import CaptainOrder from "./CaptainOrder";
+import { syncOrder } from "../../lib/order-api";
+import { initI18n } from "../../i18n";
 
 const mockUseTableOrderContext = vi.fn();
 const mockUsePOSStore = vi.fn();
@@ -67,6 +69,9 @@ vi.mock("@ury/ui", async (importOriginal) => {
 vi.mock("@ury/core", () => ({
   formatCurrency: (amount: number) => `Rs. ${amount}`,
   call: vi.fn().mockResolvedValue({}),
+  createSendGuard: () => ({ tryAcquire: () => true, release: vi.fn(), settle: vi.fn(), requestIdFor: () => "r1" }),
+  isServerAnswer: () => false,
+  itemsNotSentToKitchen: () => [],
 }));
 
 vi.mock("../components/CaptainMenu", () => ({
@@ -263,5 +268,48 @@ describe("CaptainOrder", () => {
 
     const menus = screen.queryAllByTestId("captain-menu");
     expect(menus.length === 0).toBe(true);
+  });
+
+  it("says an order of another counter is not shown", async () => {
+    await initI18n();
+    mockUseTableOrderContext.mockReturnValue({
+      context: { other_counter: true },
+      permissions: { view: false },
+      isContextLoading: false,
+      contextError: null,
+      isOrderReady: false,
+      alreadyOrderedLines: [],
+      newOrChangedLines: [],
+      reductionPendingLines: [],
+    });
+
+    render(
+      <BrowserRouter>
+        <CaptainOrder />
+      </BrowserRouter>
+    );
+
+    expect(screen.getByText("This order belongs to another counter.")).toBeInTheDocument();
+  });
+
+  it("sends the order on the counter in the store", async () => {
+    mockUsePOSStore.mockReturnValue({
+      ...mockPOSStore,
+      posProfile: { ...mockPOSStore.posProfile, name: "C2" },
+      activeOrders: [{ id: "I1", uniqueId: "I1", name: "Tea", price: 10, quantity: 1 }],
+      selectedCustomer: { id: "CUST", name: "CUST" },
+    });
+
+    render(
+      <BrowserRouter>
+        <CaptainOrder />
+      </BrowserRouter>
+    );
+
+    await userEvent.click(screen.getAllByText("Send Order")[0]);
+
+    await waitFor(() =>
+      expect(syncOrder).toHaveBeenCalledWith(expect.objectContaining({ pos_profile: "C2" }))
+    );
   });
 });

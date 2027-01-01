@@ -2,6 +2,7 @@
 # For license information, please see license.txt
 
 import frappe
+from ury.ury_pos.api import get_branch_pos_profile
 from frappe.utils import get_datetime,today
 
 def execute(filters=None):
@@ -10,7 +11,7 @@ def execute(filters=None):
   now = get_datetime() 
   start_date = filters.get("from_date")
   end_date = filters.get("to_date")
-  alert_time = frappe.db.get_value("POS Profile",{"branch":branch},"custom_kot_warning_time")
+  alert_time = frappe.db.get_value("POS Profile",{"name":get_branch_pos_profile(branch)},"custom_kot_warning_time")
   # alert_time = frappe.get_single('Alert Settings').kot_delay_time
   kot_list = frappe.db.sql('''
     SELECT

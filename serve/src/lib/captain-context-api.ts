@@ -23,19 +23,12 @@ export interface CaptainContextPosProfile {
   remove_items: boolean;
   show_image: boolean;
   custom_enable_kot_reprint: boolean;
-  custom_enable_multiple_cashier: boolean;
-}
-
-export interface CaptainContextRoom {
-  name: string;
-  branch: string;
 }
 
 /**
- * POS open flag from `get_captain_context()`.
- * Multi-cashier profiles use room-scoped `pos_opening_check`; single-cashier
- * uses branch-wide `posOpening`. `null` opening_state on the parent context
- * means the server could not resolve open status (fail closed).
+ * POS open flag from `get_captain_context()`, branch-wide (`posOpening`).
+ * `null` opening_state on the parent context means the server could not
+ * resolve open status (fail closed).
  */
 export interface CaptainContextOpeningState {
   pos_open: boolean;
@@ -45,19 +38,21 @@ export interface CaptainContext {
   user: string;
   roles: string[];
   branch: string | null;
-  rooms: CaptainContextRoom[];
   pos_profile: CaptainContextPosProfile | null;
   role_restricted_for_table_order: boolean;
   opening_state: CaptainContextOpeningState | null;
+  /** Names of the user's POS Profiles ("counters") that have an open shift. */
+  counters: string[];
 }
 
 export interface CaptainContextResponse {
   message: CaptainContext;
 }
 
-export const getCaptainContext = async (): Promise<CaptainContext> => {
+export const getCaptainContext = async (posProfile?: string): Promise<CaptainContext> => {
   const res = await call.get<CaptainContextResponse>(
-    'ury.ury.doctype.ury_order.ury_order.get_captain_context'
+    'ury.ury.doctype.ury_order.ury_order.get_captain_context',
+    { pos_profile: posProfile }
   );
   return res.message;
 };

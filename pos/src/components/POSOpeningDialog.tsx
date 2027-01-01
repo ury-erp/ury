@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   ShieldAlert,
   CalendarX,
-  UserX,
   MapPin,
   Monitor,
   ArrowRight,
@@ -84,18 +83,6 @@ const POSOpeningDialog = ({
             onClick: onCloseNow,
           }
         : undefined,
-    },
-    mainCashierNotOpen: {
-      icon: <UserX className="h-8 w-8 text-amber-600" />,
-      iconBg: 'bg-amber-100',
-      iconColor: 'text-amber-600',
-      title: t('errors.posOpening.main_cashier_not_open'),
-      description: message || t('pos.opening.contact_manager'),
-      primaryAction: {
-        label: t('pos.opening.retry'),
-        icon: <RefreshCw className="w-5 h-5 me-2" />,
-        onClick: onRetry,
-      },
     },
     crossCompanyOpen: {
       icon: <MapPin className="h-8 w-8 text-blue-600" />,

@@ -24,6 +24,8 @@ const ServeRouteGuard: React.FC<Props> = ({ children }) => {
 
   const profileName = context?.pos_profile?.name ?? null
   const userName = context?.user ?? null
+  // The first counter that can take orders; one unclosed counter must not block the others.
+  const openCounter = context?.counters?.[0] ?? profileName
 
   // Re-run opening checklist when session identity or POS profile changes.
   useEffect(() => {
@@ -31,7 +33,7 @@ const ServeRouteGuard: React.FC<Props> = ({ children }) => {
   }, [userName, profileName])
 
   const runCloseValidation = useCallback(async () => {
-    if (!profileName) {
+    if (!openCounter) {
       setDailyCloseOk(false)
       setDailyCloseError('POS profile missing from captain context.')
       return
@@ -40,7 +42,7 @@ const ServeRouteGuard: React.FC<Props> = ({ children }) => {
     setDailyCloseOk(null)
     setDailyCloseError(null)
     try {
-      const res = await validatePOSClose(profileName)
+      const res = await validatePOSClose(openCounter)
       if (isSuccessfulPOSCloseMessage(res?.message)) {
         setDailyCloseOk(true)
         return
@@ -61,7 +63,7 @@ const ServeRouteGuard: React.FC<Props> = ({ children }) => {
     } finally {
       setCheckingClose(false)
     }
-  }, [profileName])
+  }, [openCounter])
 
   useEffect(() => {
     if (!isLoading && !error && profileName) {

@@ -3,6 +3,7 @@
 
 
 import frappe
+from ury.ury_pos.api import get_branch_pos_profile
 from frappe.utils import get_datetime
 
 
@@ -12,7 +13,7 @@ def execute(filters=None):
     now = get_datetime()
     alert_time = (
         frappe.db.get_value(
-            "POS Profile", {"branch": branch}, "custom_kot_warning_time"
+            "POS Profile", {"name": get_branch_pos_profile(branch)}, "custom_kot_warning_time"
         )
         or 0
     )

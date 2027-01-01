@@ -35,7 +35,6 @@ interface POSOpeningProviderProps {
 export type OpeningBlockingState =
   | 'permissionDenied'
   | 'dailyClosePending'
-  | 'mainCashierNotOpen'
   | 'crossCompanyOpen'
   | 'genericError';
 
@@ -82,10 +81,12 @@ const POSOpeningProvider = ({ children }: POSOpeningProviderProps) => {
   // telling them to contact a manager.
   const [showClosingDialog, setShowClosingDialog] = useState(false);
 
-  const { posProfile, showVoluntaryClosing, setShowVoluntaryClosing } = usePOSStore();
+  const { posProfile, selectCounter, showVoluntaryClosing, setShowVoluntaryClosing } = usePOSStore();
   const { user } = useRootStore();
   const location = useLocation();
   const isGated = isOpeningGatedRoute(location.pathname);
+  // Captain screens have no shift of their own and choose the counter per order.
+  const isCaptainScreen = /^(\/pos)?\/order(\/|$)/.test(location.pathname);
 
   const canAccessDesk = useMemo(() => hasDeskAccess(user), [user]);
 
@@ -117,41 +118,9 @@ const POSOpeningProvider = ({ children }: POSOpeningProviderProps) => {
 
       // No open entry for this user -> show the native opening screen.
       // ERPNext v16's check_opening_entry returns an empty list here; older
-      // versions returned 1. Either shape means "not opened" -- without the
-      // empty-list arm the opening-checklist gate below is skipped entirely
-      // and the cashier hits the server-side Dependent Checklist validation
-      // as a hard error with no UI path to clear it.
+      // versions returned 1. Either shape means "not opened".
       if (response.message === 1 || !entries || entries.length === 0) {
-        // Gate on the Opening checklist BEFORE the opening screen: the
-        // role-based Dependent Checklist validations (grillax port) block
-        // POS Opening Entry creation server-side while pending goals have
-        // no Quality Review, so the checklist must be collected here first
-        // -- otherwise the cashier hits a hard server error with no UI path
-        // to clear it.
-        if (posProfile.name) {
-          try {
-            const { logStatus } = await getChecklist(posProfile.name, 'Opening');
-            if (logStatus !== 'Complete') {
-              setNeedsOpeningChecklist(true);
-              setIsLoading(false);
-              return;
-            }
-          } catch (error) {
-            console.error('Failed to check opening checklist status:', error);
-            // On error, block on the checklist for safety.
-            setNeedsOpeningChecklist(true);
-            setIsLoading(false);
-            return;
-          }
-        }
-        if (posProfile.custom_daily_pos_close === 1) {
-          const closeResponse = await validatePOSClose(posProfile.name);
-          if (closeResponse.message === 'Failed') {
-            setBlockingState('dailyClosePending');
-            setIsLoading(false);
-            return;
-          }
-        }
+        // The opening screen checks the checklist and daily close of the counter picked there.
         setIsLoading(false);
         return;
       }
@@ -174,6 +143,17 @@ const POSOpeningProvider = ({ children }: POSOpeningProviderProps) => {
         ) || entries[0];
 
       setExistingEntry(matchingEntry);
+
+      // The cashier's counter is the one of their shift. Loading it runs this
+      // check again; a counter that cannot be loaded stays blocked.
+      if (matchingEntry.pos_profile !== posProfile.name) {
+        try {
+          await selectCounter(matchingEntry.pos_profile);
+          return;
+        } catch (error) {
+          console.error('Failed to load the counter of the open shift:', error);
+        }
+      }
 
       const isSameContext =
         matchingEntry.company === posProfile.company &&
@@ -226,9 +206,6 @@ const POSOpeningProvider = ({ children }: POSOpeningProviderProps) => {
 
       if (status === 403 || /permission/i.test(message)) {
         setBlockingState('permissionDenied');
-      } else if (/main cashier/i.test(message)) {
-        setBlockingState('mainCashierNotOpen');
-        setBlockingMessage(message);
       } else {
         setBlockingState('genericError');
         setBlockingMessage(message);
@@ -236,7 +213,7 @@ const POSOpeningProvider = ({ children }: POSOpeningProviderProps) => {
 
       setIsLoading(false);
     }
-  }, [posProfile, user?.name, clearBlockingState]);
+  }, [posProfile, selectCounter, user?.name, clearBlockingState]);
 
   const handleOpeningSuccess = useCallback(() => {
     clearBlockingState();
@@ -249,10 +226,12 @@ const POSOpeningProvider = ({ children }: POSOpeningProviderProps) => {
   }, [clearBlockingState, checkPOSStatus]);
 
   useEffect(() => {
-    if (posProfile) {
+    if (posProfile && !isCaptainScreen) {
       checkPOSStatus();
     }
-  }, [posProfile, checkPOSStatus]);
+  }, [posProfile, checkPOSStatus, isCaptainScreen]);
+
+  if (isCaptainScreen) return <>{children}</>;
 
   if (isLoading) {
     return (

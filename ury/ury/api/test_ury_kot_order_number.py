@@ -12,6 +12,7 @@ Covers:
 5. create_order_series is idempotent
 6. The seeding patch continues open shifts and ignores closed ones
 7. The number reaches the in-memory invoice and the KOT that is built from it
+8. Shifts of one branch share a counter while one of them is open
 """
 
 import unittest
@@ -31,12 +32,13 @@ from ury.ury.api.ury_kot_order_number import (
 )
 
 
-def _shift(profile, status="Open", docstatus=1, creation=None):
+def _shift(profile, status="Open", docstatus=1, creation=None, branch=None):
 	entry = frappe.get_doc(
 		{
 			"doctype": "POS Opening Entry",
 			"name": "POS-OPEN-" + random_string(10),
 			"pos_profile": profile,
+			"branch": branch,
 			"status": status,
 			"docstatus": docstatus,
 			"creation": creation or now_datetime(),
@@ -62,6 +64,20 @@ def _invoice(profile, order_type="Dine In", is_return=0, number=None, creation=N
 	return invoice
 
 
+def _profile(branch=None):
+	"""Insert a POS Profile row of `branch`; shifts and invoices point at it by name."""
+	name = "POS-" + random_string(8)
+	frappe.get_doc({"doctype": "POS Profile", "name": name, "branch": branch}).db_insert()
+	return name
+
+
+def _open_counter(profile):
+	"""Open a shift of `profile` the way the POS opening does: submit runs create_order_series."""
+	shift = _shift(profile, branch=frappe.db.get_value("POS Profile", profile, "branch"))
+	create_order_series(shift)
+	return shift
+
+
 def _series_rows(prefix):
 	series = DocType("Series")
 	return frappe.qb.from_(series).where(series.name.like(prefix + "%")).select(series.name).run()
@@ -82,6 +98,7 @@ def _number(profile, order_type="Dine In"):
 
 class TestOrderNumbering(FrappeTestCase):
 	def setUp(self):
+		super().setUp()
 		self.profile = "POS-" + random_string(8)
 
 	def test_numbers_run_from_one_whatever_the_bill_names(self):
@@ -141,6 +158,61 @@ class TestOrderNumbering(FrappeTestCase):
 		self.assertEqual(_number(self.profile, "Aggregators"), "AGR - 1")
 
 
+class TestSharedCounter(FrappeTestCase):
+	def setUp(self):
+		super().setUp()
+		self.branch = "BR-" + random_string(8)
+		self.counter = _profile(self.branch)
+		self.other_counter = _profile(self.branch)
+
+	def test_counters_of_one_branch_share_numbers(self):
+		first = _open_counter(self.counter)
+		_open_counter(self.other_counter)
+		self.assertEqual(_number(self.counter), "1")
+		self.assertEqual(_number(self.other_counter), "2")
+		self.assertEqual(_number(self.counter), "3")
+		self.assertEqual(_number(self.other_counter, "Aggregators"), "AGR - 1")
+		self.assertEqual(_number(self.counter, "Aggregators"), "AGR - 2")
+		self.assertEqual(_series_current(_order_series(first.name)), 3)
+
+	def test_reopened_counter_continues_while_another_is_open(self):
+		_open_counter(self.counter)
+		other = _open_counter(self.other_counter)
+		self.assertEqual(_number(self.counter), "1")
+		self.assertEqual(_number(self.other_counter), "2")
+		frappe.db.set_value("POS Opening Entry", other.name, "status", "Closed")
+		_open_counter(self.other_counter)
+		self.assertEqual(_number(self.counter), "3")
+		self.assertEqual(_number(self.other_counter), "4")
+
+	def test_numbers_restart_once_all_counters_have_closed(self):
+		first = _open_counter(self.counter)
+		second = _open_counter(self.other_counter)
+		self.assertEqual(_number(self.counter), "1")
+		self.assertEqual(_number(self.other_counter), "2")
+		for shift in (first, second):
+			frappe.db.set_value("POS Opening Entry", shift.name, "status", "Closed")
+		_open_counter(self.counter)
+		self.assertEqual(_number(self.other_counter), "1")
+
+	def test_shift_open_at_upgrade_keeps_its_own_numbers(self):
+		legacy = _shift(self.counter, branch=self.branch)
+		self.assertEqual(_number(self.counter), "1")
+		self.assertEqual(_number(self.counter), "2")
+		_open_counter(self.other_counter)
+		self.assertEqual(_series_current(_order_series(legacy.name)), 2)
+		self.assertEqual(_number(self.other_counter), "3")
+		self.assertEqual(_number(self.counter), "4")
+
+	def test_branches_count_separately(self):
+		other_branch = _profile("BR-" + random_string(8))
+		_open_counter(self.counter)
+		_open_counter(other_branch)
+		self.assertEqual(_number(self.counter), "1")
+		self.assertEqual(_number(other_branch), "1")
+		self.assertEqual(_number(self.counter), "2")
+
+
 class TestCreateOrderSeries(FrappeTestCase):
 	def test_is_safe_to_call_twice(self):
 		"""Two first orders may arrive together, so the rows must be created once."""
@@ -161,6 +233,7 @@ class TestCreateOrderSeries(FrappeTestCase):
 
 class TestSeedShiftOrderNumbersPatch(FrappeTestCase):
 	def setUp(self):
+		super().setUp()
 		self.profile = "POS-" + random_string(8)
 		self.closed_profile = "POS-" + random_string(8)
 		start = add_to_date(now_datetime(), hours=-2)
@@ -198,6 +271,7 @@ class TestInMemoryInvoiceNumber(FrappeTestCase):
 	"""
 
 	def setUp(self):
+		super().setUp()
 		self.profile = "POS-" + random_string(8)
 
 	def test_first_invoice_of_shift_sets_doc_value(self):

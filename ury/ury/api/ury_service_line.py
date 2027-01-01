@@ -4,6 +4,7 @@ import frappe
 
 from frappe.utils import get_datetime, add_to_date, today
 from ury.ury.report_api.utils import require_dashboard_user
+from ury.ury_pos.api import get_branch_pos_profile
 
 
 @frappe.whitelist(methods=["GET"])
@@ -116,8 +117,8 @@ def get_running_low(branch=None):
 
 	warehouse = None
 	if branch:
-		pos_profile = frappe.db.get_value("POS Profile", {"branch": branch}, "warehouse")
-		warehouse = pos_profile
+		pos_profile = get_branch_pos_profile(branch)
+		warehouse = frappe.db.get_value("POS Profile", {"name": pos_profile}, "warehouse")
 
 	shift_start = get_datetime(f"{today()} 00:00:00")
 	hours_elapsed = max((get_datetime() - shift_start).total_seconds() / 3600, 0.5)

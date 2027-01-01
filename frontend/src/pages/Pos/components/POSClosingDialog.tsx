@@ -19,10 +19,7 @@ import ChecklistGateDialog from './ChecklistGateDialog';
 import { getChecklist } from '../../../lib/pos/checklist-api';
 import {
   getOpenPosOpeningEntries,
-  getSubCashierPosInvoices,
-  getMainCashierPosInvoices,
-  createSubPosClosing,
-  submitSubPosClosing,
+  getPosClosingInvoices,
   createPosClosingEntry,
   submitPosClosingEntry,
   type OpenPosOpeningEntry,
@@ -174,13 +171,12 @@ interface AggregatedTotals {
 
 /**
  * Aggregates raw POS Invoice dicts into closing totals and per-mode expected
- * amounts. When `paymentsByMode` is provided (ERPNext v16 main-cashier path),
+ * amounts. When `paymentsByMode` is provided (ERPNext v16 get_invoices path),
  * those payments are already pre-aggregated server-side by mode_of_payment
  * with change_amount already deducted, so they are summed verbatim. When it
- * is absent (sub-cashier path / legacy invoice-list shape), expected amounts
+ * is absent (legacy invoice-list shape), expected amounts
  * are accumulated per-invoice, subtracting the invoice's change_amount when
- * the payment account matches account_for_change_amount (mirroring
- * sub_pos_closing.js refresh_payments / set_form_data).
+ * the payment account matches account_for_change_amount.
  */
 function aggregateInvoices(invoices: POSClosingInvoice[], paymentsByMode?: POSClosingPayment[]): {
   totals: AggregatedTotals;
@@ -227,7 +223,7 @@ function buildRows(
     rows.set(detail.mode_of_payment, {
       mode_of_payment: detail.mode_of_payment,
       opening_amount: opening,
-      // Matches ERPNext Desk / Sub POS Closing: expected_amount =
+      // Matches ERPNext Desk POS Closing Entry: expected_amount =
       // opening_amount + sales_amount.
       expected_amount: opening,
       closing_amount: 0,
@@ -262,14 +258,13 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [openingEntry, setOpeningEntry] = useState<OpenPosOpeningEntry | null>(null);
-  const [isSubCashier, setIsSubCashier] = useState(false);
   const [periodEndDate, setPeriodEndDate] = useState<Date>(new Date());
   const [invoiceCount, setInvoiceCount] = useState(0);
   const [totals, setTotals] = useState<AggregatedTotals>({ grandTotal: 0, netTotal: 0, totalQty: 0 });
   const [rows, setRows] = useState<ClosingPaymentSummary[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  // Set once the close submission (Sub POS Closing / POS Closing Entry) has
+  // Set once the POS Closing Entry submission has
   // succeeded. Per plan decision D8, the Closing checklist gate hangs off
   // this success -- not off validatePOSClose() -- so it renders in place of
   // the closing form until the cashier clears it.
@@ -298,20 +293,12 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
       }
       setOpeningEntry(ownEntry);
 
-      // Multi-cashier mode + current user is not the POS Profile's main
-      // cashier (custom_main_cashier on applicable_for_users, surfaced here
-      // as posProfile.owner) => this session closes via Sub POS Closing.
-      const subCashier = posProfile.multiple_cashier === 1 && posProfile.owner !== user.name;
-      setIsSubCashier(subCashier);
-
       const now = new Date();
       setPeriodEndDate(now);
       const end = formatDateTime(now);
 
       const [invoiceResult, openingDoc] = await Promise.all([
-        subCashier
-          ? getSubCashierPosInvoices(ownEntry.period_start_date, end, posProfile.name, user.name)
-          : getMainCashierPosInvoices(ownEntry.period_start_date, end, posProfile.name, user.name),
+        getPosClosingInvoices(ownEntry.period_start_date, end, posProfile.name, user.name),
         db.getDoc<OpeningEntryDoc>('POS Opening Entry', ownEntry.name),
       ]);
 
@@ -387,36 +374,21 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
     }));
 
     try {
-      if (isSubCashier) {
-        const doc = await createSubPosClosing({
-          pos_profile: posProfile.name,
-          pos_opening_entry: openingEntry.name,
-          user: user.name,
-          period_start_date: openingEntry.period_start_date,
-          period_end_date: formatDateTime(periodEndDate),
-          payment_reconciliation: paymentReconciliation,
-          grand_total: totals.grandTotal,
-          net_total: totals.netTotal,
-          total_quantity: totals.totalQty,
-        });
-        await submitSubPosClosing(doc.name);
-      } else {
-        const doc = await createPosClosingEntry({
-          pos_profile: posProfile.name,
-          pos_opening_entry: openingEntry.name,
-          user: user.name,
-          company: posProfile.company,
-          period_start_date: openingEntry.period_start_date,
-          period_end_date: formatDateTime(periodEndDate),
-          posting_date: formatDate(periodEndDate),
-          posting_time: formatTime(periodEndDate),
-          payment_reconciliation: paymentReconciliation,
-          grand_total: totals.grandTotal,
-          net_total: totals.netTotal,
-          total_quantity: totals.totalQty,
-        });
-        await submitPosClosingEntry(doc.name);
-      }
+      const doc = await createPosClosingEntry({
+        pos_profile: posProfile.name,
+        pos_opening_entry: openingEntry.name,
+        user: user.name,
+        company: posProfile.company,
+        period_start_date: openingEntry.period_start_date,
+        period_end_date: formatDateTime(periodEndDate),
+        posting_date: formatDate(periodEndDate),
+        posting_time: formatTime(periodEndDate),
+        payment_reconciliation: paymentReconciliation,
+        grand_total: totals.grandTotal,
+        net_total: totals.netTotal,
+        total_quantity: totals.totalQty,
+      });
+      await submitPosClosingEntry(doc.name);
 
       // Close submission succeeded -- gate on the Closing checklist before
       // notifying the parent and dismissing the dialog.

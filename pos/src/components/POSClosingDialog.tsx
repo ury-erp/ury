@@ -19,11 +19,8 @@ import ChecklistGateDialog from './ChecklistGateDialog';
 import { getChecklist } from '../lib/checklist-api';
 import {
   getOpenPosOpeningEntries,
-  getSubCashierPosInvoices,
-  getMainCashierPosInvoices,
   getUnpaidBillCount,
-  createSubPosClosing,
-  submitSubPosClosing,
+  getPosClosingInvoices,
   createPosClosingEntry,
   submitPosClosingEntry,
   type OpenPosOpeningEntry,
@@ -209,13 +206,12 @@ interface AggregatedTotals {
 
 /**
  * Aggregates raw POS Invoice dicts into closing totals and per-mode expected
- * amounts. When `paymentsByMode` is provided (ERPNext v16 main-cashier path),
- * those payments are already pre-aggregated server-side by mode_of_payment
- * with change_amount already deducted, so they are summed verbatim. When it
- * is absent (sub-cashier path / legacy invoice-list shape), expected amounts
+ * amounts. When `paymentsByMode` is provided (ERPNext v16 POS Closing Entry
+ * path), those payments are already pre-aggregated server-side by
+ * mode_of_payment with change_amount already deducted, so they are summed
+ * verbatim. When it is absent (legacy invoice-list shape), expected amounts
  * are accumulated per-invoice, subtracting the invoice's change_amount when
- * the payment account matches account_for_change_amount (mirroring
- * sub_pos_closing.js refresh_payments / set_form_data).
+ * the payment account matches account_for_change_amount.
  */
 function aggregateInvoices(invoices: POSClosingInvoice[], paymentsByMode?: POSClosingPayment[]): {
   totals: AggregatedTotals;
@@ -262,7 +258,7 @@ function buildRows(
     rows.set(detail.mode_of_payment, {
       mode_of_payment: detail.mode_of_payment,
       opening_amount: opening,
-      // Matches ERPNext Desk / Sub POS Closing: expected_amount =
+      // Matches ERPNext Desk / POS Closing Entry: expected_amount =
       // opening_amount + sales_amount.
       expected_amount: opening,
       closing_amount: 0,
@@ -297,7 +293,6 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
   const [isLoading, setIsLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [openingEntry, setOpeningEntry] = useState<OpenPosOpeningEntry | null>(null);
-  const [isSubCashier, setIsSubCashier] = useState(false);
   const [periodEndDate, setPeriodEndDate] = useState<Date>(new Date());
   const [invoiceCount, setInvoiceCount] = useState(0);
   // null: the count could not be read, which is not the same as none.
@@ -306,10 +301,10 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
   const [rows, setRows] = useState<ClosingPaymentSummary[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  // Set once the close submission (Sub POS Closing / POS Closing Entry) has
-  // succeeded. Per plan decision D8, the Closing checklist gate hangs off
-  // this success -- not off validatePOSClose() -- so it renders in place of
-  // the closing form until the cashier clears it.
+  // Set once the POS Closing Entry submission has succeeded. Per plan
+  // decision D8, the Closing checklist gate hangs off this success -- not off
+  // validatePOSClose() -- so it renders in place of the closing form until
+  // the cashier clears it.
   const [showClosingChecklist, setShowClosingChecklist] = useState(false);
   // True when the Closing checklist gate fired BEFORE the close submission.
   // The grillax validations reject POS Closing Entry creation while
@@ -320,14 +315,11 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
   // Modes the cashier has explicitly entered a closing amount for (Fix 2:
   // a blank input must not silently count as "reviewed and zero").
   const [touchedModes, setTouchedModes] = useState<Set<string>>(new Set());
-  // Tracks a create-but-not-yet-submitted Sub POS Closing / POS Closing
-  // Entry doc name so a retry after a failed submit re-submits the same
-  // doc instead of creating a duplicate draft (Fix 3). Cleared only on
-  // final success or explicit cancel/dismiss of the dialog.
-  const [pendingCloseDoc, setPendingCloseDoc] = useState<{
-    name: string;
-    kind: 'sub' | 'main';
-  } | null>(null);
+  // Tracks a create-but-not-yet-submitted POS Closing Entry name so a retry
+  // after a failed submit re-submits the same doc instead of creating a
+  // duplicate draft (Fix 3). Cleared only on final success or explicit
+  // cancel/dismiss of the dialog.
+  const [pendingCloseDoc, setPendingCloseDoc] = useState<string | null>(null);
   // Lightweight "Are you sure?" step before the irreversible submit call
   // actually fires (Fix 6).
   const [showConfirm, setShowConfirm] = useState(false);
@@ -351,39 +343,9 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
       }
       setOpeningEntry(ownEntry);
 
-      // Multi-cashier mode + current user is not the POS Profile's main
-      // cashier => this session closes via Sub POS Closing.
-      //
-      // Fix 4: do NOT trust the cached posProfile.owner from the store for
-      // this decision. `ury.ury_pos.api.getPosProfile` (already whitelisted,
-      // already used elsewhere -- see lib/pos-profile-api.ts) is the
-      // authoritative source: it derives `owner` from the POS Profile's
-      // `applicable_for_users` child table row with `custom_main_cashier`
-      // set, which is the same signal the Opening flow's
-      // `_get_main_cashier_status` helper uses. Calling it fresh here (it
-      // takes no args and resolves the profile from the user's own branch,
-      // same as the store's cached copy) avoids relying on a POS Profile
-      // snapshot that may have been cached in sessionStorage since session
-      // start and could be stale if main-cashier assignment changed since.
-      let subCashier = false;
-      if (posProfile.multiple_cashier === 1) {
-        try {
-          const profileStatus = await call.get<{
-            message: { owner: string; multiple_cashier: number };
-          }>('ury.ury_pos.api.getPosProfile');
-          subCashier = profileStatus.message.multiple_cashier === 1
-            && profileStatus.message.owner !== user.name;
-        } catch (statusError) {
-          console.error('Failed to resolve main-cashier status, falling back to cached profile:', statusError);
-          subCashier = posProfile.owner !== user.name;
-        }
-      }
-      setIsSubCashier(subCashier);
       // Only a warning, so closing goes on if it fails; the server does any blocking.
       setUnpaidCount(
-        subCashier
-          ? 0
-          : await getUnpaidBillCount(posProfile.name, ownEntry.period_start_date).catch(() => null)
+        await getUnpaidBillCount(posProfile.name, ownEntry.period_start_date).catch(() => null)
       );
 
       const now = await getServerNow();
@@ -391,9 +353,7 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
       const end = formatDateTime(now);
 
       const [invoiceResult, openingDoc] = await Promise.all([
-        subCashier
-          ? getSubCashierPosInvoices(ownEntry.period_start_date, end, posProfile.name, user.name)
-          : getMainCashierPosInvoices(ownEntry.period_start_date, end, posProfile.name, user.name),
+        getPosClosingInvoices(ownEntry.period_start_date, end, posProfile.name, user.name),
         db.getDoc<OpeningEntryDoc>('POS Opening Entry', ownEntry.name),
       ]);
 
@@ -522,53 +482,32 @@ const POSClosingDialog = ({ open, onOpenChange, onClosingSubmitted }: POSClosing
     // Fix 3: if a previous attempt already created the draft doc but the
     // submit call then failed, reuse that doc instead of creating another
     // draft on retry.
-    const kind: 'sub' | 'main' = pendingCloseDoc?.kind ?? (isSubCashier ? 'sub' : 'main');
-
     try {
-      let docName = pendingCloseDoc?.name;
+      let docName = pendingCloseDoc;
 
       if (!docName) {
-        if (kind === 'sub') {
-          const doc = await createSubPosClosing({
-            pos_profile: posProfile.name,
-            pos_opening_entry: openingEntry.name,
-            user: user.name,
-            period_start_date: openingEntry.period_start_date,
-            period_end_date: formatDateTime(periodEndDate),
-            payment_reconciliation: paymentReconciliation,
-            grand_total: totals.grandTotal,
-            net_total: totals.netTotal,
-            total_quantity: totals.totalQty,
-          });
-          docName = doc.name;
-        } else {
-          const doc = await createPosClosingEntry({
-            pos_profile: posProfile.name,
-            pos_opening_entry: openingEntry.name,
-            user: user.name,
-            company: posProfile.company,
-            period_start_date: openingEntry.period_start_date,
-            period_end_date: formatDateTime(periodEndDate),
-            posting_date: formatDate(periodEndDate),
-            posting_time: formatTime(periodEndDate),
-            payment_reconciliation: paymentReconciliation,
-            grand_total: totals.grandTotal,
-            net_total: totals.netTotal,
-            total_quantity: totals.totalQty,
-          });
-          docName = doc.name;
-        }
+        const doc = await createPosClosingEntry({
+          pos_profile: posProfile.name,
+          pos_opening_entry: openingEntry.name,
+          user: user.name,
+          company: posProfile.company,
+          period_start_date: openingEntry.period_start_date,
+          period_end_date: formatDateTime(periodEndDate),
+          posting_date: formatDate(periodEndDate),
+          posting_time: formatTime(periodEndDate),
+          payment_reconciliation: paymentReconciliation,
+          grand_total: totals.grandTotal,
+          net_total: totals.netTotal,
+          total_quantity: totals.totalQty,
+        });
+        docName = doc.name;
         // Persist immediately -- if the submit call below throws, a retry
         // must skip straight to submitting this doc rather than creating
         // a second draft.
-        setPendingCloseDoc({ name: docName, kind });
+        setPendingCloseDoc(docName);
       }
 
-      if (kind === 'sub') {
-        await submitSubPosClosing(docName);
-      } else {
-        await submitPosClosingEntry(docName);
-      }
+      await submitPosClosingEntry(docName);
 
       // Final success -- stop tracking the draft.
       setPendingCloseDoc(null);

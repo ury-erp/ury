@@ -70,3 +70,4 @@ ury.patches.v3_63.grant_department_stock_entry_permissions
 ury.patches.v3_55.grant_report_permissions
 ury.patches.v3_64.seed_shift_order_numbers
 ury.patches.v3_65.rename_wastage_authorized_status
+ury.patches.v3_66.move_user_rooms_to_pos_profile

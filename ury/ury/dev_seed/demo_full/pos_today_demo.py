@@ -83,9 +83,6 @@ source, ``ury`` v3-stg):
   create+submit on ``POS Opening Entry`` (granted to the URY roles by
   ``ury.install.ensure_role_permissions``). Administrator implicitly has every
   role, so only a non-Administrator ``user`` needs roles added.
-* Multi-cashier profiles (``custom_enable_multiple_cashier``) additionally need
-  a ``custom_main_cashier`` row and an open main-cashier session; this module
-  only warns about that, it does not reconfigure it.
 
 Idempotency: each step stores a ``Comment`` marker on the Branch
 (``pos_today_demo:<date>:<hash>:<step>``) when it completes; a re-run the same
@@ -259,13 +256,11 @@ def _resolve_context(branch, user, force):
 	pp = frappe.db.get_value(
 		"POS Profile",
 		ctx.profile,
-		["company", "disabled", "custom_kot_naming_series", "custom_kot_warning_time",
-		 "custom_enable_multiple_cashier"],
+		["company", "disabled", "custom_kot_naming_series", "custom_kot_warning_time"],
 		as_dict=True,
 	)
 	ctx.company = pp.company
 	ctx.profile_disabled = cint(pp.disabled)
-	ctx.multi_cashier = cint(pp.custom_enable_multiple_cashier)
 	if frappe.db.count("POS Profile", {"branch": ctx.branch}) > 1:
 		_note(ctx, f"branch has several POS Profiles; using {ctx.profile} (the one getPosProfile() resolves)")
 	branch_company = frappe.db.get_value("Branch", ctx.branch, "company")
@@ -347,26 +342,10 @@ def _step_access(ctx):
 			frappe.clear_cache(user=user)
 			done.append(f"roles +{missing}")
 
-	# c) Branch.user (URY User): one row per room of the branch (room None ==
-	#    "all rooms" is also accepted by getRoom(), but getBranchRoom() needs a
-	#    concrete first room, so rooms are listed explicitly).
-	existing = {
-		(r.room or None)
-		for r in frappe.get_all(
-			"URY User",
-			filters={"parent": ctx.branch, "parenttype": "Branch", "user": user},
-			fields=["room"],
-		)
-	}
-	wanted_rooms = ctx.rooms or [None]
-	added = 0
-	for room in wanted_rooms:
-		if room in existing:
-			continue
-		_insert_child("Branch", ctx.branch, "user", "URY User", {"user": user, "room": room})
-		added += 1
-	if added:
-		done.append(f"Branch.user +{added} URY User row(s)")
+	# c) Branch.user (URY User)
+	if not frappe.db.exists("URY User", {"parent": ctx.branch, "parenttype": "Branch", "user": user}):
+		_insert_child("Branch", ctx.branch, "user", "URY User", {"user": user})
+		done.append("Branch.user +user")
 
 	# d) getBranch() takes the FIRST joined row -- drop the user's rows in other branches.
 	others = frappe.get_all(
@@ -420,12 +399,6 @@ def _step_access(ctx):
 			if not frappe.db.exists("User Permission", {"user": user, "allow": "Company", "for_value": ctx.company}):
 				_note(ctx, f"{user} has User Permissions on Company that exclude {ctx.company}; add one manually")
 
-	if ctx.multi_cashier:
-		_note(
-			ctx,
-			"POS Profile has custom_enable_multiple_cashier=1: also needs a custom_main_cashier row and an open "
-			"main-cashier session; not reconfigured by this seed",
-		)
 	ctx.summary["access_changes"] = done or ["nothing to change"]
 	return done
 

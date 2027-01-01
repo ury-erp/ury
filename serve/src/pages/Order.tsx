@@ -46,10 +46,11 @@ import { addCustomer, searchCustomers } from '../lib/customer-api'
 import { getBranchCaptains } from '../lib/captain-table-api'
 import { parseMergedWith } from '../lib/table-utils'
 import { useCaptainContext } from '../hooks/useCaptainContext'
-import { getCaptainContext } from '../lib/captain-context-api'
+import { getCaptainContext, type CaptainContext } from '../lib/captain-context-api'
 import { SplitOrderDialog } from '../components/SplitOrderDialog'
 import { canSplitBill } from '../lib/split-eligibility'
 import { validateCartAgainstMenu } from '../lib/cart-validation'
+import { t } from '../i18n'
 
 type Mode = 'menu' | 'order'
 
@@ -67,10 +68,11 @@ export default function OrderPage() {
   const user = useRootStore((s: RootState) => s.user)
   const isDelivery = useLocation().pathname === '/delivery'
   const isTakeaway = !table || table === 'takeaway' || isDelivery
+  const counter = useServeStore((s) => s.posProfile?.name)
   const {
     capabilities,
     context: captainContext,
-  } = useCaptainContext()
+  } = useCaptainContext(counter)
   const canTakeawayOrder = Boolean(capabilities?.canTakeawayOrder)
 
   const {
@@ -338,22 +340,35 @@ export default function OrderPage() {
 
       // Opening preflight + fresh modify permission (table only). Do not use
       // useCaptainContext().refetch — its isLoading unmounts Order via ServeRouteGuard.
-      const openingPreflight = getCaptainContext()
+      const openingPreflight = getCaptainContext(posProfile.name)
         .then((ctx) => ({ ok: true as const, ctx }))
         .catch(() => ({ ok: false as const }))
 
+      // An existing order's counter is left to the server, which may keep or move the bill.
+      const closedReason = (ctx: CaptainContext) => {
+        if (ctx.opening_state?.pos_open === false) {
+          return 'POS is closed. Ask a cashier or manager to open it.'
+        }
+        if (!isUpdatingOrder && ctx.counters && !ctx.counters.includes(posProfile.name)) {
+          return t('tables.counter_closed', { counter: posProfile.name })
+        }
+        return null
+      }
+
       if (isTakeaway) {
         const opening = await openingPreflight
-        if (opening.ok && opening.ctx.opening_state?.pos_open === false) {
-          showToast.error('POS is closed. Ask a cashier or manager to open it.')
+        const closed = opening.ok && closedReason(opening.ctx)
+        if (closed) {
+          showToast.error(closed)
           return
         }
         // Reject / null opening_state: proceed — server is authoritative; blocking on a
         // transient network blip would be worse than the existing reconcile gate.
       } else {
         const [opening, freshContext] = await Promise.all([openingPreflight, refreshContext()])
-        if (opening.ok && opening.ctx.opening_state?.pos_open === false) {
-          showToast.error('POS is closed. Ask a cashier or manager to open it.')
+        const closed = opening.ok && closedReason(opening.ctx)
+        if (closed) {
+          showToast.error(closed)
           return
         }
         // Reject / null opening_state: proceed — server is authoritative; blocking on a
@@ -639,7 +654,9 @@ export default function OrderPage() {
     return (
       <div className="flex min-h-screen items-center justify-center p-6">
         <div className="max-w-sm text-center">
-          <p className="mb-2 text-lg font-semibold">Not permitted</p>
+          <p className="mb-2 text-lg font-semibold">
+            {context?.other_counter ? t('tables.other_counter') : 'Not permitted'}
+          </p>
           <Button onClick={() => navigate('/')} variant="outline" className="mt-4">
             Back
           </Button>

@@ -18,7 +18,6 @@ export interface UseCaptainContextResult {
   user: User | null;
   roles: string[];
   branch: string | null;
-  rooms: CaptainContext['rooms'];
   /** Shimmed profile passed into `derivePOSCapabilities` — see note below. Not a full POS Profile document. */
   posProfile: PosProfileCombined | null;
   capabilities: ServeCapabilities | null;
@@ -95,7 +94,6 @@ const buildCapabilityProfileShim = (
     tableAttention: 0,
     disable_rounded_total: 0,
     enable_discount: 0,
-    multiple_cashier: profile?.custom_enable_multiple_cashier ? 1 : 0,
     remove_items: profile?.remove_items ? 1 : 0,
     show_image: profile?.show_image ? 1 : 0,
     custom_enable_kot_reprint: profile?.custom_enable_kot_reprint ? 1 : 0,
@@ -105,14 +103,14 @@ const buildCapabilityProfileShim = (
 /**
  * Fetches the current Captain's operational context from the backend
  * (`get_captain_context()`) and derives client-side capability flags via
- * `derivePOSCapabilities`. Opening state is authoritative from the backend
- * (room-scoped for multi-cashier). `canOpenPOS` / `canClosePOS` stay false —
+ * `derivePOSCapabilities`. Opening state is authoritative from the backend.
+ * `canOpenPOS` / `canClosePOS` stay false —
  * Serve never hosts opening/closing forms.
  *
  * This is the single source of truth `ServeRouteGuard` and Serve pages
  * should read from — do not re-fetch or re-derive capabilities elsewhere.
  */
-export const useCaptainContext = (): UseCaptainContextResult => {
+export const useCaptainContext = (counter?: string): UseCaptainContextResult => {
   const [context, setContext] = useState<CaptainContext | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -121,7 +119,7 @@ export const useCaptainContext = (): UseCaptainContextResult => {
     try {
       setIsLoading(true);
       setError(null);
-      const result = await getCaptainContext();
+      const result = await getCaptainContext(counter);
       setContext(result);
     } catch (err) {
       setError((err as Error).message || 'Failed to load captain context.');
@@ -129,7 +127,7 @@ export const useCaptainContext = (): UseCaptainContextResult => {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [counter]);
 
   useEffect(() => {
     fetchContext();
@@ -154,7 +152,6 @@ export const useCaptainContext = (): UseCaptainContextResult => {
     user,
     roles: context?.roles ?? [],
     branch: context?.branch ?? null,
-    rooms: context?.rooms ?? [],
     posProfile,
     capabilities,
     openingState: context?.opening_state ?? null,

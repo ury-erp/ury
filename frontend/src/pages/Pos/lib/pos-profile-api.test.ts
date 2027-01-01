@@ -37,7 +37,6 @@ const buildLimited = (overrides: Partial<PosProfileLimited> = {}): PosProfileLim
   paid_limit: 5000,
   disable_rounded_total: 0,
   enable_discount: 1,
-  multiple_cashier: 0,
   owner: 'admin@example.com',
   ...overrides,
 });
@@ -73,7 +72,7 @@ describe('getPosProfileLimitedFields', () => {
 
     const result = await getPosProfileLimitedFields();
 
-    expect(callGetMock).toHaveBeenCalledWith('ury.ury_pos.api.getPosProfile');
+    expect(callGetMock).toHaveBeenCalledWith('ury.ury_pos.api.getPosProfile', undefined);
     expect(result).toEqual(limited);
   });
 });
@@ -134,7 +133,7 @@ describe('getCombinedPosProfile', () => {
 
     await getCombinedPosProfile();
 
-    expect(callGetMock).toHaveBeenCalledWith('ury.ury_pos.api.getPosProfile');
+    expect(callGetMock).toHaveBeenCalledWith('ury.ury_pos.api.getPosProfile', undefined);
     expect(getDocMock).toHaveBeenCalledWith('POS Profile', 'Kozhikode POS');
   });
 
